@@ -703,24 +703,9 @@ mod tests {
                 .unwrap_err()
                 .contains("limit")
         );
-        // A registered superseded header is rejected before any row is read.
-        let superseded = include_str!(
-            "../../../tests/fixtures/archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json"
-        );
-        assert!(
-            intake(
-                Cursor::new(b""),
-                superseded.as_bytes().to_vec(),
-                accepted_manifest(superseded).unwrap()
-            )
-            .unwrap_err()
-            .contains("is superseded by")
-        );
-        let header = include_str!(
-            "../../../tests/fixtures/archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json"
-        )
-        .as_bytes()
-        .to_vec();
+        // Reject a superseded header before any row is read.
+        assert!(crate::ingest::current_manifest(crate::tests::SUPERSEDED).is_err());
+        let header = crate::fixtures::CURRENT_HEADER.as_bytes().to_vec();
         let mut accepted = accepted_manifest(line_text(&header).unwrap())
             .unwrap()
             .clone();

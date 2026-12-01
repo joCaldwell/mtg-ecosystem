@@ -12,10 +12,10 @@ import type { ParseCardResult } from "../packages/oracle-parser/src/ast.ts";
 import { readCards, type ScryfallCard } from "./lib/scryfall.ts";
 import { SCOPE, identity, sha256, sourceIdentity } from "./validate-parser.ts";
 import { loadPaperEvidence, paperExclusion, type PaperEvidence } from "./lib/paper-evidence.ts";
-import { archiveBaselinePin, frozenSource, inputPath } from "./lib/inputs.ts";
+import { currentInputs, currentPredecessor, inputPath } from "./lib/inputs.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
-const CANDIDATE_OUTPUT = path.join(ROOT, "generated/oracle-ast-phase1-r7-candidate.jsonl");
+const CANDIDATE_OUTPUT = path.join(ROOT, "generated/archive-cuts/oracle-ast-candidate.jsonl");
 type Fingerprint = ReturnType<typeof sourceIdentity>;
 type Fingerprinter = () => Fingerprint;
 
@@ -183,7 +183,7 @@ export async function publishSourceSnapshot(sourceBytes: Buffer, expected: { sha
 
 /** Call after canonical serialization is established, so these preimages
  * are exactly the ones written in the row. */
-export function verifyLegacyHashes(record: ArchiveRecord): string {
+export function verifyRecordHashes(record: ArchiveRecord): string {
   const canonicalSource = JSON.stringify(record.source);
   if (sha256(canonicalSource) !== record.sourceSha256) throw new Error("source hash mismatch (SHA-256 preimage)");
   if (record.status === "parsed" && successfulAstHash(record.faces) !== record.astSha256)
@@ -194,47 +194,37 @@ export function verifyLegacyHashes(record: ArchiveRecord): string {
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const options = new Map<string, string>();
-  const flags = ["--input", "--output", "--paper-evidence", "--legacy-baseline", "--rules", "--verify-candidate", "--legacy-rows",
-    "--expect-source", "--expect-generator"];
-  const literal = new Set(["--legacy-rows", "--expect-source", "--expect-generator"]);
+  const flags = ["--input", "--output", "--paper-evidence", "--rules", "--verify-candidate",
+    "--expect-source", "--expect-generator", "--reproduce-baseline"];
+  const literal = new Set(["--expect-source", "--expect-generator", "--reproduce-baseline"]);
   for (let i = 0; i < args.length; i += 2) {
     const [flag, value] = [args[i], args[i + 1]];
     if (!flags.includes(flag) || !value || value.startsWith("--") || options.has(flag))
-      throw new Error(`Usage: npm run archive-parser -- [${flags.join(" PATH] [")} PATH]`);
+      throw new Error(`Usage: npm run archive-parser -- [${flags.join(" VALUE] [")} VALUE]`);
     options.set(flag, literal.has(flag) ? value : path.resolve(value));
   }
-  // A grammar cut lists its changed legacy rows instead of failing D0.
-  const legacyRows = options.get("--legacy-rows");
-  if (legacyRows !== undefined && legacyRows !== "changed") throw new Error("--legacy-rows takes only the value changed");
-  options.delete("--legacy-rows");
-  const d0 = legacyRows ? { legacyChanges: "listed" as const } : {};
-  // A frozen-input fresh compile names the registered reader. A checkout
-  // whose parser or printed generator differs cannot reproduce that cut.
-  const expectSource = options.get("--expect-source"), expectGenerator = options.get("--expect-generator");
-  options.delete("--expect-source");
-  options.delete("--expect-generator");
-  if ((expectSource === undefined) !== (expectGenerator === undefined))
-    throw new Error("--expect-source and --expect-generator go together");
-  const expect = expectSource && expectGenerator ? { sourceSha256: expectSource, generatorSha256: expectGenerator } : undefined;
   const verify = options.get("--verify-candidate");
-  const rules = options.get("--rules");
-  if (verify && expect) throw new Error("--expect-source applies only to writing a candidate");
-  if (verify && [...options.keys()].some(key => key !== "--verify-candidate" && key !== "--legacy-baseline"))
-    throw new Error("--verify-candidate takes only --legacy-baseline in addition to its candidate path");
   const { checkR7Candidate, writeR7Candidate } = await import("./archive-r7.ts");
-  const baseline = options.get("--legacy-baseline") ?? inputPath(archiveBaselinePin().file);
+  const pins = currentInputs();
   if (verify) {
-    console.log(JSON.stringify(await checkR7Candidate(baseline, verify, d0), null, 2));
+    if (options.size !== 1) throw new Error("--verify-candidate takes just the candidate path");
+    console.log(JSON.stringify(await checkR7Candidate(verify, currentPredecessor(), pins), null, 2));
     return;
   }
-  const cacheFile = options.get("--input") ?? frozenSource("oracle");
+  const sourceSha256 = options.get("--expect-source"), generatorSha256 = options.get("--expect-generator");
+  const reproduce = options.get("--reproduce-baseline");
+  if ((sourceSha256 || generatorSha256 || reproduce) && !(sourceSha256 && generatorSha256 && reproduce))
+    throw new Error("--expect-source, --expect-generator and --reproduce-baseline go together");
+  const mode = reproduce && sourceSha256 && generatorSha256
+    ? { baseline: JSON.parse(reproduce) as unknown, expect: { sourceSha256, generatorSha256 } }
+    : { predecessor: currentPredecessor() };
+  const cacheFile = options.get("--input") ?? inputPath(path.basename(pins.oracle.path));
   const outputFile = options.get("--output") ?? CANDIDATE_OUTPUT;
-  const evidenceFile = options.get("--paper-evidence");
-  if (path.resolve(cacheFile) === path.resolve(outputFile)) throw new Error("Archive output must not overwrite its source corpus");
+  const evidenceFile = options.get("--paper-evidence") ?? inputPath(path.basename(pins.paperEvidence.path));
   const report = await writeR7Candidate({
-    baseline, output: outputFile, rulesFile: rules ?? inputPath("ComprehensiveRules-20260925.txt"), d0, expect,
-    archive: { cacheFile, ...(evidenceFile ? { paperEvidence: loadPaperEvidence(evidenceFile) } : {}) },
-  });
+    mode, output: outputFile, rulesFile: options.get("--rules") ?? inputPath("ComprehensiveRules-20260925.txt"),
+    archive: { cacheFile, paperEvidence: loadPaperEvidence(evidenceFile) },
+  }, pins);
   console.log(JSON.stringify(report, null, 2));
 }
 

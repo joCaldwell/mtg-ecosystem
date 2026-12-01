@@ -728,7 +728,7 @@ fn compose_card(
         keywords::printed_with_grants(&card.source, &front)?;
     }
     front
-        .validate()
+        .validate_for_archive(archive)
         .map_err(|e| unsupported("composition", e))?;
     Ok(front)
 }

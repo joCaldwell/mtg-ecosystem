@@ -31,11 +31,11 @@ describe("lossless nonexecutable parser archives", () => {
     const cards = [card("target", "Target creature gets +1/+1 until end of turn.", { type_line: "Instant" }),
       card("unbound", "Draw that many cards.", { type_line: "Sorcery" })];
     await writeFile(cacheFile, JSON.stringify(cards));
-    const { options, pins } = await fixture(dir, cacheFile);
+    const { options, pins, predecessor } = await fixture(dir, cacheFile);
     const report = await writeR7Candidate(options, pins);
     assert.equal(report.registryEntry.cut, "r7");
-    assert.equal(report.d0.status, "passed");
-    assert.deepEqual(report.baseline, { cut: "r6", manifestSha256: pins.archive.headerSha256, fileSha256: pins.archive.sha256 });
+    assert.equal(report.d0?.status, "passed");
+    assert.deepEqual(report.baseline, predecessor.baseline);
     assert.equal(report.registryEntry.manifest_file, `archive-manifest-r7-candidate-${report.registryEntry.manifest_sha256}.json`);
     const [header, target, contextual] = (await readFile(outputFile, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
     assert.equal(header.schemaVersion, 5);
@@ -125,7 +125,7 @@ describe("lossless nonexecutable parser archives", () => {
     assert.equal(nullText.status, "unsupported");
     if (nullText.status === "unsupported") assert.deepEqual(nullText.faces, [{ sourceFaceIndex: 0, status: "missing-oracle-text", name: "Fixture null" }]);
     await writeR7Candidate(archive.options, archive.pins);
-    await verifyR7Archive(archive.options.baseline, outputFile, archive.pins.archive, {}, archive.pins.rules);
+    await verifyR7Archive(outputFile, archive.pins.rules, archive.predecessor.baseline, archive.predecessor);
     const persisted = (await readFile(outputFile, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
     assert.deepEqual(persisted.slice(1).map(record => record.source), cards);
     assert.equal(persisted[0].executable, false);

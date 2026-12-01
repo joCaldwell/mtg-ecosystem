@@ -138,7 +138,7 @@ fn card(kind: CardKind) -> Card<'static> {
 
 #[test]
 fn frozen_temporal_operands_carry_their_exact_window_and_fields() {
-    const MANIFEST: &str = "archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json";
+    const MANIFEST: &str = crate::fixtures::CURRENT_HEADER_FILE;
     let accepted = mtg_contracts::accepted_archives().unwrap();
     let archive = accepted
         .iter()

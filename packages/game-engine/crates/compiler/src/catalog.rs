@@ -154,8 +154,7 @@ fn origin_registry(
     Ok(origins)
 }
 
-// Offline registration verifies one additive R7 cut against a staged
-// sidecar. Normal intake and catalog builds still use the embedded registry.
+// Offline promotion verifies a replacement for the embedded predecessor.
 fn fixture_registry(
     provenance: &Path,
     promotion: bool,
@@ -166,16 +165,17 @@ fn fixture_registry(
     }
     let dir = provenance.parent().ok_or("provenance has no parent")?;
     let proposed = parse_archive_registry(&read_file(&dir.join("accepted-archives.json"))?)?;
-    // An additive grammar cut keeps every existing origin and introduces
-    // exactly one reviewed schema-5 registration, initially without row pins.
-    if let Some(new) = proposed.get(embedded.len())
-        && proposed.len() == embedded.len() + 1
-        && proposed.starts_with(embedded)
-        && !new.candidate
+    let predecessor = &embedded[0];
+    let new = &proposed[0];
+    if new.baseline.cut == "r7"
+        && new.baseline.manifest_sha256 == predecessor.manifest_sha256
+        && new.baseline.file_sha256 == predecessor.file_sha256
+        && new.manifest_sha256 != predecessor.manifest_sha256
+        && new.file_sha256 != predecessor.file_sha256
     {
         return Ok(proposed.into());
     }
-    Err("promotion requires one additive R7 cut and unchanged other origins".into())
+    Err("promotion requires a fresh R7 archive based on the embedded registration".into())
 }
 
 pub(crate) fn lower_archive_fixture(
@@ -215,6 +215,7 @@ fn compiled(file: &str, archive: &AcceptedArchive, raw: &str) -> Result<Definiti
 fn build_with(
     path: &Path,
     read: impl Fn(&Path) -> Result<String, String>,
+    promotion: bool,
 ) -> Result<(CatalogManifest, Catalog), CatalogError> {
     let manifest: CatalogManifest =
         strict_read(&read(path)?).map_err(|reason| CatalogError::InvalidManifest {
@@ -231,9 +232,10 @@ fn build_with(
         return Err("unsupported fixture provenance version or rules".into());
     }
     let source_dir = provenance_path.parent().ok_or("provenance has no parent")?;
+    let registry = fixture_registry(&provenance_path, promotion)?;
     let origins = origin_registry(
         &read(&source_dir.join("accepted-archives.json"))?,
-        accepted_archives()?,
+        &registry,
     )?;
     let mut witnesses = std::collections::BTreeMap::new();
     for row in &provenance.records {
@@ -259,7 +261,7 @@ fn build_with(
             return Err(format!("{file}: record hash mismatch").into());
         }
         let header = read(&relative(source_dir, &row.archive))?;
-        let archive = accepted_manifest(&header)?;
+        let archive = registered_manifest(&header, &registry)?;
         if archive.manifest_file != row.archive {
             return Err(format!("{file}: archive name mismatch").into());
         }
@@ -289,19 +291,32 @@ fn build_with(
         rules_sha256: RULES_SHA256.into(),
         definitions,
     };
-    catalog.validate()?;
+    catalog.validate_for_archive(&registry[0])?;
     Ok((manifest, catalog))
 }
 /// Lower the pinned source rows selected by an embedded manifest.
 pub fn embedded_catalog(name: &str) -> Result<Catalog, CatalogError> {
     let manifest = Path::new("catalogs").join(format!("{name}.json"));
-    build_with(&manifest, embedded_file).map(|(_, catalog)| catalog)
+    build_with(&manifest, embedded_file, false).map(|(_, catalog)| catalog)
 }
 
 /// Without --write this is a check, including exact expected JSON bytes.
 /// The digest hashes canonical IR; the manifest selects the fixture encoding.
 pub fn generate_catalog(path: &Path, write: bool) -> Result<serde_json::Value, CatalogError> {
-    let (manifest, catalog) = build_with(path, read_file)?;
+    generate_with(path, write, false)
+}
+
+/// Rebuild catalog goldens inside the staged replacement before installation.
+pub fn generate_promotion_catalog(path: &Path) -> Result<serde_json::Value, CatalogError> {
+    generate_with(path, true, true)
+}
+
+fn generate_with(
+    path: &Path,
+    write: bool,
+    promotion: bool,
+) -> Result<serde_json::Value, CatalogError> {
+    let (manifest, catalog) = build_with(path, read_file, promotion)?;
     let base = path.parent().ok_or("manifest has no parent")?;
     let expected = relative(base, &manifest.expected_ir);
     let digest_path = relative(base, &manifest.expected_digest);
@@ -560,15 +575,10 @@ fn extract_verified(
             ));
         }
     }
-    let fixture_directory = if registry.first() == Some(accepted) {
-        "phase1-r7".to_owned()
-    } else {
-        format!("phase1-r7/{}", accepted.manifest_sha256)
-    };
     let mut outputs = vec![];
     let mut report = vec![];
     for (id, (line_number, name, raw, source_sha256, ast_sha256)) in selected {
-        let file = format!("{fixture_directory}/{id}.json");
+        let file = format!("cards/{id}.json");
         if dir.join(&file).exists()
             || provenance.records.iter().any(|r| {
                 r.file == file || (r.oracle_id == id && r.archive == accepted.manifest_file)
@@ -604,7 +614,7 @@ fn extract_verified(
         outputs.push((dir.join(file), raw));
     }
     // All selectors, identities, hashes and collisions are checked before writes.
-    fs::create_dir_all(dir.join(fixture_directory)).map_err(|e| e.to_string())?;
+    fs::create_dir_all(dir.join("cards")).map_err(|e| e.to_string())?;
     for (path, bytes) in outputs {
         fs::write(path, bytes).map_err(|e| e.to_string())?;
     }
@@ -727,7 +737,8 @@ mod guard_tests {
     }
     #[test]
     fn malformed_catalog_is_a_serializable_runtime_error() {
-        let error = build_with(Path::new("catalogs/broken.json"), |_| Ok("{".into())).unwrap_err();
+        let error =
+            build_with(Path::new("catalogs/broken.json"), |_| Ok("{".into()), false).unwrap_err();
         assert!(matches!(error, CatalogError::InvalidManifest { .. }));
         let json = serde_json::to_string(&error).unwrap();
         assert_eq!(serde_json::from_str::<CatalogError>(&json).unwrap(), error);
@@ -758,7 +769,7 @@ mod guard_tests {
             .archive = "archive-manifest-current.json".into();
         for file in [
             "accepted-archives.json",
-            "archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json",
+            crate::fixtures::CURRENT_HEADER_FILE,
         ] {
             fs::write(
                 scratch.0.join(file),
@@ -814,64 +825,61 @@ mod guard_tests {
         ] {
             // Two pinned current-cut rows that composition lowers.
             let manifest = serde_json::json!({"schema_version":CURRENT_IR_VERSION,"output_order":"canonical","provenance":"../provenance.json","records":["../cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json","../cards/6eb7a870-b626-4326-9e4c-45193f8ce138.json"],"expected_ir":"unused.json","expected_digest":"unused.sha256"}).to_string();
-            let result = build_with(Path::new("catalogs/compose.json"), |p| {
-                let raw = if p == Path::new("catalogs/compose.json") {
-                    manifest.clone()
-                } else {
-                    embedded_file(p)?
-                };
-                let mut v: serde_json::Value = strict_read(&raw)?;
-                if p == Path::new("catalogs/compose.json") {
-                    if change == "duplicate" {
-                        let first = v["records"][0].clone();
-                        v["records"].as_array_mut().unwrap().push(first);
+            let result = build_with(
+                Path::new("catalogs/compose.json"),
+                |p| {
+                    let raw = if p == Path::new("catalogs/compose.json") {
+                        manifest.clone()
+                    } else {
+                        embedded_file(p)?
+                    };
+                    let mut v: serde_json::Value = strict_read(&raw)?;
+                    if p == Path::new("catalogs/compose.json") {
+                        if change == "duplicate" {
+                            let first = v["records"][0].clone();
+                            v["records"].as_array_mut().unwrap().push(first);
+                        }
+                        if change == "version" {
+                            v["schema_version"] = 2.into();
+                        }
                     }
-                    if change == "version" {
-                        v["schema_version"] = 2.into();
+                    if p == Path::new("provenance.json") {
+                        let rows = v["records"].as_array_mut().unwrap();
+                        if change == "missing" {
+                            rows.retain(|r| {
+                                r["file"] != "cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json"
+                            });
+                        }
+                        if let Some(row) = rows.iter_mut().find(|r| {
+                            r["file"] == "cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json"
+                        }) {
+                            if change == "record" {
+                                row["record_sha256"] = "0".repeat(64).into();
+                            }
+                            if change == "identity" {
+                                row["oracle_id"] = "wrong".into();
+                            }
+                            if change == "archive" {
+                                row["archive"] = "unknown.json".into();
+                            }
+                        }
                     }
-                }
-                if p == Path::new("provenance.json") {
-                    let rows = v["records"].as_array_mut().unwrap();
-                    if change == "missing" {
-                        rows.retain(|r| {
-                            r["file"] != "cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json"
-                        });
+                    if p == Path::new(crate::fixtures::CURRENT_HEADER_FILE) && change == "header" {
+                        v["schemaVersion"] = 3.into();
                     }
-                    if let Some(row) = rows
-                        .iter_mut()
-                        .find(|r| r["file"] == "cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json")
+                    // Preserve source/header bytes except where deliberately changed.
+                    if p == Path::new("catalogs/compose.json")
+                        || p == Path::new("provenance.json")
+                        || (p == Path::new(crate::fixtures::CURRENT_HEADER_FILE)
+                            && change == "header")
                     {
-                        if change == "record" {
-                            row["record_sha256"] = "0".repeat(64).into();
-                        }
-                        if change == "identity" {
-                            row["oracle_id"] = "wrong".into();
-                        }
-                        if change == "archive" {
-                            row["archive"] = "unknown.json".into();
-                        }
+                        Ok(v.to_string())
+                    } else {
+                        Ok(raw)
                     }
-                }
-                if p == Path::new(
-                    "archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json",
-                ) && change == "header"
-                {
-                    v["schemaVersion"] = 3.into();
-                }
-                // Preserve source/header bytes except where deliberately changed.
-                if p == Path::new("catalogs/compose.json")
-                    || p == Path::new("provenance.json")
-                    || (p
-                        == Path::new(
-                            "archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json",
-                        )
-                        && change == "header")
-                {
-                    Ok(v.to_string())
-                } else {
-                    Ok(raw)
-                }
-            });
+                },
+                false,
+            );
             if change == "none" {
                 let (_, catalog) = result.expect("pinned current rows build unchanged");
                 assert_eq!(catalog.definitions.len(), 2);
@@ -967,7 +975,7 @@ mod guard_tests {
             extraction_case(&["Island".into(), id.into()], false, ISLAND);
         let report = result.unwrap();
         assert_eq!(report["extracted"][0]["archive_line"], 2);
-        let file = format!("phase1-r7/{}/{id}.json", accepted.manifest_sha256);
+        let file = format!("cards/{id}.json");
         assert_eq!(report["extracted"][0]["file"], file);
         assert_eq!(fs::read(scratch.0.join(&file)).unwrap(), raw);
         let p: FixtureProvenance =

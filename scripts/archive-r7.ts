@@ -1,24 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, readFileSync } from "node:fs";
-import { link, mkdir, open, rm, stat } from "node:fs/promises";
+import { link, mkdir, open, rm } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
 import type { PrintedCard, PrintedNode } from "../packages/oracle-parser/src/printed/schema.ts";
 import {
-  prepareArchive, publishSourceSnapshot, requireSnapshot, verifyLegacyHashes,
+  prepareArchive, publishSourceSnapshot, requireSnapshot, verifyRecordHashes,
   type ArchiveManifest, type ArchiveRecord,
 } from "./archive-parser.ts";
 import { printedIdentity } from "./generate-rust-ast.ts";
-import { archiveBaselinePin, frozenInputs } from "./lib/inputs.ts";
+import type { WriterPins } from "./lib/inputs.ts";
 import { sha256, sourceDigest } from "./validate-parser.ts";
 
-interface WriterPins {
-  oracle: { sha256: string; bytes: number };
-  paperEvidence: { sha256: string; bytes: number };
-  rules: { edition: string; sha256: string };
-  archive: LegacyPin & { file: string };
-}
-
-const frozen: WriterPins = { ...frozenInputs, archive: archiveBaselinePin() };
 const ARCHIVE_LIMITS = { bytes: 1024 ** 3, lineBytes: 1024 ** 2, rows: 60_000 };
 const BULK_LIMITS = { catalogBytes: 128 * 1024 ** 2, indexBytes: 32 * 1024 ** 2, manifestBytes: 64 * 1024, reasonBytes: 256 };
 const digestPattern = /^[0-9a-f]{64}$/;
@@ -102,7 +94,16 @@ function countPrinted(summary: ReturnType<typeof emptyPrintedSummary>, printed: 
   }
 }
 
-interface LegacyPin { sha256: string; headerSha256: string; bytes: number }
+export interface Baseline { cut: "r7"; manifestSha256: string; fileSha256: string }
+interface Predecessor { file: string; name: string; bytes: number; baseline: Baseline }
+
+export function parseBaseline(value: unknown): Baseline {
+  const pin = value as Partial<Baseline> | null;
+  if (pin?.cut !== "r7" || !digestPattern.test(pin.manifestSha256 ?? "") ||
+      !digestPattern.test(pin.fileSha256 ?? "") || Object.keys(pin).length !== 3)
+    throw new Error("Invalid R7 predecessor tuple");
+  return { cut: "r7", manifestSha256: pin.manifestSha256!, fileSha256: pin.fileSha256! };
+}
 interface R7Manifest extends Omit<ArchiveManifest, "parser" | "rules"> {
   schemaVersion: 5;
   cut: "r7";
@@ -111,7 +112,7 @@ interface R7Manifest extends Omit<ArchiveManifest, "parser" | "rules"> {
   printed: ReturnType<typeof printedIdentity> & { recordsSha256: string };
   nameCatalog: { sha256: string; names: number };
   printedSummary: ReturnType<typeof emptyPrintedSummary>;
-  baseline: { cut: "r6"; manifestSha256: string; fileSha256: string };
+  baseline: Baseline;
 }
 
 function orderedDigestEntry(row: ArchiveRecord, printedSha256: string): string {
@@ -166,7 +167,6 @@ function canonicalObject<T>(line: Buffer): T {
   return decoded as T;
 }
 
-type R6Manifest = Omit<R7Manifest, "cut" | "baseline"> & { cut: "r6" };
 type R7HeaderFields = Pick<R7Manifest, "parser" | "printed" | "nameCatalog" | "printedSummary" | "baseline"> &
   { rules: Pick<R7Manifest["rules"], "sha256"> };
 type HeaderSource = Omit<ArchiveManifest, "parser">;
@@ -195,7 +195,7 @@ function r7Manifest(old: HeaderSource, fields: R7HeaderFields): R7Manifest {
     printed: { schemaVersion: 1, schemaSha256, vocabularySha256, generatorSha256, recordsSha256 },
     nameCatalog: { sha256, names },
     printedSummary: fields.printedSummary,
-    baseline: { cut: "r6", manifestSha256, fileSha256 },
+    baseline: { cut: "r7", manifestSha256, fileSha256 },
   };
 }
 
@@ -214,16 +214,14 @@ function matchesSummaryFields(actual: unknown, template: object): boolean {
   });
 }
 
-/** Future grammar cuts may list changed in-scope rows and recount acceptance. */
-export interface D0Options { legacyChanges?: "listed" }
-type LegacySummary = Pick<ArchiveManifest, "cardsOk" | "linesChecked" | "linesOk">;
+type AcceptanceSummary = Pick<ArchiveManifest, "cardsOk" | "linesChecked" | "linesOk">;
 interface ChangedRow { sourceIndex: number; oracleIdentity: string; name: string; before: string; after: string }
 
-function emptyLegacySummary(): LegacySummary {
+function emptyAcceptanceSummary(): AcceptanceSummary {
   return { cardsOk: 0, linesChecked: 0, linesOk: 0 };
 }
 
-function countLegacy(summary: LegacySummary, record: ArchiveRecord): void {
+function countAcceptance(summary: AcceptanceSummary, record: ArchiveRecord): void {
   if (record.status === "excluded") return;
   if (record.status === "parsed") summary.cardsOk++;
   for (const face of record.faces) {
@@ -235,104 +233,90 @@ function countLegacy(summary: LegacySummary, record: ArchiveRecord): void {
   }
 }
 
-function headerPair(baseline: Buffer, candidate: Buffer, pin: LegacyPin, rulesPin: typeof frozen.rules,
-  listed: boolean) {
-  if (sha256(baseline.subarray(0, -1)) !== pin.headerSha256) throw new Error("R6 header hash differs from the pin");
-  const old = canonicalObject<R6Manifest>(baseline);
-  const header = canonicalObject<R7Manifest>(candidate);
-  const { parser, rules, printed, nameCatalog, printedSummary, baseline: baselinePin } = header;
-  if (old.schemaVersion !== 5 || old.cut !== "r6" || old.rules.edition !== rulesPin.edition ||
-      old.rules.sha256 !== rulesPin.sha256 || rules?.sha256 !== rulesPin.sha256 ||
-      typeof parser?.sourceSha256 !== "string" || !digestPattern.test(parser.sourceSha256))
-    throw new Error("R7 header differs from the frozen R6 metadata or has an invalid cut identity");
-  if (baselinePin?.manifestSha256 !== pin.headerSha256 || baselinePin?.fileSha256 !== pin.sha256 ||
-      ![printed?.schemaSha256, printed?.vocabularySha256, printed?.generatorSha256, printed?.recordsSha256, nameCatalog?.sha256]
+function verifyHeader(line: Buffer, rulesPin: WriterPins["rules"], expected: Baseline): R7Manifest {
+  const header = canonicalObject<R7Manifest>(line);
+  const { parser, rules, printed, nameCatalog, printedSummary, baseline } = header;
+  if (rules?.edition !== rulesPin.edition || rules.sha256 !== rulesPin.sha256 ||
+      ![parser?.sourceSha256, printed?.schemaSha256, printed?.vocabularySha256,
+        printed?.generatorSha256, printed?.recordsSha256, nameCatalog?.sha256]
         .every(value => typeof value === "string" && digestPattern.test(value)) ||
       !Number.isSafeInteger(nameCatalog.names) || nameCatalog.names < 1)
     throw new Error("R7 header has invalid archive or evidence pins");
-  if (!matchesSummaryFields(printedSummary, emptyPrintedSummary()))
+  const actual = parseBaseline(baseline);
+  if (actual.manifestSha256 !== expected.manifestSha256 || actual.fileSha256 !== expected.fileSha256)
+    throw new Error("R7 header baseline differs from the pinned predecessor");
+  if (!matchesSummaryFields(printedSummary, emptyPrintedSummary()) ||
+      !line.equals(serializeR7Manifest(r7Manifest(header, header))))
     throw new Error("R7 header fields or field order differ from the schema-5 writer");
-  if (!listed && !candidate.equals(serializeR7Manifest(r7Manifest(old, header))))
-    throw new Error("R7 header fields or field order differ from the schema-5 writer");
-  return { old, header };
+  return header;
 }
 
-const BINDER_FIELDS = ["binding", "bindingSha256", "resolution", "resolutionSha256"] as const;
+function verifyRow(line: Buffer, sourceIndex: number) {
+  const rowStart = Buffer.from('{"recordType":"card","sourceIndex":' + sourceIndex + ',');
+  if (!line.subarray(0, rowStart.length).equals(rowStart)) throw new Error("source order differs from the pinned predecessor");
 
-function changedRecord(old: ArchiveRecord, prefix: Buffer): ArchiveRecord {
-  const record = canonicalObject<ArchiveRecord>(Buffer.concat([prefix, Buffer.from("}\n")]));
-  if (record.recordType !== old.recordType || record.sourceIndex !== old.sourceIndex ||
-      record.oracleIdentity !== old.oracleIdentity || record.sourceSha256 !== old.sourceSha256 ||
-      JSON.stringify(record.source) !== JSON.stringify(old.source))
-    throw new Error("changed row has a different source than R6");
+  const text = utf8.decode(line);
+  const keys = ["recordType", "sourceIndex", "oracleIdentity", "sourceSha256", "source", "status"];
+  const raw = JSON.parse(text) as ArchiveRecord;
+  if (raw.status === "excluded") {
+    if (JSON.stringify(Object.keys(raw)) !== JSON.stringify([...keys, "reason"]) ||
+        !line.equals(serializeR7Row(raw).line))
+      throw new Error("excluded row fields or field order differ from the R7 writer");
+    return { record: raw, printedSha256: "excluded" };
+  }
+  const tail = Object.keys(raw).slice(-2);
+  if (tail[0] !== "printed" || tail[1] !== "printedSha256")
+    throw new Error("expected exactly printed and printedSha256 after the record fields");
+  const { printed: _printed, printedSha256: _printedSha256, ...record } =
+    raw as ArchiveRecord & { printed?: unknown; printedSha256?: unknown };
+  const prefix = Buffer.from(JSON.stringify(record).slice(0, -1));
+  if (!line.subarray(0, prefix.length).equals(prefix))
+    throw new Error("record prefix is not compact canonical JSON");
+  const suffix = PRINTED_SUFFIX.exec(utf8.decode(line.subarray(prefix.length)));
+  if (!suffix) throw new Error("expected exactly printed and printedSha256 after the record fields");
   if (record.status !== "parsed" && record.status !== "unsupported")
     throw new Error("changed row left the paper scope");
-  const keys = ["recordType", "sourceIndex", "oracleIdentity", "sourceSha256", "source", "status", "faces"];
+  keys.push("faces");
   if (record.status === "parsed") keys.push("astSha256");
   if (JSON.stringify(Object.keys(record)) !== JSON.stringify(keys) || !Array.isArray(record.faces))
     throw new Error("changed row fields or field order differ from the R7 writer");
-  return record;
-}
 
-function verifyRow(baseline: Buffer, line: Buffer, sourceIndex: number, changed?: ChangedRow[]) {
-  const old = canonicalObject<ArchiveRecord & Partial<Record<(typeof BINDER_FIELDS)[number], unknown>> &
-    { printed?: PrintedCard; printedSha256?: string }>(baseline);
-  const rowStart = Buffer.from('{"recordType":"card","sourceIndex":' + sourceIndex + ',');
-  if (old.recordType !== "card" || old.sourceIndex !== sourceIndex ||
-      !line.subarray(0, rowStart.length).equals(rowStart)) throw new Error("source order differs from R6");
-  if (old.status === "excluded") {
-    if (!line.equals(baseline)) throw new Error("excluded row differs from R6");
-    return { record: old, printedSha256: "excluded" };
-  }
-  if (old.status !== "parsed" && old.status !== "unsupported") throw new Error("unknown R6 row status");
-
-  for (const field of BINDER_FIELDS) delete old[field];
-  const { printed: oldPrinted, printedSha256: oldPrintedHash, ...oldRecord } = old;
-  const oldPrefix = Buffer.from(JSON.stringify(oldRecord).slice(0, -1));
-  let record: ArchiveRecord = oldRecord;
-  let at = oldPrefix.length;
-  const samePrefix = line.subarray(0, at).equals(oldPrefix) && line[at] === PRINTED_FIELD.charCodeAt(0);
-  if (!samePrefix) {
-    if (!changed) throw new Error("row prefix differs from stripped R6");
-    at = line.lastIndexOf(PRINTED_FIELD + '{"artifactKind":');
-    if (at < 0) throw new Error("expected exactly printed and printedSha256 after the record fields");
-    record = changedRecord(oldRecord, line.subarray(0, at));
-  }
-  const appended = line.subarray(at);
-  const suffix = PRINTED_SUFFIX.exec(utf8.decode(appended));
-  if (!suffix) throw new Error("expected exactly printed and printedSha256 after the record fields");
-  let printed: PrintedCard;
-  try { printed = JSON.parse(suffix[1]) as PrintedCard; }
-  catch { throw new Error("expected exactly printed and printedSha256 after the record fields"); }
+  const printed = JSON.parse(suffix[1]) as PrintedCard;
   const printedSha256 = suffix[2];
-  const rawPrinted = appended.subarray(PRINTED_FIELD.length, PRINTED_FIELD.length + Buffer.byteLength(suffix[1]));
-  if (sha256(rawPrinted) !== printedSha256) throw new Error("printed hash mismatch");
-  if (!rawPrinted.equals(Buffer.from(JSON.stringify(printed))))
-    throw new Error("printed value is not compact canonical JSON");
+  if (sha256(suffix[1]) !== printedSha256) throw new Error("printed hash mismatch");
+  if (JSON.stringify(printed) !== suffix[1]) throw new Error("printed value is not compact canonical JSON");
   if (printed.artifactKind !== "oracle-printed-evidence" || printed.schemaVersion !== 1 || !Array.isArray(printed.faces))
     throw new Error("invalid printed evidence envelope");
   verifyPrintedFieldOrder(printed, PRINTED_FIELD_ORDER);
-  if (!samePrefix || printedSha256 !== oldPrintedHash || suffix[1] !== JSON.stringify(oldPrinted)) {
-    if (!changed) throw new Error("row bytes differ from stripped R6");
-    changed.push({ sourceIndex, oracleIdentity: record.oracleIdentity, name: record.source.name,
-      before: oldRecord.status, after: record.status });
-  }
   return { record, printed, printedSha256 };
 }
 
-/** D0 verifies the exact LF-terminated R6 projection and candidate preimages. */
+function compareRow(oldLine: Buffer, line: Buffer, record: ArchiveRecord, changed: ChangedRow[]): void {
+  if (oldLine.equals(line)) return;
+  const old = canonicalObject<ArchiveRecord>(oldLine);
+  if (record.status === "excluded" || old.status === "excluded")
+    throw new Error("excluded row differs from the pinned predecessor");
+  if (record.sourceIndex !== old.sourceIndex || record.oracleIdentity !== old.oracleIdentity ||
+      record.sourceSha256 !== old.sourceSha256 || JSON.stringify(record.source) !== JSON.stringify(old.source))
+    throw new Error("changed row has a different source than the pinned predecessor");
+  changed.push({ sourceIndex: record.sourceIndex, oracleIdentity: record.oracleIdentity, name: record.source.name,
+    before: old.status, after: record.status });
+}
 
-export async function verifyR7Archive(baselineFile: string, candidateFile: string, pin: LegacyPin = frozen.archive, options: D0Options = {}, rulesPin = frozen.rules) {
-  const changed: ChangedRow[] | undefined = options.legacyChanges === "listed" ? [] : undefined;
-  const legacySummary = emptyLegacySummary();
-  let baselineHeader: R6Manifest | undefined;
-  let candidateHeader: Buffer | undefined;
-  const baseline = archiveLines(baselineFile);
+// Fresh reproduction verifies the generated archive itself. D0 also compares
+// every row with the exact pinned predecessor and lists every byte change.
+export async function verifyR7Archive(candidateFile: string, rulesPin: WriterPins["rules"],
+  expected: Baseline, predecessor?: Predecessor) {
+  const changedRows: ChangedRow[] = [];
+  const acceptance = emptyAcceptanceSummary();
+  const baseline = predecessor && archiveLines(predecessor.file);
   const baselineHash = createHash("sha256");
   const fileHash = createHash("sha256");
   const sourceHash = createHash("sha256");
   const printedHash = createHash("sha256");
   const printedSummary = emptyPrintedSummary();
+  let baselineHeader: R7Manifest | undefined;
+  let candidateHeader: Buffer | undefined;
   let manifest: R7Manifest | undefined;
   let manifestSha256 = "";
   let baselineBytes = 0;
@@ -342,25 +326,34 @@ export async function verifyR7Archive(baselineFile: string, candidateFile: strin
   try {
     for await (const line of archiveLines(candidateFile)) {
       lineNumber++;
-      const { value: oldLine } = await baseline.next();
-      if (!oldLine) throw new Error(`D0 line ${lineNumber}: candidate has a row beyond R6`);
       try {
         fileHash.update(line);
         bytes += line.length;
-        baselineHash.update(oldLine);
-        baselineBytes += oldLine.length;
+        const oldLine = baseline && (await baseline.next()).value;
+        if (baseline && !oldLine) throw new Error("candidate has a row beyond the pinned predecessor");
+        if (oldLine) {
+          baselineHash.update(oldLine);
+          baselineBytes += oldLine.length;
+        }
         if (lineNumber === 1) {
-          const { old, header } = headerPair(oldLine, line, pin, rulesPin, !!changed);
-          manifest = header;
-          baselineHeader = old;
+          if (oldLine) {
+            if (sha256(oldLine.subarray(0, -1)) !== expected.manifestSha256)
+              throw new Error("predecessor header hash differs from the pin");
+            baselineHeader = canonicalObject<R7Manifest>(oldLine);
+            if (baselineHeader.cut !== "r7" || baselineHeader.schemaVersion !== 5 ||
+                baselineHeader.rules.edition !== rulesPin.edition || baselineHeader.rules.sha256 !== rulesPin.sha256)
+              throw new Error("predecessor must carry the frozen R7 schema and rules");
+          }
+          manifest = verifyHeader(line, rulesPin, expected);
           candidateHeader = Buffer.from(line);
           manifestSha256 = sha256(line.subarray(0, -1));
           largestLine = { ...largestLine, bytes: line.length, line: 1 };
           continue;
         }
-        const { record, printed, printedSha256 } = verifyRow(oldLine, line, lineNumber - 2, changed);
-        sourceHash.update(verifyLegacyHashes(record)).update("\n");
-        countLegacy(legacySummary, record);
+        const { record, printed, printedSha256 } = verifyRow(line, lineNumber - 2);
+        sourceHash.update(verifyRecordHashes(record)).update("\n");
+        if (oldLine) compareRow(oldLine, line, record, changedRows);
+        countAcceptance(acceptance, record);
         printedHash.update(orderedDigestEntry(record, printedSha256));
         if (printed) countPrinted(printedSummary, printed);
         if (line.length > largestLine.bytes) {
@@ -370,33 +363,30 @@ export async function verifyR7Archive(baselineFile: string, candidateFile: strin
         throw new Error(`D0 line ${lineNumber}: ${error instanceof Error ? error.message : error}`, { cause: error });
       }
     }
-    if (!manifest) throw new Error("D0 line 1: candidate header is missing");
-    if (!(await baseline.next()).done || lineNumber !== manifest.inputRecords + 1)
-      throw new Error(`D0 line ${lineNumber + 1}: candidate ended before the last pinned R6 row`);
-    if (baselineHash.digest("hex") !== pin.sha256 || baselineBytes !== pin.bytes)
-      throw new Error("D0 line 1: R6 file bytes differ from the pin");
+    if (!manifest || !candidateHeader) throw new Error("D0 line 1: candidate header is missing");
+    if ((baseline && !(await baseline.next()).done) || lineNumber !== manifest.inputRecords + 1)
+      throw new Error(`D0 line ${lineNumber + 1}: archive row count differs from the pin`);
+    if (predecessor && (baselineHash.digest("hex") !== expected.fileSha256 || baselineBytes !== predecessor.bytes))
+      throw new Error("D0 line 1: predecessor file bytes differ from the pin");
     if (sourceHash.digest("hex") !== manifest.corpus.canonicalRecordsSha256)
       throw new Error("D0 line 1: canonical source records digest mismatch");
     if (printedHash.digest("hex") !== manifest.printed.recordsSha256 ||
         JSON.stringify(printedSummary) !== JSON.stringify(manifest.printedSummary))
       throw new Error("D0 line 1: ordered printed digest or capture summary mismatch");
-    if (changed && !candidateHeader!.equals(serializeR7Manifest(r7Manifest({ ...baselineHeader!, ...legacySummary }, manifest))))
-      throw new Error("D0 line 1: grammar-cut header differs from the schema-5 writer over its own legacy rows");
-    return {
-      manifest, manifestSha256, fileSha256: fileHash.digest("hex"), bytes, largestLine,
-      rows: lineNumber - 1, lines: lineNumber,
-      ...(changed ? { changedRows: changed } : {}),
-    };
+    if (!candidateHeader.equals(serializeR7Manifest(r7Manifest({ ...(baselineHeader ?? manifest), ...acceptance }, manifest))))
+      throw new Error("D0 line 1: grammar-cut header differs from the schema-5 writer over its own rows");
+    return { manifest, manifestSha256, fileSha256: fileHash.digest("hex"), bytes, largestLine,
+      rows: lineNumber - 1, lines: lineNumber, changedRows };
   } finally {
-    await baseline.return(undefined);
+    await baseline?.return(undefined);
   }
 }
 
-function reportCandidate(result: Awaited<ReturnType<typeof verifyR7Archive>>) {
+function reportArchive(result: Awaited<ReturnType<typeof verifyR7Archive>>, compared: boolean) {
   const { manifest, manifestSha256, fileSha256, rows, lines, bytes, largestLine } = result;
   const manifestFile = `archive-manifest-r7-candidate-${manifestSha256}.json`;
   return {
-    status: "candidate",
+    status: compared ? "candidate" : "reproduced",
     registryEntry: {
       cut: manifest.cut,
       manifest_file: manifestFile,
@@ -415,65 +405,63 @@ function reportCandidate(result: Awaited<ReturnType<typeof verifyR7Archive>>) {
         name_catalog_sha256: manifest.nameCatalog.sha256,
         name_catalog_names: manifest.nameCatalog.names,
       },
+      baseline: manifest.baseline,
       record_sha256: [],
     },
     rulesSha256: manifest.rules.sha256,
     baseline: manifest.baseline,
     sizes: { bytes, rows, lines, largestLine, archiveLimits: ARCHIVE_LIMITS, bulkLimits: BULK_LIMITS },
     printedSummary: manifest.printedSummary,
-    d0: { status: result.changedRows ? "passed-with-listed-legacy-changes" : "passed" },
-    ...(result.changedRows ? { changedRows: result.changedRows } : {}),
+    ...(compared ? { d0: { status: "passed" }, changedRows: result.changedRows } : {}),
   };
 }
 
-export async function checkR7Candidate(baseline: string, candidate: string, options: D0Options = {}) {
+export async function checkR7Candidate(candidate: string, predecessor: Predecessor, pins: WriterPins) {
   const reader = fingerprint();
-  const result = await verifyR7Archive(baseline, candidate, frozen.archive, options);
+  const result = await verifyR7Archive(candidate, pins.rules, predecessor.baseline, predecessor);
   requireSnapshot(reader, fingerprint);
   if (result.manifest.parser.sourceSha256 !== reader.sourceSha256)
     throw new Error("Candidate was not built with this checkout's parser sources");
-  return reportCandidate(result);
+  return reportArchive(result, true);
 }
 
 export async function writeR7Candidate(options: {
-  baseline: string; output: string; rulesFile: string;
+  output: string; rulesFile: string;
   archive: Parameters<typeof prepareArchive>[0];
-  d0?: D0Options;
-  expect?: { sourceSha256: string; generatorSha256: string };
-}, pins = frozen) {
-  const { baseline, output, rulesFile } = options;
+  mode: { predecessor: Predecessor } | { baseline: unknown; expect: { sourceSha256: string; generatorSha256: string } };
+}, pins: WriterPins) {
+  const { mode, output, rulesFile } = options;
   const identify = options.archive?.fingerprint ?? fingerprint;
-  if (options.expect) {
+  if ("expect" in mode) {
     const found = { sourceSha256: identify().sourceSha256, generatorSha256: printedIdentity().generatorSha256 };
-    if (found.sourceSha256 !== options.expect.sourceSha256 || found.generatorSha256 !== options.expect.generatorSha256) {
-      const error = new Error(`reader identity differs from the registered cut: pinned source ${options.expect.sourceSha256}, ` +
-        `generator ${options.expect.generatorSha256}; this checkout has source ${found.sourceSha256}, generator ${found.generatorSha256}`);
+    if (found.sourceSha256 !== mode.expect.sourceSha256 || found.generatorSha256 !== mode.expect.generatorSha256) {
+      const error = new Error(`reader identity differs from the registered cut: pinned source ${mode.expect.sourceSha256}, ` +
+        `generator ${mode.expect.generatorSha256}; this checkout has source ${found.sourceSha256}, generator ${found.generatorSha256}`);
       error.name = "ReaderIdentityError";
       throw error;
     }
   }
-  if (resolve(output) === resolve(baseline) || basename(output) === pins.archive.file)
-    throw new Error("R7 output must be separate from the frozen baseline archive");
+  const predecessor = "predecessor" in mode ? mode.predecessor : undefined;
+  const baseline = "baseline" in mode ? parseBaseline(mode.baseline) : mode.predecessor.baseline;
+  if (predecessor && (resolve(output) === resolve(predecessor.file) || basename(output) === predecessor.name))
+    throw new Error("R7 output must be separate from the pinned predecessor archive");
   if (options.archive?.cacheFile && resolve(output) === resolve(options.archive.cacheFile))
     throw new Error("Archive output must not overwrite its source corpus");
-  const baselineStat = await stat(baseline);
-  if (!baselineStat.isFile() || baselineStat.size !== pins.archive.bytes)
-    throw new Error("D0 line 1: R6 must be a regular file with the pinned length");
   const rulesSha256 = sha256(readFileSync(rulesFile));
   if (rulesSha256 !== pins.rules.sha256) throw new Error("Rules file differs from the frozen edition pin");
   const archive = prepareArchive({ ...options.archive, fingerprint: identify });
-  const { manifest: legacy, cardNames } = archive;
-  if (legacy.inputRecords > ARCHIVE_LIMITS.rows) throw new Error("line 1: archive row limit exceeded");
-  if (legacy.corpus.sha256 !== pins.oracle.sha256 || legacy.corpus.bytes !== pins.oracle.bytes ||
-      legacy.paperEvidence.sha256 !== pins.paperEvidence.sha256 || legacy.paperEvidence.bytes !== pins.paperEvidence.bytes)
-    throw new Error("Oracle or paper evidence bytes differ from the frozen R6 inputs");
+  const { manifest: sourceManifest, cardNames } = archive;
+  if (sourceManifest.inputRecords > ARCHIVE_LIMITS.rows) throw new Error("line 1: archive row limit exceeded");
+  if (sourceManifest.corpus.sha256 !== pins.oracle.sha256 || sourceManifest.corpus.bytes !== pins.oracle.bytes ||
+      sourceManifest.paperEvidence.sha256 !== pins.paperEvidence.sha256 || sourceManifest.paperEvidence.bytes !== pins.paperEvidence.bytes)
+    throw new Error("Oracle or paper evidence bytes differ from the frozen inputs");
   const printedContract = printedIdentity();
   const names = createHash("sha256");
   for (const name of Array.from(cardNames.spellings(), name => Buffer.from(name)).sort(Buffer.compare))
     names.update(name).update("\n");
   const nameCatalog = { sha256: names.digest("hex"), names: cardNames.size };
   const directory = dirname(output);
-  for (const snapshot of [legacy.corpus.snapshotFile, legacy.paperEvidence.snapshotFile]) {
+  for (const snapshot of [sourceManifest.corpus.snapshotFile, sourceManifest.paperEvidence.snapshotFile]) {
     if (resolve(output) === resolve(directory, snapshot))
       throw new Error("Archive output must not overwrite a source or evidence snapshot");
   }
@@ -498,13 +486,13 @@ export async function writeR7Candidate(options: {
     } finally {
       await body.close();
     }
-    requireSnapshot(legacy.parser, identify);
-    const header = r7Manifest(legacy, {
-      parser: { sourceSha256: legacy.parser.sourceSha256 },
+    requireSnapshot(sourceManifest.parser, identify);
+    const header = r7Manifest(sourceManifest, {
+      parser: { sourceSha256: sourceManifest.parser.sourceSha256 },
       rules: { sha256: rulesSha256 },
       printed: { ...printedContract, recordsSha256: printedHash.digest("hex") },
       nameCatalog, printedSummary,
-      baseline: { cut: "r6", manifestSha256: pins.archive.headerSha256, fileSha256: pins.archive.sha256 },
+      baseline,
     });
     const headerLine = serializeR7Manifest(header);
     limitLine(headerLine, 1);
@@ -517,8 +505,8 @@ export async function writeR7Candidate(options: {
     } finally {
       await candidate.close();
     }
-    const result = await verifyR7Archive(baseline, temporary, pins.archive, options.d0, pins.rules);
-    const report = reportCandidate(result);
+    const result = await verifyR7Archive(temporary, pins.rules, baseline, predecessor);
+    const report = reportArchive(result, predecessor !== undefined);
     await publishSourceSnapshot(archive.sourceBytes, header.corpus, directory);
     await publishSourceSnapshot(archive.paperEvidenceBytes, header.paperEvidence, directory);
     await publishSourceSnapshot(headerLine, {
@@ -526,7 +514,7 @@ export async function writeR7Candidate(options: {
     }, directory);
     // Publish this candidate exclusively. The immutable, content-addressed
     // header and snapshots are already visible when the archive appears.
-    requireSnapshot(legacy.parser, identify);
+    requireSnapshot(sourceManifest.parser, identify);
     if (JSON.stringify(printedIdentity()) !== JSON.stringify(printedContract))
       throw new Error("Printed decoder identity changed during archive generation");
     await link(temporary, output);

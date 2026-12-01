@@ -2263,11 +2263,17 @@ impl Definition {
         self.inspect_source(|_| ())
     }
 
+    /// Validate a definition while compiling a verified archive, including
+    /// offline promotion before the archive becomes available to IR readers.
+    pub fn validate_for_archive(&self, archive: &AcceptedArchive) -> Result<(), String> {
+        kir::inspect_executable_source(self, Some(archive), |_| ())
+    }
+
     fn inspect_source<T>(
         &self,
         inspect: impl FnOnce(&serde_json::Value) -> T,
     ) -> Result<T, String> {
-        kir::inspect_executable_source(self, inspect)
+        kir::inspect_executable_source(self, None, inspect)
     }
 }
 /// The reviewed event rows a triggered ability uses. Each capability names
@@ -2713,6 +2719,11 @@ impl Catalog {
 
     pub fn validate(&self) -> Result<(), String> {
         self.validate_definitions(Definition::validate)
+    }
+
+    /// Validate a catalog generated from a single verified archive.
+    pub fn validate_for_archive(&self, archive: &AcceptedArchive) -> Result<(), String> {
+        self.validate_definitions(|definition| definition.validate_for_archive(archive))
     }
 
     fn validate_definitions(

@@ -64,7 +64,28 @@ fn main() {
             }
         }
     }
-    let mut generated = String::new();
+    let registry = json(&root, Path::new("accepted-archives.json")).expect("read archive registry");
+    let [current] = registry
+        .as_array()
+        .expect("archive registry array")
+        .as_slice()
+    else {
+        panic!("archive registry must contain one current registration");
+    };
+    let header_file = current["manifest_file"]
+        .as_str()
+        .expect("current archive header name");
+    assert!(
+        header_file.ends_with(".json")
+            && header_file
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    );
+    let header = fs::read_to_string(root.join(header_file)).expect("read current archive header");
+    files.insert(PathBuf::from(header_file));
+    let mut generated = format!(
+        "pub const CURRENT_HEADER_FILE: &str = {header_file:?};\npub const CURRENT_HEADER: &str = {header:?};\n",
+    );
     generated += "pub const FILES: &[(&str, &str)] = &[\n";
     // Embed the exact inputs needed to lower each reviewed manifest.
     for name in &files {

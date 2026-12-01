@@ -13,8 +13,7 @@ work is general, prioritized by concept generality in the
 folds wording-specific AST variants into general shapes. Parse-only or
 AST-generality work is welcome when each new shape reaches a typed Rust
 lowering or a located Rust rejection. Cuts follow the
-[archive contract](../../docs/oracle_parser.md#ast-archive) until the
-[cut follow-up](../../docs/game-engine-rework.md#archive-cuts-and-certification) lands.
+[archive contract](../../docs/oracle_parser.md#ast-archive).
 
 ## Constraints
 
@@ -33,7 +32,7 @@ lowering or a located Rust rejection. Cuts follow the
 - Downloaded corpora, raw snapshots and generated archives/reports stay ignored
   and protected. Never refresh a frozen corpus to improve a comparison percentage.
   The [R7 writer](../../docs/oracle_parser.md#ast-archive) verifies against the
-  pinned R6 baseline and publishes to a fresh path.
+  current registered predecessor and publishes to a fresh path.
 
 ## Focused workflow
 
