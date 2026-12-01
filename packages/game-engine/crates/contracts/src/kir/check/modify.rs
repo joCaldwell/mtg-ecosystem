@@ -225,11 +225,19 @@ impl Walk<'_, '_> {
                 },
                 R::AttackAsThoughNoDefender,
             ) if self.creature_target(*slot)? => Ok(()),
+            // CR 611.2c, 301.5f, 303.4m: the ability's own source or the
+            // permanent it is attached to, while it remains a battlefield
+            // creature at resolution.
             (
                 CombatProhibitionScope::Target {
-                    target: Ref::Source,
+                    target: Ref::Source | Ref::AttachedTo,
                 },
-                R::AttackEachCombat | R::AttackAsThoughNoDefender,
+                R::CantAttack
+                | R::CantBlock
+                | R::CantAttackOrBlock
+                | R::CantBeBlocked
+                | R::AttackEachCombat
+                | R::AttackAsThoughNoDefender,
             ) => Ok(()),
             (
                 CombatProhibitionScope::Creatures {}

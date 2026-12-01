@@ -50,6 +50,16 @@ pub(super) fn lower(
                 _ => return Err(operand("cant_recipient", "battlefield_filter")),
             }
         }
+        ast::ObjectRef::This(x) if x.noun == "creature" && cx.context != Context::Spell => {
+            CombatProhibitionScope::Target {
+                target: kir::Ref::Source,
+            }
+        }
+        ast::ObjectRef::Variant29(_) | ast::ObjectRef::Fortified(_) => {
+            CombatProhibitionScope::Target {
+                target: attached_host(cx, what, true)?.expect("an attached host"),
+            }
+        }
         other => return Err(operand("cant_recipient", variant(other))),
     };
     Ok(cx.act(Verb::RestrictCombat {
