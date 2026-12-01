@@ -1,6 +1,17 @@
 //! CR 603.2c, 603.2g and 700.1: group matching actual members, after
 //! prevention and replacement, by the key specified in the event pattern.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//!
+//! Restore contract for a `Grouped` witness (`valid_grouped_match` and the
+//! `Batch` arm of `valid_trigger_occurrence`): members are non-empty, within
+//! the damage limit and strictly increasing; the trigger's event is the first
+//! member's occurrence; every member is that occurrence or a leaf of the same
+//! parent node in the same batch, the only shape one simultaneous publication
+//! has; no two members describe the same entrant or damage hit; each member
+//! matches a branch of the pattern, and recipient grouping names its player.
+//! Whether a shared parent was simultaneous or ordered is not retained in
+//! rules state, so restore cannot tell them apart; replay authenticates it,
+//! as it authenticates every committed fact an ungrouped witness names.
 use super::*;
 use kir::EventGroupBy;
 
@@ -114,8 +125,17 @@ impl RulesTxn {
         {
             return Ok(false);
         }
+        // CR 603.2c: one publication, per the module's restore contract.
+        fn parent(id: &EventId) -> Option<&[u32]> {
+            id.occurrence.path.split_last().map(|(_, parent)| parent)
+        }
+        let mut seen = BTreeSet::new();
         for member in members {
-            if member.id.occurrence.batch != first.id.occurrence.batch
+            if (member.id.occurrence != first.id.occurrence
+                && (member.id.occurrence.batch != first.id.occurrence.batch
+                    || parent(&member.id).is_none()
+                    || parent(&member.id) != parent(&first.id)))
+                || !member_key(&member.witness).is_some_and(|key| seen.insert(key))
                 || player.is_some_and(|player| member.witness.binding_player() != Some(player))
                 || matches!(&member.witness, TriggerEventWitness::ZoneChange { member: id, .. }
                     if *id != member.id)
@@ -167,13 +187,16 @@ impl RulesTxn {
                     return Ok(identity_holds(pred, subject, identity).then_some(witness));
                 }
                 let entrant = self.object_before(subject)?;
-                let matched = holds(
-                    pred,
-                    Some(&self.frozen_event_fact(&entrant)),
-                    controller,
-                    subject,
-                    identity,
-                );
+                // CR 603.6a: as on the ungrouped path and at restore, the
+                // entrant is read where it entered.
+                let matched = entrant.zone == Zone::Battlefield
+                    && holds(
+                        pred,
+                        Some(&self.frozen_event_fact(&entrant)),
+                        controller,
+                        subject,
+                        identity,
+                    );
                 matched
                     .then(|| entry_witness(&entrant, &witness))
                     .transpose()
@@ -228,6 +251,30 @@ impl RulesTxn {
             token: self.state.rules.tokens.contains_key(&facts.object.card),
             live: self.is_live(facts.controller),
         }
+    }
+}
+
+/// What one grouped member describes: each entrant and each damage hit is
+/// one actual member, so a repeat is not a member of the occurrence.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum MemberKey {
+    Entrant(ObjectId),
+    Hit(DamageTransactionId, DamageId),
+}
+
+fn member_key(witness: &TriggerEventWitness) -> Option<MemberKey> {
+    match witness {
+        TriggerEventWitness::Entered { entrant, .. } => Some(MemberKey::Entrant(entrant.object)),
+        TriggerEventWitness::ZoneChange { change, .. } => {
+            Some(MemberKey::Entrant(change.successor))
+        }
+        TriggerEventWitness::TokenEntered { object } => Some(MemberKey::Entrant(*object)),
+        TriggerEventWitness::DamageDealt {
+            transaction,
+            damage,
+            ..
+        } => Some(MemberKey::Hit(*transaction, damage.id)),
+        _ => None,
     }
 }
 
