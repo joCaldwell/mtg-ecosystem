@@ -53,6 +53,7 @@ const ONE_WITH_THE_STARS: &str = record!("0ab43fc3-53ec-4686-873d-8dbeee2634f4")
 const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
 const THRESHER_LIZARD: &str = record!("46a69558-fad1-4a04-9bb6-8f971bbbb038");
 
+mod affected_set;
 mod durations;
 mod record;
 mod static_control;

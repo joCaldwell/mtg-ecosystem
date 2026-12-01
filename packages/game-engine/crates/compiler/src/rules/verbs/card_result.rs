@@ -118,7 +118,9 @@ pub(super) fn step_result(
     // CR 608.2c: a pronoun names the step's objects only when the block
     // account resolved it to them; any other referent is the account's
     // answer for the operand's own lowering.
-    if !matches!(object, ast::ObjectRef::Related(_)) && !names_result(object, index) {
+    if !matches!(object, ast::ObjectRef::Related(_))
+        && !names_result(object, index, produced.selected)
+    {
         return Ok(None);
     }
     if produced.single == plural {
@@ -142,6 +144,21 @@ pub(super) fn step_result(
         },
     };
     Ok(Some((set, produced.slot)))
+}
+
+/// CR 608.2c, 611.2c: "them" after the continuous instruction lowered just
+/// before names the set its effect captured; `None` for any other producer.
+pub(super) fn continuous_result(
+    cx: &mut StepCx<'_>,
+    object: &ast::ObjectRef,
+) -> Result<Option<SetExpr>, Failure> {
+    if !matches!(
+        cx.program.instructions.last().and_then(Instruction::verb),
+        Some(Verb::Continuous { .. })
+    ) {
+        return Ok(None);
+    }
+    Ok(step_result(cx, object)?.map(|(set, _)| set))
 }
 
 /// CR 608.2h, 701.21a: a measured "that creature" or "it" after one
@@ -204,11 +221,13 @@ enum Read {
 }
 
 /// A producing step: how its objects are read, whether exactly one object
-/// results, and the announced slot it acted on.
+/// results, the announced slot it acted on, and whether its objects are
+/// the set it selected.
 struct Produced {
     read: Read,
     single: bool,
     slot: Option<u32>,
+    selected: bool,
 }
 
 impl Produced {
@@ -233,6 +252,7 @@ impl Produced {
                     read: Read::Live(kir::ResultZone::Exile),
                     single,
                     slot: None,
+                    selected: false,
                 });
             }
             Verb::Move {
@@ -250,6 +270,24 @@ impl Produced {
                     read: Read::Recorded,
                     single: count.as_fixed() == Some(&Quantity::from(1)),
                     slot: None,
+                    selected: false,
+                });
+            }
+            // CR 608.2c, 611.2c: the battlefield permanents a continuous
+            // effect captured, which are the ones it selected.
+            Verb::Continuous {
+                what:
+                    SetExpr::Matching {
+                        zone: kir::ZoneExpr::Battlefield,
+                        ..
+                    },
+                ..
+            } => {
+                return Some(Self {
+                    read: Read::Recorded,
+                    single: false,
+                    slot: None,
+                    selected: true,
                 });
             }
             _ => return None,
@@ -258,6 +296,7 @@ impl Produced {
             read,
             single: one(what),
             slot: slot(what),
+            selected: false,
         })
     }
 }
@@ -274,14 +313,18 @@ pub(crate) fn recorded_mention(object: &ast::ObjectRef) -> Option<bool> {
 }
 
 /// The account resolved `object` to the objects of the step lowered to
-/// instruction `index`.
-fn names_result(object: &ast::ObjectRef, index: usize) -> bool {
+/// instruction `index`, or, when that step's objects are the set it
+/// selected, to the selection it acted on.
+fn names_result(object: &ast::ObjectRef, index: usize, selected: bool) -> bool {
     use crate::resolution::vocabulary::{RefEntry, ResolvedRef, StepResultRole};
 
     crate::references::object(object).is_some_and(|resolved| match &resolved.entry {
         RefEntry::Ref(entry) => matches!(&*entry.r#ref, ResolvedRef::StepResult(result)
-            if result.role == StepResultRole::Objects
-                && crate::references::instruction_of(&result.step) == Some(index)),
+            if (result.role == StepResultRole::Objects
+                && crate::references::instruction_of(&result.step) == Some(index))
+                || (selected
+                    && result.role == StepResultRole::Selection
+                    && crate::references::instruction_enclosing(&result.step) == Some(index))),
         _ => false,
     })
 }

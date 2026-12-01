@@ -333,7 +333,7 @@ struct StepProducer {
 impl StepProducer {
     fn of(node: &Node) -> Option<Self> {
         let (verb, _) = signatures::step_producer_verb(node)?;
-        let (signature, _) = verb.evaluated()?;
+        let signature = signatures::producer_signature(verb)?;
         let result_zone = match verb {
             Verb::Move {
                 to: Destination::Exile,
@@ -1553,9 +1553,24 @@ impl<'a, 'e> Walk<'a, 'e> {
                         && index == 0
                         && matches!(node.verb(), Some(Verb::CreateTokens { controller, count, .. })
                             if controller.is_you() && count.as_fixed().is_some());
+                    // CR 608.2c, 611.2c: a direct sequence's first member
+                    // may be a continuous instruction over a battlefield
+                    // query; later members read the set it captured.
+                    let own_effect = !in_control
+                        && index == 0
+                        && matches!(
+                            node,
+                            Node::Do(Verb::Continuous {
+                                what: SetExpr::Matching {
+                                    zone: ZoneExpr::Battlefield,
+                                    ..
+                                },
+                                ..
+                            })
+                        );
                     self.direct_sequence_member =
                         final_followup || matches!(node, Node::Do(_) | Node::If { .. });
-                    self.node(node, !(final_followup || own_recipe))?;
+                    self.node(node, !(final_followup || own_recipe || own_effect))?;
                     self.steps.push(StepProducer::of(node));
                     self.decisions.push(super::records_decision(node));
                     Ok(())
