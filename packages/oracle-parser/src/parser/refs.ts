@@ -2970,7 +2970,7 @@ function parseAtomicCondition(c: Cursor): Condition | null {
       else if (c.words("any", "player")) who = { player: "a-player" };
       else if (c.words("that", "player")) who = { player: "that-player" };
       // "unless they control a commander": only a player controls objects.
-      else if (c.isWord("they") && c.tokens[c.pos + 1]?.value === "control") { c.pos++; who = { player: "they" }; }
+      else if (c.isWord("they") && c.tokens.slice(c.pos + 1, c.pos + 2).some(next => "value" in next && next.value === "control")) { c.pos++; who = { player: "they" }; }
       else if (c.words("defending", "player")) who = { player: "defending-player" };
       else if (c.words("your", "team")) who = { player: "your-team" };
       // "no opponent controls a white creature": no opponent controls one.
