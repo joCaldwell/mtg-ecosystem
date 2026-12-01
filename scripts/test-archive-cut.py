@@ -33,6 +33,33 @@ class ArchiveCut(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cut.archive_name(bad)
 
+    def test_build_runs_printed_producer_tests_before_the_writer(self):
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'output'
+            args = argparse.Namespace(name='r7-test', out=out)
+            commit = '1' * 40
+            test_args = ['sh', 'scripts/engine-env.sh', 'node', '--test',
+                         'packages/oracle-parser/test/printed-capture.test.ts']
+            failure = CompletedProcess(test_args, 1, 'test failure', '')
+            with patch.object(cut, 'git', side_effect=['', commit]), \
+                    patch.object(cut.subprocess, 'run', return_value=failure) as run:
+                with self.assertRaisesRegex(ValueError, 'printed producer tests failed'):
+                    cut.build(args)
+                run.assert_called_once_with(test_args, cwd=cut.ROOT, capture_output=True, text=True, check=False)
+                self.assertFalse(out.exists())
+
+            writer = CompletedProcess([], 0, json.dumps({
+                'registryEntry': {'file_sha256': '2' * 64}, 'd0': {'status': 'passed'},
+            }), '')
+            with patch.object(cut, 'git', side_effect=['', commit, commit, '', commit, '']), \
+                    patch.object(cut.subprocess, 'run', side_effect=[CompletedProcess(test_args, 0, '', ''), writer]) as run:
+                self.assertEqual(cut.build(args)['producer_revision'], commit)
+                self.assertEqual([call.args[0] for call in run.call_args_list], [
+                    test_args,
+                    ['sh', 'scripts/engine-env.sh', 'node', 'scripts/archive-parser.ts',
+                     '--output', str(out / 'oracle-ast-r7-test.jsonl')],
+                ])
+
     def test_lock_entry_replaces_only_the_predecessor(self):
         lock = json.loads(LOCK)
         lock['inputs']['oracle-ast-old.jsonl'] = ENTRY
