@@ -182,7 +182,9 @@ fn shaman_reads_each_players_casts_in_the_previous_turn() {
 #[test]
 fn independent_limits_still_report_the_printed_clause_that_blocks_the_card() {
     for (raw, expected_path, expected_reason) in [
-        (DRAGSTER, "account", "account:ref:moved"),
+        // CR 608.2h: "if it has two or more velocity counters" reads the
+        // Vehicle before its sacrifice; the condition's own shape blocks it.
+        (DRAGSTER, "compose.control", "condition:is_filter"),
         (
             DESECRATE_REALITY,
             "account",

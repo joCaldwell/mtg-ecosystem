@@ -325,6 +325,25 @@ pub(crate) fn instruction_of(step: &str) -> Option<usize> {
     })
 }
 
+/// The program instruction of the account's step that encloses `path`, a
+/// selection that step made ("/effects/0/steps/0/what"), while it is still
+/// an instruction of its own.
+pub(crate) fn instruction_enclosing(path: &str) -> Option<usize> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let table = block.as_ref()?;
+        table
+            .lowered
+            .iter()
+            .filter(|(step, _)| {
+                path.strip_prefix(step.as_str())
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            })
+            .max_by_key(|(step, _)| step.len())
+            .map(|(_, instruction)| *instruction)
+    })
+}
+
 /// The selection id of the account's target `slot` in the block lowering
 /// now.
 pub(crate) fn selection_of(slot: i64) -> Option<String> {

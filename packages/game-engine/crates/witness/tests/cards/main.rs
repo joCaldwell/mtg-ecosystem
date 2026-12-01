@@ -29,6 +29,7 @@ mod library;
 mod library_exile_until;
 mod mana_spent;
 mod modal_double_faced;
+mod moved_reads;
 mod per_player;
 mod permanents_mana;
 mod planeswalker;

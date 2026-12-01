@@ -144,6 +144,56 @@ pub(super) fn step_result(
     Ok(Some((set, produced.slot)))
 }
 
+/// CR 608.2h, 701.21a: a measured "that creature" or "it" after one
+/// player's sacrifice of one permanent, as the block account resolved it,
+/// reads that object: its current information while it is still where it was
+/// expected, else its last-known information. The sacrifice must be the
+/// instruction lowered just before, in the same block; any other referent
+/// is the operand's own lowering (`None`). Only a read reaches here: an
+/// action on the sacrificed object keeps the moved-object guard.
+pub(super) fn departed_result(
+    cx: &mut StepCx<'_>,
+    object: &ast::ObjectRef,
+) -> Result<Option<Ref>, Failure> {
+    use crate::resolution::vocabulary::{RefEntry, ResolvedRef, StepResultRole};
+
+    if recorded_mention(object) != Some(false) {
+        return Ok(None);
+    }
+    let instructions = &cx.program.instructions;
+    let Some((index, previous)) = instructions.iter().enumerate().next_back() else {
+        return Ok(None);
+    };
+    if index < cx.floor.instructions || previous.source_block() != cx.source_block {
+        return Ok(None);
+    }
+    let names = crate::references::object(object).is_some_and(|resolved| match &resolved.entry {
+        RefEntry::Ref(entry) => matches!(&*entry.r#ref, ResolvedRef::StepResult(result)
+            if matches!(result.role, StepResultRole::Objects | StepResultRole::Selection)
+                && crate::references::instruction_enclosing(&result.step) == Some(index)),
+        _ => false,
+    });
+    if !names {
+        return Ok(None);
+    }
+    let Some(Verb::Sacrifice { player, count, .. }) = previous.verb() else {
+        return Ok(None);
+    };
+    if matches!(player, PlayerExpr::EachOpponent | PlayerExpr::EachPlayer)
+        || count.as_ref().and_then(Amount::as_fixed) != Some(&Quantity::from(1))
+    {
+        return Err(operand("result", "movement_cardinality"));
+    }
+    if cx.result_from.is_some_and(|prior| prior != index) {
+        return Err(operand("result", "multiple_projections"));
+    }
+    cx.result_from = Some(index);
+    Ok(Some(Ref::StepResult {
+        step: 0,
+        role: kir::StepRole::Objects,
+    }))
+}
+
 /// How a consumer reads a producing step's objects.
 #[derive(Clone, Copy)]
 enum Read {

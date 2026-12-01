@@ -264,7 +264,7 @@ fn a_nested_verb_keeps_its_own_player_choice_and_returns_to_the_sequence() {
             targets: &program.targets,
             event: None,
             announced_x: false,
-            single_sacrifice_cost: false,
+            single_cost_object: false,
         },
     )
     .unwrap();
@@ -638,7 +638,7 @@ fn one_event_player_binding_feeds_life_and_draw() {
         targets: &[],
         event: Some(&condition),
         announced_x: false,
-        single_sacrifice_cost: false,
+        single_cost_object: false,
     };
     assert!(mtg_contracts::kir::check(&node, &env).is_ok());
     bears.source_labels = None;
@@ -767,7 +767,7 @@ fn edict_with_kernel(node: Node, target_domain: TargetDomain) -> Prepared {
             targets: &program.targets,
             event: None,
             announced_x: false,
-            single_sacrifice_cost: false,
+            single_cost_object: false,
         },
     )
     .unwrap();
@@ -835,7 +835,7 @@ fn if_pays_scenario() -> Prepared {
             targets: &program.targets,
             event: None,
             announced_x: false,
-            single_sacrifice_cost: false,
+            single_cost_object: false,
         },
     )
     .unwrap();
