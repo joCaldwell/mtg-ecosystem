@@ -489,17 +489,40 @@ pub(crate) fn verify_end(
 /// fault when that end is a resource truncation.
 pub struct VerifiedMatch {
     pub losses: Vec<(PlayerId, mtg_core::PlayerLossReason)>,
+    /// The turn each entry of `losses` was committed in, in the same order.
+    pub loss_turns: Vec<u64>,
+    /// Seats that conceded, in journal order (CR 104.3a).
+    pub concessions: Vec<PlayerId>,
     pub outcome: OutcomeClass,
     pub resource_fault: Option<mtg_core::RuleFault>,
 }
 impl VerifiedMatch {
     /// The fixed-profile and staged-pod `match_replay_verified` report.
+    ///
+    /// `losses` lists every seat that left: first each typed loss in commit
+    /// order, as `{seat, reason, turn}` with a `PlayerLossReason` name, then
+    /// each concession in journal order, as `{seat, reason: "conceded"}`.
+    /// A concession is a loss (CR 104.3a) and the one reason outside
+    /// `PlayerLossReason`. It has no turn: the journal places it by rule
+    /// boundary, not by turn.
     pub fn report(&self, state_sha256: &str) -> serde_json::Value {
+        let typed = self
+            .losses
+            .iter()
+            .zip(&self.loss_turns)
+            .map(|((seat, reason), turn)| {
+                serde_json::json!({"seat": seat, "reason": reason, "turn": turn})
+            });
+        let conceded = self
+            .concessions
+            .iter()
+            .map(|seat| serde_json::json!({"seat": seat, "reason": "conceded"}));
         serde_json::json!({
             "status": "match_replay_verified",
             "state_sha256": state_sha256,
             "outcome_verification": self.outcome,
             "resource_fault": self.resource_fault,
+            "losses": typed.chain(conceded).collect::<Vec<_>>(),
         })
     }
 }
@@ -535,7 +558,7 @@ pub fn verify_prepared<C>(p: Prepared, e: &Evidence<C>) -> Result<VerifiedMatch,
             )
         })
         .ok_or("match terminal result or reported winner mismatch")?;
-    let loss_facts = losses(&g);
+    let (loss_facts, loss_turns) = timed_losses(&g).into_iter().unzip::<_, _, Vec<_>, Vec<_>>();
     let unique = loss_facts
         .iter()
         .map(|(player, _)| *player)
@@ -565,6 +588,8 @@ pub fn verify_prepared<C>(p: Prepared, e: &Evidence<C>) -> Result<VerifiedMatch,
     }
     Ok(VerifiedMatch {
         losses: loss_facts,
+        loss_turns,
+        concessions: e.journal.concessions.iter().map(|c| c.player).collect(),
         outcome,
         resource_fault: g.typed_fault().cloned(),
     })
@@ -574,6 +599,22 @@ fn losses(game: &Game) -> Vec<(PlayerId, mtg_core::PlayerLossReason)> {
         .batches()
         .flat_map(mtg_core::CommittedBatch::player_losses)
         .collect()
+}
+/// Each typed loss in commit order, paired with the turn its batch committed
+/// in. A replayed game begins at turn 1, and each committed turn transition
+/// sets the turn that follows it.
+fn timed_losses(game: &Game) -> Vec<((PlayerId, mtg_core::PlayerLossReason), u64)> {
+    let mut turn = 1;
+    let mut timed = Vec::new();
+    for batch in game.trace().batches() {
+        for row in &batch.occurrences {
+            if let mtg_core::ProposedEvent::TurnTransition { next, .. } = &row.proposed {
+                turn = next.number;
+            }
+        }
+        timed.extend(batch.player_losses().map(|loss| (loss, turn)));
+    }
+    timed
 }
 
 fn survivor_counts(game: &Game) -> Result<Vec<usize>, String> {
