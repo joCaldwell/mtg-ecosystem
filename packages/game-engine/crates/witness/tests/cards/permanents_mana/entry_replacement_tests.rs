@@ -32,11 +32,9 @@ fn catalog() -> Catalog {
             "../../../../../tests/fixtures/cards/85573a3d-2993-491a-8f8d-bbdb844fa84e.json"
         ),
         // Turbulent Crater: "unless your opponents control eight or more lands".
-        include_str!(concat!(
-            "../../../../../tests/fixtures/phase1-r7/",
-            "1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42/",
-            "e86a0b64-fe4a-4ea8-99e8-35860dbac765.json"
-        )),
+        include_str!(
+            "../../../../../tests/fixtures/cards/e86a0b64-fe4a-4ea8-99e8-35860dbac765.json"
+        ),
         // Woodland Changeling: every creature type in every zone (CR 702.73a).
         include_str!(
             "../../../../../tests/fixtures/cards/338f0ab6-f744-4e5a-a358-05e71b93758d.json"
