@@ -4167,3 +4167,44 @@ fn absent_source_keywords_stay_distinct_from_empty() {
         assert!(matches!(null, CompileResult::Invalid { .. }), "{null:?}");
     }
 }
+
+/// CR 608.2c: "it" after a token creation names that step's tokens only when
+/// the creation is the instruction just before it. Wild Hypothesis's account
+/// names the creation for "put X +1/+1 counters on it"; with a life gain
+/// lowered between them (a step that moves and introduces nothing), the read
+/// stays a located rejection rather than a guess.
+#[test]
+fn a_step_result_whose_producer_is_not_the_preceding_instruction_rejects() {
+    const RAW: &str =
+        include_str!("../../../../tests/fixtures/cards/2e56507d-af77-47c8-a29a-410cf14cfe20.json");
+    let (resolution, mut typed) = accounted(RAW, 0, None).unwrap();
+    let lower = |typed: &ast::Ability| {
+        let _references = crate::references::install(typed, resolution.block_refs(0).unwrap());
+        let ast::Ability::Spell(spell) = typed else {
+            panic!("spell block");
+        };
+        let mut program = SpellProgram::instructions(SpellTiming::Instant);
+        append_effects(
+            &mut program,
+            &spell.effects,
+            0,
+            &mut BTreeMap::new(),
+            Context::Spell,
+            PlayerBinding::Unbound,
+        )
+    };
+    lower(&typed).unwrap();
+    let ast::Ability::Spell(spell) = &mut typed else {
+        panic!("spell block");
+    };
+    spell.effects[0].steps.push(
+        ast::Effect::deserialize(json!({"effect": "gain-life", "who": {"player": "you"},
+            "amount": {"amount": "fixed", "value": 2}}))
+        .unwrap(),
+    );
+    let failure = lower(&typed).unwrap_err();
+    assert_eq!(
+        crate::coverage::reason_code(&failure.path, &failure.reason, None),
+        "operand:object:step_result"
+    );
+}

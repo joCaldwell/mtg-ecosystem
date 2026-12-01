@@ -1481,6 +1481,60 @@ fn a_definition_earns_the_meet_over_its_surfaces_and_execution() {
     assert!(unqualified(&bears, T::HeadlessQualified).unwrap().1);
 }
 
+/// CR 111.1, 608.2c, 700.4: a self-dies trigger that creates creature tokens
+/// carries the sacrifice capability wherever its recipe sits: bare, or first
+/// in a sequence whose later members act on the created tokens. A later
+/// sequence member is no recipe.
+#[test]
+fn a_self_dies_creation_first_in_a_sequence_needs_sacrifice() {
+    let token = || crate::kir::TokenSpec::Creature {
+        spec: crate::kir::CreatureToken {
+            additional_types: vec![],
+            colors: vec![],
+            subtypes: vec!["Spirit".into()],
+            all_creature_types: false,
+            power: crate::Quantity::from(1),
+            toughness: crate::Quantity::from(1),
+            keywords: vec![],
+        },
+    };
+    let create = || match crate::Instruction::create_tokens(Context::Triggered, 1, token(), 0) {
+        crate::Instruction::Kernel { node, .. } => node,
+    };
+    let gain = || {
+        Node::Do(Verb::GainLife {
+            player: PlayerExpr::you(Context::Triggered),
+            amount: Amount::fixed(1),
+        })
+    };
+    let requirements = |node: Node| {
+        let mut bears =
+            crate::Catalog::read(include_str!("../../../tests/fixtures/expected-ir.json"))
+                .unwrap()
+                .definitions
+                .into_iter()
+                .find(|d| d.name == "Grizzly Bears")
+                .unwrap();
+        let mut program = crate::SpellProgram::instructions(crate::SpellTiming::Instant);
+        program.functioning_zone = crate::FunctioningZone::Stack;
+        program.instructions = vec![crate::Instruction::Kernel {
+            node,
+            source_block: 0,
+        }];
+        bears.triggered.push(crate::TriggeredAbility {
+            chapter: None,
+            modal: None,
+            functioning_zone: crate::FunctioningZone::Battlefield,
+            condition: TriggerCondition::on(EventPattern::self_dies()),
+            program,
+        });
+        bears.requirements()
+    };
+    assert!(requirements(create()).contains(&Capability::SacrificeV1));
+    assert!(requirements(Node::Seq(vec![create(), gain()])).contains(&Capability::SacrificeV1));
+    assert!(!requirements(Node::Seq(vec![gain(), create()])).contains(&Capability::SacrificeV1));
+}
+
 #[test]
 fn tier_helpers_never_qualify_a_node_that_does_not_check() {
     use ExecutionTier as T;
