@@ -6,10 +6,11 @@
 //! reads the account's referent instead of choosing one itself.
 //!
 //! The table is keyed by node identity in the exact typed tree being
-//! lowered. Effects live in heap lists, so moving an ability out of its box
-//! keeps them in place. A node the table does not hold (a lowerer's
-//! clone, or a block lowered with no account) has no answer, and the
-//! lowerer rejects it rather than guess.
+//! lowered, and keeps a copy of each node: an address whose node is no
+//! longer that node has no answer. Step fields live in each step's boxed
+//! payload, so rebuilding a step list keeps them in place. A node the table
+//! does not hold (a lowerer's clone, or a block lowered with no account)
+//! has no answer, and the lowerer rejects it rather than guess.
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -23,20 +24,46 @@ pub(crate) struct Resolved {
     pub entry: RefEntry,
 }
 
+/// A typed node of the block lowering now, held by the address it has in
+/// the tree being lowered, with a copy of its value. A lookup at an address
+/// whose node is no longer equal to the held copy (a dropped lowerer copy
+/// whose memory was reused) has no answer.
+struct Held {
+    node: Owned,
+    /// The node's archive path.
+    path: String,
+    /// The account's answer, for an object or player node it resolved.
+    answer: Option<Resolved>,
+}
+
+#[derive(Clone, PartialEq)]
+enum Owned {
+    Object(ast::ObjectRef),
+    Player(ast::PlayerRef),
+    Amount(ast::Amount),
+}
+
 #[derive(Default)]
 struct Table {
-    nodes: HashMap<usize, Resolved>,
+    /// Each object, player and amount node by address. A step's list may
+    /// be rebuilt, but its fields live in its boxed payload, so these nodes
+    /// place the step at the path the account's step results
+    /// (`StepResult { step }`) name.
+    nodes: HashMap<usize, Held>,
     /// The selection id of each of the account's block-local target slots
     /// (CR 115.1, 601.2c), read from the target mention it resolved.
     selections: HashMap<i64, String>,
-    /// The archive path of each object and player node. A step moves when
-    /// a lowerer rebuilds its list, but its boxed operands stay in place, so
-    /// they place the step at the path the account's step results
-    /// (`StepResult { step }`) name.
-    paths: HashMap<usize, String>,
     /// The program instruction each step path lowered to, as the block
     /// lowers (CR 608.2c: the objects that instruction affected).
     lowered: HashMap<String, usize>,
+}
+
+impl Table {
+    fn held(&self, node: Node<'_>) -> Option<&Held> {
+        self.nodes
+            .get(&node.address())
+            .filter(|held| node.is(&held.node))
+    }
 }
 
 thread_local! {
@@ -72,20 +99,23 @@ pub(crate) fn install(ability: &ast::Ability, refs: &[RefEntry]) -> Installed {
         if let Some(id) = selection(&node) {
             selections.insert(path.to_owned(), id.to_owned());
         }
-        let address = match node {
-            ast::AbilityNode::Object(object) => key(object),
-            ast::AbilityNode::Player(player) => key(player),
-            _ => return,
+        let Some(node) = typed_node(&node) else {
+            return;
         };
-        table.paths.insert(address, path.to_owned());
-        if let Some(entry) = by_path.get(path) {
-            table.nodes.insert(
-                address,
-                Resolved {
-                    entry: (*entry).clone(),
-                },
-            );
-        }
+        let answer = match node {
+            Node::Object(_) | Node::Player(_) => by_path.get(path).map(|entry| Resolved {
+                entry: (*entry).clone(),
+            }),
+            Node::Amount(_) => None,
+        };
+        table.nodes.insert(
+            node.address(),
+            Held {
+                node: node.owned(),
+                path: path.to_owned(),
+                answer,
+            },
+        );
     });
     for entry in refs {
         if let RefEntry::Ref(entry) = entry
@@ -103,22 +133,23 @@ pub(crate) fn install(ability: &ast::Ability, refs: &[RefEntry]) -> Installed {
 
 /// The account's entry for an object node of the block lowering now.
 pub(crate) fn object(node: &ast::ObjectRef) -> Option<Resolved> {
-    lookup(key(node))
+    lookup(Node::Object(node))
 }
 
 /// The account's entry for a player node of the block lowering now.
 pub(crate) fn player(node: &ast::PlayerRef) -> Option<Resolved> {
-    lookup(key(node))
+    lookup(Node::Player(node))
 }
 
 /// A lowerer copied `original` (a step it rewrites or lowers in part)
-/// into `copy`: each reference node of the copy that is equal to the node
-/// at the same step-relative path of the original gets the original's
-/// answer. A node the copy rewrote has none, so reading it rejects.
+/// into `copy`: each node of the copy sits at the path of the node at the
+/// same step-relative path of the original, and an object or player node
+/// equal to the original's gets its answer. A node the copy rewrote has
+/// none, so reading it rejects.
 pub(crate) fn copied(original: &ast::Effect, copy: &ast::Effect) {
     let mut nodes = HashMap::new();
     original.visit_operands(|path, node| {
-        if let Some(found) = reference_node(&node) {
+        if let Some(found) = typed_node(&node) {
             nodes.insert(path.to_owned(), found);
         }
     });
@@ -128,22 +159,23 @@ pub(crate) fn copied(original: &ast::Effect, copy: &ast::Effect) {
             return;
         };
         copy.visit_operands(|path, node| {
-            let Some(at) = reference_node(&node) else {
+            let Some(at) = typed_node(&node) else {
                 return;
             };
             // The copy lowers in place of the original step, so its nodes
             // sit where the original's do.
-            if let Some(from) = nodes.get(path)
-                && let Some(archived) = table.paths.get(&from.address()).cloned()
-            {
-                table.paths.insert(at.address(), archived);
-            }
-            if let Some(from) = nodes.get(path)
-                && from.equals(&at)
-                && let Some(entry) = table.nodes.get(&from.address()).cloned()
-            {
-                table.nodes.insert(at.address(), entry);
-            }
+            let Some(from) = nodes.get(path) else {
+                return;
+            };
+            let Some(held) = table.held(*from) else {
+                return;
+            };
+            let held = Held {
+                node: at.owned(),
+                path: held.path.clone(),
+                answer: held.answer.clone().filter(|_| from.equals(at)),
+            };
+            table.nodes.insert(at.address(), held);
         });
     });
 }
@@ -161,6 +193,7 @@ pub(crate) fn copied_sentences(original: &[ast::Sentence], copy: &[ast::Sentence
 enum Node<'a> {
     Object(&'a ast::ObjectRef),
     Player(&'a ast::PlayerRef),
+    Amount(&'a ast::Amount),
 }
 
 impl Node<'_> {
@@ -168,22 +201,43 @@ impl Node<'_> {
         match self {
             Self::Object(node) => key(node),
             Self::Player(node) => key(node),
+            Self::Amount(node) => key(node),
         }
     }
 
-    fn equals(self, other: &Self) -> bool {
-        match (self, *other) {
+    fn equals(self, other: Self) -> bool {
+        match (self, other) {
             (Self::Object(a), Self::Object(b)) => a == b,
             (Self::Player(a), Self::Player(b)) => a == b,
+            (Self::Amount(a), Self::Amount(b)) => a == b,
             _ => false,
+        }
+    }
+
+    /// The node is the one `held` copies.
+    fn is(self, held: &Owned) -> bool {
+        match (self, held) {
+            (Self::Object(a), Owned::Object(b)) => a == b,
+            (Self::Player(a), Owned::Player(b)) => a == b,
+            (Self::Amount(a), Owned::Amount(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    fn owned(self) -> Owned {
+        match self {
+            Self::Object(node) => Owned::Object(node.clone()),
+            Self::Player(node) => Owned::Player(node.clone()),
+            Self::Amount(node) => Owned::Amount(node.clone()),
         }
     }
 }
 
-fn reference_node<'a>(node: &ast::AbilityNode<'a>) -> Option<Node<'a>> {
+fn typed_node<'a>(node: &ast::AbilityNode<'a>) -> Option<Node<'a>> {
     match *node {
         ast::AbilityNode::Object(object) => Some(Node::Object(object)),
         ast::AbilityNode::Player(player) => Some(Node::Player(player)),
+        ast::AbilityNode::Amount(amount) => Some(Node::Amount(amount)),
         _ => None,
     }
 }
@@ -201,14 +255,13 @@ pub(crate) fn lowered(step: &ast::Effect, instruction: usize) {
         };
         let mut at: Option<Option<String>> = None;
         step.visit_operands(|relative, node| {
-            let Some(node) = reference_node(&node) else {
+            let Some(node) = typed_node(&node) else {
                 return;
             };
             let placed = table
-                .paths
-                .get(&node.address())
+                .held(node)
                 .filter(|_| relative.starts_with('/'))
-                .and_then(|archived| archived.strip_suffix(relative).map(str::to_owned));
+                .and_then(|held| held.path.strip_suffix(relative).map(str::to_owned));
             // A node a lowerer rewrote has no place; every placed node
             // must agree.
             let Some(placed) = placed else {
@@ -274,11 +327,11 @@ fn selection<'a>(node: &ast::AbilityNode<'a>) -> Option<&'a str> {
     }
 }
 
-fn lookup(address: usize) -> Option<Resolved> {
+fn lookup(node: Node<'_>) -> Option<Resolved> {
     BLOCK.with(|block| {
         block
             .borrow()
             .as_ref()
-            .and_then(|table| table.nodes.get(&address).cloned())
+            .and_then(|table| table.held(node)?.answer.clone())
     })
 }

@@ -51,7 +51,7 @@ pub(super) fn lower(
         if order.is_some() || who.is_some() || *tapped == Some(false) {
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
-        if let Some((what, slot)) = card_result::movement_result(cx, what)? {
+        if let Some((what, slot)) = card_result::step_result(cx, what)? {
             let controller = match controller {
                 Some(ast::EffectMoveZoneController::Owner) => PlayerExpr::OwnerOf {
                     object: Ref::Target {

@@ -109,7 +109,9 @@ impl TokenIdentity {
     }
 }
 
-/// CR 111.1: find the one audited recipe of a creation instruction.
+/// CR 111.1: find the one audited recipe of a creation instruction. A
+/// sequence's recipe is its first member, whose created tokens the later
+/// members may act on (CR 608.2c).
 pub(super) fn creating_token_recipe(
     instruction: &Instruction,
 ) -> Option<&mtg_contracts::kir::TokenSpec> {
@@ -122,6 +124,7 @@ pub(super) fn creating_token_recipe(
             otherwise: None,
             ..
         } => then.as_ref(),
+        Node::Seq(nodes) => nodes.first()?,
         node => node,
     };
     match body {

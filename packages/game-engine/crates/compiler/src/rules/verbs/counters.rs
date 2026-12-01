@@ -51,7 +51,9 @@ pub(super) fn lower(
         kir::SetExpr::source()
     } else if let Some(object) = attached_host(cx, on, counter.needs_creature())? {
         SetExpr::One { object }
-    } else if let Some((set, _)) = card_result::movement_result(cx, on)? {
+    } else if let Some((set, _)) = card_result::step_result(cx, on)? {
+        set
+    } else if let Some(set) = referent::target_group(cx, on)? {
         set
     } else if matches!(on, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
         // CR 608.2c: the one permanent the pronoun names.

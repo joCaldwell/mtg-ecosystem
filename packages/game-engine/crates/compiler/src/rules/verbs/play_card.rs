@@ -112,7 +112,7 @@ pub(super) fn lower(
             if !bare_spell(&chosen.filter) {
                 return Err(operand("play_card_subject", "filtered_result"));
             }
-            let Some((set, _)) = card_result::movement_result(cx, among)? else {
+            let Some((set, _)) = card_result::step_result(cx, among)? else {
                 return Err(operand("play_card_subject", variant(among)));
             };
             if !matches!(
