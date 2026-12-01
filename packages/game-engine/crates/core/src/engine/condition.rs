@@ -15,6 +15,7 @@
 //! | Static | `static_amount` / `static_count` (type-layer facts) |
 //! | Resolution | `control_amount` / `control_objects` (the resolving frame) |
 //! | Trigger, activation, mana `Instead` | the current-state reader below, over derived `object_facts` |
+//! | Effect (an "as long as" duration) | the same current-state reader, with the effect's source and controller |
 //!
 //! An operand the site can't supply reads as absent. A leaf with an absent
 //! operand is unsatisfied, and `Not` never turns it into true.
@@ -92,6 +93,15 @@ pub(super) enum CondCtx<'a> {
     Entry {
         entrant: &'a Object,
     },
+    /// CR 611.2b: an "as long as" duration's bound, read after an event
+    /// batch with the effect's source incarnation and the controller fixed
+    /// when the effect was created (CR 109.5). The source is absent once it
+    /// has left the battlefield, phased out (CR 702.26d) or its owner has
+    /// left the game (CR 800.4a).
+    Effect {
+        source: ObjectId,
+        controller: PlayerId,
+    },
 }
 
 impl CondCtx<'_> {
@@ -103,6 +113,7 @@ impl CondCtx<'_> {
             Self::Resolution { .. } => txn.entry(txn.kernel_root()?.stack_id)?.controller,
             Self::Activation { player, .. } => *player,
             Self::Entry { entrant } => entrant.controller,
+            Self::Effect { controller, .. } => *controller,
         })
     }
 }
@@ -209,7 +220,10 @@ impl Walk<'_, '_, '_> {
             } => {
                 if matches!(
                     self.ctx,
-                    CondCtx::Static { .. } | CondCtx::Resolution { .. } | CondCtx::Entry { .. }
+                    CondCtx::Static { .. }
+                        | CondCtx::Resolution { .. }
+                        | CondCtx::Entry { .. }
+                        | CondCtx::Effect { .. }
                 ) {
                     return Err("player domain has no reader at this site".into());
                 }
@@ -511,6 +525,19 @@ impl Walk<'_, '_, '_> {
                 }
                 _ => None,
             },
+            // CR 611.2b, 400.7: the effect's source incarnation as it is now,
+            // absent once it is gone from the battlefield.
+            (
+                CondCtx::Effect { source, controller },
+                Cond::Satisfies {
+                    object: Ref::Source,
+                    filter,
+                },
+            ) => txn.duration_battlefield(*source).then(|| {
+                txn.current(*source).is_ok_and(|o| {
+                    query::matches_pred(&txn.object_facts(o), *controller, filter) == Tri::Yes
+                })
+            }),
             // CR 506.4, 208.1: the source's own current facts.
             (
                 CondCtx::Activation {
@@ -575,6 +602,7 @@ impl Walk<'_, '_, '_> {
             CondCtx::Resolution { task } => self.txn.control_amount(task, amount).map(Some),
             CondCtx::Entry { entrant } => self.txn.entry_amount(entrant, amount).map(Some),
             CondCtx::Trigger(_) | CondCtx::Activation { .. } => self.current_amount(amount),
+            CondCtx::Effect { .. } => Err("condition amount has no reader at this site".into()),
         }
     }
 
@@ -611,6 +639,7 @@ impl Walk<'_, '_, '_> {
         match self.ctx {
             CondCtx::Trigger(read) => Some(read.source),
             CondCtx::Activation { source, .. } => *source,
+            CondCtx::Effect { source, .. } => Some(*source),
             _ => None,
         }
     }
@@ -649,6 +678,11 @@ impl Walk<'_, '_, '_> {
             .objects
             .values()
             .filter(|o| o.present_on_battlefield())
+            // CR 800.4a: a duration reads the battlefield without a departed
+            // owner's objects, even mid-removal.
+            .filter(|o| {
+                !matches!(self.ctx, CondCtx::Effect { .. }) || txn.duration_battlefield(o.id)
+            })
             .filter(|o| controller.is_none_or(|c| o.controller == c))
             .filter(|o| triggers::holds(&rest, Some(&txn.object_facts(o)), you, o.id, &identity))
             .map(|o| o.id)

@@ -165,6 +165,12 @@ state_layout! {
         match_state: Option<MatchState>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         effects: Shared<Vec<ResolvedEffect>>,
+        /// CR 611.2b: "as long as" effects the resolving spell or ability
+        /// created whose bound has not yet held. They apply nothing; each
+        /// starts the first time its bound holds after an event batch, and
+        /// the rest are dropped as the resolution ends.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pending_effects: Vec<ResolvedEffect>,
         #[serde(default, skip_serializing_if = "triggers::is_zero")]
         next_effect_id: u64,
         #[serde(default, skip_serializing_if = "triggers::is_zero")]

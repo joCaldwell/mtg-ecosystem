@@ -4,12 +4,15 @@
 use super::*;
 
 impl RulesTxn {
-    pub(super) fn control_source_remains(&self, source: ObjectId) -> bool {
-        // CR 702.26f: a duration tracking the source ends when the source
-        // phases out even though phasing preserves the incarnation.
-        self.current(source)
+    /// CR 611.2b, 702.26d, 800.4a: whether an "as long as" duration sees
+    /// `object` on the battlefield. A phased-out permanent is treated as
+    /// though it doesn't exist even though phasing preserves the
+    /// incarnation (CR 702.26f), and a departed owner's objects are gone
+    /// even mid-removal.
+    pub(super) fn duration_battlefield(&self, object: ObjectId) -> bool {
+        self.current(object)
             .is_ok_and(|object| object.present_on_battlefield())
-            && self.is_live(self.state.rules.cards[&source.card].owner)
+            && self.is_live(self.state.rules.cards[&object.card].owner)
     }
 
     fn supported_control_grant(&self, effect: &ControlEffect) -> bool {
@@ -98,9 +101,17 @@ impl RulesTxn {
     /// Only layer-2 consequences: no stabilization, trigger placement, priority
     /// change or continuation replacement. The caller owns the atomic boundary.
     pub(crate) fn reconcile_controllers(&mut self) -> Result<(), String> {
-        // CR 800.4c: each further wave begins only after at least one
-        // permanent was exiled. That move can end a source-bound grant.
-        while self.reconcile_control_wave()? {}
+        // CR 611.2b, 800.4c: a wave follows any duration that ended or
+        // started, and each further wave begins only after control changed
+        // or a permanent was exiled, either of which can end an "as long
+        // as" duration. Every effect starts and ends at most once, so this
+        // reaches a fixed point.
+        loop {
+            let ended = self.end_durations()?;
+            if !self.reconcile_control_wave()? && !ended {
+                break;
+            }
+        }
         // CR 506.4: a permanent that stops being a creature, such as a God
         // whose devotion falls (CR 700.5), is removed from combat.
         let gone: Vec<ObjectId> = self
@@ -135,16 +146,6 @@ impl RulesTxn {
             .effects
             .iter()
             .filter_map(|effect| {
-                if matches!(
-                    effect.kind,
-                    ResolvedEffectKind::Continuous {
-                        until: mtg_contracts::kir::Until::SourceLeaves,
-                        ..
-                    }
-                ) && !self.control_source_remains(effect.origin.source)
-                {
-                    return Some(effect.id);
-                }
                 let (targets, controller) = effect.kind.control_change()?;
                 // A phase-out preserves its incarnation (CR 702.26d).
                 (!self.is_live(controller)
@@ -200,7 +201,6 @@ impl RulesTxn {
             .iter()
             .map(|object| self.object_before(*object))
             .collect::<Result<Vec<_>, _>>()?;
-        let exiled_any = !exiled.is_empty();
         for object in exiled {
             // A dedicated movement batch avoids commit -> apply_group ->
             // reconciliation recursion, while retaining consumed authority,
@@ -210,7 +210,7 @@ impl RulesTxn {
         for fact in prior {
             self.retain_source_facts(&fact);
         }
-        Ok(exiled_any)
+        Ok(true)
     }
 
     pub(crate) fn validate_control_state(&self) -> Result<(), String> {

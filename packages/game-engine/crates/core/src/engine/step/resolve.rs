@@ -8,6 +8,11 @@ impl RulesTxn {
         id: StackId,
         resolved: bool,
     ) -> Result<(), RuleError> {
+        // CR 611.2b: an "as long as" effect whose bound never held during
+        // its resolution does nothing.
+        if !self.state.rules.pending_effects.is_empty() {
+            self.rules_mut().pending_effects.clear();
+        }
         let stack = self.entry(id)?;
         if !stack.kind.is_spell() {
             return Ok(self.finish_ability(id, resolved)?);

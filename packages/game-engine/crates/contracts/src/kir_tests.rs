@@ -2139,6 +2139,94 @@ fn condition_sites_admit_their_reads() {
     assert!(check_cond(CondSite::Activation { source: false }, &tapped).is_err());
 }
 
+/// CR 611.2b: a duration bound reads the source incarnation and the
+/// battlefield, with the effect's controller as "you"; a spell, which is
+/// never on the battlefield, has no such bound.
+#[test]
+fn duration_bounds_read_the_source_and_the_battlefield() {
+    let you = PlayerExpr::you(Context::Triggered);
+    let yours = Atom::ControlledBy {
+        player: you.clone(),
+    };
+    let source = |filter: Vec<Atom>| Cond::Satisfies {
+        object: Ref::Source,
+        filter: Pred(filter),
+    };
+    let board = |filter: Vec<Atom>| Cond::Exists {
+        set: SetExpr::battlefield(Pred(filter)),
+    };
+    let present = board(vec![Atom::Is {
+        object: Ref::Source,
+    }]);
+    for cond in [
+        source(vec![yours.clone()]),
+        present.clone(),
+        board(vec![
+            Atom::Type {
+                kind: CardKind::Creature,
+            },
+            yours.clone(),
+        ]),
+    ] {
+        assert_eq!(check_cond(CondSite::Duration, &cond), Ok(()), "{cond:?}");
+    }
+    for cond in [
+        Cond::Satisfies {
+            object: Ref::Target { slot: 0 },
+            filter: Pred(vec![yours.clone()]),
+        },
+        Cond::Not {
+            condition: Box::new(source(vec![yours.clone()])),
+        },
+        Cond::Compare {
+            left: Amount::Count {
+                set: SetExpr::battlefield(Pred(vec![yours.clone()])),
+            },
+            cmp: Cmp::AtLeast,
+            right: Amount::fixed(1),
+        },
+        Cond::Exists {
+            set: SetExpr::graveyard_of(you.clone()),
+        },
+    ] {
+        assert!(check_cond(CondSite::Duration, &cond).is_err(), "{cond:?}");
+    }
+    // CR 603.4: the source's identity stays a duration-only read.
+    assert!(check_cond(CondSite::Static, &present).is_err());
+
+    let targets = vec![TargetSpec::new(
+        0,
+        "line:0:1",
+        TargetDomain::BattlefieldPermanent,
+    )];
+    let steal = |context| {
+        Node::Do(Verb::Continuous {
+            what: SetExpr::target(0),
+            changes: vec![Change::Controller {
+                player: PlayerExpr::you(context),
+            }],
+            until: Until::AsLongAs {
+                cond: Cond::Satisfies {
+                    object: Ref::Source,
+                    filter: Pred(vec![Atom::ControlledBy {
+                        player: PlayerExpr::you(context),
+                    }]),
+                },
+            },
+        })
+    };
+    assert!(matches!(
+        check(&steal(Context::Spell), &spell(&targets)),
+        Err(KirError::Unaudited(_))
+    ));
+    let ability = Env {
+        context: Context::Triggered,
+        source_zone: crate::FunctioningZone::Battlefield,
+        ..spell(&targets)
+    };
+    check(&steal(Context::Triggered), &ability).unwrap();
+}
+
 /// CR 122.1, 601.2f: a cost change or static condition counting counters of
 /// all kinds on its source is rejected with its own reason; one named kind
 /// (other than loyalty) is still read.

@@ -566,7 +566,7 @@ impl RulesTxn {
         task: Task,
         what: &SetExpr,
         action: PlayAction,
-        until: Until,
+        until: &Until,
         block: u32,
     ) -> Result<(), String> {
         use mtg_contracts::kir::PlayZone;
@@ -604,8 +604,8 @@ impl RulesTxn {
                 objects,
                 filter,
                 action,
-                until,
             },
+            until,
             block,
         )?;
         self.complete_evaluated(
@@ -628,12 +628,7 @@ impl RulesTxn {
         verb: &Verb,
     ) -> Result<Option<ResolvedEffectKind>, String> {
         use mtg_contracts::kir::{Change, SubtypeFamily, SubtypeOp};
-        let Verb::Continuous {
-            what,
-            changes,
-            until,
-        } = verb
-        else {
+        let Verb::Continuous { what, changes, .. } = verb else {
             return Err("unexpected nested continuous effect".into());
         };
         let mut targets = match what {
@@ -671,11 +666,7 @@ impl RulesTxn {
         }
         targets.sort_unstable();
         targets.dedup();
-        if targets.is_empty()
-            || (*until == Until::SourceLeaves
-                && !self
-                    .control_source_remains(self.entry(self.kernel_root()?.stack_id)?.source_id()?))
-        {
+        if targets.is_empty() {
             return Ok(None);
         }
         let mut resolved = Vec::with_capacity(changes.len());
@@ -697,7 +688,6 @@ impl RulesTxn {
             targets,
             changes: resolved,
             announced_x: None,
-            until: *until,
         }))
     }
 
@@ -709,8 +699,11 @@ impl RulesTxn {
     ) -> Result<(), String> {
         let actual = match self.nested_continuous_kind(&task, verb)? {
             Some(kind) => {
+                let Verb::Continuous { until, .. } = verb else {
+                    return Err("unexpected nested continuous effect".into());
+                };
                 let frame = self.kernel_root()?.clone();
-                Some(self.create_resolved_effect(&frame, kind, block)?)
+                Some(self.create_resolved_effect(&frame, kind, until, block)?)
             }
             None => None,
         };
@@ -1309,6 +1302,7 @@ impl RulesTxn {
                 let actual = self.create_resolved_effect(
                     &frame,
                     ResolvedEffectKind::AdditionalLandPlays { count: amount },
+                    &Until::EndOfTurn,
                     block,
                 )?;
                 self.complete_evaluated(

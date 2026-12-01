@@ -1245,8 +1245,10 @@ impl RulesTxn {
                 )?;
             }
         }
-        // 3. CR 110.2, 800.4a: control follows the committed group.
-        if reconcile {
+        // 3. CR 611.2b: "as long as" durations end or start, read from the
+        // committed group. CR 110.2, 800.4a: control follows both.
+        let durations = self.end_durations()?;
+        if reconcile || durations {
             self.reconcile_controllers()?;
         }
         // 4. Trigger matching and delayed watchers read the facets.

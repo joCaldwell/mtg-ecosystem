@@ -1331,16 +1331,16 @@ export type DecisionSourceKind = "spell" | "activated" | "triggered" | "mana_abi
  */
 export type VisibleEffect =
   | {
+      duration: VisibleDuration;
       effect: "regeneration_shield";
-      expires_in_cleanup_of_turn: number;
       handle: string;
       origin: VisibleEffectSource;
       target: VisibleTarget;
     }
   | {
       affects: CombatProhibitionScope;
+      duration: VisibleDuration;
       effect: "combat_prohibition";
-      expires_in_cleanup_of_turn: number;
       handle: string;
       origin: VisibleEffectSource;
       restriction: CombatRequirement;
@@ -1356,8 +1356,8 @@ export type VisibleEffect =
   | {
       by_filter?: Pred | null;
       by_object?: VisibleTarget | null;
+      duration: VisibleDuration;
       effect: "prevent_damage";
-      expires_in_cleanup_of_turn: number;
       handle: string;
       kind: DamageKindFilter;
       origin: VisibleEffectSource;
@@ -1367,21 +1367,119 @@ export type VisibleEffect =
     }
   | {
       count: ExactQuantity;
+      duration: VisibleDuration;
       effect: "additional_land_plays";
-      expires_in_cleanup_of_turn: number;
       handle: string;
       origin: VisibleEffectSource;
     }
   | {
       action: PlayAction;
+      duration: VisibleDuration;
       effect: "play_permission";
-      expires_in_cleanup_of_turn: number | null;
       filter?: Pred | null;
       handle: string;
       origin: VisibleEffectSource;
       targets: VisibleTarget[];
-      through_controller_next_turn: boolean;
       zone?: PlayZone;
+    };
+/**
+ * How long a resolved effect lasts (CR 611.2a-b, 514.2).
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "VisibleDuration".
+ */
+export type VisibleDuration =
+  | {
+      duration: "end_of_turn";
+      turn: number;
+    }
+  | {
+      duration: "end_of_combat";
+      turn: number;
+    }
+  | {
+      duration: "until_turn_of";
+      player: number;
+    }
+  | {
+      duration: "through_turn_of";
+      player: number;
+    }
+  | {
+      cond: Cond;
+      duration: "as_long_as";
+      pending: boolean;
+    }
+  | {
+      duration: "indefinite";
+    };
+/**
+ * Conditions evaluated against the current invocation and its results.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "Cond".
+ */
+export type Cond =
+  | {
+      cmp: Cmp;
+      cond: "compare";
+      left: Amount;
+      right: Amount;
+    }
+  | {
+      cond: "active_player";
+      player: PlayerExpr;
+    }
+  | {
+      cond: "exists";
+      set: SetExpr;
+    }
+  | {
+      cond: "satisfies";
+      filter: Pred;
+      object: Ref;
+    }
+  | {
+      cond: "any_player";
+      condition: Cond;
+      players: PlayerExpr;
+      var: number;
+    }
+  | {
+      cmp: Cmp;
+      cond: "measured";
+      measure: Measure;
+      value: ExactQuantity;
+    }
+  | {
+      cond: "not";
+      condition: Cond;
+    }
+  | {
+      cond: "all";
+      conditions: Cond[];
+    };
+/**
+ * A measurement read only as an activation begins (CR 602.5); its
+ * filters contain only the atoms [`super::check_cond`] admits for it.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "Measure".
+ */
+export type Measure =
+  | {
+      filter: Pred;
+      measure: "opponent_controls";
+    }
+  | {
+      filter: Pred;
+      measure: "shared_name";
+    }
+  | {
+      measure: "life_above_starting";
+    }
+  | {
+      measure: "source_entered_this_turn";
     };
 /**
  * CR 611.2c: a rules restriction can name one exact object or apply to a
@@ -1483,35 +1581,6 @@ export type SubtypeFamily = "creature" | "land";
  */
 export type SubtypeOp = "add" | "set";
 /**
- * How long a resolved continuous effect lasts (CR 611.2a-b, 514.2).
- *
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "VisibleDuration".
- */
-export type VisibleDuration =
-  | {
-      duration: "end_of_turn";
-      turn: number;
-    }
-  | {
-      duration: "end_of_combat";
-      turn: number;
-    }
-  | {
-      duration: "until_turn_of";
-      player: number;
-    }
-  | {
-      duration: "through_turn_of";
-      player: number;
-    }
-  | {
-      duration: "source_leaves";
-    }
-  | {
-      duration: "indefinite";
-    };
-/**
  * CR 120.2, 510.2: the damage a damage rule or prevention effect watches.
  *
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -1570,74 +1639,6 @@ export type ChosenCostFilter =
     }
   | {
       subtype: string;
-    };
-/**
- * Conditions evaluated against the current invocation and its results.
- *
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "Cond".
- */
-export type Cond =
-  | {
-      cmp: Cmp;
-      cond: "compare";
-      left: Amount;
-      right: Amount;
-    }
-  | {
-      cond: "active_player";
-      player: PlayerExpr;
-    }
-  | {
-      cond: "exists";
-      set: SetExpr;
-    }
-  | {
-      cond: "satisfies";
-      filter: Pred;
-      object: Ref;
-    }
-  | {
-      cond: "any_player";
-      condition: Cond;
-      players: PlayerExpr;
-      var: number;
-    }
-  | {
-      cmp: Cmp;
-      cond: "measured";
-      measure: Measure;
-      value: ExactQuantity;
-    }
-  | {
-      cond: "not";
-      condition: Cond;
-    }
-  | {
-      cond: "all";
-      conditions: Cond[];
-    };
-/**
- * A measurement read only as an activation begins (CR 602.5); its
- * filters contain only the atoms [`super::check_cond`] admits for it.
- *
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "Measure".
- */
-export type Measure =
-  | {
-      filter: Pred;
-      measure: "opponent_controls";
-    }
-  | {
-      filter: Pred;
-      measure: "shared_name";
-    }
-  | {
-      measure: "life_above_starting";
-    }
-  | {
-      measure: "source_entered_this_turn";
     };
 /**
  * CR 106.1, 106.4: the mana added by one resolving instruction.
@@ -2142,7 +2143,11 @@ export type Until =
   | "end_of_turn"
   | "controller_next_turn"
   | "end_of_controller_next_turn"
-  | "source_leaves"
+  | {
+      as_long_as: {
+        cond: Cond;
+      };
+    }
   | "indefinite";
 /**
  * The zone of its chooser that a [`SearchSpec`] selects from (CR 400.1).

@@ -14,7 +14,7 @@
 //! as the effect begins (CR 107.3, 608.2h, 611.2c-d, 613.1, 613.4).
 //! Counters survive expiry (CR 122.2). `until` ends the effect at cleanup,
 //! at the beginning of the controller's next turn (including a skipped
-//! seat, CR 800.4m), when its exact source leaves or phases out
+//! seat, CR 800.4m), the first time its "as long as" bound is false
 //! (CR 611.2b, 702.26f), or never.
 //!
 //! CR 305.2 and 613.11: the checked additional-land-plays verb adds a
@@ -23,7 +23,7 @@
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::super::*;
-use mtg_contracts::kir::{Amount, Change, Until};
+use mtg_contracts::kir::{Amount, Change};
 
 impl RulesTxn {
     /// A change with nothing to read, as it resolves; `None` when it reads
@@ -109,12 +109,7 @@ impl RulesTxn {
         frame: &Resolving,
         verb: &Verb,
     ) -> Result<Option<ResolvedEffectKind>, String> {
-        let Verb::Continuous {
-            what,
-            changes,
-            until,
-        } = verb
-        else {
+        let Verb::Continuous { what, changes, .. } = verb else {
             return Err("unexpected continuous effect".into());
         };
         let entry = self.entry(frame.stack_id)?;
@@ -149,9 +144,7 @@ impl RulesTxn {
             self.current(object)
                 .is_ok_and(|o| o.present_on_battlefield())
         });
-        if targets.is_empty()
-            || (*until == Until::SourceLeaves && !self.control_source_remains(entry.source_id()?))
-        {
+        if targets.is_empty() {
             return Ok(None);
         }
         let announced_x = if changes.iter().any(Self::reads_announced_x) {
@@ -207,7 +200,6 @@ impl RulesTxn {
             targets,
             changes: resolved,
             announced_x,
-            until: *until,
         }))
     }
 
@@ -237,9 +229,12 @@ impl RulesTxn {
         verb: &Verb,
         source_block: u32,
     ) -> Result<(), String> {
+        let Verb::Continuous { until, .. } = verb else {
+            return Err("unexpected continuous effect verb".into());
+        };
         let Some(kind) = self.continuous_kind(&frame, verb)? else {
             return self.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
         };
-        self.commit_resolved_effect(frame, kind, source_block)
+        self.commit_resolved_effect(frame, kind, until, source_block)
     }
 }
