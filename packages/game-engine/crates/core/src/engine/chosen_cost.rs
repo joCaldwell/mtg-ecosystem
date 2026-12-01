@@ -130,7 +130,7 @@ impl RulesTxn {
         };
         Ok(o.present_on_battlefield()
             && o.controller == player
-            && !self.tapped_for_costs(o)
+            && !o.tapped
             && (o.attack_ready
                 || !self.is_battlefield_creature(source)?
                 || self.has_keyword(source, KeywordAbility::Haste)?))
@@ -164,7 +164,7 @@ impl RulesTxn {
                 Tap | Sacrifice => {
                     object.present_on_battlefield()
                         && object.controller == player
-                        && (cost.action == Sacrifice || !self.tapped_for_costs(object))
+                        && (cost.action == Sacrifice || !object.tapped)
                 }
             };
             if matches_zone

@@ -33,6 +33,7 @@ pub enum AttackPaymentStage {
 pub struct AttackPayment {
     pub player: PlayerId,
     pub attacks: Vec<ChosenAttack>,
+    pub(super) declaration_taps: Vec<ObjectId>,
     pub cost: ManaCost,
     pub stage: AttackPaymentStage,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -48,16 +49,50 @@ fn is_free(cost: &ManaCost) -> bool {
 }
 
 impl RulesTxn {
-    /// CR 508.1h: the total cost to attack with `attacks`.
-    pub(super) fn attack_cost(&self, attacks: &[ChosenAttack]) -> Result<ManaCost, String> {
+    // CR 508.1f–i: price the declaration against its tapped state. The
+    // quote applies no occurrences to the live ledger.
+    fn attack_cost_after_taps(
+        &self,
+        attacks: impl IntoIterator<Item = (ObjectId, PlayerId, bool)>,
+        taps: &[ObjectId],
+    ) -> Result<ManaCost, String> {
+        let mut quote;
+        let state = if taps.is_empty() {
+            self
+        } else {
+            quote = self.fork();
+            quote.apply_declaration_taps(taps)?;
+            &quote
+        };
         let mut total = ManaCost {
             generic: Quantity::zero(),
             colored: vec![],
         };
-        for &(attacker, defender, planeswalker) in attacks {
-            self.add_attack_cost(&mut total, attacker, defender, planeswalker.is_some())?;
+        for (attacker, defender, planeswalker) in attacks {
+            state.add_attack_cost(&mut total, attacker, defender, planeswalker)?;
         }
         Ok(total)
+    }
+
+    /// CR 508.1f, 702.20b: choose the cohort before applying any of its taps.
+    fn declaration_taps(
+        &self,
+        attackers: impl IntoIterator<Item = ObjectId>,
+    ) -> Result<Vec<ObjectId>, String> {
+        let mut taps = Vec::new();
+        for object in attackers {
+            if !self.has_keyword(object, KeywordAbility::Vigilance)? {
+                taps.push(object);
+            }
+        }
+        Ok(taps)
+    }
+
+    fn apply_declaration_taps(&mut self, taps: &[ObjectId]) -> Result<(), String> {
+        for &object in taps {
+            self.apply_occurrence(&ProposedEvent::Tap { object })?;
+        }
+        Ok(())
     }
 
     /// CR 508.1h: each live attack cost charges its mana (times its
@@ -108,12 +143,9 @@ impl RulesTxn {
         defender: PlayerId,
         planeswalker: bool,
     ) -> Result<bool, String> {
-        let mut total = ManaCost {
-            generic: Quantity::zero(),
-            colored: vec![],
-        };
-        self.add_attack_cost(&mut total, attacker, defender, planeswalker)?;
-        Ok(is_free(&total))
+        let taps = self.declaration_taps([attacker])?;
+        let cost = self.attack_cost_after_taps([(attacker, defender, planeswalker)], &taps)?;
+        Ok(is_free(&cost))
     }
 
     /// The chosen attacks an attack declaration's answer names.
@@ -156,7 +188,18 @@ impl RulesTxn {
         };
         let attacks = self.attack_declarations(&input)?;
         self.validate_attacks(viewer, &attacks)?;
-        self.attack_cost(&attacks)
+        self.lock_attack_cost(
+            &attacks,
+            &self.declaration_taps(attacks.iter().map(|a| a.0))?,
+        )
+    }
+
+    fn lock_attack_cost(
+        &self,
+        attacks: &[ChosenAttack],
+        taps: &[ObjectId],
+    ) -> Result<ManaCost, String> {
+        self.attack_cost_after_taps(attacks.iter().map(|&(a, d, pw)| (a, d, pw.is_some())), taps)
     }
 
     /// CR 508.1h-k: declare `attacks`, first locking in and paying their
@@ -166,35 +209,100 @@ impl RulesTxn {
         player: PlayerId,
         attacks: Vec<ChosenAttack>,
     ) -> Result<(), String> {
-        let cost = self.attack_cost(&attacks)?;
-        if is_free(&cost) {
+        self.validate_attacks(player, &attacks)?;
+        let declaration_taps = self.declaration_taps(attacks.iter().map(|a| a.0))?;
+        let cost = self.lock_attack_cost(&attacks, &declaration_taps)?;
+        let free = is_free(&cost);
+        let immediate_attacks = free.then(|| attacks.clone());
+        if !free {
+            // The taps are visible to every nested mana choice and ordinary
+            // tap check (CR 302.6). Publish their occurrence evidence with
+            // the completed declaration, so an illegal action leaves none.
+            self.apply_declaration_taps(&declaration_taps)?;
+        }
+        self.rules_mut().frame = Frame::AttackPayment {
+            payment: AttackPayment {
+                player,
+                attacks,
+                declaration_taps,
+                cost,
+                stage: if free {
+                    AttackPaymentStage::Spend
+                } else {
+                    AttackPaymentStage::Mana
+                },
+                receipts: vec![],
+            },
+        };
+        if let Some(attacks) = immediate_attacks {
             self.commit(
                 ProposedEvent::DeclareAttackers { attacks },
                 BatchCause::Combat,
             )?;
             return self.grant_turn_priority();
         }
-        self.rules_mut().frame = Frame::AttackPayment {
-            payment: AttackPayment {
-                player,
-                attacks,
-                cost,
-                stage: AttackPaymentStage::Mana,
-                receipts: vec![],
-            },
-        };
         Ok(())
     }
 
-    /// CR 508.1f: a chosen attacker without vigilance is tapped while its
-    /// declaration's cost is paid, so it pays no tap cost.
-    pub(super) fn tapped_for_costs(&self, object: &Object) -> bool {
-        object.tapped
-            || matches!(&self.state.rules.frame, Frame::AttackPayment { payment }
-                if payment.attacks.iter().any(|(attacker, _, _)| *attacker == object.id)
-                    && !self
-                        .has_keyword(object.id, KeywordAbility::Vigilance)
-                        .unwrap_or(false))
+    fn surviving_attacks(&self, payment: &AttackPayment) -> Result<Vec<ChosenAttack>, String> {
+        let mut attacks = Vec::new();
+        for &(attacker, defender, planeswalker) in &payment.attacks {
+            // CR 508.1k and 506.4: keep chosen creatures still present and
+            // controlled by the active player. Read readiness only at 508.1a.
+            if self.is_battlefield_creature(attacker)?
+                && self.current(attacker)?.controller == payment.player
+                && self.is_live(defender)
+            {
+                attacks.push((attacker, defender, planeswalker));
+            }
+        }
+        Ok(attacks)
+    }
+
+    pub(super) fn confirm_attack_declaration(
+        &mut self,
+        attacks: &[ChosenAttack],
+    ) -> Result<(), String> {
+        let Frame::AttackPayment { payment } = &self.state.rules.frame else {
+            return Err("missing locked attack declaration".into());
+        };
+        if payment.stage != AttackPaymentStage::Spend
+            || self.state.rules.active != Some(payment.player)
+            || self.surviving_attacks(payment)? != attacks
+        {
+            return Err("invalid locked attack declaration".into());
+        }
+        // A free declaration settles in the same step. Apply its taps in
+        // the occurrence so the pre-event view keeps the original state.
+        if is_free(&payment.cost) {
+            self.apply_declaration_taps(&payment.declaration_taps.clone())?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn declaration_tap_recorded(&self, object: ObjectId) -> bool {
+        matches!(&self.state.rules.frame, Frame::AttackPayment { payment }
+            if payment.declaration_taps.contains(&object))
+    }
+
+    /// CR 733.1: an abandoned declaration undoes its own taps without
+    /// creating untap occurrences. Retained mana has its own undo authority.
+    pub(super) fn undo_declaration_taps(&mut self) -> Result<(), String> {
+        let Frame::AttackPayment { payment } =
+            self.underlying_mana_frame(&self.state.rules.frame)?
+        else {
+            return Ok(());
+        };
+        let taps = payment.declaration_taps.clone();
+        for id in taps {
+            if let Some(object) = self.rules_mut().objects.get_mut(&id.card)
+                && object.id == id
+                && object.zone == Zone::Battlefield
+            {
+                object.tapped = false;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn attack_payment_request(
@@ -221,6 +329,7 @@ impl RulesTxn {
         if undo && self.is_live(payment.player) {
             self.undo_mana_receipts(payment.player, &payment.receipts)?;
         }
+        self.undo_declaration_taps()?;
         self.rules_mut().frame = Frame::Attackers;
         if self.state.rules.active.is_none() {
             self.grant_turn_priority()?;
@@ -268,19 +377,7 @@ impl RulesTxn {
                     unrestricted,
                     restricted,
                 )?;
-                // CR 508.1k: each chosen creature still controlled by the
-                // player becomes an attacking creature.
-                let attacks = payment
-                    .attacks
-                    .iter()
-                    .copied()
-                    .filter(|&(attacker, _, _)| {
-                        self.current(attacker).is_ok_and(|o| {
-                            o.present_on_battlefield() && o.controller == payment.player
-                        })
-                    })
-                    .collect();
-                self.rules_mut().frame = Frame::Attackers;
+                let attacks = self.surviving_attacks(&payment)?;
                 self.commit_batch(
                     BatchCause::Combat,
                     EventGroup::Ordered {
@@ -321,6 +418,26 @@ impl RulesTxn {
                 && !self.can_pay_for(payment.player, &payment.cost, ATTACK_USE)?)
         {
             return Err("attack payment invariant".into());
+        }
+        let mut seen = BTreeSet::new();
+        let mut taps = payment.declaration_taps.iter().copied().peekable();
+        for &(object, defender, _) in &payment.attacks {
+            if !seen.insert(object)
+                || defender == payment.player
+                || !self.state.rules.original_seating.contains(&defender)
+            {
+                return Err("attack payment declaration invariant".into());
+            }
+            if taps.next_if_eq(&object).is_some()
+                && self
+                    .current(object)
+                    .is_ok_and(|o| o.zone != Zone::Battlefield || !o.tapped)
+            {
+                return Err("attack payment declaration taps invariant".into());
+            }
+        }
+        if taps.next().is_some() {
+            return Err("attack payment declaration taps invariant".into());
         }
         self.validate_mana_receipt_conditions(&payment.receipts)
     }

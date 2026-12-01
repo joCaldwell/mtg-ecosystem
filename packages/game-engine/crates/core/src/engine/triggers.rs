@@ -1197,8 +1197,7 @@ impl RulesTxn {
                         let most_life = planeswalker.is_none()
                             && self.is_live(*defender)
                             && most.as_ref() == Some(life(*defender));
-                        // The declaration leaf applies its taps internally
-                        // (508.1f). Vigilance leaves the source untapped.
+                        // Consume only the declaration's CR 508.1f taps.
                         if taps.next_if_eq(attacker).is_some()
                             && let Some(tap) = self.source_tap_witness(*attacker)?
                         {
