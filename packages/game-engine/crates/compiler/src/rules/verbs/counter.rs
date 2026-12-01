@@ -74,10 +74,29 @@ fn type_predicate(types: Vec<CardKind>) -> Option<Atom> {
     }
 }
 
+// CR 113.1c, 115.1c–d: a lone ability filter and a list member name
+// the same class. An ability member cannot carry a spell predicate.
+fn ability_class(filter: &ast::ObjectFilter) -> Option<StackTargetClass> {
+    use ast::{ObjectFilterAbilityKind, ObjectFilterCls};
+
+    if !matches!(filter.cls, None | Some(ObjectFilterCls::Ability))
+        || present_fields(filter)
+            .iter()
+            .any(|field| !["cls", "ability_kind"].contains(field))
+    {
+        return None;
+    }
+    match filter.ability_kind? {
+        ObjectFilterAbilityKind::Activated => Some(StackTargetClass::ActivatedAbility),
+        ObjectFilterAbilityKind::Triggered => Some(StackTargetClass::TriggeredAbility),
+        _ => None,
+    }
+}
+
 // CR 112.1, 113.1c, 115.1: heterogeneous stack alternatives share one slot.
 fn stack_domain(filter: &ast::ObjectFilter) -> Result<TargetDomain, Failure> {
-    use StackTargetClass::{ActivatedAbility, Spell, TriggeredAbility};
-    use ast::{ObjectFilterAbilityKind, ObjectFilterCls};
+    use StackTargetClass::Spell;
+    use ast::ObjectFilterCls;
 
     let invalid = || step("stack-target", "object classes or spell characteristics");
     let fields = present_fields(filter);
@@ -85,6 +104,9 @@ fn stack_domain(filter: &ast::ObjectFilter) -> Result<TargetDomain, Failure> {
     let mut classes = BTreeSet::new();
     let mut atoms = vec![];
     match filter {
+        filter if filter.ability_kind.is_some() => {
+            classes.insert(ability_class(filter).ok_or_else(invalid)?);
+        }
         ast::ObjectFilter {
             all_of,
             types,
@@ -128,22 +150,15 @@ fn stack_domain(filter: &ast::ObjectFilter) -> Result<TargetDomain, Failure> {
             let mut types = Vec::new();
             let mut unrestricted_spell = false;
             for alternative in alternatives {
-                let fields = present_fields(alternative);
                 match (alternative.cls, alternative.ability_kind) {
-                    (None | Some(ObjectFilterCls::Ability), Some(kind))
-                        if fields
-                            .iter()
-                            .all(|field| ["cls", "ability_kind"].contains(field)) =>
-                    {
-                        let class = match kind {
-                            ObjectFilterAbilityKind::Activated => ActivatedAbility,
-                            ObjectFilterAbilityKind::Triggered => TriggeredAbility,
-                            _ => return Err(invalid()),
-                        };
-                        classes.insert(class);
+                    (_, Some(_)) => {
+                        classes.insert(ability_class(alternative).ok_or_else(invalid)?);
                     }
                     (Some(ObjectFilterCls::Spell), None) if filter.cls.is_none() => {
-                        if fields.iter().any(|field| !["cls", "types"].contains(field)) {
+                        if present_fields(alternative)
+                            .iter()
+                            .any(|field| !["cls", "types"].contains(field))
+                        {
                             return Err(invalid());
                         }
                         match alternative.types.as_deref() {
@@ -174,4 +189,29 @@ fn stack_domain(filter: &ast::ObjectFilter) -> Result<TargetDomain, Failure> {
         classes: classes.into_iter().collect(),
         predicate: (!atoms.is_empty()).then_some(Pred(atoms)),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn lone_and_listed_ability_filters_share_the_class_lowering() {
+        for (kind, class) in [
+            ("activated", StackTargetClass::ActivatedAbility),
+            ("triggered", StackTargetClass::TriggeredAbility),
+        ] {
+            let single = json!({"cls": "ability", "abilityKind": kind});
+            for filter in [single.clone(), json!({"cls": "ability", "anyOf": [single]})] {
+                assert_eq!(
+                    stack_domain(&serde_json::from_value(filter).unwrap()).unwrap(),
+                    TargetDomain::Stack {
+                        classes: vec![class],
+                        predicate: None
+                    },
+                );
+            }
+        }
+    }
 }
