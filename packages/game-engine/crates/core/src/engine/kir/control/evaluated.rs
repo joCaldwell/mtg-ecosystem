@@ -724,6 +724,8 @@ impl RulesTxn {
                 Resolved::Absent(_) => return Ok(None),
             },
         };
+        // CR 400.7, 611.2c, 702.26e: only battlefield incarnations present
+        // as the effect begins are captured.
         targets.retain(|target| {
             self.current(*target)
                 .is_ok_and(|o| o.present_on_battlefield())
@@ -783,17 +785,44 @@ impl RulesTxn {
         verb: &Verb,
         block: u32,
     ) -> Result<(), String> {
-        let actual = match self.nested_continuous_kind(&task, verb)? {
-            Some(kind) => {
-                let Verb::Continuous { until, .. } = verb else {
-                    return Err("unexpected nested continuous effect".into());
-                };
-                let frame = self.kernel_root()?.clone();
-                Some(self.create_resolved_effect(&frame, kind, until, block)?)
-            }
-            None => None,
+        let Some(kind) = self.nested_continuous_kind(&task, verb)? else {
+            return self.complete_evaluated(
+                &task,
+                None,
+                [InstructionOutcome::Effect { actual: None }],
+            );
         };
-        self.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual }])
+        let Verb::Continuous { until, .. } = verb else {
+            return Err("unexpected nested continuous effect".into());
+        };
+        // CR 608.2c, 611.2c: the step's objects are the set the effect
+        // captured ("them"), all on the battlefield as it begins.
+        let ResolvedEffectKind::Continuous { targets, .. } = &kind else {
+            return Err("unexpected nested continuous effect".into());
+        };
+        let mut result = StepResult {
+            amount: Some(Quantity::from(targets.len() as i64)),
+            ..StepResult::default()
+        };
+        for &object in targets {
+            result.objects.push(ResultObject {
+                prior: object,
+                successor: None,
+                controller_before: self.current(object)?.controller,
+                destination: None,
+                public_card: None,
+                last_known: None,
+            });
+        }
+        let frame = self.kernel_root()?.clone();
+        let actual = self.create_resolved_effect(&frame, kind, until, block)?;
+        self.complete_evaluated(
+            &task,
+            Some(result),
+            [InstructionOutcome::Effect {
+                actual: Some(actual),
+            }],
+        )
     }
 
     pub(in crate::engine::kir::control) fn live_result(
@@ -1985,9 +2014,9 @@ impl RulesTxn {
             address.path.clone_from(path);
             address.iterations.clone_from(iterations);
             let node = self.node_at(&address)?.0;
-            let (signature, _) = node
+            let signature = node
                 .verb()
-                .and_then(Verb::evaluated)
+                .and_then(kir::producer_signature)
                 .ok_or("result does not name an evaluated step")?;
             let order = self.step_order(&address)?;
             if let Some(active) = active

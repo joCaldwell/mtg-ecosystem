@@ -2516,7 +2516,9 @@ impl RulesTxn {
                             && e.target_handles.is_empty()
                     }
                     // CR 400.7, 611.2c: a step inside an evaluated program
-                    // on the exact successors a bound pool names.
+                    // on the exact successors a bound pool names, or on the
+                    // battlefield set a sequence's first member captures
+                    // (CR 608.2c).
                     (
                         Instruction::Kernel { node, source_block },
                         ResolvedEffectKind::Continuous {
@@ -2528,12 +2530,20 @@ impl RulesTxn {
                         *source_block == e.origin.source_block
                             && local_node(node, &|node| {
                                 matches!(node, Node::Do(Verb::Continuous {
-                                    what: what @ SetExpr::Pool { pool: Ref::BoundVar { .. } },
+                                    what: what @ (SetExpr::Pool { pool: Ref::BoundVar { .. } }
+                                        | SetExpr::Matching { zone: ZoneExpr::Battlefield, .. }),
                                     changes,
                                     until,
                                 }) if *until == e.duration.until
                                     && self.valid_resolved_changes(e, changes, saved, None)
-                                    && self.valid_continuous_capture(e, what, targets))
+                                    && if changes
+                                        .iter()
+                                        .any(|c| matches!(c, Change::PowerToughness { .. }))
+                                    {
+                                        self.valid_modify_capture(e, what, targets)
+                                    } else {
+                                        self.valid_continuous_capture(e, what, targets)
+                                    })
                             })
                     }
                     (
@@ -2815,7 +2825,9 @@ impl RulesTxn {
             // exact recipient and its legality at resolution.
             && (!matches!(
                 what,
-                SetExpr::One { object: Ref::Target { .. } } | SetExpr::Matching { .. }
+                SetExpr::One { object: Ref::Target { .. } }
+                    | SetExpr::Targets { .. }
+                    | SetExpr::Matching { .. }
             ) || targets.iter().all(|object| {
                 self.object_creature_possible(*object).unwrap_or(false)
             }))
@@ -2850,6 +2862,15 @@ impl RulesTxn {
                 SetExpr::One {
                     object: Ref::Target { .. } | Ref::EventObject { .. } | Ref::AttachedTo,
                 } => targets.len() == 1,
+                // CR 115.3, 608.2b: distinct members of the announced group,
+                // at most one per slot.
+                SetExpr::Targets { slots } => {
+                    targets.len() <= slots.len()
+                        && targets
+                            .iter()
+                            .enumerate()
+                            .all(|(i, t)| !targets[..i].contains(t))
+                }
                 SetExpr::Pool {
                     pool: Ref::BoundVar { .. },
                 } => targets.windows(2).all(|pair| pair[0] < pair[1]),
