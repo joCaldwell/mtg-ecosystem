@@ -95,8 +95,7 @@ impl RulesTxn {
         {
             return self.kernel_restrict_combat(frame, affects, *restriction, source_block);
         }
-        if let Node::Do(verb @ Verb::Continuous { .. }) = &node
-        {
+        if let Node::Do(verb @ Verb::Continuous { .. }) = &node {
             return self.kernel_continuous(frame, verb, source_block);
         }
         let Node::Do(verb) = node else {

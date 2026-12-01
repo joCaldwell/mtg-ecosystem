@@ -690,9 +690,7 @@ impl RulesTxn {
                     }
                     ResolvedChange::Controller { player: recipient }
                 }
-                change => {
-                    Self::fixed_resolved_change(change)?.ok_or("nested continuous amount")?
-                }
+                change => Self::fixed_resolved_change(change)?.ok_or("nested continuous amount")?,
             });
         }
         Ok(Some(ResolvedEffectKind::Continuous {

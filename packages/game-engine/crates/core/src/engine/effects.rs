@@ -8,9 +8,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_contracts::kir::{
-    Allowance, Amount, Atom, Change, Cmp, SubtypeFamily, SubtypeOp, CombatProhibitionScope,
-    CombatRequirement, Cond, HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred,
-    Ref, Scope, SetExpr, SpellCostChange, StaticRule, Until, Verb, ZoneExpr,
+    Allowance, Amount, Atom, Change, Cmp, CombatProhibitionScope, CombatRequirement, Cond,
+    HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref, Scope, SetExpr,
+    SpellCostChange, StaticRule, SubtypeFamily, SubtypeOp, Until, Verb, ZoneExpr,
 };
 
 macro_rules! effect_id {
@@ -1441,7 +1441,10 @@ impl RulesTxn {
             for change in changes {
                 if let ResolvedChange::PowerToughness { power, toughness } = change {
                     c.power.as_mut().ok_or("modified power")?.add(power);
-                    c.toughness.as_mut().ok_or("modified toughness")?.add(toughness);
+                    c.toughness
+                        .as_mut()
+                        .ok_or("modified toughness")?
+                        .add(toughness);
                 }
             }
         }
@@ -2338,12 +2341,17 @@ impl RulesTxn {
                             && (*until != Until::SourceLeaves
                                 || self.control_source_remains(e.origin.source))
                             && self.valid_resolved_changes(e, changes, saved, announced_x.as_ref())
-                            && if changes.iter().any(|c| matches!(c, Change::PowerToughness { .. })) {
+                            && if changes
+                                .iter()
+                                .any(|c| matches!(c, Change::PowerToughness { .. }))
+                            {
                                 self.valid_modify_capture(e, what, targets)
                             } else {
                                 self.valid_continuous_capture(e, what, targets)
                             }
-                            && (!changes.iter().any(|c| matches!(c, Change::Controller { .. }))
+                            && (!changes
+                                .iter()
+                                .any(|c| matches!(c, Change::Controller { .. }))
                                 || targets.iter().any(|&object| {
                                     self.current(object)
                                         .is_ok_and(|o| o.zone == Zone::Battlefield)
@@ -2382,14 +2390,14 @@ impl RulesTxn {
                                 && self.valid_continuous_capture(e, what, targets))
                             && *source_block == e.origin.source_block
                             && matches!(saved.as_slice(), [ResolvedChange::Controller { player: recipient }]
-                                if self.is_live(*recipient)
-                                    && targets.iter().all(|object| {
-                                        self.state
-                                            .rules
-                                            .cards
-                                            .get(&object.card)
-                                            .is_some_and(|card| card.owner == *recipient)
-                                    }))
+                            if self.is_live(*recipient)
+                                && targets.iter().all(|object| {
+                                    self.state
+                                        .rules
+                                        .cards
+                                        .get(&object.card)
+                                        .is_some_and(|card| card.owner == *recipient)
+                                }))
                             && (*duration != Until::SourceLeaves
                                 || self.control_source_remains(e.origin.source))
                             && targets.iter().any(|&object| {
@@ -2593,40 +2601,43 @@ impl RulesTxn {
         changes.len() == saved.len()
             && changes.iter().any(Self::reads_announced_x)
                 == announced_x.is_some_and(|x| !x.is_negative())
-            && changes.iter().zip(saved).all(|(change, saved)| match (change, saved) {
-                (
-                    Change::PowerToughness { power, toughness },
-                    ResolvedChange::PowerToughness {
-                        power: p,
-                        toughness: t,
-                    },
-                ) => delta(power, p) && delta(toughness, t),
-                (
-                    Change::SetPowerToughness { power, toughness },
-                    ResolvedChange::SetPowerToughness {
-                        power: p,
-                        toughness: t,
-                    },
-                ) => base(power, p) && base(toughness, t) && (power != toughness || p == t),
-                (
-                    Change::Controller { player },
-                    ResolvedChange::Controller { player: recipient },
-                ) => {
-                    self.is_live(*recipient)
-                        && match player {
-                            PlayerExpr::Is {
-                                who: Ref::Controller { .. },
-                            } => *recipient == effect.origin.controller,
-                            PlayerExpr::Is {
-                                who: Ref::Target { .. },
-                            } => true,
-                            _ => false,
-                        }
-                }
-                (change, saved) => {
-                    Self::fixed_resolved_change(change).is_ok_and(|c| c.as_ref() == Some(saved))
-                }
-            })
+            && changes
+                .iter()
+                .zip(saved)
+                .all(|(change, saved)| match (change, saved) {
+                    (
+                        Change::PowerToughness { power, toughness },
+                        ResolvedChange::PowerToughness {
+                            power: p,
+                            toughness: t,
+                        },
+                    ) => delta(power, p) && delta(toughness, t),
+                    (
+                        Change::SetPowerToughness { power, toughness },
+                        ResolvedChange::SetPowerToughness {
+                            power: p,
+                            toughness: t,
+                        },
+                    ) => base(power, p) && base(toughness, t) && (power != toughness || p == t),
+                    (
+                        Change::Controller { player },
+                        ResolvedChange::Controller { player: recipient },
+                    ) => {
+                        self.is_live(*recipient)
+                            && match player {
+                                PlayerExpr::Is {
+                                    who: Ref::Controller { .. },
+                                } => *recipient == effect.origin.controller,
+                                PlayerExpr::Is {
+                                    who: Ref::Target { .. },
+                                } => true,
+                                _ => false,
+                            }
+                    }
+                    (change, saved) => {
+                        Self::fixed_resolved_change(change).is_ok_and(|c| c.as_ref() == Some(saved))
+                    }
+                })
     }
 
     /// Structural validation for a captured set. Replay authenticates the
@@ -3422,8 +3433,7 @@ impl RulesTxn {
         if base.all_creature_types != c.all_creature_types {
             let gained = c.all_creature_types
                 && vocabulary().any(|change| matches!(change, Change::AllCreatureTypes));
-            let lost = !c.all_creature_types
-                && creature_subtypes_set();
+            let lost = !c.all_creature_types && creature_subtypes_set();
             if !gained && !lost {
                 return Err("historical creature types outside admitted changes".into());
             }
