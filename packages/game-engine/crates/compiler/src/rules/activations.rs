@@ -546,7 +546,15 @@ pub(crate) fn lower_spend_trigger(
         your_turn: false,
     };
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    super::triggered_effects(&condition, None, &rider.effects, block, &mut program)?;
+    // CR 603.7a: the delayed trigger is its own ability.
+    super::triggered_effects(
+        &condition,
+        None,
+        &rider.effects,
+        block,
+        &mut program,
+        &VarIds::default(),
+    )?;
     Ok(TriggeredAbility {
         chapter: None,
         modal: None,

@@ -165,6 +165,7 @@ pub(super) fn condition(
         committed: condition::Committed::Source,
         turn_history: true,
         leaf: None,
+        vars: &crate::compose::vars::VarIds::default(),
     };
     let cond = condition::lower(&site, path, clause)?;
     kir::check_cond(kir::CondSite::Activation { source: true }, &cond).map_err(|_| reject())?;
