@@ -1047,7 +1047,61 @@ fn activation_mana(cost: &ActivationCost) -> Option<&ManaCost> {
     }
 }
 
+/// CR 605.1a, 605.3b: a targetless nonloyalty activation that could add
+/// mana uses the immediate route unless it moves a card to or from a library.
+fn immediate_mana_program(program: &SpellProgram) -> bool {
+    if !program.targets.is_empty() {
+        return false;
+    }
+    let to_library = |destination: &kir::Destination| {
+        matches!(
+            destination,
+            kir::Destination::OwnerLibraryTop
+                | kir::Destination::OwnerLibraryBottom
+                | kir::Destination::OwnerLibraryBottomRandom
+                | kir::Destination::OwnerLibraryShuffled
+        )
+    };
+    let from_library = |what: &kir::SetExpr| {
+        matches!(
+            what,
+            kir::SetExpr::Matching {
+                zone: kir::ZoneExpr::Library { .. },
+                ..
+            }
+        )
+    };
+    let mut adds = false;
+    let mut moves_library_card = false;
+    for instruction in &program.instructions {
+        let Instruction::Kernel { node, .. } = instruction;
+        kir::visit_verbs(node, &mut |verb| match verb {
+            kir::Verb::AddMana { .. } => adds = true,
+            kir::Verb::Draw { .. }
+            | kir::Verb::Mill { .. }
+            | kir::Verb::ExileLibraryTop { .. }
+            | kir::Verb::PartitionLibraryTop {
+                destination: kir::LibraryPartitionDestination::Graveyard,
+                ..
+            } => moves_library_card = true,
+            kir::Verb::Search { search, .. } => {
+                moves_library_card |= search.from.is_library() || to_library(&search.to);
+            }
+            kir::Verb::Move { what, to } => {
+                moves_library_card |= from_library(what) || to_library(to);
+            }
+            kir::Verb::Play { what, .. } => moves_library_card |= from_library(what),
+            _ => {}
+        });
+    }
+    adds && !moves_library_card
+}
+
 fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
+    if !matches!(a.cost, ActivationCost::Loyalty { .. }) && a.programs().any(immediate_mana_program)
+    {
+        return cell("activated", "mana_production_requires_immediate_resolution");
+    }
     // CR 601.2f, 602.2b: an ability's own cost change applies to the mana
     // its mana window pays.
     if a.cost_changes.iter().any(|change| {
@@ -1410,8 +1464,7 @@ pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
     };
     match production {
         ManaProduction::Fixed { symbols } => !symbols.is_empty(),
-        ManaProduction::Counted { .. } => true,
-        ManaProduction::SourceCounters { counter, .. } => counter.admitted(),
+        ManaProduction::Repeated { symbols, .. } => !symbols.is_empty(),
         ManaProduction::Bundles { options } => {
             (2..=128).contains(&options.len())
                 && options.iter().enumerate().all(|(i, bundle)| {
@@ -2628,6 +2681,54 @@ mod tests {
         let zero = tap(Some(0.into()));
         assert!(zero.validate().unwrap_err().contains("cell:cost:composite"));
         assert!(kir::definition_tiers(&zero).is_err());
+    }
+
+    #[test]
+    fn a_graveyard_choice_does_not_turn_mana_production_into_a_stack_ability() {
+        let make = |from| {
+            let player = kir::PlayerExpr::you(Context::Activated);
+            program(
+                vec![
+                    Instruction::act(
+                        kir::Verb::Search {
+                            player: player.clone(),
+                            search: kir::SearchSpec {
+                                filter: kir::Pred::creatures(),
+                                maximum: kir::Amount::fixed(1),
+                                to: kir::Destination::OwnerHand,
+                                group: None,
+                                reveal: from == kir::SelectionZone::Library,
+                                from,
+                                optional: false,
+                                random: false,
+                            },
+                        },
+                        0,
+                    ),
+                    Instruction::act(
+                        kir::Verb::AddMana {
+                            player,
+                            production: ManaProduction::Fixed {
+                                symbols: vec![Color::G],
+                            },
+                            spend_restriction: None,
+                        },
+                        0,
+                    ),
+                ],
+                vec![],
+            )
+        };
+        let graveyard = ability(
+            ActivationCost::TapSource,
+            make(kir::SelectionZone::Graveyard),
+        );
+        assert_eq!(
+            activated(&bears(), &graveyard).unwrap_err(),
+            "cell:activated:mana_production_requires_immediate_resolution"
+        );
+        // Changing the source zone to the library meets CR 605.1a's exception.
+        assert!(!immediate_mana_program(&make(kir::SelectionZone::Library)));
     }
 
     /// Additional mana choices, payments and riders have earned Executes.

@@ -132,24 +132,34 @@ impl RulesTxn {
                 to: Ref::Target { slot: 0 },
             } => self.kernel_equip(frame, source_block),
             Verb::AddMana {
-                mana: mtg_contracts::kir::ManaSpec::Color { color, amount },
+                production,
+                spend_restriction,
                 ..
             } => {
-                let amount = self.kernel_amount(&frame, &amount)?;
-                let actual = if amount == Quantity::zero() {
-                    None
+                let entry = self.entry(frame.stack_id)?;
+                let player = entry.controller;
+                let source = entry.source_id()?;
+                let units = self.mana_production_units(player, &production, None, |count| {
+                    self.kernel_amount(&frame, count)
+                })?;
+                let cause = self.instruction_cause(&frame, source_block)?;
+                let mut actuals =
+                    self.credit_mana_production(player, source, spend_restriction, cause, units)?;
+                let outcome = if actuals.len() <= 1 {
+                    InstructionOutcome::Effect {
+                        actual: actuals.pop(),
+                    }
                 } else {
-                    let entry = self.entry(frame.stack_id)?;
-                    let event = ProposedEvent::AddMana {
-                        player: entry.controller,
-                        color,
-                        amount,
-                        source: entry.source_id()?,
-                        restriction: None,
-                    };
-                    Some(self.commit(event, self.instruction_cause(&frame, source_block)?)?)
+                    InstructionOutcome::Kernel {
+                        outcomes: actuals
+                            .into_iter()
+                            .map(|actual| InstructionOutcome::Effect {
+                                actual: Some(actual),
+                            })
+                            .collect(),
+                    }
                 };
-                self.finish_instruction(frame, InstructionOutcome::Effect { actual })
+                self.finish_instruction(frame, outcome)
             }
             Verb::Move {
                 what: SetExpr::One {

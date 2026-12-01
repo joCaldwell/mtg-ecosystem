@@ -1,6 +1,7 @@
 //! Finite public-information planner for the v16 mana pool. No native state,
 //! hidden hands, library order, receipts or query recovery data are consulted.
 use super::*;
+use mtg_contracts::kir::{Amount, Pred, Ref, SetExpr, ZoneExpr};
 use mtg_contracts::{
     KeywordAbility, ManaAbility, ManaLandController, ManaProduction, ManaReplacementCondition,
     basic_land_color,
@@ -48,6 +49,28 @@ struct Planner<'a> {
     scoped_mana: BTreeMap<Color, Quantity>,
     plan: Vec<PlannedMana>,
 }
+pub(super) fn repeated_amount(
+    operand: &Amount,
+    source: Option<&mtg_core::VisibleObject>,
+    count: impl FnOnce(&ZoneExpr, &Pred) -> usize,
+) -> Quantity {
+    match operand {
+        Amount::Count {
+            set: SetExpr::Matching { zone, filter },
+        } => Quantity::from(i64::try_from(count(zone, filter)).expect("bounded visible objects")),
+        Amount::CountersOn {
+            object: Ref::Source,
+            counter: Some(counter),
+        } => source.map_or_else(Quantity::zero, |object| object.counter_count(counter)),
+        Amount::Times { factor, of } => {
+            let mut value = repeated_amount(of, source, count);
+            value.multiply(factor);
+            value
+        }
+        _ => Quantity::zero(),
+    }
+}
+
 impl Planner<'_> {
     fn tap_helper(&self, source: &Source<'_>) -> Option<usize> {
         let filter = source.tap_other.as_ref()?;
@@ -86,42 +109,39 @@ impl Planner<'_> {
                 devotion(self.view, self.view.viewer, color)
             });
         }
-        let ManaProduction::Counted {
-            filter,
-            factor,
-            zone,
-            ..
-        } = &source.production
-        else {
+        let ManaProduction::Repeated { count, .. } = &source.production else {
             return source.amount.clone();
         };
-        let count = self
-            .view
-            .objects
-            .iter()
-            .enumerate()
-            .filter(|(index, object)| {
-                let mut facts = mtg_core::query::in_view(self.view, object);
-                if *index == source.object_index || self.tapped[*index] {
-                    facts = facts.after_tap();
-                }
-                // Reserved convokers and improvisers are still untapped during
-                // mana production (CR 601.2g–h). Require a match in both states
-                // so a reserved tap can never improve the counted mana quote.
-                mtg_core::query::matches_zone_pred(&facts, self.view.viewer, zone, filter).is_yes()
-                    && (!self.reserved.contains(&&object.handle)
-                        || mtg_core::query::matches_zone_pred(
-                            &facts.after_tap(),
-                            self.view.viewer,
-                            zone,
-                            filter,
-                        )
-                        .is_yes())
-            })
-            .count();
-        let mut amount = Quantity::from(i64::try_from(count).expect("bounded visible objects"));
-        amount.multiply(factor);
-        amount
+        repeated_amount(
+            count,
+            self.view.objects.get(source.object_index),
+            |zone, filter| {
+                self.view
+                    .objects
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, object)| {
+                        let mut facts = mtg_core::query::in_view(self.view, object);
+                        if *index == source.object_index || self.tapped[*index] {
+                            facts = facts.after_tap();
+                        }
+                        // Reserved convokers and improvisers are still untapped during
+                        // mana production (CR 601.2g–h). Require a match in both states
+                        // so a reserved tap can never improve the counted mana quote.
+                        mtg_core::query::matches_zone_pred(&facts, self.view.viewer, zone, filter)
+                            .is_yes()
+                            && (!self.reserved.contains(&&object.handle)
+                                || mtg_core::query::matches_zone_pred(
+                                    &facts.after_tap(),
+                                    self.view.viewer,
+                                    zone,
+                                    filter,
+                                )
+                                .is_yes())
+                    })
+                    .count()
+            },
+        )
     }
 
     fn balance(&self, color: &Color, nested: bool) -> Quantity {
@@ -177,7 +197,7 @@ impl Planner<'_> {
                 })
                 .filter(|(_, source)| deficit.is_none_or(|color| source.colors.contains(&color)))
                 .filter(|(_, source)| {
-                    !matches!(source.production, ManaProduction::Counted { .. })
+                    !matches!(source.production, ManaProduction::Repeated { .. })
                         || self.amount(source, None) > Quantity::zero()
                 })
                 .min_by_key(|(index, source)| {
@@ -185,7 +205,8 @@ impl Planner<'_> {
                     let mut useful = Quantity::zero();
                     let color = deficit.or_else(|| source.colors.first().copied());
                     let symbols = match &source.production {
-                        ManaProduction::Fixed { symbols } => symbols.as_slice(),
+                        ManaProduction::Fixed { symbols }
+                        | ManaProduction::Repeated { symbols, .. } => symbols.as_slice(),
                         _ => color.as_slice(),
                     };
                     let output = self.amount(source, color);
@@ -246,17 +267,15 @@ impl Planner<'_> {
                 source.colors.clone()
             };
             let color = match source.production {
-                ManaProduction::Fixed { .. }
-                | ManaProduction::Counted { .. }
-                | ManaProduction::SourceCounters { .. } => None,
+                ManaProduction::Fixed { .. } | ManaProduction::Repeated { .. } => None,
                 _ => deficit
                     .filter(|color| colors.contains(color))
                     .or_else(|| colors.first().copied()),
             };
             let symbols = match &source.production {
-                ManaProduction::Counted { color, .. }
-                | ManaProduction::SourceCounters { color, .. } => std::slice::from_ref(color),
-                ManaProduction::Fixed { symbols } => symbols.as_slice(),
+                ManaProduction::Fixed { symbols } | ManaProduction::Repeated { symbols, .. } => {
+                    symbols.as_slice()
+                }
                 _ => color.as_slice(),
             };
             let amount = self.amount(source, color);
@@ -507,10 +526,15 @@ fn production_colors(
         ManaProduction::Fixed { symbols } => symbols.clone(),
         ManaProduction::SourceChosenColor => vec![],
         ManaProduction::Instead { .. } => vec![],
-        ManaProduction::Counted { color, .. } => vec![*color],
-        ManaProduction::SourceCounters { color, counter } => source
-            .filter(|o| o.counter_count(counter) > Quantity::zero())
-            .map_or_else(Vec::new, |_| vec![*color]),
+        // Counted board sources may become productive as earlier sources
+        // tap. The planner checks their live projected count before use.
+        ManaProduction::Repeated { symbols, count } => {
+            if repeated_amount(count, source, |_, _| 1) > Quantity::zero() {
+                symbols.clone()
+            } else {
+                vec![]
+            }
+        }
         ManaProduction::Bundles { options } => options.iter().flatten().copied().collect(),
         ManaProduction::AnyColor => vec![Color::W, Color::U, Color::B, Color::R, Color::G],
         ManaProduction::ChooseDevotion {} => [Color::W, Color::U, Color::B, Color::R, Color::G]
@@ -597,22 +621,23 @@ fn could_produce_table(
                     controller,
                     colors_only,
                 } => reads.push((index, *controller, *colors_only)),
-                ManaProduction::Counted {
-                    color,
-                    filter,
-                    zone,
-                    ..
-                } => {
-                    if view.objects.iter().any(|object| {
-                        mtg_core::query::matches_zone_pred(
-                            &mtg_core::query::in_view(view, object),
-                            o.controller,
-                            zone,
-                            filter,
-                        )
-                        .is_yes()
-                    }) {
-                        types.insert(*color);
+                ManaProduction::Repeated { symbols, count } => {
+                    let value = repeated_amount(count, Some(o), |zone, filter| {
+                        view.objects
+                            .iter()
+                            .filter(|object| {
+                                mtg_core::query::matches_zone_pred(
+                                    &mtg_core::query::in_view(view, object),
+                                    o.controller,
+                                    zone,
+                                    filter,
+                                )
+                                .is_yes()
+                            })
+                            .count()
+                    });
+                    if value > Quantity::zero() {
+                        types.extend(symbols);
                     }
                 }
                 production => {
@@ -787,9 +812,6 @@ pub(super) fn plan_with_reservations(
                         handle: &o.handle,
                         amount: match &production {
                             ManaProduction::Choose { amount, .. } => amount.clone(),
-                            ManaProduction::SourceCounters { counter, .. } => {
-                                o.counter_count(counter)
-                            }
                             _ => 1.into(),
                         },
                         land,
@@ -1300,9 +1322,15 @@ mod tests {
         ) else {
             panic!("frozen Cradle must lower")
         };
-        let ManaProduction::Counted { filter, .. } = &mut definition.mana_abilities[0].production
+        let ManaProduction::Repeated { count, .. } = &mut definition.mana_abilities[0].production
         else {
-            panic!("expected counted production")
+            panic!("expected repeated production")
+        };
+        let Amount::Count {
+            set: SetExpr::Matching { filter, .. },
+        } = count.as_mut()
+        else {
+            panic!("expected a board count")
         };
         filter.0.push(mtg_contracts::kir::Atom::Untapped);
         catalog.definitions.push(*definition);

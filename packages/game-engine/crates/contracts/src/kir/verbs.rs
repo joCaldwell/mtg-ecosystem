@@ -1,5 +1,6 @@
 //! Verbs and their operands: one game action each.
 use super::*;
+use crate::{ManaProduction, ManaUnitRule};
 
 // ---------------------------------------------------------------------------
 // Verb operands
@@ -247,13 +248,6 @@ pub enum TokenSpec {
     Creature { spec: CreatureToken },
     /// CR 111.10: a predefined token.
     Predefined { kind: PredefinedToken },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "mana", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ManaSpec {
-    /// `amount` mana of one color (CR 106.1).
-    Color { color: Color, amount: Amount },
 }
 
 /// A bounded selection from a privately inspected library prefix (CR 608.2d,
@@ -710,7 +704,9 @@ pub enum Verb {
     /// CR 106.4.
     AddMana {
         player: PlayerExpr,
-        mana: ManaSpec,
+        production: ManaProduction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spend_restriction: Option<ManaUnitRule>,
     },
     /// CR 701.23.
     Search {

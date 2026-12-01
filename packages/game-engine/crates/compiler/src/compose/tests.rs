@@ -137,6 +137,32 @@ fn card(kind: CardKind) -> Card<'static> {
 }
 
 #[test]
+fn rose_sacrifice_clause_does_not_become_a_stack_mana_trigger() {
+    const CRIME_NOVELIST: &str =
+        include_str!("../../../../tests/fixtures/cards/5996b1d0-7fe3-4fec-8730-9db901d887b1.json");
+    const ROSE: &str =
+        include_str!("../../../../tests/fixtures/cards/5a721c27-3e02-4f60-995e-b29d678d93b3.json");
+    let rose: serde_json::Value = serde_json::from_str(ROSE).unwrap();
+    let trigger = &rose["faces"][0]["result"]["lines"][2];
+    assert_eq!(trigger["ok"], true);
+    // The separate raid line has no frozen AST. Use only the exact parsed
+    // sacrifice clause in a checked synthetic one-ability card.
+    let edited = edit_source(CRIME_NOVELIST, |row| {
+        row["source"]["oracle_text"] = trigger["text"].clone();
+        let face = &mut row["faces"][0]["result"];
+        face["lines"] = json!([trigger]);
+        face["abilities"] = json!([trigger["ability"]]);
+    });
+    let failure = lower_current(&edited).unwrap_err();
+    assert!(
+        failure.unsupported
+            && !failure.path.is_empty()
+            && failure.reason.contains("trigger mana origin"),
+        "{failure:?}"
+    );
+}
+
+#[test]
 fn frozen_temporal_operands_carry_their_exact_window_and_fields() {
     const MANIFEST: &str = crate::fixtures::CURRENT_HEADER_FILE;
     let accepted = mtg_contracts::accepted_archives().unwrap();

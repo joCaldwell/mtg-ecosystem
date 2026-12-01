@@ -290,32 +290,29 @@ fn modal_ability_executable_shape_is_closed() {
 /// CR 605.1a: a modal activation with a mode that adds mana would be a mana
 /// ability, which never uses the stack; it rejects by name instead of
 /// lowering as a modal stack activation. No frozen record has one, and a
-/// changed record fails the archive's span coverage first, so the guard the
-/// activated block runs on its effects is checked on Goblin Cratermaker's
-/// frozen effects with one mode replaced.
+/// changed record fails the archive's span coverage first, so exercise the
+/// activated classifier on Goblin Cratermaker's frozen block with one mode
+/// replaced. The other mode's target does not apply to this one (CR 700.2c).
 #[test]
 fn a_modal_activation_that_adds_mana_rejects_by_name() {
     let row: serde_json::Value = serde_json::from_str(GOBLIN_CRATERMAKER).unwrap();
-    let ability = row["faces"][0]["result"]["abilities"]
+    let mut ability = row["faces"][0]["result"]["abilities"]
         .as_array()
         .unwrap()
         .iter()
         .find(|a| a["kind"] == "activated")
         .unwrap()
         .clone();
-    let effects = ability["effects"].as_array().unwrap().clone();
-    let typed = Vec::<ast::Sentence>::deserialize(&ability["effects"]).unwrap();
-    assert!(modal::declared(&typed));
-    modal::reject_mana_modes(&typed).unwrap();
-    let mut mana = effects;
-    mana[0]["steps"][0]["options"][1]["effects"] = json!([{"steps": [{
+    let typed = ast::Ability::deserialize(&ability).unwrap();
+    assert!(!is_mana_activation(&typed).unwrap());
+    ability["effects"][0]["steps"][0]["options"][1]["effects"] = json!([{"steps": [{
         "effect": "add-mana",
         "who": {"player": "you"},
         "mana": {"mana": "fixed", "symbols": ["C", "C"]}
     }]}]);
-    let typed = Vec::<ast::Sentence>::deserialize(json!(mana)).unwrap();
+    let typed = ast::Ability::deserialize(ability).unwrap();
     assert_eq!(
-        modal::reject_mana_modes(&typed).unwrap_err().reason,
+        is_mana_activation(&typed).unwrap_err().reason,
         "verb:modal:mana_ability"
     );
 }
