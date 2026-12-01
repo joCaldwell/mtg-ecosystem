@@ -6,7 +6,6 @@
 use super::*;
 use crate::step_shape::{PlainMove, is_evaluated, plain_move, reads_x};
 
-mod referent;
 pub(crate) mod card_result;
 mod combat;
 mod continuous;
@@ -17,6 +16,7 @@ mod destroy;
 mod discard;
 mod draw;
 mod exile;
+mod referent;
 pub(crate) use exile::exile_until_cast;
 mod for_each;
 mod gain_abilities;

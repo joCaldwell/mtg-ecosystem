@@ -43,7 +43,7 @@ pub(super) fn lower(
         return Err(step("move-zone", "entry_modifier"));
     }
     uncounted(cx)?;
-    let what = what.as_ref().clone();
+    let what = what.as_ref();
     // CR 110.2a and 614.1c: a permanent card from your graveyard enters
     // under your control, tapped when the move specifies it.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
@@ -51,7 +51,7 @@ pub(super) fn lower(
         if order.is_some() || who.is_some() || *tapped == Some(false) {
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
-        if let Some((what, slot)) = card_result::movement_result(cx, &what)? {
+        if let Some((what, slot)) = card_result::movement_result(cx, what)? {
             let controller = match controller {
                 Some(ast::EffectMoveZoneController::Owner) => PlayerExpr::OwnerOf {
                     object: Ref::Target {
@@ -76,7 +76,7 @@ pub(super) fn lower(
             controller: PlayerExpr::you(cx.context),
             tapped: *tapped == Some(true),
         };
-        if let Some(set) = graveyard_set(cx, &what)? {
+        if let Some(set) = graveyard_set(cx, what)? {
             if !matches!(&set, SetExpr::Matching { zone: kir::ZoneExpr::Graveyard { of }, .. } if of.is_you())
             {
                 return Err(operand("set", "graveyard_entry_owner"));
@@ -86,10 +86,10 @@ pub(super) fn lower(
                 to: entry,
             }));
         }
-        if let Some(choice) = chosen(cx, &what, entry)? {
+        if let Some(choice) = chosen(cx, what, entry)? {
             return Ok(choice);
         }
-        let slot = bind_graveyard_target(cx.program, cx.slots, &what, false)?;
+        let slot = bind_graveyard_target(cx.program, cx.slots, what, false)?;
         if controller.is_none()
             && matches!(
                 cx.program.targets[slot as usize].domain,
@@ -113,12 +113,12 @@ pub(super) fn lower(
     if who.is_some() || controller.is_some() {
         return Err(step("move-zone", "mover"));
     }
-    if matches!(&what, ast::ObjectRef::Target(t) if t.filter.zone.as_deref().is_some_and(|zone| zone.zone == ast::Zone::Graveyard))
+    if matches!(what, ast::ObjectRef::Target(t) if t.filter.zone.as_deref().is_some_and(|zone| zone.zone == ast::Zone::Graveyard))
     {
         // CR 400.3, 401.4: "your library" denotes the owner’s library
         // only when the target is restricted to your graveyard, and "their
         // library" only when it is restricted to an opponent's.
-        let ast::ObjectRef::Target(target) = &what else {
+        let ast::ObjectRef::Target(target) = what else {
             unreachable!("graveyard target");
         };
         let graveyard_owner = target
@@ -150,24 +150,24 @@ pub(super) fn lower(
         ) {
             return Err(step("move-zone", "graveyard_target_destination"));
         }
-        let slot = bind_graveyard_target(cx.program, cx.slots, &what, own_library)?;
+        let slot = bind_graveyard_target(cx.program, cx.slots, what, own_library)?;
         return Ok(Instruction::move_target(slot, destination, cx.source_block));
     }
     let to = lower_zone_destination(to)?;
-    if let Some(object) = referent::successor(cx, &what, &to)? {
+    if let Some(object) = referent::successor(cx, what, &to)? {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::One { object },
             to,
         }));
     }
     // CR 400.7: "this <permanent>" names the source's battlefield incarnation.
-    if is_this_permanent(&what) && cx.context != Context::Spell {
+    if is_this_permanent(what) && cx.context != Context::Spell {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::source(),
             to,
         }));
     }
-    if let Some(object) = attached_host(cx, &what, false)? {
+    if let Some(object) = attached_host(cx, what, false)? {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::One { object },
             to,
@@ -175,10 +175,10 @@ pub(super) fn lower(
     }
     // CR 400.3, 401.4: any legal permanent can move to the top. Keep
     // the existing plain-creature cell for the unqualified occurrence.
-    let slot = if to == Destination::OwnerLibraryTop && is_creature_target(&what) {
-        bind_creature_target(cx.program, cx.slots, &what)?
+    let slot = if to == Destination::OwnerLibraryTop && is_creature_target(what) {
+        bind_creature_target(cx.program, cx.slots, what)?
     } else {
-        bind_permanent_target(cx.program, cx.slots, &what)?
+        bind_permanent_target(cx.program, cx.slots, what)?
     };
     Ok(Instruction::move_target(slot, to, cx.source_block))
 }

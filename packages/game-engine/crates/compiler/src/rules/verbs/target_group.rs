@@ -115,7 +115,10 @@ pub(super) fn announce_chosen(
             *what = declared.clone();
         }
     }
-    crate::references::copied_sentences(std::slice::from_ref(sentence), std::slice::from_ref(&copy));
+    crate::references::copied_sentences(
+        std::slice::from_ref(sentence),
+        std::slice::from_ref(&copy),
+    );
     copy
 }
 

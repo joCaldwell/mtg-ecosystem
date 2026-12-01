@@ -242,7 +242,10 @@ pub(super) fn lower_reflexive(
 ) -> Result<Instruction, Failure> {
     let original = sentence;
     let mut sentence = sentence.clone();
-    crate::references::copied_sentences(std::slice::from_ref(original), std::slice::from_ref(&sentence));
+    crate::references::copied_sentences(
+        std::slice::from_ref(original),
+        std::slice::from_ref(&sentence),
+    );
     if let [ast::Effect::Damage(damage)] = sentence.steps.as_mut_slice()
         && matches!(damage.source.as_ref(), ast::ObjectRef::It(_))
     {

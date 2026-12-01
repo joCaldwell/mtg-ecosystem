@@ -48,7 +48,6 @@ fn kernel_event_players_belong_to_the_trigger_that_supplies_them() {
     );
 }
 
-
 /// One block with a single resolved reference entry.
 fn reference_block(path: &str, resolved: Value) -> resolution::Resolution {
     let card = json!({"artifactKind":"oracle-resolution","schemaVersion":1,"faces":[{"sourceFaceIndex":0,

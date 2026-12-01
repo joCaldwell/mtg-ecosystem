@@ -231,8 +231,11 @@ impl Walker<'_> {
             }
         }
         // "It deals 3 damage to target opponent and 3 damage to …": a
-        // recipient is not a later instruction's damage source.
+        // recipient is not a later instruction's damage source "it"; "that
+        // creature" restates one ("That creature deals damage equal to its
+        // power to this creature").
         if matches!(named, Named::Target(_) | Named::Selection)
+            && anaphor.it
             && at.ends_with("/to/ref")
             && path.ends_with("/source")
         {

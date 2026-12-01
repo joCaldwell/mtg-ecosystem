@@ -44,7 +44,10 @@ pub(super) fn edit_source<'a>(
 /// Synthetic neighbors test semantic lowering after the printed verifier.
 /// Read the seed through the exact input route, then edit the same card input
 /// the verifier normally hands to composition.
-pub(super) fn edited_card(archive: &AcceptedArchive, edited: &EditedSource) -> Result<CardSource, Failure> {
+pub(super) fn edited_card(
+    archive: &AcceptedArchive,
+    edited: &EditedSource,
+) -> Result<CardSource, Failure> {
     let verified = ArchiveEvidence::verify_fixture(archive, &edited.original)?.unwrap();
     let mut card = ingest::read_card(verified.card_input())?;
     let shape = &edited.row["source"];

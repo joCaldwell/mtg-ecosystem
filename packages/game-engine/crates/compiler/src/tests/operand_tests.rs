@@ -796,4 +796,3 @@ fn printed_stars_need_their_characteristic_defining_ability() {
         assert_eq!(code(failure), expected);
     }
 }
-

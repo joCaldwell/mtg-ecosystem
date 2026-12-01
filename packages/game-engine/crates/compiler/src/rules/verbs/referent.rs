@@ -10,10 +10,10 @@
 //! or a referent KIR cannot name here, rejects at a located operand code.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use crate::references::{self, Resolved};
-use crate::resolution::vocabulary::{PlayerRelation, RefEntry, ResolvedRef};
 #[cfg(test)]
 use crate::reference_trace::{self, Bound};
+use crate::references::{self, Resolved};
+use crate::resolution::vocabulary::{PlayerRelation, RefEntry, ResolvedRef};
 
 /// CR 608.2c: the object `object` names.
 pub(super) fn resolve(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
@@ -157,10 +157,7 @@ pub(super) fn target(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Fa
 /// owner of an announced target object (read from last known information
 /// once it left). Other players ("that player" an event names) are bound by
 /// the trigger's pattern; `None` leaves them to it.
-pub(super) fn player(
-    cx: &StepCx<'_>,
-    who: &ast::PlayerRef,
-) -> Result<Option<PlayerExpr>, Failure> {
+pub(super) fn player(cx: &StepCx<'_>, who: &ast::PlayerRef) -> Result<Option<PlayerExpr>, Failure> {
     let Some(resolved) = references::player(who) else {
         return Ok(None);
     };

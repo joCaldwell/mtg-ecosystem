@@ -206,5 +206,3 @@ fn lookup(address: usize) -> Option<Resolved> {
             .and_then(|table| table.nodes.get(&address).cloned())
     })
 }
-
-

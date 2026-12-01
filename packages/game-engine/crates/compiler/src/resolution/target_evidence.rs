@@ -114,7 +114,6 @@ impl<'a> Paths<'a> {
         }
     }
 
-
     pub(crate) fn effect(&self, path: &str) -> Option<&'a ast::Effect> {
         match self.0.get(path)? {
             ast::AbilityNode::Effect(effect) => Some(effect),
