@@ -36,7 +36,7 @@ pub enum Cond {
         condition: Box<Cond>,
     },
     /// CR 602.5: a measurement only an activation condition reads, compared
-    /// with a fixed number ([`super::ActivationCondition`]).
+    /// with a fixed number ([`super::check_cond`]).
     Measured {
         measure: super::Measure,
         cmp: Cmp,

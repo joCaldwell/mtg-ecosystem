@@ -126,6 +126,24 @@ pub enum Atom {
 }
 
 impl Atom {
+    /// CR 110.4a: "a permanent card" is an artifact, battle, creature,
+    /// enchantment, land, or planeswalker card. Battle cards are rejected at
+    /// admission (see [`crate::CardKind`]), so these five are complete. Every
+    /// printed "permanent card" filter lowers through this one atom.
+    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    pub fn permanent_card() -> Self {
+        use crate::CardKind;
+        Self::AnyType {
+            kinds: vec![
+                CardKind::Artifact,
+                CardKind::Creature,
+                CardKind::Enchantment,
+                CardKind::Land,
+                CardKind::Planeswalker,
+            ],
+        }
+    }
+
     /// Evaluates the characteristic-only atoms shared by object queries and mana payment.
     pub fn matches_characteristics(&self, c: &crate::Characteristics) -> Option<bool> {
         Some(match self {

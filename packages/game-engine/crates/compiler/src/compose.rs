@@ -21,6 +21,7 @@ mod alternate_spell;
 mod antecedent_tests;
 pub(crate) mod attached_player;
 mod block_account;
+pub(crate) mod condition;
 mod conditional_mana;
 pub(crate) mod control;
 mod costs;
@@ -412,7 +413,7 @@ fn trigger_event(
     // CR 603.4: the clause is read against the event; a clause no row reads
     // rejects after the effects, so an effect rejection names the effect.
     let intervening = condition
-        .map(|condition| events::intervening(condition, trigger, &pattern))
+        .map(|condition| events::intervening(condition, &pattern))
         .transpose();
     let mut condition = TriggerCondition::Event {
         pattern,
@@ -423,7 +424,7 @@ fn trigger_event(
     };
     if let Ok(Some(clause)) = &intervening {
         let TriggerCondition::Event { intervening_if, .. } = &mut condition;
-        *intervening_if = Some(clause.condition());
+        *intervening_if = Some(clause.clone());
     }
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     match body {

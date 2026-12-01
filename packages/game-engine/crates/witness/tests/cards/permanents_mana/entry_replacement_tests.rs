@@ -31,6 +31,10 @@ fn catalog() -> Catalog {
         include_str!(
             "../../../../../tests/fixtures/cards/85573a3d-2993-491a-8f8d-bbdb844fa84e.json"
         ),
+        // Turbulent Crater: "unless your opponents control eight or more lands".
+        include_str!(
+            "../../../../../tests/fixtures/cards/e86a0b64-fe4a-4ea8-99e8-35860dbac765.json"
+        ),
         // Woodland Changeling: every creature type in every zone (CR 702.73a).
         include_str!(
             "../../../../../tests/fixtures/cards/338f0ab6-f744-4e5a-a358-05e71b93758d.json"
@@ -54,26 +58,49 @@ fn catalog() -> Catalog {
 
 #[test]
 fn conditional_entry_counts_only_existing_permanents_and_live_opponents() {
-    for (name, existing, seats, tapped) in [
-        ("Glacial Fortress", &[][..], 2, true),
-        ("Glacial Fortress", &["Plains"][..], 2, false),
-        ("Seachrome Coast", &["Forest", "Forest"][..], 2, false),
+    // (land, lands you control, lands each opponent controls, seats, tapped)
+    for (name, existing, theirs, seats, tapped) in [
+        ("Glacial Fortress", &[][..], &[][..], 2, true),
+        ("Glacial Fortress", &["Plains"][..], &[][..], 2, false),
+        (
+            "Seachrome Coast",
+            &["Forest", "Forest"][..],
+            &[][..],
+            2,
+            false,
+        ),
         (
             "Seachrome Coast",
             &["Forest", "Forest", "Forest"][..],
+            &[][..],
             2,
             true,
         ),
-        ("Deserted Beach", &["Forest"][..], 2, true),
-        ("Deserted Beach", &["Forest", "Forest"][..], 2, false),
-        ("Sea of Clouds", &[][..], 2, true),
-        ("Sea of Clouds", &[][..], 3, false),
+        ("Deserted Beach", &["Forest"][..], &[][..], 2, true),
+        (
+            "Deserted Beach",
+            &["Forest", "Forest"][..],
+            &[][..],
+            2,
+            false,
+        ),
+        ("Sea of Clouds", &[][..], &[][..], 2, true),
+        ("Sea of Clouds", &[][..], &[][..], 3, false),
+        // Opponents' lands are summed across opponents; yours never count.
+        ("Turbulent Crater", &[][..], &[4, 4][..], 3, false),
+        ("Turbulent Crater", &[][..], &[4, 3][..], 3, true),
+        ("Turbulent Crater", &["Forest"; 8][..], &[3][..], 3, true),
     ] {
         let mut board = Board::new(catalog(), "entry-replacement-witness")
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand(name, 0, 0, true);
         for land in existing {
             board = board.permanent_or_hand(land, 0, 0, false);
+        }
+        for (seat, &count) in (1u8..).zip(theirs) {
+            for _ in 0..count {
+                board = board.permanent_or_hand("Swamp", seat, seat, false);
+            }
         }
         let mut game = Game::new(board.libraries("Forest", 4).prepare());
         for seat in (seats..4).rev() {

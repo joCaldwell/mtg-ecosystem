@@ -51,6 +51,7 @@ const GRIM_CAPTAINS_LOCKER: &str = record!("29931e18-9dac-46fe-b9a4-72d838d79882
 const AMARANTHINE_WALL: &str = record!("3c9fcda6-3ebc-4f9d-9f73-2bb4252d9420");
 const ONE_WITH_THE_STARS: &str = record!("0ab43fc3-53ec-4686-873d-8dbeee2634f4");
 const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
+const THRESHER_LIZARD: &str = record!("46a69558-fad1-4a04-9bb6-8f971bbbb038");
 
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);
@@ -1332,4 +1333,34 @@ fn lieutenants_follow_control_of_the_commander() {
     next_turn(&mut g);
     assert_eq!(g.current(isamaru).unwrap().controller, PlayerId(0));
     assert_lieutenants(&g, true, true);
+}
+
+/// CR 604.1, 611.3a: Thresher Lizard "gets +1/+2 as long as you have one
+/// or fewer cards in hand". With two cards in its controller's hand it is a
+/// 3/2; playing one makes it a 4/4. The opponent's larger hand is not read.
+#[test]
+fn thresher_lizard_reads_only_its_controllers_hand_size() {
+    let mut g = with(
+        board(&[THRESHER_LIZARD]),
+        &[
+            ("Thresher Lizard", 0, false),
+            ("Forest", 0, true),
+            ("Forest", 0, true),
+            ("Forest", 1, true),
+            ("Forest", 1, true),
+            ("Forest", 1, true),
+        ],
+    );
+    let lizard = object(&g, 0);
+    let pt = |g: &Game| {
+        let c = g.characteristics(lizard).unwrap();
+        (c.power.unwrap(), c.toughness.unwrap())
+    };
+    assert_eq!(pt(&g), (3.into(), 2.into()));
+    checked(&g);
+    let forest = object(&g, 1);
+    Driver::action(&mut g, Action::PlayLand { object: forest });
+    Driver::request(&mut g, u64::MAX);
+    assert_eq!(pt(&g), (4.into(), 4.into()));
+    checked(&g);
 }
