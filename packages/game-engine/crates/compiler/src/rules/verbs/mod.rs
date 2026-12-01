@@ -155,7 +155,11 @@ pub(crate) fn each_other_player(player: &ast::PlayerRef) -> bool {
 
 fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
     match who {
-        ast::PlayerRef::ThatPlayer(_) if let Some(player) = referent::player(cx, who)? => {
+        // CR 608.2c: "that player" or "they" the account resolved to a
+        // target player or a target's controller or owner.
+        ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::They(_)
+            if let Some(player) = referent::player(cx, who)? =>
+        {
             Ok(player)
         }
         ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::They(_) => {
@@ -1108,6 +1112,14 @@ pub(crate) fn append_spell_effects(
 /// reads its listed fields and rejects a step printing any other at that
 /// field; an effect without a verb module rejects under its own name.
 fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
+    // CR 115.1, 601.2c, 608.2d: a peeled optional's target chooser is
+    // announced through the step's own target path before its body reads
+    // it; the optional wrap then names that slot as the chooser.
+    if let Some((chooser, copy)) = compose::control::announced_decider(s) {
+        pilot_player(cx, chooser)?;
+        crate::references::copied(s, &copy);
+        return lower_step(cx, &copy);
+    }
     use ast::Effect as E;
     let name = s.tag();
     match s {
