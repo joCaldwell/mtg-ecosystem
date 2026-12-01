@@ -1509,6 +1509,7 @@ fn decider_field(
         (Some(one), None, _) => one,
         (None, _, [step @ ast::Effect::Sacrifice(sacrifice)])
             if sacrifice.optional.is_none()
+                && one_decider(&sacrifice.who)
                 && outcome == ast::PlayerFilterPrecedingAction::Performed =>
         {
             (0, step)
@@ -1520,6 +1521,24 @@ fn decider_field(
         None => "who",
     };
     Some(format!("steps/{index}/{field}"))
+}
+
+/// CR 118.12: a decision has one decider; a group of players ("each
+/// player sacrifices") records none.
+fn one_decider(player: &ast::PlayerRef) -> bool {
+    use ast::PlayerRef as P;
+    match player {
+        P::You(_)
+        | P::ThatPlayer(_)
+        | P::ThePlayer(_)
+        | P::They(_)
+        | P::Controller(_)
+        | P::Owner(_)
+        | P::DefendingPlayer(_) => true,
+        P::TargetOpponent(target) => target.count.is_none(),
+        P::TargetPlayer(target) => target.count.is_none(),
+        _ => false,
+    }
 }
 
 /// CR 603.2: the one player of the triggering event a later "that player"
