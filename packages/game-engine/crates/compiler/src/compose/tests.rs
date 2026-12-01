@@ -448,7 +448,9 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
             CostTerm::Object {
                 cost: ObjectCost::Chosen(ChosenObjectCost {
                     count: 2,
-                    filter: Pred(vec![Atom::Type { kind: CardKind::Artifact }]),
+                    filter: Pred(vec![Atom::Type {
+                        kind: CardKind::Artifact
+                    }]),
                     another: true,
                     minimum_power: None,
                     action: ChosenCostAction::Sacrifice,
@@ -528,18 +530,9 @@ fn chosen_object_cost_requires_a_recorded_complete_term() {
         "cls":"card","zone":{"zone":"graveyard","owner":"your"}},
         "count":{"amount":"fixed","value":3}}});
     for (term, printed) in [
-        (
-            discard.clone(),
-            "Discard two land cards",
-        ),
-        (
-            tap.clone(),
-            "Tap another untapped creature you control",
-        ),
-        (
-            exile,
-            "Exile three cards from your graveyard",
-        ),
+        (discard.clone(), "Discard two land cards"),
+        (tap.clone(), "Tap another untapped creature you control"),
+        (exile, "Exile three cards from your graveyard"),
     ] {
         let terms = costs(json!([term]));
         let mut line = SourceLine {

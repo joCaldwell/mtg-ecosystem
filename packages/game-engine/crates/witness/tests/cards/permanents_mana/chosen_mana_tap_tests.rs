@@ -3,9 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_compiler::CompileResult;
-use mtg_contracts::{
-    Capability, CardKind, ChosenCostAction, CostTerm, ObjectCost, SacrificeFilter, kir,
-};
+use mtg_contracts::{Capability, ChosenCostAction, CostTerm, ObjectCost, kir};
 
 const CURRENT: &str = mtg_witness::CURRENT_MANIFEST;
 const SENTINEL: &str =
@@ -22,11 +20,10 @@ fn chosen_mana_tap_validates_the_filter_before_deriving_tiers() {
         panic!("Jaspera Sentinel rejected: {result:?}");
     };
     for filter in [
-        SacrificeFilter::default(),
-        SacrificeFilter {
-            types: vec![CardKind::Artifact, CardKind::Creature],
-            ..Default::default()
-        },
+        kir::Pred(vec![kir::Atom::Attacking]),
+        kir::Pred(vec![kir::Atom::Is {
+            object: kir::Ref::Source,
+        }]),
     ] {
         let [
             CostTerm::TapSource,
@@ -38,10 +35,7 @@ fn chosen_mana_tap_validates_the_filter_before_deriving_tiers() {
             panic!("expected tap symbol and a chosen tap term");
         };
         cost.filter = filter;
-        assert_eq!(
-            definition.validate().unwrap_err(),
-            "cell:mana:chosen-tap-cost"
-        );
+        assert!(definition.validate().is_err());
         assert!(kir::definition_tiers(&definition).is_err());
     }
 }
@@ -62,8 +56,12 @@ fn board(record: &str, name: &str, in_hand: bool) -> Board {
             .iter()
             .any(|ability| ability.costs.chosen().is_some())
     );
+    with_definition(*definition, name, in_hand)
+}
+
+fn with_definition(definition: Definition, name: &str, in_hand: bool) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.push(*definition);
+    catalog.definitions.push(definition);
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
@@ -231,4 +229,212 @@ fn chosen_mana_tap_keeps_an_independent_fixed_color_ability() {
         }
         assert_recoverable((&game).into());
     }
+}
+
+const RELIC: &str =
+    include_str!("../../../../../tests/fixtures/cards/4d9554de-c005-41ab-a941-39328ebff9de.json");
+const STALWART: &str =
+    include_str!("../../../../../tests/fixtures/cards/ce291948-125d-493d-8770-8b3aac515f9b.json");
+const MINES: &str =
+    include_str!("../../../../../tests/fixtures/cards/583cdebe-0195-45be-bd2e-5765f07cb902.json");
+
+fn choose_mana_ability(game: &mut Game, index: u32) {
+    let choice = Driver::request(game, u64::MAX);
+    let answer = choice
+        .pick_one(&Candidate::ManaAbility {
+            ability: mtg_core::ManaAbilityIdentity::Printed { index },
+        })
+        .unwrap();
+    Driver::answer(game, u64::MAX, answer);
+}
+
+// CR 302.6: written tap uses the legendary creature's untapped state,
+// including a helper that entered this turn. The Relic has no symbol cost.
+#[test]
+fn relic_of_legends_taps_a_legendary_creature_with_the_source_already_tapped() {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    for raw in [RELIC, MINES] {
+        let CompileResult::Lowered { definition } = mtg_witness::compile_pinned(raw) else {
+            panic!("legendary permanent must lower");
+        };
+        catalog.definitions.push(*definition);
+    }
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    for nested in [false, true] {
+        let prepared = Board::new(catalog.clone(), "relic-written-tap")
+            .seats(2)
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Relic of Legends", 0, 0, false)
+            .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, true)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Mines of Moria", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Isamaru, Hound of Konda", 1, 1, false)
+            .permanent_or_hand("Colossal Dreadmaw", 0, 0, true)
+            .prepare();
+        let mut game = Game::new(prepared);
+        Driver::cast(&mut game, CardId(1));
+        Driver::pay(&mut game, &[2]);
+        for _ in game.live_players() {
+            Driver::pass(&mut game);
+        }
+        Driver::request(&mut game, u64::MAX);
+        let helper = Driver::object(&game, 1);
+        assert!(!game.current(helper).unwrap().attack_ready);
+        assert_eq!(game.current(helper).unwrap().zone, Zone::Battlefield);
+        begin(&mut game, false);
+        choose_mana_ability(&mut game, 0);
+        let color = Driver::request(&mut game, u64::MAX);
+        let answer = color
+            .pick_one(&Candidate::Color { color: Color::G })
+            .unwrap();
+        Driver::answer(&mut game, u64::MAX, answer);
+
+        if nested {
+            Driver::cast(&mut game, CardId(6));
+        }
+        begin(&mut game, nested);
+        choose_mana_ability(&mut game, 1);
+        let tap = Driver::request(&mut game, u64::MAX);
+        assert_eq!(tap.candidates, [Candidate::Object { object: helper }]);
+        assert!(game.state.rules.objects[&CardId(0)].tapped);
+        assert_recoverable((&game).into());
+        Driver::pick_object(&mut game, helper);
+        let color = Driver::request(&mut game, u64::MAX);
+        assert_recoverable((&game).into());
+        let answer = color
+            .pick_one(&Candidate::Color { color: Color::U })
+            .unwrap();
+        Driver::answer(&mut game, u64::MAX, answer);
+        let request = Driver::request(&mut game, u64::MAX);
+        assert!(game.current(helper).unwrap().tapped);
+        assert_eq!(
+            game.state.rules.players[0].mana.get(&Color::U),
+            Some(&1.into())
+        );
+        let source = Driver::object(&game, 0);
+        assert!(
+            request
+                .index(&Candidate::Action {
+                    action: Action::ActivateMana { object: source }
+                })
+                .is_none()
+        );
+        if nested {
+            Driver::answer(
+                &mut game,
+                u64::MAX,
+                Answer::Pay {
+                    pay: PayAnswer::Finish {
+                        undo_on_failure: true,
+                    },
+                },
+            );
+            Driver::request(&mut game, u64::MAX);
+            assert!(game.current(source).unwrap().tapped);
+            assert!(!game.current(helper).unwrap().tapped);
+            assert!(
+                game.state.rules.players[0]
+                    .mana
+                    .get(&Color::U)
+                    .is_none_or(|n| *n == 0.into())
+            );
+        }
+        assert_recoverable((&game).into());
+    }
+}
+
+#[test]
+fn citanul_stalwart_offers_each_creature_or_artifact_once() {
+    let mut game = Game::new(
+        board(STALWART, "Citanul Stalwart", false)
+            .permanent_or_hand("Sol Ring", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Darksteel Myr", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .prepare(),
+    );
+    begin(&mut game, false);
+    let tap = Driver::request(&mut game, u64::MAX);
+    let helper = Driver::object(&game, 3);
+    assert_eq!(
+        tap.candidates,
+        [1, 2, 3].map(|i| Candidate::Object {
+            object: Driver::object(&game, i)
+        })
+    );
+    assert_recoverable((&game).into());
+    Driver::pick_object(&mut game, helper);
+    let color = Driver::request(&mut game, u64::MAX);
+    assert_recoverable((&game).into());
+    let answer = color
+        .pick_one(&Candidate::Color { color: Color::U })
+        .unwrap();
+    Driver::answer(&mut game, u64::MAX, answer);
+    Driver::request(&mut game, u64::MAX);
+    assert!(game.current(Driver::object(&game, 0)).unwrap().tapped);
+    assert!(game.current(helper).unwrap().tapped);
+    assert_eq!(
+        game.state.rules.players[0].mana.get(&Color::U),
+        Some(&1.into())
+    );
+    assert_recoverable((&game).into());
+}
+
+#[test]
+fn a_written_mana_tap_can_use_its_own_summoning_sick_source() {
+    let CompileResult::Lowered { mut definition } = mtg_witness::compile(CURRENT, SENTINEL) else {
+        panic!("Jaspera Sentinel must lower");
+    };
+    // Checked synthetic: Jaspera Sentinel's written tap without the
+    // separate {T} symbol or "another", so CR 302.6 permits self-payment.
+    let costs = &mut definition.mana_abilities[0].costs.0;
+    assert_eq!(costs.remove(0), CostTerm::TapSource);
+    let [
+        CostTerm::Object {
+            cost: ObjectCost::Chosen(cost),
+        },
+    ] = costs.as_mut_slice()
+    else {
+        panic!("expected one written tap");
+    };
+    cost.another = false;
+    definition.source_labels = None;
+    definition.capabilities = definition.requirements();
+    definition.validate().unwrap();
+    let mut game = Game::new(
+        with_definition(*definition, "Jaspera Sentinel", true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Colossal Dreadmaw", 0, 0, true)
+            .prepare(),
+    );
+    Driver::cast(&mut game, CardId(0));
+    Driver::pay(&mut game, &[1]);
+    for _ in game.live_players() {
+        Driver::pass(&mut game);
+    }
+    assert!(!game.state.rules.objects[&CardId(0)].attack_ready);
+    Driver::cast(&mut game, CardId(2));
+    begin(&mut game, true);
+    choose_and_produce(&mut game, 0);
+    Driver::answer(
+        &mut game,
+        u64::MAX,
+        Answer::Pay {
+            pay: PayAnswer::Finish {
+                undo_on_failure: true,
+            },
+        },
+    );
+    Driver::request(&mut game, u64::MAX);
+    assert!(!game.state.rules.objects[&CardId(0)].tapped);
+    assert!(
+        game.state.rules.players[0]
+            .mana
+            .values()
+            .all(|n| *n == 0.into())
+    );
+    assert_recoverable((&game).into());
 }

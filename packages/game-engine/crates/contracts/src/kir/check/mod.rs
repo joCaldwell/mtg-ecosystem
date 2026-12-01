@@ -240,13 +240,14 @@ pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
         Atom::AnyOf { alternatives } => {
             alternatives.len() >= 2
                 && alternatives.iter().all(|alternative| {
-                    !alternative.is_empty() && cost_characteristic_predicate(alternative, battlefield)
+                    !alternative.is_empty()
+                        && cost_characteristic_predicate(alternative, battlefield)
                 })
         }
         Atom::Token | Atom::NotToken => battlefield,
         // The card audit already admits exactly the printed characteristic
         // reads, including fixed comparisons, at a hidden-card site.
-        _ => hidden_card_filter(&Pred(vec![atom.clone()])),
+        _ => Walk::library_card_atom(atom).is_ok(),
     })
 }
 

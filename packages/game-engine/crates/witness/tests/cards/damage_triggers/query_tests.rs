@@ -387,8 +387,12 @@ fn query_matches_expected_board_sets_on_derived_and_permitted_facts() {
     let filters = filters();
     let sacrifices = [
         Pred::creatures(),
-        Pred(vec![Atom::AnyType { kinds: vec![CardKind::Artifact, CardKind::Land] }]),
-        Pred(vec![Atom::Subtype { subtype: "Bear".into() }]),
+        Pred(vec![Atom::AnyType {
+            kinds: vec![CardKind::Artifact, CardKind::Land],
+        }]),
+        Pred(vec![Atom::Subtype {
+            subtype: "Bear".into(),
+        }]),
     ];
     let keywords = [
         KeywordAbility::Flying,
@@ -517,11 +521,7 @@ fn query_matches_expected_board_sets_on_derived_and_permitted_facts() {
                     seen.iter()
                         .map(|(view, object)| {
                             (
-                                controlled_pred(
-                                    &query::in_view(view, object),
-                                    you,
-                                    filter,
-                                ),
+                                controlled_pred(&query::in_view(view, object), you, filter),
                                 controlled_pred(*object, you, filter),
                             )
                         })

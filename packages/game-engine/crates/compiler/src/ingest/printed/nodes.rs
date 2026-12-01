@@ -109,12 +109,17 @@ impl<'a> BlockNodes<'a> {
                 let [TokenRun([line, start, end])] = node.span.as_slice() else {
                     return None;
                 };
-                if *line as usize != first || node.folds.as_ref().is_some_and(|folds| !folds.is_empty()) {
+                if *line as usize != first
+                    || node.folds.as_ref().is_some_and(|folds| !folds.is_empty())
+                {
                     return None;
                 }
                 let tokens = &lines[first].tokens;
-                Some((term, (tokens[*start as usize].n[0] as usize - offset)
-                    ..(tokens[*end as usize - 1].n[1] as usize - offset)))
+                Some((
+                    term,
+                    (tokens[*start as usize].n[0] as usize - offset)
+                        ..(tokens[*end as usize - 1].n[1] as usize - offset),
+                ))
             })
             .collect()
     }

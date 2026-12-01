@@ -811,7 +811,9 @@ pub(crate) fn lower_mana_ability(
             ));
         }
     } else if (!costs.taps_source()
-        && costs.chosen().is_none_or(|cost| cost.action != ChosenCostAction::Tap))
+        && costs
+            .chosen()
+            .is_none_or(|cost| cost.action != ChosenCostAction::Tap))
         || restriction.is_some()
     {
         return Err(unsupported("mana", "unsupported mana cost/restriction"));

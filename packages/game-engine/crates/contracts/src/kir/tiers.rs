@@ -443,7 +443,10 @@ fn reviewed_stack_activation(a: &crate::ActivatedAbility) -> bool {
             cost.action == ChosenCostAction::Sacrifice
                 && cost.count == 1
                 && cost.filter.0.iter().any(|atom| {
-                    matches!(atom, Atom::Type { .. } | Atom::AnyType { .. } | Atom::Subtype { .. })
+                    matches!(
+                        atom,
+                        Atom::Type { .. } | Atom::AnyType { .. } | Atom::Subtype { .. }
+                    )
                 })
                 && !a.cost.taps_source()
                 && !cost.another

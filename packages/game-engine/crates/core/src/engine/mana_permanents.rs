@@ -366,6 +366,41 @@ impl RulesTxn {
             .mana_ability_uses
             .contains(&self.mana_use_key(source, index))
     }
+    fn mana_receipt_tap_matches(&self, ability: &ManaAbility, receipt: &PermanentManaUndo) -> bool {
+        let chosen = ability
+            .costs
+            .chosen()
+            .filter(|cost| cost.action == ChosenCostAction::Tap);
+        match (chosen, receipt.tapped_other) {
+            (None, None) => true,
+            (Some(cost), Some(object)) if object == receipt.source.object => {
+                let facts = super::triggers::Frozen {
+                    facts: &receipt.source,
+                    token: self.state.rules.tokens.contains_key(&object.card),
+                    live: true,
+                };
+                !ability.taps_source()
+                    && !cost.another
+                    && !receipt.source.tapped
+                    && crate::query::is_controlled_permanent(&facts, receipt.player)
+                    && crate::query::matches_battlefield_pred(&facts, receipt.player, &cost.filter)
+                        .is_yes()
+            }
+            (Some(_), Some(_)) => true,
+            _ => false,
+        }
+    }
+
+    fn mana_receipt_can_pay_with_written_tap(&self, receipt: &PermanentManaUndo) -> bool {
+        let before = &receipt.source;
+        self.fact_definition(before.object, before.transforms, before.face_down)
+            .is_ok_and(|definition| {
+                definition.mana_abilities.iter().any(|ability| {
+                    !ability.taps_source() && self.mana_receipt_tap_matches(ability, receipt)
+                })
+            })
+    }
+
     /// Snapshot validation of a permanent mana receipt's condition evidence
     /// against the printed ability it names.
     pub(super) fn validate_mana_condition_receipt(
@@ -382,7 +417,7 @@ impl RulesTxn {
         // CR 122.1, 733.1: reversal restores exactly the counters the source
         // had as the activation began, which its captured facts also hold.
         // A ceased token keeps no definition to compare its identity with.
-        if receipt.source.object != source || receipt.tapped_other == Some(source) {
+        if receipt.source.object != source {
             return Err("mana receipt source mismatch".into());
         }
         Self::validate_fact_counters(&receipt.source)?;
@@ -416,6 +451,11 @@ impl RulesTxn {
         {
             return Err("invalid mana receipt counters".into());
         }
+        if receipt.tapped_other == Some(source)
+            && !self.mana_receipt_can_pay_with_written_tap(receipt)
+        {
+            return Err("mana receipt source cannot be its written tap subject".into());
+        }
         // Source costs can record a departure or death.
         // The facts still hold and the cost events name published batches.
         if receipt.ledger.records.iter().any(|record| {
@@ -436,7 +476,9 @@ impl RulesTxn {
                                     d.mana_abilities.iter().any(|a| {
                                         a.costs.chosen().is_some_and(|cost| {
                                             cost.action == ChosenCostAction::Sacrifice
-                                                && appearance.characteristics.has_type(CardKind::Creature)
+                                                && appearance
+                                                    .characteristics
+                                                    .has_type(CardKind::Creature)
                                                 && (!cost.another
                                                     || appearance.object != Some(source))
                                         })
@@ -1890,13 +1932,18 @@ impl RulesTxn {
                 // the receipt's mana/counter/use bookkeeping stay unchanged.
                 self.reconcile_controllers()?;
             } else {
+                let source_must_be_tapped = r.ability_use.is_none()
+                    && (r
+                        .tapped_other
+                        .is_none_or(|helper| helper == r.source.object)
+                        || !self.mana_receipt_can_pay_with_written_tap(r));
                 let o = self
                     .rules_mut()
                     .objects
                     .get_mut(&r.source.object.card)
                     .ok_or("missing surviving mana source")?;
                 if o.id == r.source.object && o.zone == Zone::Battlefield {
-                    if r.ability_use.is_none() && !o.tapped {
+                    if source_must_be_tapped && !o.tapped {
                         return Err("mana reversal source changed".into());
                     }
                     o.tapped = r.source.tapped;
@@ -1908,6 +1955,7 @@ impl RulesTxn {
             }
         }
         if let Some(tapped) = r.tapped_other
+            && tapped != r.source.object
             && let Some(object) = self.rules_mut().objects.get_mut(&tapped.card)
             && object.id == tapped
             && object.zone == Zone::Battlefield
@@ -2142,13 +2190,7 @@ impl RulesTxn {
             // ability: it carries evidence exactly when that ability has a
             // condition.
             if let Some(paid) = &a.paid {
-                if a.ability
-                    .costs
-                    .chosen()
-                    .is_some_and(|c| c.action == ChosenCostAction::Tap)
-                    != paid.tapped_other.is_some()
-                    || paid.kept == a.reversible()
-                {
+                if !self.mana_receipt_tap_matches(&a.ability, paid) || paid.kept == a.reversible() {
                     return Err("snapshot mana tap evidence invariant".into());
                 }
                 if a.ability.condition.is_some()

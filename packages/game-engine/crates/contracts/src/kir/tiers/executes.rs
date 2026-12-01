@@ -1975,9 +1975,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     && match cost.action {
                         ChosenCostAction::Sacrifice => d.flashback.is_some(),
                         ChosenCostAction::Discard => {
-                            d.has_graveyard_discard()
-                                && cost.count == 1
-                                && cost.filter.is_empty()
+                            d.has_graveyard_discard() && cost.count == 1 && cost.filter.is_empty()
                         }
                         _ => false,
                     }

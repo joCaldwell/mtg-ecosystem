@@ -2,8 +2,8 @@
 //! after targets and any mana window, then pay all terms in one rule step.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::{Atom, Pred};
 use ChosenCostAction::{Discard, ExileFromGraveyard, Sacrifice, Tap};
+use mtg_contracts::kir::{Atom, Pred};
 
 mod mana;
 
@@ -55,7 +55,9 @@ impl RulesTxn {
                     return Ok(Some(ChosenObjectCost {
                         minimum_power: None,
                         action: Discard,
-                        filter: Pred(vec![Atom::Type { kind: CardKind::Land }]),
+                        filter: Pred(vec![Atom::Type {
+                            kind: CardKind::Land,
+                        }]),
                         count: 1,
                         another: false,
                     }));
@@ -426,6 +428,7 @@ impl RulesTxn {
     pub(super) fn record_chosen_payment(
         &mut self,
         occurrences: Vec<OccurrenceResult>,
+        mut tap_facts: Vec<ObjectBefore>,
     ) -> Result<(), String> {
         let paid = occurrences
             .into_iter()
@@ -456,11 +459,11 @@ impl RulesTxn {
                     ),
                     _ => return Err("unexpected chosen-object payment outcome"),
                 };
-                let before = event
-                    .before
-                    .objects
-                    .into_iter()
-                    .find(|o| o.object == id)
+                let before = tap_facts
+                    .iter()
+                    .position(|facts| facts.object == id)
+                    .map(|index| tap_facts.swap_remove(index))
+                    .or_else(|| event.before.objects.into_iter().find(|o| o.object == id))
                     .ok_or("missing chosen-object payment facts")?;
                 Ok(PaidObject { before, outcome })
             })
@@ -607,7 +610,11 @@ impl RulesTxn {
         for object in chosen {
             let facts = super::triggers::Frozen {
                 facts: &object.before,
-                token: self.state.rules.tokens.contains_key(&object.before.object.card),
+                token: self
+                    .state
+                    .rules
+                    .tokens
+                    .contains_key(&object.before.object.card),
                 live: true,
             };
             if ((cost.another || reserve_source_tap && cost.action == Tap)
@@ -638,6 +645,9 @@ impl RulesTxn {
             || live.is_some_and(|o| o.id.incarnation < id.incarnation)
         {
             return Err("snapshot chosen-object payment identity invariant".into());
+        }
+        if paid.before.phased_out.is_some() {
+            return Err("snapshot phased-out chosen-object payment".into());
         }
         self.validate_fact_identity(&paid.before)?;
         let valid = match (&paid.outcome, action) {

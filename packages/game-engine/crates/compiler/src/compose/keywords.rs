@@ -1436,7 +1436,11 @@ pub(super) fn flashback(
                         filter: Pred(
                             [Atom::Type { kind }]
                                 .into_iter()
-                                .chain(subtypes.into_iter().map(|subtype| Atom::Subtype { subtype }))
+                                .chain(
+                                    subtypes
+                                        .into_iter()
+                                        .map(|subtype| Atom::Subtype { subtype }),
+                                )
                                 .collect(),
                         ),
                         count,

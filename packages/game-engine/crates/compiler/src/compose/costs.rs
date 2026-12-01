@@ -183,14 +183,18 @@ fn sacrifice_quality(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
         {
             return Err(unsupported_filter());
         }
-        atoms.push(Atom::Subtype { subtype: subtype.clone() });
+        atoms.push(Atom::Subtype {
+            subtype: subtype.clone(),
+        });
     }
     // CR 105.2: "a black creature" has that color.
     if let Some(colors) = &filter.colors {
         let [color] = colors.as_slice() else {
             return Err(unsupported_filter());
         };
-        atoms.push(Atom::Color { color: crate::operands::color(color) });
+        atoms.push(Atom::Color {
+            color: crate::operands::color(color),
+        });
     }
     atoms.extend(token);
     Ok(Pred(atoms))
@@ -199,16 +203,19 @@ fn sacrifice_quality(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
 /// CR 602.1a: an activated ability is printed "[cost]: [effect]", its cost a
 /// comma-separated list. Each AST term must be the printed term at the same
 /// position: `{T}` for tapping, the same mana symbols for mana, and a
-/// "Sacrifice" phrase for a sacrifice. Reference binding does not cover tap
-/// and mana terms, so this keeps a changed cost from lowering.
+/// "Sacrifice" phrase for a sacrifice. Chosen terms must instead occupy
+/// their full recorded P6 span in the pinned source.
 pub(super) fn printed(costs: &[ast::Cost], line: &SourceLine) -> Result<(), Failure> {
     let mismatch = || unsupported("compose.cost", "printed cost differs from the AST");
     let (text, _) = line.text.split_once(": ").ok_or_else(mismatch)?;
+    let end = text.len();
+    if costs.is_empty() {
+        return Err(mismatch());
+    }
     // An ability word and its dash precede the cost (CR 207.2c).
     let text = text
         .rsplit_once(" \u{2014} ")
         .map_or(text, |(_, rest)| rest);
-    let end = line.text.find(": ").ok_or_else(mismatch)?;
     let mut start = end - text.len();
     for (index, cost) in costs.iter().enumerate() {
         let chosen = matches!(cost, ast::Cost::Discard(_) | ast::Cost::TapObjects(_))
@@ -239,10 +246,7 @@ pub(super) fn printed(costs: &[ast::Cost], line: &SourceLine) -> Result<(), Fail
                 exile.from.as_deref().is_some_and(your_graveyard)
                     && term == "Exile this card from your graveyard"
             }
-            ast::Cost::Discard(_) | ast::Cost::TapObjects(_) | ast::Cost::Exile(_) => {
-                chosen::lower(cost)?;
-                true
-            }
+            ast::Cost::Discard(_) | ast::Cost::TapObjects(_) | ast::Cost::Exile(_) => chosen,
             other => return Err(unread(other)),
         };
         if !same {
@@ -252,7 +256,11 @@ pub(super) fn printed(costs: &[ast::Cost], line: &SourceLine) -> Result<(), Fail
             if term_end != end {
                 return Err(mismatch());
             }
-        } else if line.text.get(term_end..end).is_some_and(|rest| rest.starts_with(", ")) {
+        } else if line
+            .text
+            .get(term_end..end)
+            .is_some_and(|rest| rest.starts_with(", "))
+        {
             start = term_end + 2;
         } else {
             return Err(mismatch());

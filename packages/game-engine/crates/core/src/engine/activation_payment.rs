@@ -220,7 +220,20 @@ impl BoundCostTerm {
             cost: ObjectCost::Chosen(cost),
         } = &self.term
         {
-            if !txn.chosen_cost_payable(self.player, self.source, cost, &self.selected)? {
+            // CR 601.2h: bind the chosen tap predicate before the batch.
+            // In each position, the same subject must still be able to tap.
+            let payable = if cost.action == ChosenCostAction::Tap {
+                self.selected.iter().all(|&id| {
+                    txn.current(id).is_ok_and(|object| {
+                        object.present_on_battlefield()
+                            && object.controller == self.player
+                            && !txn.tapped_for_costs(object)
+                    })
+                })
+            } else {
+                txn.chosen_cost_payable(self.player, self.source, cost, &self.selected)?
+            };
+            if !payable {
                 return Err(ILLEGAL_ORDER.into());
             }
         } else {
@@ -555,12 +568,22 @@ impl RulesTxn {
         let stack = self.top()?.clone();
         let uncounterable =
             stack.kind.is_spell() && self.cast_spending_prevents_countering(&stack, cast)?;
-        let occurrences = payment.settle(self, order)?;
-        if let Some((chosen, cost)) = payment
+        let chosen = payment
             .terms
             .iter()
-            .find_map(|term| term.term.chosen_object().map(|cost| (term, cost)))
-        {
+            .find_map(|term| term.term.chosen_object().map(|cost| (term, cost)));
+        // Capture the same layered facts used to bind the cohort, before
+        // a source tap can affect them. Departures retain positional facts.
+        let tap_facts = match chosen {
+            Some((term, cost)) if cost.action == ChosenCostAction::Tap => term
+                .selected
+                .iter()
+                .map(|&id| self.object_before(id))
+                .collect::<Result<Vec<_>, _>>()?,
+            _ => vec![],
+        };
+        let occurrences = payment.settle(self, order)?;
+        if let Some((chosen, cost)) = chosen {
             if cost.action == ChosenCostAction::Sacrifice {
                 let records_cost_object = self.records_sacrificed_cost_object(&stack)?;
                 let entry = self
@@ -598,7 +621,7 @@ impl RulesTxn {
                             .cloned(),
                     );
                 }
-                self.record_chosen_payment(receipts)?;
+                self.record_chosen_payment(receipts, tap_facts)?;
             }
         }
         self.rules_mut()

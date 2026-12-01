@@ -1,9 +1,7 @@
 //! CR 118.3, 601.2f–h, 602.2b, 605.3: terms of a cost.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 
-use super::{
-    CardKind, Color, FunctioningZone, ManaCost, Quantity, RemoveCounterCost,
-};
+use super::{CardKind, Color, FunctioningZone, ManaCost, Quantity, RemoveCounterCost};
 use crate::kir::{Atom, Pred, cost_characteristic_predicate};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -227,7 +225,10 @@ impl ChosenObjectCost {
 /// types, additionally constrained by a subtype, color, or token status.
 fn sacrifice_predicate(filter: &Pred) -> bool {
     fn permanent_type(kind: &CardKind) -> bool {
-        matches!(kind, CardKind::Creature | CardKind::Artifact | CardKind::Enchantment | CardKind::Land)
+        matches!(
+            kind,
+            CardKind::Creature | CardKind::Artifact | CardKind::Enchantment | CardKind::Land
+        )
     }
 
     let mut type_count = 0;
@@ -238,13 +239,19 @@ fn sacrifice_predicate(filter: &Pred) -> bool {
         match atom {
             Atom::Type { kind } if type_count == 0 && permanent_type(kind) => type_count = 1,
             Atom::AnyType { kinds }
-                if type_count == 0 && kinds.len() >= 2 && kinds.iter().all(permanent_type)
-                    && kinds.iter().enumerate().all(|(index, kind)| !kinds[..index].contains(kind)) =>
+                if type_count == 0
+                    && kinds.len() >= 2
+                    && kinds.iter().all(permanent_type)
+                    && kinds
+                        .iter()
+                        .enumerate()
+                        .all(|(index, kind)| !kinds[..index].contains(kind)) =>
             {
                 type_count = kinds.len();
             }
             Atom::Subtype { subtype: name }
-                if !subtype && !name.is_empty()
+                if !subtype
+                    && !name.is_empty()
                     && name.chars().all(|c| c.is_ascii_alphabetic() || c == '-') =>
             {
                 subtype = true;

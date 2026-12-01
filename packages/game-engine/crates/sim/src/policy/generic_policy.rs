@@ -3,8 +3,8 @@
 use super::*;
 use mtg_contracts::{
     CardFace, Definition, FaceLayout, FunctioningZone, Instruction as I, KeywordAbility,
-    SpellProgram, SpellResolution, SpellTiming, StaticEffect, TargetDomain,
-    TargetSpec, TriggerCondition, announced_x, fixed, kernel,
+    SpellProgram, SpellResolution, SpellTiming, StaticEffect, TargetDomain, TargetSpec,
+    TriggerCondition, announced_x, fixed, kernel,
     kir::{self, SetExpr},
     source_object, target_object, target_player,
 };

@@ -1516,7 +1516,14 @@ fn compose_face(
                             &site,
                             |sentences| {
                                 direct_sentences(sentences)?;
-                                activation(&card, &costs, sentences, timing, block, &result.lines[block])
+                                activation(
+                                    &card,
+                                    &costs,
+                                    sentences,
+                                    timing,
+                                    block,
+                                    &result.lines[block],
+                                )
                             },
                             |a: &mut ActivatedAbility| &mut a.program,
                         )?;

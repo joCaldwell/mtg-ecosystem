@@ -321,6 +321,97 @@ fn source_tap_and_discard_pay_together() {
 }
 
 #[test]
+fn source_tap_and_chosen_sacrifice_can_pay_with_the_same_ready_creature() {
+    const ASSASSIN: &str = record!("35826db0-b6ff-47b5-be16-c5b878d9e842");
+    for (cast_source, sacrifice_source) in [(true, false), (false, false), (false, true)] {
+        let prepared = board(&[(ASSASSIN, None)])
+            .permanent_or_hand("Stronghold Assassin", 0, 0, cast_source)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .prepare();
+        let mut game = Game::new(prepared);
+        if cast_source {
+            Driver::cast(&mut game, CardId(0));
+            Driver::pay(&mut game, &[3, 4, 5]);
+            settle(&mut game);
+        }
+        let [source, other, target] = [0, 1, 2].map(|n| Driver::object(&game, n));
+        let action = activate(source, 0);
+        if cast_source {
+            assert!(!game.current(source).unwrap().attack_ready);
+            assert!(!actions(&mut game).contains(&action));
+            assert_recoverable((&game).into());
+            continue;
+        }
+
+        Driver::action(&mut game, action.clone());
+        Driver::pick_object(&mut game, target);
+        let choice = expect(&mut game, 0, Reason::SacrificeCost);
+        assert_eq!(offered_objects(&choice), [source, other]);
+        assert_recoverable((&game).into());
+        Driver::pick_object(&mut game, if sacrifice_source { source } else { other });
+        expect(&mut game, 0, Reason::Priority);
+        if sacrifice_source {
+            assert_eq!(zone(&game, 0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+        } else {
+            assert!(game.current(source).unwrap().tapped);
+            assert!(!actions(&mut game).contains(&action));
+        }
+        assert_recoverable((&game).into());
+    }
+}
+
+#[test]
+fn solitary_cell_offers_only_a_legendary_card_to_discard() {
+    const CELL: &str = record!("66a22b35-3dc0-4a74-8474-e73293403de6");
+    let prepared = board(&[(CELL, None)])
+        .permanent_or_hand("Solitary Cell", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 0, 0, true)
+        .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, true)
+        .libraries("Forest", 1)
+        .prepare();
+    let mut game = Game::new(prepared);
+    let [source, not_legendary, card] = [0, 2, 3].map(|n| Driver::object(&game, n));
+    Driver::action(&mut game, activate(source, 0));
+    Driver::pay(&mut game, &[1]);
+    let choice = expect(&mut game, 0, reason(ChosenCostAction::Discard));
+    assert_eq!(offered_objects(&choice), [card]);
+    assert_eq!(observation(&game, 1).decision, None);
+    assert!(
+        choice
+            .index(&Candidate::Object {
+                object: not_legendary
+            })
+            .is_none()
+    );
+    assert_recoverable((&game).into());
+    Driver::pick_object(&mut game, card);
+    expect(&mut game, 0, Reason::Priority);
+    assert_eq!(zone(&game, 3), Some(Zone::Graveyard { owner: PlayerId(0) }));
+    assert_eq!(zone(&game, 2), Some(Zone::Hand { owner: PlayerId(0) }));
+
+    let mut snapshot: Snapshot = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    let stack = &mut snapshot.state.rules.stack[0];
+    let mut entry = serde_json::to_value(&*stack).unwrap();
+    let legendary = &mut entry["chosen_payment"][1]["before"]["characteristics"]["legendary"];
+    assert_eq!(*legendary, true);
+    *legendary = false.into();
+    *stack = serde_json::from_value(entry).unwrap();
+    snapshot.state_sha256 = mtg_contracts::digest(&snapshot.state).unwrap();
+    let raw = mtg_contracts::canonical(&snapshot).unwrap();
+    assert!(matches!(
+        Game::restore(game.prepared.as_ref().clone(), &raw),
+        Err(error) if error.contains("chosen-object filter")
+    ));
+    settle(&mut game);
+    assert_eq!(hand_size(&game, 0), 2);
+}
+
+#[test]
 fn conditional_mana_funds_the_mana_portion_of_a_chosen_object_cost() {
     for (bear_controller, payable) in [(0, true), (1, false)] {
         let yard = Zone::Graveyard { owner: PlayerId(0) };
@@ -418,7 +509,11 @@ fn graveyard_exile_follows_mana_and_moves_only_own_cards() {
 
 #[test]
 fn rejects_random_discard_and_unaudited_graveyard_source_actions() {
-    for raw in [METEOR_STORM, HAUNTED_DEAD] {
+    for raw in [
+        METEOR_STORM,
+        HAUNTED_DEAD,
+        record!("76c036df-44f5-4021-b7fc-656147351341"),
+    ] {
         let result = mtg_witness::compile_pinned(raw);
         assert!(
             matches!(result, mtg_compiler::CompileResult::Unsupported { .. }),

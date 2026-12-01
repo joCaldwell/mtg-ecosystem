@@ -669,7 +669,9 @@ fn chosen_cost_shapes() -> Vec<Game> {
                 cost: ObjectCost::Chosen(ChosenObjectCost {
                     minimum_power: None,
                     action,
-                    filter: Pred::default(),
+                    filter: Pred(vec![mtg_contracts::kir::Atom::Type {
+                        kind: CardKind::Land,
+                    }]),
                     count: 1,
                     another: false,
                 }),

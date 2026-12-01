@@ -4,11 +4,7 @@
 use super::*;
 use mtg_contracts::kir::Pred;
 impl RulesTxn {
-    pub(crate) fn sacrifice_candidates(
-        &self,
-        player: PlayerId,
-        filter: &Pred,
-    ) -> Vec<ObjectId> {
+    pub(crate) fn sacrifice_candidates(&self, player: PlayerId, filter: &Pred) -> Vec<ObjectId> {
         self.state
             .rules
             .objects

@@ -1309,6 +1309,29 @@ mod tests {
         assert_eq!(plan[0].tap_other.as_ref(), Some(helper));
         assert_eq!(plan[0].color, Some(Color::U));
         assert!(plan_with_reservations(&catalog, &view, &cost, None, &[], &[helper]).is_none());
+        // A missing characteristic layer must decline the same object as
+        // the shared permitted-view predicate, even with a visible handle.
+        view.objects[1].characteristics = None;
+        let source = catalog
+            .definitions
+            .iter()
+            .find(|d| d.name == "Holdout Settlement")
+            .unwrap();
+        let predicate = &source
+            .mana_abilities
+            .iter()
+            .find_map(|a| a.costs.chosen())
+            .unwrap()
+            .filter;
+        assert_eq!(
+            query::matches_battlefield_pred(
+                &query::in_view(&view, &view.objects[1]),
+                view.viewer,
+                predicate
+            ),
+            query::Tri::Unknown
+        );
+        assert!(plan_for(&catalog, &view, &cost, None).is_none());
     }
 
     #[test]
