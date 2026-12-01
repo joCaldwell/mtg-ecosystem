@@ -353,7 +353,7 @@ python3 -B scripts/archive-cut.py report "$PREVIOUS_ARCHIVE" "oracle-ast-${CUT}.
 Registration re-runs D0 against the build receipt and runs `catalog extract`
 and `verify --promotion` (the full printed verifier over every row). It then
 adds the new lock entry, input-store copy, registry row, header, compile inputs
-and witness fixtures under `phase1-r7/<header-sha256>/<oracle-id>.json`. The lock's capture date comes
+and witness fixtures under `phase1-r7/HEADER/`. The lock's capture date comes
 from the producer commit. Already registered names, archives and headers are
 refused. The newest registered R7 row is the current cut.
 

@@ -501,9 +501,8 @@ fn dega_sanctuary_replaces_the_original_life_gain() {
 /// CR 702.33d, 614.15, 121.2: the announced kicker selects one draw amount.
 #[test]
 fn field_research_draws_only_the_selected_amount() {
-    const FIELD_RESEARCH: &str = include_str!(
-        "../../../../../tests/fixtures/phase1-r7/1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42/bb377cf8-29ee-489e-86a9-93f4dc2ae02e.json"
-    );
+    const FIELD_RESEARCH: &str =
+        include_str!("../../../../../tests/fixtures/cards/bb377cf8-29ee-489e-86a9-93f4dc2ae02e.json");
     let mtg_compiler::CompileResult::Lowered { definition } =
         mtg_witness::compile_pinned(FIELD_RESEARCH)
     else {

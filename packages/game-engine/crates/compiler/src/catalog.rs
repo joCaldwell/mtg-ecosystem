@@ -560,7 +560,11 @@ fn extract_verified(
             ));
         }
     }
-    let fixture_directory = format!("phase1-r7/{}", accepted.manifest_sha256);
+    let fixture_directory = if registry.first() == Some(accepted) {
+        "phase1-r7".to_owned()
+    } else {
+        format!("phase1-r7/{}", accepted.manifest_sha256)
+    };
     let mut outputs = vec![];
     let mut report = vec![];
     for (id, (line_number, name, raw, source_sha256, ast_sha256)) in selected {
@@ -963,7 +967,7 @@ mod guard_tests {
             extraction_case(&["Island".into(), id.into()], false, ISLAND);
         let report = result.unwrap();
         assert_eq!(report["extracted"][0]["archive_line"], 2);
-        let file = format!("phase1-r7/{}/{id}.json", accepted.manifest_sha256);
+        let file = format!("phase1-r7/{id}.json");
         assert_eq!(report["extracted"][0]["file"], file);
         assert_eq!(fs::read(scratch.0.join(&file)).unwrap(), raw);
         let p: FixtureProvenance =
