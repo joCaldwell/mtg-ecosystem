@@ -12,8 +12,8 @@
 //!   controller may choose to search and shuffle their own library: that
 //!   library leaves with them (CR 800.4a), so no reassigned choice acts.
 //!   Its body is made of verbs whose feasibility the continuation decides
-//!   before offering the choice (CR 701.26a: tapping a tapped permanent is
-//!   impossible). Hidden hand and graveyard selection expresses the choice
+//!   before offering the choice ([`kir::optional_feasible`]; CR 701.26a:
+//!   tapping a tapped permanent is impossible). Hidden hand and graveyard selection expresses the choice
 //!   in the selection's own bounds, as do private looks and public reveals.
 //! * CR 118.12a: a typed "unless [player] pays" sentence is
 //!   [`Node::UnlessPays`] for fixed mana, life or a single artifact discard.
@@ -31,9 +31,11 @@
 //! A wrapped step whose instruction range is empty, partially overlapping
 //! ranges, a chooser or payer the resolution does not bind to a kernel
 //! player, and any condition outside these rows reject under
-//! `compose.control:<detail>`. Dependent clauses outside the admitted
-//! resolution costs reject under `compose.control:you_do`. A destroy step
-//! uses its checked optional-target procedure.
+//! `compose.control:<detail>`. "If you do / don't" reads the decision of
+//! the immediately preceding optional step or resolution payment
+//! ([`Cond::Decision`], CR 118.12); any other dependent clause rejects under
+//! `compose.control:you_do`. A destroy step uses its checked optional-target
+//! procedure.
 //!
 //! Pinned Comprehensive Rules 2026-09-25:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
@@ -520,7 +522,7 @@ impl Site<'_> {
                         search,
                     }));
                 }
-                if !decided(&node) {
+                if !kir::optional_feasible(&node) {
                     return reject("optional_feasibility");
                 }
                 Node::Optional { chooser, node }
@@ -974,6 +976,28 @@ impl Site<'_> {
                 kir::HistoryQuery::paid_cost(mtg_contracts::KICKER_COST)
                     .compare(Cmp::AtLeast, 1.into())
             }
+            // CR 118.12: "if you do/don't" reads the decision the one
+            // earlier decision step of this instruction recorded
+            // (`block_account::decisions_linked` ties it to the preceding
+            // sentence's one optional action). "Doesn't" is any other
+            // record: declined, or unable to start.
+            C::YouDo(_) | C::YouDont(_) if path == top => {
+                let Some(step) = siblings.and_then(decision_step) else {
+                    return reject("you_do");
+                };
+                uses_result.set(true);
+                let does = Cond::Decision {
+                    step,
+                    is: kir::StepDecision::Accepted,
+                };
+                if matches!(condition, C::YouDo(_)) {
+                    does
+                } else {
+                    Cond::Not {
+                        condition: Box::new(does),
+                    }
+                }
+            }
             C::YouDo(_) | C::YouDont(_) => return reject("you_do"),
             _ => return Ok(None),
         }))
@@ -1027,56 +1051,15 @@ fn any_graveyard(zone: Option<&ast::ZoneRef>) -> bool {
     }) if matches!(owner.as_ref(), ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any))
 }
 
-/// CR 608.2d, 701.26a: the verbs an optional choice may wrap. A player
-/// cannot choose to perform an impossible action; the continuation decides
-/// before offering the choice whether a target or source verb can be
-/// performed (`core` `kir::control`). A draw, life change or mill can
-/// always be performed (CR 121.3, 119.3, 701.17b). Transforming the source
-/// is decided the same way (CR 701.27c-f).
-fn decided(node: &Node) -> bool {
-    use kir::Verb;
-    match node {
-        Node::Seq(nodes) => nodes.iter().enumerate().all(|(index, node)| {
-            decided(node)
-                || matches!(node, Node::Do(Verb::Move {
-                what: SetExpr::LiveResult { step, .. }, ..
-            }) if (*step as usize) < index && nodes.get(*step as usize).is_some_and(decided))
-        }),
-        Node::Do(Verb::CreateTokens {
-            controller, count, ..
-        }) => controller.is_you() && count.as_fixed().is_some(),
-        Node::Do(
-            Verb::Draw { .. } | Verb::GainLife { .. } | Verb::LoseLife { .. } | Verb::Mill { .. },
-        ) => true,
-        // CR 701.23g, 701.24a, 701.22a, 701.25a: a live player can always
-        // search, shuffle, scry or surveil, even an empty library.
-        Node::Do(Verb::Search { search, .. }) => search.from == kir::SelectionZone::Library,
-        Node::Do(Verb::Shuffle { .. } | Verb::PartitionLibraryTop { .. }) => true,
-        Node::Do(Verb::Tap { what } | Verb::Untap { what } | Verb::Move { what, .. }) => matches!(
-            what,
-            SetExpr::One {
-                object: kir::Ref::Target { .. }
-            }
-        ),
-        // CR 701.27c-f: the continuation checks the source can still
-        // transform before offering the choice.
-        Node::Do(Verb::ChangeFace {
-            what: kir::Ref::Source,
-            change: kir::FaceChange::OtherPrintedFace,
-        }) => true,
-        Node::Do(Verb::PutCounters { on, .. }) => {
-            matches!(
-                on,
-                SetExpr::One {
-                    object: kir::Ref::Source | kir::Ref::Target { .. }
-                } | SetExpr::Matching {
-                    zone: kir::ZoneExpr::Battlefield,
-                    ..
-                }
-            )
-        }
-        _ => false,
-    }
+/// CR 118.12: the sibling immediately before the reader, when it records a
+/// decision: one player's optional action or a resolution payment. An
+/// intervening instruction cannot supply the dependency (as for
+/// [`paid_sentence`]).
+fn decision_step(siblings: &[Node]) -> Option<u32> {
+    let (last, _) = siblings.split_last()?;
+    kir::records_decision(last)
+        .then(|| u32::try_from(siblings.len() - 1).ok())
+        .flatten()
 }
 
 /// A body whose every verb searches or shuffles `player`'s own library.
@@ -1638,8 +1621,8 @@ mod tests {
                 object: kir::Ref::Target { slot: 0 },
             },
         });
-        assert!(decided(&draw) && decided(&tap));
-        assert!(decided(&Node::Seq(vec![draw.clone(), tap])));
+        assert!(kir::optional_feasible(&draw) && kir::optional_feasible(&tap));
+        assert!(kir::optional_feasible(&Node::Seq(vec![draw.clone(), tap])));
         // A group cannot wrap a private selection in a yes/no prompt.
         let mut search = kir::SearchSpec {
             group: None,
@@ -1660,26 +1643,42 @@ mod tests {
                 draw.clone(),
             ])
         };
-        assert!(decided(&choice_body(search.clone())));
+        assert!(kir::optional_feasible(&choice_body(search.clone())));
         for zone in [kir::SelectionZone::Hand, kir::SelectionZone::Graveyard] {
             search.from = zone;
-            assert!(!decided(&choice_body(search.clone())));
+            assert!(!kir::optional_feasible(&choice_body(search.clone())));
             let choice = Node::Do(Verb::Search {
                 player: you.clone(),
                 search: search.clone(),
             });
             assert!(!own_library(&choice, &you));
         }
-        // A sacrifice can be impossible in ways the continuation does not
-        // check, and nested control is not a verb.
+        // CR 120.1, 400.7: a damage source and recipient, and the source's
+        // own incarnation, are read live before the choice is offered.
+        let damage = Node::Do(Verb::Damage {
+            source: kir::Ref::Source,
+            to: kir::DamageTo::Ref {
+                who: kir::Ref::Target { slot: 0 },
+            },
+            amount: kir::Amount::fixed(1),
+        });
+        let bounce = Node::Do(Verb::Move {
+            what: SetExpr::One {
+                object: kir::Ref::Source,
+            },
+            to: kir::Destination::OwnerHand,
+        });
+        assert!(kir::optional_feasible(&damage) && kir::optional_feasible(&bounce));
+        // An optional sacrifice is a resolution payment (CR 118.12), and
+        // nested control is not a verb.
         let sacrifice = Node::Do(Verb::Sacrifice {
             player: you.clone(),
             count: Some(kir::Amount::fixed(1)),
             filter: kir::Pred(vec![]),
             greatest_power: false,
         });
-        assert!(!decided(&sacrifice));
-        assert!(!decided(&Node::Optional {
+        assert!(!kir::optional_feasible(&sacrifice));
+        assert!(!kir::optional_feasible(&Node::Optional {
             chooser: you,
             node: Box::new(draw),
         }));

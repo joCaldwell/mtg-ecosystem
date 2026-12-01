@@ -10,10 +10,12 @@
 //! the players who actually drew (CR 101.4, 121.2c, 608.2e).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::{Cond, CreatureType, Domain, ManaRequirement, ResolutionCost, Resolved};
+use mtg_contracts::kir::{
+    Cond, CreatureType, Domain, ManaRequirement, ResolutionCost, Resolved, StepDecision,
+};
 mod evaluated;
 mod procedure;
-use evaluated::{StepProgress, StepResults};
+use evaluated::{StepDecisions, StepProgress, StepResults};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,6 +35,10 @@ enum Stage {
     Complete {
         outcomes: Vec<InstructionOutcome>,
         results: StepResults,
+        /// CR 118.12: each decision step's record, for a later sibling's
+        /// "if you do/don't" (`decide`).
+        #[serde(default, skip_serializing_if = "StepDecisions::is_empty")]
+        decisions: StepDecisions,
         first_batch: u64,
     },
     Step(StepProgress),
@@ -234,6 +240,7 @@ impl RulesTxn {
             stage: Stage::Complete {
                 outcomes: Vec::new(),
                 results: StepResults::default(),
+                decisions: StepDecisions::default(),
                 first_batch,
             },
         };
@@ -1058,16 +1065,16 @@ impl RulesTxn {
         if let Stage::Ask(AskKind::ObjectPayment { payer }) = task.stage {
             let input = self.rules_mut().pending.take();
             let required = matches!(node, Node::IfPays { required: true, .. });
-            let paid = if self.is_live(payer) && self.still_offered(&task)? {
+            let (able, paid) = if self.is_live(payer) && self.still_offered(&task)? {
+                let candidates = self.object_payment_candidates(payer, &node)?;
                 match input.ok_or("missing object payment decision")?.one()? {
+                    // CR 118.3: declining a private offer with no eligible
+                    // card is being unable to pay.
                     Candidate::Flag {
                         flag: Flag::Decline,
-                    } if !required => false,
+                    } if !required => (!candidates.is_empty(), false),
                     Candidate::Object { object } => {
-                        if !self
-                            .object_payment_candidates(payer, &node)?
-                            .contains(object)
-                        {
+                        if !candidates.contains(object) {
                             return Err("ineligible kernel object payment".into());
                         }
                         let cost = Self::resolution_object_cost(&node)
@@ -1080,14 +1087,14 @@ impl RulesTxn {
                             block,
                             activation_payment::object_cost_event(payer, *object, cost.action),
                         )?;
-                        true
+                        (true, true)
                     }
                     _ => return Err("invalid object payment decision".into()),
                 }
             } else {
-                false
+                (false, false)
             };
-            return self.paid(task, &node, paid);
+            return self.decide(task, &node, able, paid);
         }
         if let Stage::Ask(AskKind::CreatureType { chooser }) = task.stage {
             let input = self.rules_mut().pending.take();
@@ -1120,10 +1127,9 @@ impl RulesTxn {
                 false
             };
             match std::mem::take(&mut task.stage) {
-                Stage::Ask(AskKind::Optional { .. }) if perform => {
-                    self.install_kernel(task.child(0))
+                Stage::Ask(AskKind::Optional { .. }) => {
+                    return self.decide(task, &node, offered, perform);
                 }
-                Stage::Ask(AskKind::Optional { .. }) => return self.return_kernel(task.resume),
                 Stage::Ask(AskKind::OptionalDraws {
                     mut remaining,
                     mut choices,
@@ -1156,9 +1162,11 @@ impl RulesTxn {
                             activation_payment::life_cost_event(player, amount),
                         )?;
                     }
-                    return self.paid(task, &node, true);
+                    return self.decide(task, &node, true, true);
                 }
-                Stage::Ask(AskKind::PayLife { .. }) => return self.paid(task, &node, false),
+                Stage::Ask(AskKind::PayLife { .. }) => {
+                    return self.decide(task, &node, offered, false);
+                }
                 Stage::Ask(AskKind::Pick {
                     mut remaining,
                     mut selected,
@@ -1222,13 +1230,14 @@ impl RulesTxn {
                     self.install_kernel(task);
                     return Ok(());
                 }
+                // CR 800.4a: a departed chooser can't take the action.
                 let Some(chooser) = self.chooser(&task, chooser)? else {
-                    return self.return_kernel(task.resume);
+                    return self.decide(task, &node, false, false);
                 };
                 // CR 608.2d, 701.26a: no choice is offered to perform an
                 // action that cannot be performed.
                 if !self.performable(&task, child)? {
-                    return self.return_kernel(task.resume);
+                    return self.decide(task, &node, false, false);
                 }
                 task.stage = Stage::Ask(AskKind::Optional { chooser });
                 self.install_kernel(task);
@@ -1366,7 +1375,7 @@ impl RulesTxn {
             Node::UnlessPays { payer, payment, .. } | Node::IfPays { payer, payment, .. } => {
                 // CR 800.4a: a payer who has left the game pays nothing.
                 let Some(player) = self.chooser(&task, payer)? else {
-                    return self.paid(task, &node, false);
+                    return self.decide(task, &node, false, false);
                 };
                 match payment {
                     // Keep a private discard offer even with no matching card.
@@ -1390,7 +1399,7 @@ impl RulesTxn {
                             });
                             self.install_kernel(task);
                         } else {
-                            self.paid(task, &node, false)?;
+                            self.decide(task, &node, false, false)?;
                         }
                     }
                     ResolutionCost::Mana { cost } => {
@@ -1405,7 +1414,7 @@ impl RulesTxn {
                         {
                             self.begin_kernel_payment(task, player, locked)?;
                         } else {
-                            self.paid(task, &node, false)?;
+                            self.decide(task, &node, false, false)?;
                         }
                     }
                     _ => return Err("unsupported resolution payment".into()),
@@ -1482,10 +1491,9 @@ impl RulesTxn {
                     && self.copy_operand_present(self.kernel_root()?, *what)?
             }
             Node::Do(verb) if verb.is_evaluated() => self.evaluated_performable(task, verb)?,
-            // Composition admits optional bodies of the verbs above only
-            // (`compose::control::decided`); nested control decides its own
-            // choices when it runs.
-            _ => true,
+            // The checker admits optional bodies of the verbs above only
+            // (`kir::optional_feasible`).
+            _ => return Err("optional body outside kir::optional_feasible".into()),
         })
     }
 
@@ -1538,10 +1546,13 @@ impl RulesTxn {
         })
     }
 
+    /// CR 118.3, 118.12: `able` is whether the payer could pay: false when
+    /// the payment was abandoned or could not be completed.
     pub(in crate::engine) fn finish_kernel_payment(
         &mut self,
         resume: FrameLink,
         payment: Option<&CommittedBatch>,
+        able: bool,
     ) -> Result<(), String> {
         let Frame::Kernel { task } = self.saved_frame(resume)?.clone() else {
             return Err("invalid kernel payment parent".into());
@@ -1557,17 +1568,36 @@ impl RulesTxn {
             }
             return self.return_kernel(task.resume);
         }
-        self.paid(*task, &node, payment.is_some())
+        self.decide(*task, &node, able, payment.is_some())
     }
 
-    /// CR 118.12, 118.12a: continue a payment node once the payer has paid
-    /// or not: `UnlessPays` performs its node when unpaid, `IfPays` when paid.
-    fn paid(&mut self, task: Task, node: &Node, paid: bool) -> Result<(), String> {
-        let perform = match node {
-            Node::UnlessPays { .. } => !paid,
-            Node::IfPays { .. } => paid,
-            _ => return Err("invalid kernel payment node".into()),
+    /// CR 118.3, 118.12, 608.2d: settle one decision step, one player's
+    /// optional action or a resolution payment, and continue. The one place
+    /// a decision is recorded for a later sibling's "if you do/don't"
+    /// (`Cond::Decision`). `able` is whether the player could start the
+    /// action or payment (CR 118.3): a player who couldn't recorded "can't",
+    /// whatever they answered. `accepted` is whether they chose to; a
+    /// replacement of what they then did doesn't change it (CR 118.11-12).
+    /// An optional action and `IfPays` perform their node when accepted,
+    /// `UnlessPays` when not (CR 118.12a).
+    fn decide(
+        &mut self,
+        task: Task,
+        node: &Node,
+        able: bool,
+        accepted: bool,
+    ) -> Result<(), String> {
+        let decision = match (able, accepted) {
+            (false, _) => StepDecision::Unable,
+            (true, true) => StepDecision::Accepted,
+            (true, false) => StepDecision::Declined,
         };
+        let perform = match node {
+            Node::Optional { .. } | Node::IfPays { .. } => decision == StepDecision::Accepted,
+            Node::UnlessPays { .. } => decision != StepDecision::Accepted,
+            _ => return Err("invalid kernel decision node".into()),
+        };
+        self.record_decision(&task, decision)?;
         if perform {
             self.install_kernel(task.child(0));
             Ok(())

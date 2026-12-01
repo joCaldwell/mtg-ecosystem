@@ -508,10 +508,16 @@ fn control_checks_branches_bindings_payments_and_capabilities() {
                 },
             ],
         },
-        then: Box::new(Node::Optional {
-            chooser: you.clone(),
-            node: Box::new(choose),
-        }),
+        then: Box::new(Node::Seq(vec![
+            Node::Optional {
+                chooser: you.clone(),
+                node: Box::new(Node::Do(Verb::LoseLife {
+                    player: you.clone(),
+                    amount: Amount::fixed(1),
+                })),
+            },
+            choose.clone(),
+        ])),
         otherwise: Some(Box::new(Node::Seq(vec![
             pay(ResolutionCost::PayLife {
                 amount: Amount::fixed(1),
@@ -529,6 +535,16 @@ fn control_checks_branches_bindings_payments_and_capabilities() {
         ..spell(&[])
     };
     let requirements = check(&control, &env).unwrap();
+    // CR 118.3: an optional choice has no single feasibility rule, so it is
+    // not admitted as an optional action.
+    let undecidable = Node::Optional {
+        chooser: you.clone(),
+        node: Box::new(choose),
+    };
+    assert!(matches!(
+        check(&undecidable, &env),
+        Err(KirError::Unaudited(_))
+    ));
     assert!(requirements.announced_x);
     assert_eq!(
         requirements.capabilities,
@@ -2321,6 +2337,9 @@ fn designation_reads_admit_their_players_per_site() {
         fn object(&self, _: &Ref, _: &Pred) -> Result<(), KirError> {
             Ok(())
         }
+        fn decision(&self, _: u32) -> Result<(), KirError> {
+            Ok(())
+        }
     }
     let held = |players: PlayerExpr| Cond::Designated {
         designation: PlayerDesignation::Monarch,
@@ -2385,6 +2404,9 @@ fn resolution_site_admits_through_its_scope() {
                 Err(KirError::Unaudited("object".into()))
             }
         }
+        fn decision(&self, _: u32) -> Result<(), KirError> {
+            self.object(&Ref::Source, &Pred::default())
+        }
     }
     let (open, closed) = (Scope(true), Scope(false));
     let site = |scope| CondSite::Resolution { scope };
@@ -2416,6 +2438,20 @@ fn resolution_site_admits_through_its_scope() {
         assert_eq!(check_cond(site(&open), &cond), Ok(()), "{cond:?}");
     }
     assert!(check_cond(site(&closed), &creature).is_err());
+    // CR 118.12: a decision is read only through the scope that names an
+    // earlier decision step, and at no other site.
+    let decided = Cond::Decision {
+        step: 0,
+        is: StepDecision::Accepted,
+    };
+    assert_eq!(check_cond(site(&open), &decided), Ok(()));
+    assert!(check_cond(site(&closed), &decided).is_err());
+    for other in [CondSite::Static, CondSite::Entry, CondSite::Duration] {
+        assert_eq!(
+            check_cond(other, &decided),
+            Err(KirError::Unaudited("condition:decision".into()))
+        );
+    }
     for cond in [
         Cond::ActivePlayer {
             player: you.clone(),

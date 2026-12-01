@@ -952,3 +952,86 @@ pub fn step_producer_verb(node: &Node) -> Option<(&Verb, Option<u32>)> {
         _ => None,
     }
 }
+
+/// CR 118.3, 608.2d, 701.26a: whether the resolving continuation decides,
+/// before it offers "[a player] may [do something]", that `node` can be
+/// started now. A player can't choose an impossible action, and an action
+/// that can't be started records "can't" (CR 118.12). The one rule for the
+/// compiler, the kernel checker and the core continuation (`performable`).
+///
+/// * A live player can draw from an empty library (CR 121.3), gain or lose
+///   life (CR 119.3), and search, shuffle or look at a library (CR 701.23g,
+///   701.24a, 701.22a). Mill needs the whole amount (CR 701.17b); discard
+///   needs that many cards in hand (CR 118.3).
+/// * Object verbs read their live operands: a target still legal
+///   (CR 608.2b), an incarnation that still exists (CR 400.7), a permanent
+///   that can change state (CR 701.26a-b, 122.1), a damage source and a
+///   recipient (CR 120.1). An optional sacrifice is a resolution payment
+///   ([`Node::IfPays`]), whose payer chooses among the candidates.
+/// * The source transforms only if it can (CR 701.27c-f).
+/// * Tokens: only the controller's own fixed recipe ([`super::check`]
+///   admits no other optional creation).
+/// * A hidden-zone search is its own selection, not a separate yes/no
+///   question that would reveal whether a hidden card matched (CR 402.3).
+/// * A later step that moves an earlier step's result is decided once that
+///   step is.
+pub fn optional_feasible(node: &Node) -> bool {
+    match node {
+        Node::Seq(nodes) => nodes.iter().enumerate().all(|(index, node)| {
+            optional_feasible(node)
+                || matches!(node, Node::Do(Verb::Move {
+                    what: SetExpr::LiveResult { step, .. }, ..
+                }) if (*step as usize) < index
+                    && nodes.get(*step as usize).is_some_and(optional_feasible))
+        }),
+        // CR 707.10: the copier is live and the copied object is present.
+        Node::Do(Verb::CopySpell { .. }) => true,
+        Node::Do(verb) => verb.evaluated().is_some_and(|(signature, operands)| {
+            use EvaluatedVerb as V;
+            match (signature.verb, operands) {
+                (V::Search, Evaluated::Search { search, .. }) => {
+                    search.from == SelectionZone::Library
+                }
+                (
+                    V::CreateTokens,
+                    Evaluated::Tokens {
+                        controller, count, ..
+                    },
+                ) => controller.is_you() && count.as_fixed().is_some(),
+                (V::ChangeFace, Evaluated::ChangeFace { what, change }) => {
+                    *what == Ref::Source && change == FaceChange::OtherPrintedFace
+                }
+                (
+                    V::Draw
+                    | V::GainLife
+                    | V::LoseLife
+                    | V::Mill
+                    | V::Discard
+                    | V::Damage
+                    | V::PutCounters
+                    | V::Move
+                    | V::TapStatus
+                    | V::Destroy
+                    | V::Shuffle
+                    | V::PartitionLibrary,
+                    _,
+                ) => true,
+                _ => false,
+            }
+        }),
+        _ => false,
+    }
+}
+
+/// CR 118.12: a step whose decision a later sibling may read as "if you do /
+/// don't / can't": one player's optional action, or a resolution payment.
+/// A choice made by each of several players is not one decision.
+pub fn records_decision(node: &Node) -> bool {
+    match node {
+        Node::Optional { chooser, .. } => {
+            !matches!(chooser, PlayerExpr::EachPlayer | PlayerExpr::EachOpponent)
+        }
+        Node::IfPays { .. } | Node::UnlessPays { .. } => true,
+        _ => false,
+    }
+}
