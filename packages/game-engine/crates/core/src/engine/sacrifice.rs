@@ -174,8 +174,13 @@ impl RulesTxn {
     }
 }
 impl RulesTxn {
-    pub(super) fn validate_sacrificed_fact(&self, fact: &ObjectBefore) -> Result<(), String> {
+    pub(super) fn validate_sacrificed_fact(
+        &self,
+        fact: &ObjectBefore,
+        filter: &Pred,
+    ) -> Result<(), String> {
         if fact.zone != Zone::Battlefield
+            || fact.phased_out.is_some()
             || self
                 .state
                 .rules
@@ -185,7 +190,14 @@ impl RulesTxn {
         {
             return Err("snapshot sacrificed cost facts invariant".into());
         }
-        self.validate_fact_identity(fact)
+        self.validate_fact_identity(fact)?;
+        // CR 608.2h: read the permanent's characteristics just before
+        // payment moved it. Token identity survives in the registry.
+        let frozen = self.frozen_event_fact(fact);
+        if !crate::query::matches_battlefield_pred(&frozen, fact.controller, filter).is_yes() {
+            return Err("snapshot sacrificed cost predicate invariant".into());
+        }
+        Ok(())
     }
 
     /// Only the printed additional sacrifice supplies a spell's CostResult
@@ -203,17 +215,22 @@ impl RulesTxn {
 
     pub(super) fn validate_sacrifice_state(&self) -> Result<(), String> {
         for e in &self.state.rules.stack {
-            let count = self
-                .invocation_sacrifice(e)
-                .map_or(0, |(_, count, _)| count);
+            let sacrifice = self.invocation_sacrifice(e);
+            let count = sacrifice.map_or(0, |(_, count, _)| count);
             let cost_object = count == 1 && self.records_sacrificed_cost_object(e)?;
             let complete = self.stack_entry_complete(e);
             if let Some(f) = &e.sacrificed {
+                let Some((filter, _, another_than)) = sacrifice else {
+                    return Err("snapshot unexpected sacrificed cost facts".into());
+                };
                 // CR 707.10: copies retain the paid object of the original.
-                if !cost_object || (f.controller != e.controller && !self.is_spell_copy(e)) {
+                if !cost_object
+                    || (f.controller != e.controller && !self.is_spell_copy(e))
+                    || another_than.is_some_and(|source| source.card == f.object.card)
+                {
                     return Err("snapshot sacrificed cost facts invariant".into());
                 }
-                self.validate_sacrificed_fact(f)?;
+                self.validate_sacrificed_fact(f, filter)?;
             }
             if complete && cost_object && e.sacrificed.is_none() {
                 return Err("snapshot missing sacrifice cost facts".into());

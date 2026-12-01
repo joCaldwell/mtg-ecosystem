@@ -1,10 +1,14 @@
-//! Fixed chosen-object terms (CR 302.6, 602.2b, 701.9, 701.13, 701.26).
+//! Fixed chosen-object terms (CR 302.6, 602.2b, 701.9, 701.13, 701.21, 701.26).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use ChosenCostAction::{Discard, ExileFromGraveyard, Tap};
+use ChosenCostAction::{Discard, ExileFromGraveyard, Sacrifice, Tap};
 
 pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
     use ast::ObjectFilterCls::Card;
+    let gap = || match cost {
+        ast::Cost::Sacrifice(_) => unsupported("cost", "unsupported complete sacrifice filter"),
+        _ => unsupported("compose.cost", "unsupported complete chosen-object cost"),
+    };
     let (action, what) = match cost {
         // CR 601.2h: this cost belongs after the other terms. This
         // activation path only orders terms in the first payment phase.
@@ -19,6 +23,7 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
             _ => return Err(gap()),
         },
         ast::Cost::TapObjects(tap) => (Tap, &*tap.what),
+        ast::Cost::Sacrifice(sacrifice) => (Sacrifice, &*sacrifice.what),
         ast::Cost::Exile(exile) if exile.from.is_none() => (ExileFromGraveyard, &*exile.what),
         _ => return Err(gap()),
     };
@@ -30,12 +35,16 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
         _ => return Err(gap()),
     };
     // The action binds the candidate's zone, controller and tap state.
+    let battlefield = matches!(action, Tap | Sacrifice);
     let filter = match action {
         Tap if filter.control == Some(ast::ObjectFilterControl::You)
             && strings(&filter.status) == ["untapped"] =>
         {
             filter.control = None;
             filter.status = None;
+            crate::operands::lower_cost_permanent_filter(&filter)?
+        }
+        Sacrifice if !present_fields(&filter).is_empty() => {
             crate::operands::lower_cost_permanent_filter(&filter)?
         }
         Discard if filter.cls == Some(Card) => crate::operands::lower_card_filter(&filter)?,
@@ -47,7 +56,7 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
         }
         _ => return Err(gap()),
     };
-    if !kir::cost_characteristic_predicate(&filter, action == Tap) {
+    if !kir::cost_characteristic_predicate(&filter, battlefield) {
         return Err(gap());
     }
     Ok(ChosenObjectCost {
@@ -59,6 +68,33 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
     })
 }
 
-fn gap() -> Failure {
-    unsupported("compose.cost", "unsupported complete chosen-object cost")
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compose::tests::accounted;
+
+    #[test]
+    fn ooze_garden_sacrifice_clause() {
+        let raw = include_str!(
+            "../../../../../tests/fixtures/cards/ed1e065d-93b8-4017-9e12-427443548fc5.json"
+        );
+        // Clause only: the variable token body still rejects.
+        let (_, ast::Ability::Activated(ability)) = accounted(raw, 0, None).unwrap() else {
+            panic!("expected the printed activation");
+        };
+        let [_, cost @ ast::Cost::Sacrifice(_)] = ability.costs.as_slice() else {
+            panic!("expected mana and the printed sacrifice");
+        };
+        assert_eq!(
+            lower(cost).unwrap().filter,
+            Pred(vec![
+                Atom::Type {
+                    kind: CardKind::Creature,
+                },
+                Atom::NotSubtype {
+                    subtype: "Ooze".into(),
+                },
+            ])
+        );
+    }
 }
