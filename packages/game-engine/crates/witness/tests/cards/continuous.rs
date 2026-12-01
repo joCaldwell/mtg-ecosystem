@@ -53,6 +53,8 @@ const ONE_WITH_THE_STARS: &str = record!("0ab43fc3-53ec-4686-873d-8dbeee2634f4")
 const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
 const THRESHER_LIZARD: &str = record!("46a69558-fad1-4a04-9bb6-8f971bbbb038");
 
+mod record;
+
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
@@ -177,7 +179,7 @@ fn target(object: ObjectId) -> TargetEntity {
 }
 
 #[test]
-fn resolved_continuous_operations_lower_and_ability_removal_rejects() {
+fn resolved_continuous_operations_lower() {
     for raw in [
         ACT_OF_TREASON,
         KEIGA,
@@ -194,11 +196,6 @@ fn resolved_continuous_operations_lower_and_ability_removal_rejects() {
     ] {
         assert_eq!(definition_tiers(&lowered(raw)).unwrap(), Tiers::EXECUTES);
     }
-    let result = mtg_witness::compile_pinned(record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67"));
-    assert!(
-        matches!(result, mtg_compiler::CompileResult::Unsupported { reason, .. }
-        if reason.contains("lose-abilities"))
-    );
     let result = mtg_witness::compile_pinned(HARMLESS_OFFERING);
     assert!(
         matches!(result, mtg_compiler::CompileResult::Unsupported { reason, .. }
@@ -226,10 +223,6 @@ fn lane4_exact_fixed_and_announced_base_setters_and_quoted_boundary() {
                 if changes.iter().any(|c| matches!(c, mtg_contracts::kir::Change::SetPowerToughness { .. }))
         )));
     }
-    crate::account_rejects(
-        VEDALKEN_HUMILIATOR,
-        "account:vocabulary:effect=lose-abilities",
-    );
     crate::rejects_at(
         mtg_witness::CURRENT_MANIFEST,
         GRIM_CAPTAINS_LOCKER,

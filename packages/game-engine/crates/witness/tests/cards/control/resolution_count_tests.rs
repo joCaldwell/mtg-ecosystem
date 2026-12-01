@@ -286,7 +286,8 @@ fn sanguimancy_draws_and_loses_its_devotion() {
 fn hellkite_igniter_counts_artifacts_for_its_own_pump() {
     let d = lowered(HELLKITE_IGNITER);
     let json = serde_json::to_string(&d.activated).unwrap();
-    assert!(json.contains(r#""delta":"counted""#), "{json}");
+    assert!(json.contains(r#""verb":"continuous""#), "{json}");
+    assert!(json.contains(r#""amount":"count""#), "{json}");
     assert!(!json.contains("announced_x"), "{json}");
 }
 
