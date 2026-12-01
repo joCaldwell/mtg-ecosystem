@@ -4,7 +4,8 @@
   stage-deck.py SIM OUTPUT (--deck NAME | --decklist FILE) [--decks FILE] [--archive R7.jsonl]
 
 SIM admits the four rosters through its dynamic headless pod template. A deck
-snapshot or decklist provides Oracle IDs, quantities and commander roles.
+has a name and a cards array. Each card has oracle_id, quantity, a boolean
+is_commander and an optional display name. At least one card is a commander.
 OUTPUT is new and holds the frozen bulk bundle, the pod input and its pins.
 If the pod rejects the deck, read OUTPUT.gaps.json for its issues and the
 matching compile outcomes. Stderr names the report, including on a retry.
@@ -49,6 +50,31 @@ def select_deck(args):
         names = ", ".join(repr(d["name"]) for d in decks)
         raise ValueError(f"expected one deck named {args.deck!r}; available: {names}")
     return matches[0]
+
+
+def validate_deck(deck):
+    if not isinstance(deck, dict) or not isinstance(deck.get("name"), str):
+        raise ValueError("decklist requires a string name")
+    cards = deck.get("cards")
+    if not isinstance(cards, list):
+        raise ValueError("decklist requires a cards array")
+    for index, card in enumerate(cards):
+        field = f"decklist cards[{index}]"
+        if not isinstance(card, dict):
+            raise ValueError(f"{field} must be an object")
+        unknown = card.keys() - {"oracle_id", "quantity", "is_commander", "name"}
+        if unknown:
+            raise ValueError(f"{field} has unknown key {min(unknown)!r}")
+        if not isinstance(card.get("oracle_id"), str):
+            raise ValueError(f"{field} requires a string 'oracle_id'")
+        if type(card.get("quantity")) is not int:
+            raise ValueError(f"{field} requires an integer 'quantity'")
+        if not isinstance(card.get("is_commander"), bool):
+            raise ValueError(f"{field} requires a boolean 'is_commander'")
+        if card.get("name") is not None and not isinstance(card["name"], str):
+            raise ValueError(f"{field} requires a string or null 'name'")
+    if not any(card["is_commander"] for card in cards):
+        raise ValueError("decklist has no commander (at least one 'is_commander' must be true)")
 
 
 def publish(stage, output):
@@ -151,11 +177,12 @@ def publish_gaps(error, bundle, output, deck_name, pin, scratch):
 
 
 def stage(binary, output, deck, archive):
+    validate_deck(deck)
     output = new_output(output)
     name = slug(deck["name"])
     seed_domain = f"commander-deck-{name}-v1"
     roster = [{"oracle_id": card["oracle_id"], "quantity": card["quantity"],
-               "role": "commander" if card.get("is_commander") is True else "main"} for card in deck["cards"]]
+               "role": "commander" if card["is_commander"] else "main"} for card in deck["cards"]]
     labels = {card["oracle_id"]: card["name"] for card in deck["cards"] if card.get("name") is not None}
     producer = hashlib.sha256(binary.read_bytes()).hexdigest()
     output.parent.mkdir(parents=True, exist_ok=True)
