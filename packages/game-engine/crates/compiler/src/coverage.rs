@@ -685,7 +685,7 @@ mod tests {
             Err(CoverageError::UnknownArchive { reason }) if reason.contains("R5 is frozen")
         ));
         fs::write(&archive, include_str!(
-            "../../../tests/fixtures/archive-manifest-r7-candidate-33f7fe92d707c0e03fa5106b6db110bcedfd3446cd7bcb4e3e26944bee90d453.json"
+            "../../../tests/fixtures/archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json"
         ))
         .unwrap();
         assert!(matches!(
@@ -693,7 +693,7 @@ mod tests {
             Err(CoverageError::UnknownArchive { reason }) if reason.contains("is superseded by")
         ));
         fs::write(&archive, include_str!(
-            "../../../tests/fixtures/archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json"
+            "../../../tests/fixtures/archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json"
         ))
         .unwrap();
         assert!(matches!(
