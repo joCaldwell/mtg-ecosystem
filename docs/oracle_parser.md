@@ -144,34 +144,28 @@ duplicate keys, enforce unsigned 32-bit wire integers and check tuple arity
 and range order. Rust's Serde field order can differ from the archive writer's
 order, so decoder round trips establish JSON value equality.
 
-[`archive-cut.py build`](game-engine-architecture.md#register-a-cut) runs the
-writer (`scripts/archive-parser.ts`) over the locked snapshots with
-`--legacy-rows changed` into a fresh output path. The writer resolves the
-immutable R7 headers’ D0 baseline from the input lock.
+[`archive-cut.py build`](game-engine-architecture.md#register-a-cut) runs
+`scripts/archive-parser.ts` over the locked snapshots. The current compile
+manifest selects the Oracle and paper evidence pins. The current registration
+pins the predecessor.
 
-`--input PATH`, `--paper-evidence PATH` and `--rules PATH` override the
-[locked](game-engine-development.md#storage-and-cleanup) Oracle snapshot, paper
-evidence and 2026-09-25 rules. The writer verifies existing content-addressed snapshots
-and publishes the candidate exclusively after the header and original source
-and evidence snapshots are visible. A parser or printed generator identity
+`--input PATH`, `--paper-evidence PATH` and `--rules PATH` override the paths to
+the [locked](game-engine-development.md#storage-and-cleanup) sources. The writer
+verifies their bytes and publishes the candidate exclusively after the header
+and source snapshots are visible. A parser or printed generator identity
 change during generation prevents publication.
 
-D0 streams the candidate and the pinned R6 baseline. It checks the baseline
-header hash, file hash and length, then requires exact row bytes after removing
-the four retired binder fields from each R6 row. Exclusions retain their full
-bytes. D0 independently checks source and AST hash preimages, the source record
-chain, compact printed JSON and field order, the evidence envelope, the ordered
-printed digest and its summary. `--legacy-baseline PATH --verify-candidate PATH`
-runs D0 against an existing candidate from the same parser sources. The
-receipt includes the R7 registry pins, baseline identity, evidence counts and
-largest raw line.
+D0 checks the predecessor's header and whole-file pins and streams its rows
+alongside the candidate. Both files must describe the same source records in
+order, with byte-identical exclusions. The candidate must carry canonical
+rows, matching source and AST hash preimages, compact ordered printed evidence,
+ordered digests, and summaries recounted from the candidate. The receipt's
+`changedRows` lists every in-scope byte change, including evidence-only changes.
+`--verify-candidate PATH` reruns D0 against the current registration.
 
-For future grammar batches, `--legacy-rows changed` permits canonical in-scope
-rows with the same source and passing hash checks. The header's acceptance
-counts must agree with the candidate rows. The receipt lists each changed row
-in `changedRows`, including its before and after statuses. Exclusions still
-require byte equality. Rust acceptance and registration follow the
-[catalog contract](game-engine-architecture.md#archive-cuts).
+Fresh compile reproduces the registered archive from the locked sources and
+the baseline tuple in its header. Rust checks the reproduced header, file
+digest and row population before publishing the compile bundle.
 
 For registered R7 capture comparisons,
 `python3 scripts/check-printed-regressions.py BASELINE CANDIDATE PREVIOUS`

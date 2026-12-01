@@ -30,9 +30,8 @@ fn bounded_token_types_preserve_single_type_bytes() {
     assert!(lower_creature_token(&source).is_err());
 }
 
-pub(crate) const CURRENT: &str = include_str!(
-    "../../../../tests/fixtures/archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json"
-);
+pub(crate) const CURRENT: &str = crate::fixtures::CURRENT_HEADER;
+pub(crate) const SUPERSEDED: &str = include_str!("superseded-header.json");
 
 #[test]
 fn single_record_compile_requires_the_current_cut() {
@@ -42,23 +41,10 @@ fn single_record_compile_requires_the_current_cut() {
         };
     }
 
-    for manifest in [
-        // Superseded headers of the current cut.
-        fixture!(
-            "archive-manifest-r7-candidate-0afa21ef4e5f422c8594140c27e7c87e4c0680a3301594a47ac285e9c5f90322.json"
-        ),
-        fixture!(
-            "archive-manifest-r7-candidate-33f7fe92d707c0e03fa5106b6db110bcedfd3446cd7bcb4e3e26944bee90d453.json"
-        ),
-        fixture!(
-            "archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json"
-        ),
-    ] {
-        assert!(matches!(
-            compile(manifest, "not a record"),
-            CompileResult::Invalid { path, .. } if path == "manifest"
-        ));
-    }
+    assert!(matches!(
+        compile(SUPERSEDED, "not a record"),
+        CompileResult::Invalid { path, .. } if path == "manifest"
+    ));
 
     // Thopter Spy Network, from the newest registered R7 header.
     let raw = fixture!("cards/49be65fd-3755-410d-b0dc-2e5861ea2552.json");

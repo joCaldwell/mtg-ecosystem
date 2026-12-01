@@ -514,7 +514,6 @@ fn check_registration(inputs: &FrozenInputs) -> Result<&'static AcceptedArchive,
                 archive.header_sha256
             ))
         })?;
-    crate::ingest::current_cut(registered).map_err(fail)?;
     if registered.file_sha256 != archive.sha256 {
         return Err(fail(format!(
             "pinned archive sha256 {} is not the registered full-file pin",
@@ -530,22 +529,9 @@ fn check_registration(inputs: &FrozenInputs) -> Result<&'static AcceptedArchive,
         ));
     }
     let r6 = &inputs.r6;
-    if registered.candidate {
-        return Err(fail(
-            "schema 2 requires a promoted schema-5 registration".into(),
-        ));
-    }
     let pins = &registered.pins;
-    // The first registration of a cut is its exact D0; later ones of the
-    // same cut are grammar cuts with listed row changes.
-    let base = accepted_archives()
-        .map_err(fail)?
-        .iter()
-        .find(|row| row.cut == registered.cut)
-        .ok_or_else(|| fail("schema-5 registration has no base origin".into()))?;
-    let grammar = registered.manifest_sha256 != base.manifest_sha256;
     if archive.bytes != pins.file_bytes
-        || r6.legacy_rows.is_some() != grammar
+        || r6.legacy_rows != Some(LegacyRows::Changed)
         || inputs.oracle.canonical_records_sha256 != pins.canonical_records_sha256
         || r6.printed.schema_sha256 != pins.printed_schema_sha256
         || r6.printed.vocabulary_sha256 != pins.printed_vocabulary_sha256
@@ -723,6 +709,7 @@ impl Drop for FreshArchive {
 
 fn generate_archive(
     inputs: &FrozenInputs,
+    registered: &AcceptedArchive,
     base: &Path,
     root: &Path,
 ) -> Result<FreshArchive, CompileError> {
@@ -758,10 +745,9 @@ fn generate_archive(
         .arg("--expect-source")
         .arg(&inputs.reader.source_sha256)
         .arg("--expect-generator")
-        .arg(&r6.printed.generator_sha256);
-    if r6.legacy_rows == Some(LegacyRows::Changed) {
-        command.args(["--legacy-rows", "changed"]);
-    }
+        .arg(&r6.printed.generator_sha256)
+        .arg("--reproduce-baseline")
+        .arg(canonical(&registered.baseline).map_err(CompileError::Reader)?);
     let status = command.stdout(Stdio::null()).status().map_err(reader)?;
     // The writer exits 3 before parsing when this checkout's parser source or
     // printed generator is not the pinned reader: after a grammar change the
@@ -892,7 +878,7 @@ pub fn compile_with_reader(
     };
     let base = inputs_path.parent().unwrap_or(Path::new("."));
     let fresh = fresh_root
-        .map(|root| generate_archive(&resolved.inputs, base, root))
+        .map(|root| generate_archive(&resolved.inputs, resolved.registered, base, root))
         .transpose()?;
     let archive = fresh.as_ref().map_or(cached, FreshArchive::path);
     check_archive(&archive, &resolved.inputs, false)?;

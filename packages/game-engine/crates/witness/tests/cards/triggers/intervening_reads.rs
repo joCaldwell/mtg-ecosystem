@@ -4,20 +4,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/phase1-r7/",
-            "1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42/",
-            $id,
-            ".json"
-        ))
-    };
-}
-
-const HELLFIRE_MONGREL: &str = r7!("633a0919-9ac3-4645-8f0b-3f00c198db79");
-const STINGING_CAVE_CRAWLER: &str = r7!("a9a35c77-637f-4d56-afa2-6c8a4ded4838");
+const HELLFIRE_MONGREL: &str = record!("633a0919-9ac3-4645-8f0b-3f00c198db79");
+const STINGING_CAVE_CRAWLER: &str = record!("a9a35c77-637f-4d56-afa2-6c8a4ded4838");
 const JACE_BELEREN: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
 
 fn opponent_upkeep(g: &Game) -> bool {

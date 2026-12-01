@@ -8,9 +8,7 @@ use std::{
 };
 
 /// The header for the exact rows in the current fixture directory.
-pub const CURRENT_MANIFEST: &str = include_str!(
-    "../../../tests/fixtures/archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json"
-);
+pub const CURRENT_MANIFEST: &str = mtg_compiler::fixtures::CURRENT_HEADER;
 
 pub mod equipped;
 pub mod temporary;

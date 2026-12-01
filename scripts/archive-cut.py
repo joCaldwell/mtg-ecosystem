@@ -4,18 +4,17 @@
   build NAME              parse the locked Oracle snapshot with this checkout's
                           parser into a new generated/archive-cuts/ file
   register NAME --fixture ID... --sim SIM
-                          verify a built cut on every row, lock it as a new
-                          input and pin its witness fixtures; it becomes the
-                          newest (current) cut
+                          verify a built cut on every row and install it as
+                          the sole registration with re-extracted witnesses
   report OLD NEW          list the rows whose status, AST or printed evidence
                           changed between two cuts
 
 A registered archive is immutable: register refuses a name, archive or header
 that is already locked or registered, and never rewrites a pinned cut. The
-writer is scripts/archive-parser.ts. D0 checks the new cut against the locked
-R6 baseline with changed rows listed, and `sim catalog verify --promotion`
-runs the full printed-evidence verifier (P1-P10), the population digests and
-the name catalog over every row before anything is installed.
+writer is scripts/archive-parser.ts. D0 checks every row against the current
+registered archive. The native compiler verifies all printed evidence, pins
+the selected witnesses and regenerates the reviewed catalogs before install.
+Use the retired archive's explicit store path to compare after promotion.
 """
 
 import argparse
@@ -84,7 +83,7 @@ def build(args):
     output.parent.mkdir(parents=True, exist_ok=True)
     done = subprocess.run(
         ['sh', 'scripts/engine-env.sh', 'node', 'scripts/archive-parser.ts',
-         '--legacy-rows', 'changed', '--output', str(output)],
+         '--output', str(output)],
         cwd=ROOT, capture_output=True, text=True, check=False)
     require(done.returncode == 0, f'archive writer failed: {done.stderr.strip()}')
     try:
@@ -107,15 +106,15 @@ def verify_d0(archive, receipt):
     """Re-run D0 on the built file and require it to match the build receipt."""
     done = subprocess.run(
         ['sh', 'scripts/engine-env.sh', 'node', 'scripts/archive-parser.ts',
-         '--verify-candidate', str(archive.resolve()), '--legacy-rows', 'changed'],
+         '--verify-candidate', str(archive.resolve())],
         cwd=ROOT, capture_output=True, text=True, check=False)
     require(done.returncode == 0, f'D0 verification failed: {done.stderr.strip()}')
     verified = json.loads(done.stdout)
-    require(verified['status'] == 'candidate' and verified['d0']['status'] == 'passed-with-listed-legacy-changes',
+    require(verified['status'] == 'candidate' and verified['d0']['status'] == 'passed',
             'D0 did not pass with listed changes')
     entry = {**verified['registryEntry'], 'parser_revision': receipt['producerRevision']}
-    require({**receipt['registryEntry'], 'parser_revision': receipt['producerRevision']} == entry,
-            'the archive differs from its build receipt')
+    require(receipt == {**verified, 'producerRevision': receipt['producerRevision']},
+            'the archive or its predecessor differs from its build receipt')
     require(re.fullmatch(r'[0-9a-f]{40}', entry['parser_revision']), 'build receipt has no producer revision')
     with archive.open('rb') as handle:
         raw = handle.readline(1024 * 1024 + 1)
@@ -128,11 +127,10 @@ def verify_d0(archive, receipt):
 def compile_inputs(entry, header, archive_file):
     """The new cut's compile manifest: the current one with this cut's pins."""
     manifest = current_inputs()
-    lock = json.loads(LOCK.read_bytes())
-    baseline = lock['inputs'][lock['archiveBaseline']]
-    require(header['baseline'] == {'cut': 'r6', 'fileSha256': baseline['sha256'],
-                                   'manifestSha256': baseline['headerSha256']},
-            'archive baseline does not match the locked D0 input')
+    predecessor = manifest['archive']
+    require(header['baseline'] == {'cut': 'r7', 'fileSha256': predecessor['sha256'],
+                                   'manifestSha256': predecessor['headerSha256']},
+            'archive baseline does not match the current registration')
     for role, field in [('oracle', 'corpus'), ('paperEvidence', 'paperEvidence')]:
         source = header[field]
         require(Path(source['snapshotFile']).name == source['snapshotFile'], f'invalid {role} snapshot name')
@@ -150,20 +148,16 @@ def compile_inputs(entry, header, archive_file):
     return manifest
 
 
-def lock_entry(lock_text, name, entry, date):
-    """Append one input to inputs.lock.json, keeping its hand-kept layout."""
+def replace_lock_entry(lock, old_name, name, entry, date):
+    """Replace the predecessor lock entry while retaining all other pins."""
     value = {'sha256': entry['file_sha256'], 'bytes': entry['r6']['file_bytes'],
              'origin': f'Frozen parser cut with header SHA-256 {entry["manifest_sha256"]}',
              'captured': date,
              'usedBy': 'Registered archive admission, witnesses and cut comparisons'}
-    marker = '\n  },\n  "collections": {'
-    require(lock_text.count(marker) == 1, 'unexpected inputs.lock.json layout')
-    body = json.dumps({name: value}, ensure_ascii=False, indent=2)[1:-2].replace('\n', '\n  ')
-    text = lock_text.replace(marker, ',' + body + marker)
-    lock = json.loads(lock_text)
-    lock['inputs'][name] = value
-    require(json.loads(text) == lock, 'lock entry was not inserted cleanly')
-    return text
+    require(old_name in lock['inputs'] and name not in lock['inputs'], 'invalid predecessor or candidate lock entry')
+    lock['inputs'] = {(name if key == old_name else key): (value if key == old_name else pin)
+                      for key, pin in lock['inputs'].items()}
+    return lock
 
 
 def register(args):
@@ -178,95 +172,138 @@ def register(args):
 
 
 def register_cut(args, name):
-    registry = json.loads((FIXTURES / 'accepted-archives.json').read_bytes())
-    lock_text = LOCK.read_text(encoding='utf-8')
-    locked = json.loads(lock_text)['inputs']
+    [predecessor] = json.loads((FIXTURES / 'accepted-archives.json').read_bytes())
+    lock = json.loads(LOCK.read_bytes())
+    locked = lock['inputs']
     inputs_name = f'compile-inputs-{args.name}.json'
     require(name not in locked, f'{name} is already locked')
+    predecessor_inputs = inputs.current_compile_inputs()
+    predecessor_name = json.loads(predecessor_inputs.read_bytes())['archive']['file']
     require(not os.path.lexists(FIXTURES / inputs_name), f'{inputs_name} already exists')
     archive = (args.archive or BUILDS / name).resolve()
     receipt = json.loads(archive.with_suffix('.receipt.json').read_bytes())
 
     entry, raw, header = verify_d0(archive, receipt)
     require(all(pin['sha256'] != entry['file_sha256'] for pin in locked.values()), 'this archive is already locked')
-    require(all(a['manifest_sha256'] != entry['manifest_sha256'] for a in registry), 'this header is already registered')
+    require(predecessor['manifest_sha256'] != entry['manifest_sha256'], 'this header is already registered')
     require(not os.path.lexists(FIXTURES / entry['manifest_file']), f'{entry["manifest_file"]} already exists')
-    fixture_dir = f'phase1-r7/{entry["manifest_sha256"]}'
-    require(not os.path.lexists(FIXTURES / fixture_dir), f'{fixture_dir} already exists')
     revision = entry['parser_revision']
     producer_date = git('show', '-s', '--format=%cs', revision)
     require(not git('diff', '--name-only', revision, '--', *PARSER_SOURCES)
             and not git('ls-files', '--others', '--exclude-standard', '--', *PARSER_SOURCES),
             'the build receipt does not name the committed parser in this checkout')
+    manifest = compile_inputs(entry, header, name)
 
     with tempfile.TemporaryDirectory(prefix='.register-', dir=BUILDS) as scratch:
         staged = Path(scratch)
         provenance = json.loads((FIXTURES / 'provenance.json').read_bytes())
-        pretty(staged / 'accepted-archives.json', [*registry, entry])
-        pretty(staged / 'provenance.json', provenance)
+        before = {row['oracle_id']: row for row in provenance['records']}
+        require(len(before) == len(provenance['records']) and all(
+            ORACLE_ID.fullmatch(i) and row['file'] == f'cards/{i}.json' and row['archive'] == predecessor['manifest_file']
+            for i, row in before.items()), 'predecessor provenance is not a flat current-cut witness set')
+        require(sorted(row['record_sha256'] for row in before.values()) == predecessor['record_sha256'],
+                'predecessor fixture pins disagree with provenance')
+        ids = sorted(before.keys() | set(args.fixture))
+        pretty(staged / 'accepted-archives.json', [entry])
+        pretty(staged / 'provenance.json', {**provenance, 'records': []})
         (staged / entry['manifest_file']).write_bytes(raw)
 
-        def sim(command, *tail):
-            # Both commands read the whole archive through the printed verifier.
-            done = subprocess.run([str(args.sim.resolve()), 'catalog', command, '--promotion', str(archive),
-                                   str(staged / 'provenance.json'), *tail], capture_output=True, check=False)
-            require(done.returncode == 0, f'{command} refused the archive: {done.stderr.decode(errors="replace").strip()}')
+        def sim(*command):
+            done = subprocess.run([str(args.sim.resolve()), 'catalog', *map(str, command)],
+                                  capture_output=True, check=False)
+            require(done.returncode == 0, f'{command[0]} refused the archive: {done.stderr.decode(errors="replace").strip()}')
             return json.loads(done.stdout)
 
-        extracted = sim('extract', *args.fixture)
-        verified = sim('verify')
-        require(len(extracted['extracted']) == verified['verified_records'] == len(args.fixture),
+        archive_and_provenance = [archive, staged / 'provenance.json']
+        extracted = sim('extract', '--promotion', *archive_and_provenance, *ids)
+        verified = sim('verify', '--promotion', *archive_and_provenance)
+        require(len(extracted['extracted']) == verified['verified_records'] == len(ids),
                 'fixture extraction or verification omitted rows')
-        after = json.loads((staged / 'provenance.json').read_bytes())['records']
-        before = provenance['records']
-        new_rows = after[len(before):]
-        require(after[:len(before)] == before, 'existing provenance rows changed')
-        require({row['oracle_id'] for row in new_rows} == set(args.fixture)
-                and all(row['archive'] == entry['manifest_file'] and row['file'].startswith(fixture_dir + '/')
-                        for row in new_rows), 'fixture rows have the wrong identities or paths')
-        pins = json.loads((staged / 'accepted-archives.json').read_bytes())
-        require(pins[:-1] == registry and pins[-1]['record_sha256'] == sorted(r['record_sha256'] for r in new_rows),
-                'registration altered old pins or failed to pin the new rows')
-        pretty(staged / inputs_name, compile_inputs(pins[-1], header, name))
-        (staged / 'inputs.lock.json').write_text(lock_entry(lock_text, name, entry, producer_date),
-                                                 encoding='utf-8')
+        rows = json.loads((staged / 'provenance.json').read_bytes())['records']
+        require({row['oracle_id'] for row in rows} == set(ids)
+                and all(row['archive'] == entry['manifest_file'] and row['file'] == f"cards/{row['oracle_id']}.json"
+                        for row in rows), 'fixture rows have the wrong identities or paths')
+        [pinned] = json.loads((staged / 'accepted-archives.json').read_bytes())
+        require(pinned == {**entry, 'record_sha256': sorted(row['record_sha256'] for row in rows)},
+                'registration altered the staged archive or failed to pin the new rows')
 
-        # Copy and verify the store bytes independently of the editable build output.
+        changes = {row['sourceIndex'] + 2 for row in receipt['changedRows']}
+        card_updates = {}
+        for row in rows:
+            target = FIXTURES / row['file']
+            source = staged / row['file']
+            prior = before.get(row['oracle_id'])
+            if prior is None:
+                require(not os.path.lexists(target), f'untracked witness already exists: {target}')
+                card_updates[target] = source
+                continue
+            require(sha(target.read_bytes().removesuffix(b'\n')) == prior['record_sha256'],
+                    f'predecessor fixture bytes differ from provenance: {target}')
+            if source.read_bytes() != target.read_bytes():
+                require(row['archive_line'] in changes, f'witness change was not listed by D0: {target}')
+                card_updates[target] = source
+
+        # Every definition embeds the archive and parser identities, so each
+        # catalog is regenerated even if its witness records kept their bytes.
+        goldens = {}
+        catalog_dir = staged / 'catalogs'
+        catalog_dir.mkdir()
+        for catalog in sorted((FIXTURES / 'catalogs').glob('*.json')):
+            staged_catalog = catalog_dir / catalog.name
+            shutil.copyfile(catalog, staged_catalog)
+            definition = json.loads(catalog.read_bytes())
+            for field in ('expected_ir', 'expected_digest'):
+                output = (catalog_dir / definition[field]).resolve()
+                require(output.is_relative_to(staged) and output not in goldens.values()
+                        and not output.exists(), f'invalid catalog golden path: {definition[field]}')
+                output.parent.mkdir(parents=True, exist_ok=True)
+                goldens[FIXTURES / output.relative_to(staged)] = output
+            sim('build', '--promotion', staged_catalog)
+
+        pretty(staged / inputs_name, manifest)
+        pretty(staged / 'inputs.lock.json', replace_lock_entry(lock, predecessor_name, name, entry, producer_date))
+
+        # The content-addressed store is independent of the editable output
+        # and the transaction. Retired bytes remain available by explicit path.
         pin = inputs.Pin(entry['file_sha256'], entry['r6']['file_bytes'], None)
         inputs.publish(archive, inputs.store() / pin.sha256, pin, copy=True)
-
-        new_paths = [entry['manifest_file'], inputs_name, fixture_dir]
-        # The new current cut becomes visible only after its manifest and lock are in place.
-        replacements = [LOCK, FIXTURES / 'provenance.json', FIXTURES / 'accepted-archives.json']
-        install_registration(staged, new_paths, replacements)
+        updates = {
+            FIXTURES / entry['manifest_file']: staged / entry['manifest_file'],
+            FIXTURES / inputs_name: staged / inputs_name,
+            **card_updates, **goldens,
+            FIXTURES / predecessor['manifest_file']: None,
+            predecessor_inputs: None,
+            LOCK: staged / 'inputs.lock.json',
+            FIXTURES / 'provenance.json': staged / 'provenance.json',
+            FIXTURES / 'accepted-archives.json': staged / 'accepted-archives.json',
+        }
+        install_registration(staged, updates)
     return {'cut': args.name, 'archive': name, 'archive_sha256': entry['file_sha256'],
             'header_sha256': entry['manifest_sha256'], 'producer_revision': entry['parser_revision'],
-            'archive_rows': header['inputRecords'], 'fixtures': len(new_rows), 'compile_inputs': inputs_name}
+            'archive_rows': header['inputRecords'], 'fixtures': len(rows), 'compile_inputs': inputs_name}
 
 
-def install_registration(staged, new_paths, replacements):
-    """Keep tracked files intact if a registration write fails."""
-    backups = []
-    for target in replacements:
-        backup = staged / (target.name + '.before')
-        shutil.copyfile(target, backup)
-        backups.append((backup, target))
+def install_registration(staged, updates):
+    """Back up every target before replacing, removing or adding any file."""
+    backups = {}
+    for index, target in enumerate(updates):
+        if os.path.lexists(target):
+            require(target.is_file() and not target.is_symlink(), f'not a regular registration file: {target}')
+            backup = staged / f'{index}.before'
+            shutil.copy2(target, backup)
+            backups[target] = backup
     installed = []
-    replaced = []
     try:
-        for path in new_paths:
-            target = FIXTURES / path
-            os.rename(staged / path, target)
+        for target, source in updates.items():
+            if source is None:
+                target.unlink()
+            else:
+                os.replace(source, target)
             installed.append(target)
-        for backup, target in backups:
-            os.replace(staged / target.name, target)
-            replaced.append((backup, target))
     except BaseException:
-        for backup, target in reversed(replaced):
-            os.replace(backup, target)
         for target in reversed(installed):
-            if target.is_dir():
-                shutil.rmtree(target)
+            if target in backups:
+                os.replace(backups[target], target)
             else:
                 target.unlink()
         raise
@@ -376,7 +413,7 @@ def main():
     registered = commands.add_parser('register', help='verify, lock and pin a built cut as the current cut')
     registered.add_argument('name')
     registered.add_argument('--archive', type=Path, help='built archive (default: the build output for NAME)')
-    registered.add_argument('--fixture', action='append', required=True, help='Oracle ID of one witness row to pin')
+    registered.add_argument('--fixture', action='append', default=[], help='Oracle ID of an additional witness row to pin')
     registered.add_argument('--sim', type=Path, required=True, help='mtg-sim built from this checkout')
     reported = commands.add_parser('report', help='rows that changed between two cuts')
     reported.add_argument('old', help='locked input name or archive path')
