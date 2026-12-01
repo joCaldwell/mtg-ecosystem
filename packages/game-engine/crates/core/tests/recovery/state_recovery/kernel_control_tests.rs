@@ -260,6 +260,7 @@ fn a_nested_verb_keeps_its_own_player_choice_and_returns_to_the_sequence() {
         node,
         &mtg_contracts::kir::Env {
             context: Context::Spell,
+            source_zone: mtg_contracts::FunctioningZone::Stack,
             targets: &program.targets,
             event: None,
             announced_x: false,
@@ -632,6 +633,7 @@ fn one_event_player_binding_feeds_life_and_draw() {
     ]);
     let env = mtg_contracts::kir::Env {
         context: Context::Triggered,
+        source_zone: mtg_contracts::FunctioningZone::Battlefield,
         targets: &[],
         event: Some(&condition),
         announced_x: false,
@@ -759,6 +761,7 @@ fn edict_with_kernel(node: Node, target_domain: TargetDomain) -> Prepared {
         &node,
         &mtg_contracts::kir::Env {
             context: Context::Spell,
+            source_zone: mtg_contracts::FunctioningZone::Stack,
             targets: &program.targets,
             event: None,
             announced_x: false,
@@ -826,6 +829,7 @@ fn if_pays_scenario() -> Prepared {
         &node,
         &mtg_contracts::kir::Env {
             context: Context::Spell,
+            source_zone: mtg_contracts::FunctioningZone::Stack,
             targets: &program.targets,
             event: None,
             announced_x: false,

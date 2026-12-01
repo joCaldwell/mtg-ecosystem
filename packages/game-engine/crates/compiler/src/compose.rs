@@ -534,11 +534,13 @@ fn limit_trigger(ability: &mut TriggeredAbility, once: bool, grouped: bool) -> R
 /// admitted here; definition admission decides it (CR 107.3).
 fn control_env<'a>(
     context: Context,
+    source_zone: FunctioningZone,
     targets: &'a [TargetSpec],
     event: Option<&'a TriggerCondition>,
 ) -> kir::Env<'a> {
     kir::Env {
         context,
+        source_zone,
         targets,
         event,
         announced_x: true,
@@ -1362,7 +1364,12 @@ fn compose_face(
                     control::admitted(
                         &peeled,
                         &program.instructions[base..],
-                        &control_env(Context::Spell, &program.targets, None),
+                        &control_env(
+                            Context::Spell,
+                            FunctioningZone::Stack,
+                            &program.targets,
+                            None,
+                        ),
                     )?;
                 }
                 ast::Ability::Loyalty(ability) => {
@@ -1434,7 +1441,12 @@ fn compose_face(
                     control::admitted(
                         &peeled,
                         &program.instructions,
-                        &control_env(Context::Activated, &program.targets, None),
+                        &control_env(
+                            Context::Activated,
+                            FunctioningZone::Battlefield,
+                            &program.targets,
+                            None,
+                        ),
                     )?;
                     definition.activated.push(ActivatedAbility {
                         x_mana_cost: false,
@@ -1633,7 +1645,12 @@ fn compose_face(
                         control::admitted(
                             &peeled,
                             &ability.program.instructions,
-                            &control_env(Context::Activated, &ability.program.targets, None),
+                            &control_env(
+                                Context::Activated,
+                                ability.functioning_zone,
+                                &ability.program.targets,
+                                None,
+                            ),
                         )?;
                         labels.activated.push(label);
                         definition.activated.push(ability);
@@ -1797,6 +1814,7 @@ fn compose_face(
                             &ability.program.instructions,
                             &control_env(
                                 Context::Triggered,
+                                ability.functioning_zone,
                                 &ability.program.targets,
                                 Some(&ability.condition),
                             ),

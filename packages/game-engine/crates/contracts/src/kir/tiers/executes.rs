@@ -167,15 +167,17 @@ fn is_entry_effect_move(instruction: &Instruction) -> bool {
 fn program(
     p: &SpellProgram,
     context: Context,
+    source_zone: FunctioningZone,
     event: Option<&TriggerCondition>,
     announced_x: bool,
 ) -> Result<(), String> {
-    validate_program(p, context, event, announced_x, false, false)
+    validate_program(p, context, source_zone, event, announced_x, false, false)
 }
 
 fn validate_program(
     p: &SpellProgram,
     context: Context,
+    source_zone: FunctioningZone,
     event: Option<&TriggerCondition>,
     announced_x: bool,
     modal: bool,
@@ -241,6 +243,7 @@ fn validate_program(
     validate_target_bindings(p, Some(context), modal)?;
     let env = kir::Env {
         context,
+        source_zone,
         targets: &p.targets,
         event,
         announced_x,
@@ -336,7 +339,11 @@ fn validate_program(
                 "live_result_requires_an_earlier_battlefield_producer",
             );
         }
-        used.extend(kir::check(node, &env)?.target_slots);
+        used.extend(
+            kir::check(node, &env)
+                .map_err(|error| error.at_source_block(*source_block))?
+                .target_slots,
+        );
     }
     if used.len() != p.targets.len() {
         return Err("unused target occurrence".into());
@@ -1073,7 +1080,13 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             return cell("activated", "off_battlefield_restriction");
         }
         cost(d, a, &a.program)?;
-        return program(&a.program, Context::Activated, None, false);
+        return program(
+            &a.program,
+            Context::Activated,
+            a.functioning_zone,
+            None,
+            false,
+        );
     }
     // CR 702.84a: unearth is a sorcery-speed graveyard ability of a
     // permanent card paying one fixed mana cost.
@@ -1094,7 +1107,13 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
         {
             return cell("activated", "unearth");
         }
-        return program(&a.program, Context::Activated, None, false);
+        return program(
+            &a.program,
+            Context::Activated,
+            a.functioning_zone,
+            None,
+            false,
+        );
     }
     // CR 702.29a/e, 602.2a: cycling and typecycling use fixed mana and the
     // exact hand card, then draw one or search, reveal and shuffle.
@@ -1105,7 +1124,13 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
         if !hand_discard_activation(a) {
             return cell("activated", "hand");
         }
-        return program(&a.program, Context::Activated, None, false);
+        return program(
+            &a.program,
+            Context::Activated,
+            a.functioning_zone,
+            None,
+            false,
+        );
     }
     if a.functioning_zone != FunctioningZone::Battlefield
         || !matches!(
@@ -1157,6 +1182,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             validate_program(
                 p,
                 Context::Activated,
+                a.functioning_zone,
                 None,
                 a.x_mana_cost,
                 false,
@@ -1289,7 +1315,13 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
             {
                 return cell("trigger", "attachment_choice_requires_equipment");
             }
-            program(p, Context::Triggered, Some(&a.condition), false)?;
+            program(
+                p,
+                Context::Triggered,
+                a.functioning_zone,
+                Some(&a.condition),
+                false,
+            )?;
         }
     }
     Ok(())
@@ -2238,6 +2270,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 validate_program(
                     variant,
                     Context::Spell,
+                    FunctioningZone::Stack,
                     None,
                     d.x_mana_cost,
                     d.modal_spell.is_some(),
@@ -2775,6 +2808,10 @@ mod tests {
         assert!(edited.validate().is_err());
     }
 
+    fn admit_spell(p: &SpellProgram, announced_x: bool) -> Result<(), String> {
+        super::program(p, Context::Spell, FunctioningZone::Stack, None, announced_x)
+    }
+
     fn program(instructions: Vec<Instruction>, targets: Vec<TargetSpec>) -> SpellProgram {
         SpellProgram {
             optional_additional_costs: vec![],
@@ -2952,7 +2989,7 @@ mod tests {
         );
         let p = program(vec![batch.clone()], creatures.clone());
         assert_eq!(p.target_group(), Some(2));
-        super::program(&p, Context::Spell, None, false).unwrap();
+        admit_spell(&p, false).unwrap();
         let mut reused = p;
         reused.instructions = vec![Instruction::Kernel {
             node: kir::Node::Seq(vec![
@@ -2964,7 +3001,7 @@ mod tests {
             source_block: 0,
         }];
         assert!(
-            super::program(&reused, Context::Spell, None, false)
+            admit_spell(&reused, false)
                 .unwrap_err()
                 .contains("group_requires_batch_or_order_free_leaves")
         );
@@ -2974,7 +3011,7 @@ mod tests {
         };
         let sequential = program(leaf(destroy, 2), creatures.clone());
         assert!(
-            super::program(&sequential, Context::Spell, None, false)
+            admit_spell(&sequential, false)
                 .unwrap_err()
                 .contains("group_requires_batch_or_order_free_leaves")
         );
@@ -2986,9 +3023,7 @@ mod tests {
                 tapped: false,
             },
         };
-        assert!(
-            super::program(&program(leaf(enter, 2), cards), Context::Spell, None, false).is_err()
-        );
+        assert!(admit_spell(&program(leaf(enter, 2), cards), false).is_err());
         // Order-free leaves need one identical action per member: a follow-up
         // leaf on member zero alone would skip the other member.
         let counter = |slot| Verb::PutCounters {
@@ -2997,17 +3032,17 @@ mod tests {
             amount: kir::Amount::fixed(1),
         };
         let both = program(leaf(counter, 2), creatures.clone());
-        super::program(&both, Context::Spell, None, false).unwrap();
+        admit_spell(&both, false).unwrap();
         let mut partial = both.clone();
         partial.instructions.push(Instruction::act(counter(0), 0));
         assert!(
-            super::program(&partial, Context::Spell, None, false)
+            admit_spell(&partial, false)
                 .unwrap_err()
                 .contains("group_requires_batch_or_order_free_leaves")
         );
         let mut mismatched = both;
         mismatched.instructions[1] = Instruction::act(destroy(1), 0);
-        assert!(super::program(&mismatched, Context::Spell, None, false).is_err());
+        assert!(admit_spell(&mismatched, false).is_err());
         // Erase the member slot in both the recipient and the nested amount.
         let measured = |slot, observed| Verb::PutCounters {
             on: kir::SetExpr::target(slot),
@@ -3029,10 +3064,10 @@ mod tests {
             ],
             creatures.clone(),
         );
-        super::program(&measured_group, Context::Spell, None, false).unwrap();
+        admit_spell(&measured_group, false).unwrap();
         measured_group.instructions[1] = Instruction::act(measured(1, 0), 0);
         assert!(
-            super::program(&measured_group, Context::Spell, None, false)
+            admit_spell(&measured_group, false)
                 .unwrap_err()
                 .contains("group_requires_batch_or_order_free_leaves")
         );
@@ -3049,39 +3084,26 @@ mod tests {
             },
         };
         assert!(
-            super::program(
-                &program(leaf(counted, 2), creatures.clone()),
-                Context::Spell,
-                None,
-                false
-            )
-            .unwrap_err()
-            .contains("group_requires_batch_or_order_free_leaves")
+            admit_spell(&program(leaf(counted, 2), creatures.clone()), false)
+                .unwrap_err()
+                .contains("group_requires_batch_or_order_free_leaves")
         );
         // A group identity cannot be split across different occurrences.
         let mut split = creatures.clone();
         split[1].selection_id = "line:0:9/1".into();
-        assert!(
-            super::program(
-                &program(vec![batch.clone()], split),
-                Context::Spell,
-                None,
-                false
-            )
-            .is_err()
-        );
+        assert!(admit_spell(&program(vec![batch.clone()], split), false).is_err());
         let mut variable = program(
             vec![Instruction::act(destroy(0), 0)],
             vec![creatures[0].clone()],
         );
         variable.variable_target_count = Some(kir::VariableTargetCount::ExactlyX);
         assert!(
-            super::program(&variable, Context::Spell, None, false)
+            admit_spell(&variable, false)
                 .unwrap_err()
                 .contains("variable_group_requires_announced_x")
         );
         assert!(
-            super::program(&variable, Context::Spell, None, true)
+            admit_spell(&variable, true)
                 .unwrap_err()
                 .contains("variable_count_requires_one_batch_occurrence")
         );
@@ -3092,19 +3114,19 @@ mod tests {
             },
             0,
         )];
-        super::program(&variable, Context::Spell, None, true).unwrap();
+        admit_spell(&variable, true).unwrap();
         variable.targets.push(creatures[1].clone());
-        assert!(super::program(&variable, Context::Spell, None, true).is_err());
+        assert!(admit_spell(&variable, true).is_err());
     }
 
     #[test]
     fn program_targets_must_be_bound_and_used() {
         let mut p = program(vec![damage()], vec![target(TargetDomain::AnyDamageTarget)]);
-        super::program(&p, Context::Spell, None, false).unwrap();
+        admit_spell(&p, false).unwrap();
         p.targets.clear();
-        assert!(super::program(&p, Context::Spell, None, false).is_err());
+        assert!(admit_spell(&p, false).is_err());
         p.targets.push(target(TargetDomain::AnyDamageTarget));
         p.instructions = vec![gain(Context::Spell)];
-        assert!(super::program(&p, Context::Spell, None, false).is_err());
+        assert!(admit_spell(&p, false).is_err());
     }
 }
