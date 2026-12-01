@@ -1152,7 +1152,9 @@ fn interchangeable_basic_copies_and_rng_labels_cannot_manufacture_eight_worlds()
 }
 
 #[test]
-fn completed_command_cast_rejects_at_filtered_spell_history() {
+fn completed_command_cast_survives_capture_now_and_next_turn() {
+    use mtg_core::testkit::history_query::HistoryFact;
+
     let (_, mut g) = root(source_config(11), [0; 4], 2, &[]);
     let view = observe(&g, PlayerId(0)).view;
     let commander = view
@@ -1236,19 +1238,53 @@ fn completed_command_cast_rejects_at_filtered_spell_history() {
         history.command_casts[&PlayerId(0)],
         mtg_contracts::Quantity::from(1)
     );
-    for quantum in [1, u64::MAX] {
-        let mut outcome = g.capture_search(PlayerId(0), Budget::new(quantum));
-        loop {
-            match outcome {
-                CaptureOutcome::Incomplete { work, .. } => {
-                    outcome = g.resume_search_capture(work, Budget::new(quantum));
-                }
-                CaptureOutcome::Rejected(SearchRejection::UnsupportedHistory(path)) => {
-                    assert_eq!(path, "history");
-                    break;
-                }
-                _ => panic!("expected located history rejection"),
+    let cast_turn = g.turn().number;
+    let viewer = PlayerId(1);
+    capture(&g, 1);
+    for _ in 0..200 {
+        if g.turn().number > cast_turn && g.turn().step == TurnStep::PrecombatMain {
+            break;
+        }
+        let (_, r) = request(&g);
+        let answer = match r.reason {
+            Reason::Priority => r.select(Candidate::Action {
+                action: Action::Pass,
+            }),
+            Reason::Attackers => r.attack(vec![]),
+            Reason::Blockers => r.block(vec![]),
+            Reason::Discard => {
+                let count = r.required_count();
+                r.pick_objects(r.objects_offered().into_iter().take(count).collect())
             }
+            _ => panic!(
+                "unexpected decision while advancing to next turn: {:?}",
+                r.reason
+            ),
+        };
+        submit(&mut g, answer);
+    }
+    assert_eq!(g.turn().number, cast_turn + 1);
+    assert_eq!(g.turn().step, TurnStep::PrecombatMain);
+    let CaptureOutcome::Complete(captured) = g.capture_search(viewer, Budget::unlimited()) else {
+        panic!("the following turn is a supported capture root");
+    };
+    for quantum in [1, u64::MAX] {
+        let (sample, _) = build(&captured, proposal(&captured, false), quantum);
+        let restored = sample_restore(&captured, &sample.snapshot().unwrap(), quantum).unwrap();
+        for world in [&sample, &restored] {
+            let records = &world.test_game().state.rules.history.records;
+            assert!(records.iter().any(|record| {
+                record.turn == cast_turn
+                    && record.player == PlayerId(0)
+                    && matches!(&record.fact, HistoryFact::Cast { cast }
+                        if cast.from == (Zone::Command { owner: PlayerId(0) })
+                            && cast.spell.characteristics.legendary && cast.spell.object.is_none())
+            }));
+            assert!(records.iter().any(|record| {
+                record.turn == cast_turn
+                    && matches!(&record.fact, HistoryFact::Moved { to: Some(Zone::Battlefield), appearance, .. }
+                        if appearance.characteristics.legendary && appearance.object.is_some())
+            }));
         }
     }
 }

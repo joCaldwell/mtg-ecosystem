@@ -453,7 +453,7 @@ impl RulesTxn {
             && change.successor.card == source.card
             && source.incarnation.checked_add(1) == Some(change.successor.incarnation)
             && matches!(&self.state.rules.frame, Frame::Resolve { frame } if frame.stack_id == *stack_id && self.entry(frame.stack_id).is_ok_and(|entry| entry.source == Some(*source)))
-            && facts.spell.object == *source
+            && facts.spell.object == Some(*source)
             && facts.spell.controller == *player
             && spell.source == Some(*source)
             && spell.id == *stack_id
@@ -939,7 +939,7 @@ impl RulesTxn {
                     .history
                     .cast(cast.stack_id)
                     .is_none_or(|row| {
-                        row.spell.object != cast.spell
+                        row.spell.object != Some(cast.spell)
                             || row.spell.controller != cast.caster
                             || row
                                 .paid_costs

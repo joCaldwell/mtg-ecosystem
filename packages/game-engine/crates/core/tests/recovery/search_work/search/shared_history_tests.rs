@@ -310,18 +310,19 @@ fn sampled_world_and_restore_retain_nonzero_turn_history() {
 }
 
 #[test]
-fn combat_source_history_rejects_at_the_ledger_row() {
+fn concealed_damage_source_history_rejects_at_the_ledger_row() {
     let mut game = crate::search_adversarial::root_with_public_lands();
     let id = game
         .state
         .rules
         .objects
         .values()
-        .find(|object| object.zone == Zone::Battlefield)
+        .find(|object| object.zone == (Zone::Hand { owner: PlayerId(1) }))
         .unwrap()
         .id;
     let source = Box::new((&game.object_before(id).unwrap()).into());
     let turn = game.state.rules.turn.number;
+    let index = game.state.rules.history.records.len();
     game.state.rules.history.push(history_query::HistoryRecord {
         id: history_query::HistoryId::Actual(EventId {
             occurrence: OccurrenceId {
@@ -341,9 +342,12 @@ fn combat_source_history_rejects_at_the_ledger_row() {
     });
     let outcome = game.capture_search(PlayerId(0), Budget::unlimited());
     let CaptureOutcome::Rejected(SearchRejection::UnsupportedHistory(path)) = outcome else {
-        panic!("combat source identities should reject at capture");
+        panic!("concealed source facts should reject at capture");
     };
-    assert_eq!(path, "history");
+    assert_eq!(
+        path,
+        format!("history.records[{index}].damage.appearance (turn {turn})")
+    );
 }
 
 #[test]

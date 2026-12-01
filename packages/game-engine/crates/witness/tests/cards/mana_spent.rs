@@ -340,6 +340,25 @@ fn departed_producer_case(mode: TraceMode, q: u64) {
         forged.state_sha256 = digest(&forged.state).unwrap();
         let invalid = canonical(&forged).unwrap();
         assert!(Game::read_snapshot(game.prepared.as_ref().clone(), &invalid).is_err());
+
+        let mut forged: Snapshot = strict_read(&game.snapshot().unwrap()).unwrap();
+        let cast = forged
+            .state
+            .rules
+            .history
+            .records
+            .iter_mut()
+            .find_map(|row| match &mut row.fact {
+                history_query::HistoryFact::Cast { cast } => Some(cast),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(cast.spend_triggers.last().unwrap().end, 2);
+        cast.spend_triggers.last_mut().unwrap().end = 3;
+        forged.state_sha256 = digest(&forged.state).unwrap();
+        let invalid = canonical(&forged).unwrap();
+        let result = Game::read_snapshot(game.prepared.as_ref().clone(), &invalid);
+        assert!(matches!(result, Err(error) if error.contains("mana trigger units exceed")));
     }
     assert_eq!(settle(&mut game), vec![1, 1]);
 

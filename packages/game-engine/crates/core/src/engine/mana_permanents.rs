@@ -417,7 +417,7 @@ impl RulesTxn {
                         from: Some(Zone::Battlefield),
                         appearance,
                         ..
-                    } => receipt.sacrificed && appearance.object == receipt.source.object,
+                    } => receipt.sacrificed && appearance.object == Some(receipt.source.object),
                     history_query::HistoryFact::Life { gain: false, .. } => true,
                     _ => false,
                 }

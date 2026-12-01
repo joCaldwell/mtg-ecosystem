@@ -816,20 +816,20 @@ pub(super) fn holds<F: ObjectFacts>(
     subject: ObjectId,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
-    predicate_holds(pred, subject, identity, &|atom| {
+    predicate_holds(pred, Some(subject), identity, &|atom| {
         facts.is_some_and(|f| query::matches_atom(f, you, atom) == Tri::Yes)
     })
 }
 
 pub(super) fn predicate_holds(
     pred: &Pred,
-    subject: ObjectId,
+    subject: Option<ObjectId>,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
     evaluates: &impl Fn(&Atom) -> bool,
 ) -> bool {
     pred.0.iter().all(|atom| match atom {
-        Atom::Is { object } => identity(object) == Some(subject),
-        Atom::IsNot { object } => identity(object) != Some(subject),
+        Atom::Is { object } => subject.is_some_and(|id| identity(object) == Some(id)),
+        Atom::IsNot { object } => !subject.is_some_and(|id| identity(object) == Some(id)),
         Atom::AnyOf { alternatives } => alternatives
             .iter()
             .any(|p| predicate_holds(p, subject, identity, evaluates)),
@@ -905,9 +905,6 @@ fn attack_declaration_holds<'a>(
         mtg_contracts::kir::Cmp::AtMost => false,
     }
 }
-
-/// CR 603.2: an ordinal pattern's witness records the count it matched at,
-/// and only such a witness does. Replay proves the count itself.
 
 fn step_matches(step: BeginningStep, turn: &TurnState) -> bool {
     matches!(
@@ -2346,7 +2343,7 @@ impl RulesTxn {
             query,
             HistoryContext {
                 source: Some(source),
-                event_player: witness.event_player().or_else(|| match witness {
+                event_player: witness.event_player().or(match witness {
                     TriggerEventWitness::LifeGained { player, .. }
                     | TriggerEventWitness::Discarded { player, .. } => Some(*player),
                     _ => None,

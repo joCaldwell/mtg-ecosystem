@@ -41,7 +41,7 @@ const WORK_PIN: (u32, &str) = (
 );
 const CAPTURE_PIN: (u32, &str) = (
     3,
-    "3521c402adcfec5096f73e6ae367ef6de1412c31990648f4485e3308590d81d1",
+    "9d6c197bb2c0d7008571e4ce700babe35a5e892b198ec504697259efe32c1e4f",
 );
 
 #[test]

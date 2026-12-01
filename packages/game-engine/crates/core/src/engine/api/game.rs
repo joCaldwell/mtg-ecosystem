@@ -14,6 +14,8 @@ testkit_fields! {
         pub(in crate::engine) opening_library_sizes: [u32; 4],
         // Admitted metadata is immutable for this executor and all staged forks.
         pub(in crate::engine) prepared: Arc<Prepared>,
+        // Only the sampled-world builder may install anonymous, public history.
+        pub(in crate::engine) sampled_history_origin: Option<u64>,
         // Derived accelerator only, never state: catalog row for each physical
         // card when this executor was built. Every use rechecks the Oracle ID.
         pub(in crate::engine) definition_index: Arc<[u32]>,
@@ -257,6 +259,7 @@ impl RulesTxn {
             opening_library_sizes,
             definition_index: Self::definition_index(&prepared.catalog, &state.rules.cards),
             prepared: Arc::new(prepared),
+            sampled_history_origin: None,
             state,
             trace: Self::initial_trace(),
             cast_reversals: 0,
@@ -289,6 +292,7 @@ impl RulesTxn {
         Self {
             opening_library_sizes: self.opening_library_sizes,
             prepared: self.prepared.clone(),
+            sampled_history_origin: self.sampled_history_origin,
             definition_index: self.definition_index.clone(),
             state: self.state.clone(),
             trace: self.trace.clone(),

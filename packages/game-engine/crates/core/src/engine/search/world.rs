@@ -161,6 +161,7 @@ impl SampleBuildWork {
         let origin_id = digest(&(capture.context_id(), &proposal)).map_err(invariant)?;
         let view = &data.context.observation.view;
         let projection = &data.projection;
+        game.sampled_history_origin = Some(view.turn.number);
         // Root admission proves empty in-flight state. The capture carries the
         // battlefield and turn facts that remain live after that boundary.
         game.rules_mut().objects.clear();

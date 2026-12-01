@@ -581,7 +581,7 @@ fn reversed_treasure_sacrifice_clears_only_its_own_departure() {
             .unwrap()
             .id;
         failed_murder(&mut g, murder, theirs, treasure, |g| {
-            assert!(turn_history(&g, 0).any(|fact| matches!(
+            assert!(turn_history(g, 0).any(|fact| matches!(
                 fact,
                 HistoryFact::Moved {
                     from: Some(Zone::Battlefield),
@@ -668,7 +668,7 @@ fn reversed_mana_sacrifice_does_not_enable_morbid() {
             .attack_ready = true;
         assert_eq!(may(&g, 0, priest, 0), earlier);
         failed_murder(&mut g, murder, theirs, treasure, |g| {
-            assert!(turn_history(&g, 0).any(|fact| matches!(fact, HistoryFact::Moved { to: Some(Zone::Graveyard { .. }), appearance, .. } if appearance.characteristics.has_type(CardKind::Creature))));
+            assert!(turn_history(g, 0).any(|fact| matches!(fact, HistoryFact::Moved { to: Some(Zone::Graveyard { .. }), appearance, .. } if appearance.characteristics.has_type(CardKind::Creature))));
             let undo = held_turn_history(g);
             assert_eq!(undo.len(), 1);
             assert!(matches!(&undo[0].fact,

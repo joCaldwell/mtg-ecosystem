@@ -34,7 +34,8 @@ pub struct HistoryRecord {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HistoryAppearance {
-    pub object: ObjectId,
+    /// Absent for a public historical appearance with no live sampled incarnation.
+    pub object: Option<ObjectId>,
     pub zone: Zone,
     pub controller: PlayerId,
     #[serde(default, skip_serializing_if = "state::is_zero_count")]
@@ -47,7 +48,7 @@ pub struct HistoryAppearance {
 impl From<&ObjectBefore> for HistoryAppearance {
     fn from(facts: &ObjectBefore) -> Self {
         Self {
-            object: facts.object,
+            object: Some(facts.object),
             zone: facts.zone,
             controller: facts.controller,
             transforms: facts.transforms,
@@ -185,6 +186,7 @@ impl HistoryContext<'_> {
         match selection {
             HistoryPlayer::Any => true,
             HistoryPlayer::Controller => player == self.controller,
+            // CR 800.4a: a departed seat's recorded action still happened.
             HistoryPlayer::Opponents => player != self.controller,
             HistoryPlayer::EventPlayer => Some(player) == self.event_player,
             HistoryPlayer::CandidateController => Some(player) == self.candidate_controller,
@@ -193,9 +195,25 @@ impl HistoryContext<'_> {
 }
 
 impl RulesTxn {
-    fn validate_history_appearance(&self, fact: &HistoryAppearance) -> Result<(), String> {
+    fn validate_history_appearance(
+        &self,
+        fact: &HistoryAppearance,
+        turn: u64,
+    ) -> Result<(), String> {
+        let Some(object) = fact.object else {
+            return if self
+                .sampled_history_origin
+                .is_some_and(|origin| turn <= origin)
+                && !fact.face_down
+                && fact.transforms == 0
+            {
+                Ok(())
+            } else {
+                Err("snapshot history appearance has no object identity".into())
+            };
+        };
         self.validate_characteristic_identity(
-            fact.object,
+            object,
             fact.transforms,
             fact.face_down,
             fact.zone,
@@ -228,7 +246,18 @@ impl RulesTxn {
             }
             let valid = match (&record.id, &record.fact) {
                 (HistoryId::Cast(id), HistoryFact::Cast { cast }) => {
-                    self.validate_history_appearance(&cast.spell)?;
+                    self.validate_history_appearance(&cast.spell, record.turn)?;
+                    if let Some(units) = cast.spend_triggers.last() {
+                        let mut spent_total = Quantity::zero();
+                        for value in cast.spent.values() {
+                            spent_total.add(value);
+                        }
+                        if Quantity::from_u64(u64::from(units.end)) > spent_total {
+                            return Err(
+                                "snapshot mana trigger units exceed committed payment".into()
+                            );
+                        }
+                    }
                     id.0 < rules.next_stack_id
                         && cast.spell.zone == Zone::Stack
                         && cast.spell.controller == record.player
@@ -266,7 +295,7 @@ impl RulesTxn {
                         defender,
                     },
                 ) => {
-                    self.validate_history_appearance(participant)?;
+                    self.validate_history_appearance(participant, record.turn)?;
                     record
                         .combat
                         .is_some_and(|batch| batch <= id.occurrence.batch)
@@ -290,11 +319,11 @@ impl RulesTxn {
                             && appearance.zone == Zone::Battlefield
                             && appearance.controller == record.player =>
                         {
-                            self.validate_history_appearance(appearance)?;
+                            self.validate_history_appearance(appearance, record.turn)?;
                             0
                         }
                         HistoryFact::Damaged { source, amount, .. } if positive(amount) => {
-                            self.validate_history_appearance(source)?;
+                            self.validate_history_appearance(source, record.turn)?;
                             1
                         }
                         HistoryFact::Life { amount, .. } if positive(amount) => 2,
@@ -323,7 +352,8 @@ impl RulesTxn {
             cast.is_none()
         } else {
             cast.is_some_and(|cast| {
-                entry.source == Some(cast.spell.object)
+                entry.source.is_some()
+                    && entry.source == cast.spell.object
                     && entry.controller == cast.spell.controller
                     && entry.cast_from == cast.from
                     && entry
@@ -547,7 +577,7 @@ impl RulesTxn {
             };
             triggers::predicate_holds(
                 filter,
-                same_incarnation(appearance.object),
+                appearance.object.map(same_incarnation),
                 &|r| {
                     (r == &Ref::Source)
                         .then_some(context.source.map(same_incarnation))
