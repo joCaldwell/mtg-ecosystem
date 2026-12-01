@@ -806,8 +806,7 @@ export type Stat = "power" | "toughness" | "mana_value";
 export type DistinctCharacteristic = "card_type" | "basic_land_type" | "color";
 /**
  * A measurement read only as an activation begins (CR 602.5); its
- * filters name no controller and contain only
- * [`ActivationCondition::of`]'s admitted atoms.
+ * filters contain only the atoms [`super::check_cond`] admits for it.
  *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "Measure".
@@ -823,10 +822,6 @@ export type Measure =
     }
   | {
       measure: "life_above_starting";
-    }
-  | {
-      filter: Pred;
-      measure: "total_power";
     }
   | {
       measure: "source_entered_this_turn";
@@ -2378,7 +2373,7 @@ export type StaticEffect =
     }
   | {
       enters_tapped_if: {
-        condition: EntryCondition;
+        condition: Cond;
       };
     }
   | {
@@ -2437,26 +2432,6 @@ export type EntryChoiceSpec =
   | {
       choose: "player";
       opponent: boolean;
-    };
-/**
- * CR 614.12: evaluated against the pre-entry battlefield for the incoming controller.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "EntryCondition".
- */
-export type EntryCondition =
-  | {
-      unless_controlled: {
-        cmp: Cmp;
-        count: ExactQuantity;
-        filter: Pred;
-      };
-    }
-  | {
-      unless_opponents: {
-        cmp: Cmp;
-        count: ExactQuantity;
-      };
     };
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema

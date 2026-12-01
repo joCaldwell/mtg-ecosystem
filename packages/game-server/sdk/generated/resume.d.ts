@@ -1605,8 +1605,7 @@ export type Cond =
     };
 /**
  * A measurement read only as an activation begins (CR 602.5); its
- * filters name no controller and contain only
- * [`ActivationCondition::of`]'s admitted atoms.
+ * filters contain only the atoms [`super::check_cond`] admits for it.
  *
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "Measure".
@@ -1622,10 +1621,6 @@ export type Measure =
     }
   | {
       measure: "life_above_starting";
-    }
-  | {
-      filter: Pred;
-      measure: "total_power";
     }
   | {
       measure: "source_entered_this_turn";
