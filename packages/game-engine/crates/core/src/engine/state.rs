@@ -230,7 +230,6 @@ state_layout! {
         linked_exile: Vec<linked_returns::ExileLink>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         linked_returns: Vec<Vec<linked_returns::ExileLink>>,
-        control_effects: Vec<ControlEffect>,
         #[serde(default, skip_serializing_if = "TimestampAllocator::is_initial")]
         timestamps: TimestampAllocator,
         pending_concessions: Vec<PlayerId>,

@@ -928,6 +928,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::CdaTypes(_)
             | S::CombatRule(_)
             | S::Conditional(_)
+            | S::Control(_)
             | S::CostModification(_)
             | S::EntersTapped(_)
             | S::EntersWithCounters(_)

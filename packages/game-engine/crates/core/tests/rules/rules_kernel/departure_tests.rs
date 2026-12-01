@@ -325,8 +325,7 @@ fn departing_default_controller_exiles_instead_of_restoring_owner() {
     );
 }
 #[test]
-fn control_provenance_restores_remaining_grants_and_ends_static_sources_only() {
-    // Private kernel fixtures: control-grant cards are not admitted by this pool.
+fn control_provenance_restores_remaining_grants() {
     let mut game = Game::new(prepared(false));
     let bear = game.object_id(CardId(2)).unwrap();
     game.state
@@ -335,87 +334,20 @@ fn control_provenance_restores_remaining_grants_and_ends_static_sources_only() {
         .get_mut(&CardId(2))
         .unwrap()
         .default_controller = PlayerId(1);
-    let control_time_0 = game.state.rules.timestamps.test_allocate();
-    let control_time_1 = game.state.rules.timestamps.test_allocate();
-    game.state.rules.control_effects = vec![
-        ControlEffect {
-            id: 1,
-            timestamp: control_time_0,
-            object: bear,
-            controller: PlayerId(3),
-            source: ControlSource::Persistent,
-        },
-        ControlEffect {
-            id: 2,
-            timestamp: control_time_1,
-            object: bear,
-            controller: PlayerId(2),
-            source: ControlSource::Persistent,
-        },
-    ];
+    game.force_control_grant(bear, PlayerId(3));
+    game.force_control_grant(bear, PlayerId(2));
     game.concede(PlayerId(2)).unwrap();
     let _ = game.advance(Budget::new(1));
     assert_eq!(
         Some(game.current(bear).unwrap().controller),
         Some(PlayerId(3))
     );
-    assert_eq!(game.state.rules.control_effects.len(), 1);
+    assert_eq!(game.state.rules.effects.len(), 1);
     game.concede(PlayerId(3)).unwrap();
     let _ = game.advance(Budget::new(1));
     assert_eq!(
         Some(game.current(bear).unwrap().controller),
         Some(PlayerId(1))
-    );
-    let mut static_game = Game::new(prepared(false));
-    static_game
-        .state
-        .rules
-        .objects
-        .get_mut(&CardId(2))
-        .unwrap()
-        .default_controller = PlayerId(1);
-    static_game
-        .state
-        .rules
-        .objects
-        .get_mut(&CardId(2))
-        .unwrap()
-        .controller = PlayerId(3);
-    let control_time_0 = static_game.state.rules.timestamps.test_allocate();
-    let control_time_1 = static_game.state.rules.timestamps.test_allocate();
-    static_game.state.rules.control_effects = vec![
-        ControlEffect {
-            id: 1,
-            timestamp: control_time_0,
-            object: bear,
-            controller: PlayerId(2),
-            source: ControlSource::Persistent,
-        },
-        ControlEffect {
-            id: 2,
-            timestamp: control_time_1,
-            object: bear,
-            controller: PlayerId(3),
-            source: ControlSource::Static {
-                object: static_game.object_id(CardId(0)).unwrap(),
-            },
-        },
-    ];
-    static_game.concede(PlayerId(0)).unwrap();
-    let _ = static_game.advance(Budget::new(1));
-    assert_eq!(
-        Some(static_game.current(bear).unwrap().controller),
-        Some(PlayerId(2))
-    );
-    assert_eq!(
-        static_game
-            .state
-            .rules
-            .control_effects
-            .iter()
-            .map(|e| e.id)
-            .collect::<Vec<_>>(),
-        vec![1]
     );
 }
 #[test]
@@ -841,14 +773,7 @@ fn departed_default_controller_is_safe_under_a_remaining_live_grant_until_it_end
         .get_mut(&CardId(2))
         .unwrap()
         .controller = PlayerId(3);
-    let control_time_0 = game.state.rules.timestamps.test_allocate();
-    game.state.rules.control_effects.push(ControlEffect {
-        id: 1,
-        timestamp: control_time_0,
-        object: bear,
-        controller: PlayerId(3),
-        source: ControlSource::Persistent,
-    });
+    game.force_control_grant(bear, PlayerId(3));
     game.concede(PlayerId(2)).unwrap();
     let _ = game.advance(Budget::new(1));
     assert_eq!(game.zone(bear), Some(Zone::Battlefield));

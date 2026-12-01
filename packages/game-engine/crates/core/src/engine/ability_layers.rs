@@ -125,6 +125,8 @@ impl RulesTxn {
             return Ok(false);
         }
         Ok(match r.first {
+            // KIR admits a control change only as a static's sole change.
+            Layer::Control => return Err("layer-2 ability removal".into()),
             Layer::Type => self.type_layer(target.id)?.applied.contains(&r.key),
             Layer::Color => {
                 let facts = self.structural_characteristics(target.id)?;
@@ -189,7 +191,9 @@ impl RulesTxn {
             } else if !setters || self.keeps_rules_text(source.id)? {
                 if first < Layer::Ability {
                     alive.push(removal);
-                } else {
+                } else if !self.resolved_removal(source.id) {
+                    // CR 613.6, 613.8a: a resolved removal on its source
+                    // applies first and ends a removal that starts in layer 6.
                     pending.push(removal);
                 }
             }
@@ -307,9 +311,13 @@ impl RulesTxn {
         alive: &[Removal<'_>],
         setters: bool,
     ) -> Result<bool, String> {
-        if first == Some(Layer::Type) {
+        match first {
             // Decided with its recipients in layer 4.
-            return Ok(true);
+            Some(Layer::Type) => return Ok(true),
+            // CR 613.6: it starts in layer 2, before any layer-4 rules-text
+            // loss or layer-6 removal of its source.
+            Some(Layer::Control) => return Ok(true),
+            _ => {}
         }
         if setters && !self.keeps_rules_text(source.id)? {
             return Ok(false);

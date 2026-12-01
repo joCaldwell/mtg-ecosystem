@@ -1322,6 +1322,38 @@ impl crate::StaticAbility {
                 let Some(first_layer) = changes.iter().map(Change::layer).min() else {
                     return invalid("empty-continuous");
                 };
+                // CR 303.4, 613.1b: "You control enchanted …" is an Aura's
+                // whole layer-2 effect. Its recipient's types are read as
+                // copiable values (layer 2 applies before layer 4), so the
+                // noun is fixed for that incarnation. "You" is the Aura's
+                // controller as layer 2 orders it (CR 613.8a). A control
+                // change with a later-layer part or a condition is rejected.
+                if first_layer == Layer::Control {
+                    return match (changes.as_slice(), affects, condition) {
+                        (
+                            [Change::Controller { player }],
+                            Scope::Attachment {
+                                kind: AttachmentKind::Enchanted,
+                                filter,
+                            },
+                            None,
+                        ) if on_battlefield
+                            && *player == PlayerExpr::static_controller()
+                            && definition
+                                .characteristics
+                                .subtypes
+                                .iter()
+                                .any(|s| s == "Aura")
+                            && filter
+                                .0
+                                .iter()
+                                .all(|atom| matches!(atom, Atom::Type { .. })) =>
+                        {
+                            Ok(())
+                        }
+                        _ => invalid("continuous-change"),
+                    };
+                }
                 let replaces = changes.iter().any(type_replacement);
                 let removes = changes.iter().any(ability_removal);
                 let scope_ok = if replaces || removes {

@@ -25,21 +25,6 @@ pub struct ReplayJournal {
     pub decisions: Vec<AcceptedInput>,
     pub concessions: Vec<ExternalInput>,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "source", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ControlSource {
-    Persistent,
-    Static { object: ObjectId },
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ControlEffect {
-    pub id: u32,
-    pub timestamp: u64,
-    pub object: ObjectId,
-    pub controller: PlayerId,
-    pub source: ControlSource,
-}
 
 testkit_fields! {
     #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -316,11 +301,7 @@ impl RulesTxn {
         })
     }
 
-    fn begin_departure(
-        &mut self,
-        player: PlayerId,
-        last: PlayerLastKnown,
-    ) -> Result<Vec<ObjectId>, String> {
+    fn begin_departure(&mut self, player: PlayerId, last: PlayerLastKnown) -> Result<(), String> {
         self.rules_mut().players[player.0 as usize].last_known = Some(last);
         self.rules_mut().players[player.0 as usize].status = PlayerStatus::Left;
         self.transfer_departing_designation(player)?;
@@ -378,32 +359,14 @@ impl RulesTxn {
                 },
             )?;
         }
-        Ok(removed)
+        Ok(())
     }
     pub(crate) fn apply_departure(&mut self, player: PlayerId) -> Result<(), String> {
         let last = self.capture_player_departure(player)?;
-        let removed = self.begin_departure(player, last)?;
-        self.finish_departure(player, &removed)
+        self.begin_departure(player, last)?;
+        self.finish_departure(player)
     }
-    fn finish_departure(&mut self, player: PlayerId, removed: &[ObjectId]) -> Result<(), String> {
-        let ended = self
-            .state
-            .rules
-            .control_effects
-            .iter()
-            .filter(|e| {
-                e.controller == player
-                    || removed.contains(&e.object)
-                    || matches!(e.source,ControlSource::Static{object} if removed.contains(&object))
-            })
-            .map(|e| e.id)
-            .collect::<Vec<_>>();
-        self.rules_mut()
-            .control_effects
-            .retain(|e| !ended.contains(&e.id));
-        for id in ended {
-            self.record_event(Event::ControlEffectEnded { effect_id: id })?;
-        }
+    fn finish_departure(&mut self, player: PlayerId) -> Result<(), String> {
         self.refresh_controllers(player)?;
         // A departure can remove a legend or change a controller while choices
         // are pending. Recompute the entire SBA wave; no stale keep survives.
@@ -641,7 +604,6 @@ impl RulesTxn {
     fn apply_simultaneous_losses(&mut self, players: &[PlayerId]) -> Result<(), String> {
         self.rules_mut().simultaneous_losses = true;
         self.rules_mut().losing_players = players.to_vec();
-        let mut removed = vec![];
         // 800.4a: every losing owner's objects leave before control grants end.
         // Frozen doomed membership prevents temporary control by another loser.
         let last_known = players
@@ -649,17 +611,10 @@ impl RulesTxn {
             .map(|player| self.capture_player_departure(*player))
             .collect::<Result<Vec<_>, _>>()?;
         for (&player, last) in players.iter().zip(last_known) {
-            removed.push((player, self.begin_departure(player, last)?));
+            self.begin_departure(player, last)?;
         }
-        let ended=self.state.rules.control_effects.iter().filter(|e|!self.is_live(e.controller) || self.current(e.object).is_err() || matches!(e.source,ControlSource::Static {object} if self.current(object).is_err())).map(|e|e.id).collect::<Vec<_>>();
-        self.rules_mut()
-            .control_effects
-            .retain(|e| !ended.contains(&e.id));
-        for effect_id in ended {
-            self.record_event(Event::ControlEffectEnded { effect_id })?;
-        }
-        for (player, objects) in removed {
-            self.finish_departure(player, &objects)?;
+        for &player in players {
+            self.finish_departure(player)?;
         }
         self.rules_mut().simultaneous_losses = false;
         self.rules_mut().losing_players.clear();
