@@ -151,17 +151,15 @@ pub(super) fn hides(effect: &Effect) -> bool {
     }
 }
 
-/// With no accounted producer, later pronouns cannot borrow an earlier
-/// name across one of these instructions.
+/// Instructions whose printed text names the objects they introduce, so a
+/// later pronoun may mean them: "create a ... token" (CR 111.1), "mill N
+/// cards" (CR 701.17a). A keyword action that prints no noun for its
+/// objects introduces none a pronoun can name, since only its reminder
+/// text describes them (CR 207.2a): scry and surveil (CR 701.22a,
+/// 701.25a), investigate (CR 701.16a), populate (CR 701.36a) and recruit
+/// (CR 701.70a).
 pub(super) fn introduces(effect: &Effect) -> bool {
-    matches!(
-        effect,
-        Effect::CreateToken(_)
-            | Effect::Variant52(_)
-            | Effect::Recruit(_)
-            | Effect::Mill(_)
-            | Effect::Variant111(_)
-    )
+    matches!(effect, Effect::CreateToken(_) | Effect::Mill(_))
 }
 
 /// A zone change or phasing out leaves an earlier name without a proved
