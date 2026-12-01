@@ -8,6 +8,9 @@
 //!   keeps its located rejection.
 //! - CR 608.2c: a sentence's condition is checked before its own later
 //!   instruction, so that instruction does not hide the condition's object.
+//! - CR 400.7: a move of one named or chosen object hides only that object;
+//!   an action on another referent still finds it, or finds nothing if the
+//!   two were the same object.
 //!
 //! Every resolving board is replayed in all trace modes at quanta 1 and
 //! u64::MAX.
@@ -51,7 +54,25 @@ const XIRA: &str = record!("18d0e6e1-3824-465d-9245-21e0174f551f");
 /// its owner's hand. If you controlled it, investigate."
 const HOTSHOT_INVESTIGATORS: &str = record!("288fcf5c-f5aa-4f62-9dd8-ba295df48f7a");
 
+/// "When a player casts a spell, sacrifice this enchantment and counter that
+/// spell."
+const HESITATION: &str = record!("11eb31d9-cbcb-4ec5-abab-dfa646addbba");
+/// "When an opponent casts a spell, sacrifice this enchantment and counter
+/// that spell."
+const LUNAR_FORCE: &str = record!("31b18e10-c74d-4384-a0e2-def0b3ec4799");
+/// "When a nonblack creature enters, sacrifice this enchantment. If you do,
+/// destroy that creature."
+const GRAVE_PERIL: &str = record!("f5a74cee-6b17-4ed4-bc05-94fac53f87d7");
+/// "When another creature enters, sacrifice this creature. If you do, this
+/// creature deals 4 damage to that creature."
+const FLAME_KIN_WAR_SCOUT: &str = record!("b00171b4-d1be-47e9-9293-ea57092f196b");
+/// "Whenever another creature you control enters, you may discard a card. If
+/// you do, put a +1/+1 counter on that creature, it gains haste until end of
+/// turn, and it becomes a Vampire in addition to its other types."
+const OLIVIA_MOBILIZED_FOR_WAR: &str = record!("1f8d387e-e4bb-4e76-a173-f46f7b107b95");
+
 const P0: PlayerId = PlayerId(0);
+const P1: PlayerId = PlayerId(1);
 
 fn board(records: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
@@ -117,7 +138,7 @@ fn cast_and_resolve(
                 };
                 g.respond(d.player, d.id, keep).unwrap();
             }
-            Reason::OrderLibraryTop => {
+            Reason::OrderLibraryTop | Reason::OrderTriggers => {
                 let order = (0..u32::try_from(d.candidates.len()).unwrap()).collect();
                 g.respond(d.player, d.id, Answer::Order { order }).unwrap();
             }
@@ -302,6 +323,72 @@ fn moved_and_delayed_reads_outside_the_order_rule_stay_located() {
             "compose.control",
             "condition:control",
         ),
+    ] {
+        match mtg_witness::compile_pinned(raw) {
+            mtg_compiler::CompileResult::Unsupported { path: p, reason: r } => {
+                assert_eq!((p.as_str(), r.as_str()), (path, reason));
+            }
+            other => panic!("expected a located rejection: {other:?}"),
+        }
+    }
+}
+
+/// CR 400.7: sacrificing one named object (the trigger's own enchantment)
+/// moves only that object, so "counter that spell" still acts on the cast
+/// spell. Lightning Bolt cast at the opponent's Grizzly Bears:
+/// - Hesitation (the caster's) or Lunar Force (the opponent's) is
+///   sacrificed and counters it; the Bears survive.
+/// - Both on the board, and two Hesitations: each triggers on the one cast.
+///   The first to resolve counters the spell; the second is still
+///   sacrificed, and its "counter that spell" names an object that has left
+///   the stack, finds nothing and does nothing (CR 400.7, 701.6a).
+#[test]
+fn a_sacrificed_trigger_source_still_counters_the_cast_spell() {
+    let boards: [&[(&str, u8)]; 4] = [
+        &[("Hesitation", 0)],
+        &[("Lunar Force", 1)],
+        &[("Hesitation", 0), ("Lunar Force", 1)],
+        &[("Hesitation", 0), ("Hesitation", 0)],
+    ];
+    for quantum in [1, u64::MAX] {
+        for counters in boards {
+            let mut b = board(&[HESITATION, LUNAR_FORCE])
+                .permanent_or_hand("Lightning Bolt", 0, 0, true)
+                .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                .permanent_or_hand("Mountain", 0, 0, false);
+            for (name, seat) in counters {
+                b = b.permanent_or_hand(name, *seat, *seat, false);
+            }
+            let mut g = Game::new(b.libraries("Island", 10).prepare());
+            let bears = Driver::object(&g, 1);
+            cast_and_resolve(&mut g, 0, bears, &[2], quantum);
+            let label = format!("{counters:?}");
+            assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: P0 }), "{label}");
+            assert_eq!(zone(&g, 1), Some(Zone::Battlefield), "{label}");
+            for (index, (_, seat)) in counters.iter().enumerate() {
+                let owner = PlayerId(*seat);
+                let card = 3 + u32::try_from(index).unwrap();
+                assert_eq!(zone(&g, card), Some(Zone::Graveyard { owner }), "{label}");
+            }
+            assert_eq!(hand(&g, P1), 0);
+        }
+    }
+}
+
+/// Negative neighbours of the disjoint-referent rule, each still located:
+/// - Grave Peril and Flame-Kin War Scout pass the account (the sacrificed
+///   source is not "that creature"), but destroy and damage on the event's
+///   object stop at their own lowering codes, which are not this rule's.
+/// - Olivia's "it gains haste" means "that creature", the entered creature,
+///   but the account binds it to the discarded card, the move's own result.
+///   That mis-binding predates this rule and only rejects (`ref:moved`); a
+///   fix that binds it correctly is not a regression of this pin.
+#[test]
+fn actions_after_a_disjoint_move_outside_this_rule_stay_located() {
+    for (raw, path, reason) in [
+        (GRAVE_PERIL, "operand", "operand:target:ref_that"),
+        (FLAME_KIN_WAR_SCOUT, "compose.control", "payment_sacrifice"),
+        (OLIVIA_MOBILIZED_FOR_WAR, "account", "account:ref:moved"),
     ] {
         match mtg_witness::compile_pinned(raw) {
             mtg_compiler::CompileResult::Unsupported { path: p, reason: r } => {
