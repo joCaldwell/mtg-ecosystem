@@ -1,7 +1,7 @@
 //! Offline data-manifest catalog construction. No profile admission lives here.
 use crate::{
     CompileResult, compile_result, fixtures,
-    ingest::{ArchiveEvidence, CardInput},
+    ingest::{Schema5Evidence, verify_current_fixture},
 };
 use mtg_contracts::*;
 use serde::{Deserialize, Serialize};
@@ -154,9 +154,8 @@ fn origin_registry(
     Ok(origins)
 }
 
-// The offline promotion path may replace only the R6 registration in a supplied
-// fixture sidecar. Compiler intake, catalog builds and the normal CLI continue
-// to trust only the embedded registry.
+// Offline registration verifies one additive R7 cut against a staged
+// sidecar. Normal intake and catalog builds still use the embedded registry.
 fn fixture_registry(
     provenance: &Path,
     promotion: bool,
@@ -172,50 +171,33 @@ fn fixture_registry(
     if let Some(new) = proposed.get(embedded.len())
         && proposed.len() == embedded.len() + 1
         && proposed.starts_with(embedded)
-        && new.cut.is_schema5()
-        && !new.pending
         && !new.candidate
     {
         return Ok(proposed.into());
     }
-    if !embedded
-        .iter()
-        .position(|a| a.cut == ArchiveCut::R6)
-        .is_some_and(|at| {
-            proposed.len() == embedded.len()
-                && proposed[..at] == embedded[..at]
-                && proposed[at + 1..] == embedded[at + 1..]
-                && proposed[at].cut == ArchiveCut::R6
-                && !proposed[at].candidate
-                && !proposed[at].pending
-        })
-    {
-        return Err("promotion requires one measured R6 cut and unchanged other origins".into());
-    }
-    Ok(proposed.into())
+    Err("promotion requires one additive R7 cut and unchanged other origins".into())
 }
 
-pub(crate) fn lower_frozen_fixture(
+pub(crate) fn lower_archive_fixture(
     archive: &AcceptedArchive,
     raw: &str,
 ) -> Result<Definition, crate::Failure> {
-    let verified = ArchiveEvidence::verify_fixture(archive, raw)?;
-    let input = CardInput::frozen_fixture(raw, verified.as_ref());
-    crate::compose::lower(archive, input)
+    let verified = verify_current_fixture(archive, raw)?;
+    crate::compose::lower(archive, &verified)
 }
 
-/// Reproduce a frozen compiler witness, including intentionally edited R5 rows.
+/// Reproduce a pinned R7 compiler witness from its registered header.
 #[cfg(any(test, feature = "frozen-witness"))]
 pub fn compile_frozen_witness(header: &str, raw: &str) -> CompileResult {
     compile_result(
         accepted_manifest(header)
             .map_err(|e| crate::invalid("manifest", e))
-            .and_then(|archive| lower_frozen_fixture(archive, raw)),
+            .and_then(|archive| lower_archive_fixture(archive, raw)),
     )
 }
 
 fn compiled(file: &str, archive: &AcceptedArchive, raw: &str) -> Result<Definition, CatalogError> {
-    match compile_result(lower_frozen_fixture(archive, raw)) {
+    match compile_result(lower_archive_fixture(archive, raw)) {
         CompileResult::Lowered { definition } => Ok(*definition),
         CompileResult::Unsupported { path, reason } => Err(CatalogError::UnsupportedSource {
             file: file.to_owned(),
@@ -370,10 +352,7 @@ fn verify_archive_with(
     registry: &[AcceptedArchive],
 ) -> Result<serde_json::Value, String> {
     use sha2::{Digest, Sha256};
-    let expected_hash = accepted
-        .file_sha256
-        .as_ref()
-        .ok_or("verification requires a retained full archive file SHA-256")?;
+    let expected_hash = &accepted.file_sha256;
     let dir = provenance_path.parent().ok_or("provenance has no parent")?;
     if fs::read(dir.join(&accepted.manifest_file)).map_err(|e| e.to_string())? != header {
         return Err("fixture manifest differs from raw archive header".into());
@@ -415,7 +394,7 @@ fn verify_archive_with(
     let count = rows.len();
     let mut hash = Sha256::new();
     hash.update(header);
-    let mut evidence = crate::ingest::ArchiveEvidence::new(accepted, header.len())?;
+    let mut evidence = Schema5Evidence::new(accepted, header.len())?;
     let mut line = Vec::new();
     let mut number = 1usize;
     loop {
@@ -429,16 +408,12 @@ fn verify_archive_with(
         }
         number = number.checked_add(1).ok_or("archive line count overflow")?;
         hash.update(&line);
-        let verified = if accepted.cut.is_schema5() {
-            let raw = std::str::from_utf8(&line).map_err(|e| e.to_string())?;
-            evidence.record(
-                raw.strip_suffix('\n').ok_or("R6 row is missing LF")?,
-                line.len(),
-                number,
-            )?
-        } else {
-            None
-        };
+        let raw = std::str::from_utf8(&line).map_err(|e| e.to_string())?;
+        let verified = evidence.record(
+            raw.strip_suffix('\n').ok_or("schema-5 row is missing LF")?,
+            line.len(),
+            number,
+        )?;
         if let Some(row) = rows.remove(&number) {
             let raw = fs::read(dir.join(&row.file)).map_err(|e| format!("{}: {e}", row.file))?;
             if raw != line {
@@ -448,16 +423,9 @@ fn verify_archive_with(
                 ));
             }
             let line = std::str::from_utf8(&raw).map_err(|e| e.to_string())?;
-            let provenance_agrees = if let Some(verified) = &verified {
-                verified.origin.oracle_identity == row.oracle_id
-                    && verified.origin.source_sha256 == row.source_sha256
-                    && verified.ast_sha256 == row.ast_sha256
-            } else {
-                let record: serde_json::Value = strict_read(line)?;
-                record["oracleIdentity"] == row.oracle_id
-                    && record["sourceSha256"] == row.source_sha256
-                    && record["astSha256"].as_str() == row.ast_sha256.as_deref()
-            };
+            let provenance_agrees = verified.origin.oracle_identity == row.oracle_id
+                && verified.origin.source_sha256 == row.source_sha256
+                && verified.ast_sha256 == row.ast_sha256;
             if sha256(line.trim_end().as_bytes()) != row.record_sha256 || !provenance_agrees {
                 return Err(format!("{}: provenance identity/hash mismatch", row.file));
             }
@@ -504,59 +472,6 @@ pub fn extract_fixture_records(
         &registry,
     )
 }
-fn legacy_extract_hashes(raw: &[u8], id: &str) -> Result<(String, Option<String>), String> {
-    // Extraction preserves records even when their AST cannot lower. Its
-    // shallow mirror checks source integrity without imposing compiler AST
-    // or complete-card parsing requirements on record selection.
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct ExtractRecord {
-        record_type: String,
-        oracle_identity: String,
-        source_sha256: String,
-        source: Box<serde_json::value::RawValue>,
-        ast_sha256: Option<String>,
-    }
-    let record: ExtractRecord = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
-    if record.oracle_identity != id
-        || record.record_type != "card"
-        || sha256(record.source.get().as_bytes()) != record.source_sha256
-    {
-        return Err(format!("{id}: invalid record identity or source hash"));
-    }
-    let ast_sha256 = record.ast_sha256;
-    if let Some(expected_ast) = &ast_sha256 {
-        // Use raw subvalues for the JS archive hash; never reserialize AST
-        // objects into Rust's sorted-key representation.
-        #[derive(Deserialize)]
-        struct Ast {
-            abilities: Box<serde_json::value::RawValue>,
-        }
-        #[derive(Deserialize)]
-        struct AstFace {
-            result: Box<serde_json::value::RawValue>,
-        }
-        #[derive(Deserialize)]
-        struct AstRecord {
-            faces: Vec<AstFace>,
-        }
-        let ast: AstRecord = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
-        let abilities = ast
-            .faces
-            .iter()
-            .map(|f| {
-                serde_json::from_str::<Ast>(f.result.get())
-                    .map(|a| a.abilities.get().to_owned())
-                    .map_err(|e| e.to_string())
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        if sha256(format!("[{}]", abilities.join(",")).as_bytes()) != *expected_ast {
-            return Err(format!("{id}: AST hash mismatch"));
-        }
-    }
-    Ok((record.source_sha256, ast_sha256))
-}
-
 fn extract_verified(
     mut reader: impl std::io::BufRead,
     header_bytes: Vec<u8>,
@@ -568,13 +483,10 @@ fn extract_verified(
     use sha2::{Digest, Sha256};
     let header = std::str::from_utf8(&header_bytes).map_err(|e| e.to_string())?;
     let mut line = header_bytes.clone();
-    let expected_hash = accepted
-        .file_sha256
-        .as_ref()
-        .ok_or("extraction requires a retained full archive file SHA-256")?;
+    let expected_hash = &accepted.file_sha256;
     let mut hash = Sha256::new();
     hash.update(&line);
-    let mut evidence = crate::ingest::ArchiveEvidence::new(accepted, line.len())?;
+    let mut evidence = Schema5Evidence::new(accepted, line.len())?;
     let dir = provenance_path.parent().ok_or("provenance has no parent")?;
     if read_file(&dir.join(&accepted.manifest_file))? != header {
         return Err("fixture manifest differs from raw archive header".into());
@@ -587,16 +499,6 @@ fn extract_verified(
         || provenance.rules_sha256 != RULES_SHA256
     {
         return Err("unsupported fixture provenance version or rules".into());
-    }
-    #[derive(Deserialize)]
-    struct Identity {
-        #[serde(rename = "oracleIdentity")]
-        id: String,
-        source: Named,
-    }
-    #[derive(Deserialize)]
-    struct Named {
-        name: String,
     }
     let mut selected = std::collections::BTreeMap::new();
     let mut hits = vec![0usize; selectors.len()];
@@ -612,25 +514,16 @@ fn extract_verified(
         }
         number += 1;
         hash.update(&line);
-        let verified = if accepted.cut.is_schema5() {
-            let raw = std::str::from_utf8(&line).map_err(|e| e.to_string())?;
-            evidence.record(
-                raw.strip_suffix('\n').ok_or("R6 row is missing LF")?,
-                line.len(),
-                number,
-            )?
-        } else {
-            None
-        };
-        let legacy;
-        let (id, name) = if let Some(row) = &verified {
-            let name = row.source["name"].as_str().ok_or("missing source name")?;
-            (row.origin.oracle_identity.as_str(), name)
-        } else {
-            legacy = serde_json::from_slice::<Identity>(&line)
-                .map_err(|e| format!("archive line {number}: {e}"))?;
-            (legacy.id.as_str(), legacy.source.name.as_str())
-        };
+        let raw = std::str::from_utf8(&line).map_err(|e| e.to_string())?;
+        let verified = evidence.record(
+            raw.strip_suffix('\n').ok_or("schema-5 row is missing LF")?,
+            line.len(),
+            number,
+        )?;
+        let name = verified.source["name"]
+            .as_str()
+            .ok_or("missing source name")?;
+        let id = &verified.origin.oracle_identity;
         let mut matches = false;
         for (selector, count) in selectors.iter().zip(&mut hits) {
             if selector == id || selector == name {
@@ -644,12 +537,15 @@ fn extract_verified(
             if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
                 return Err("invalid Oracle ID filename".into());
             }
-            let hashes = verified
-                .as_ref()
-                .map(|row| (row.origin.source_sha256.clone(), row.ast_sha256.clone()));
             selected.insert(
                 id.to_owned(),
-                (number, name.to_owned(), line.clone(), hashes),
+                (
+                    number,
+                    name.to_owned(),
+                    line.clone(),
+                    verified.origin.source_sha256,
+                    verified.ast_sha256,
+                ),
             );
         }
     }
@@ -664,28 +560,15 @@ fn extract_verified(
             ));
         }
     }
-    let fixture_directory = if accepted.cut.is_schema5() {
-        let base = match accepted.cut {
-            ArchiveCut::R6 => "phase1-r6",
-            _ => "phase1-r7",
-        };
-        let first = registry.iter().find(|a| a.cut == accepted.cut);
-        if first == Some(accepted) {
-            base.to_string()
-        } else {
-            format!("{base}/{}", accepted.manifest_sha256)
-        }
+    let fixture_directory = if registry.first() == Some(accepted) {
+        "phase1-r7".to_owned()
     } else {
-        String::new()
+        format!("phase1-r7/{}", accepted.manifest_sha256)
     };
     let mut outputs = vec![];
     let mut report = vec![];
-    for (id, (line_number, name, raw, hashes)) in selected {
-        let file = if accepted.cut.is_schema5() {
-            format!("{fixture_directory}/{id}.json")
-        } else {
-            format!("{id}.json")
-        };
+    for (id, (line_number, name, raw, source_sha256, ast_sha256)) in selected {
+        let file = format!("{fixture_directory}/{id}.json");
         if dir.join(&file).exists()
             || provenance.records.iter().any(|r| {
                 r.file == file || (r.oracle_id == id && r.archive == accepted.manifest_file)
@@ -695,10 +578,6 @@ fn extract_verified(
                 "fixture/provenance already exists for {id}; no fixtures written"
             ));
         }
-        let (source_sha256, ast_sha256) = match hashes {
-            Some(hashes) => hashes,
-            None => legacy_extract_hashes(&raw, &id)?,
-        };
         let record_hash = sha256(
             std::str::from_utf8(&raw)
                 .map_err(|e| e.to_string())?
@@ -725,9 +604,7 @@ fn extract_verified(
         outputs.push((dir.join(file), raw));
     }
     // All selectors, identities, hashes and collisions are checked before writes.
-    if accepted.cut.is_schema5() {
-        fs::create_dir_all(dir.join(fixture_directory)).map_err(|e| e.to_string())?;
-    }
+    fs::create_dir_all(dir.join(fixture_directory)).map_err(|e| e.to_string())?;
     for (path, bytes) in outputs {
         fs::write(path, bytes).map_err(|e| e.to_string())?;
     }
@@ -1003,23 +880,56 @@ mod guard_tests {
             assert!(result.is_err(), "{change}");
         }
     }
+    const HEADER: &str = crate::tests::CURRENT;
+    const ISLAND: &str =
+        include_str!("../../../tests/fixtures/cards/b2c6aa39-2d2a-459c-a555-fb48ba993373.json");
+    const UNPARSED: &str =
+        include_str!("../../../tests/fixtures/cards/19ef24b7-25f5-4ae2-b892-3e15ed62d299.json");
+
+    // Use a registered header and a real row, with synthetic population pins
+    // for this private one-row stream. No real archive bytes or pins change.
+    fn test_archive(raw: &str) -> (AcceptedArchive, Vec<u8>) {
+        use serde_json::value::RawValue;
+        let mut fields: BTreeMap<String, Box<RawValue>> = strict_read(raw).unwrap();
+        fields.insert(
+            "sourceIndex".into(),
+            RawValue::from_string("0".into()).unwrap(),
+        );
+        let source: serde_json::Value = strict_read(fields["source"].get()).unwrap();
+        let id: String = strict_read(fields["oracleIdentity"].get()).unwrap();
+        let name = source["name"].as_str().unwrap();
+        let printed = fields
+            .get("printedSha256")
+            .map_or("excluded".into(), |raw| {
+                strict_read::<String>(raw.get()).unwrap()
+            });
+        let raw = format!("{}\n", serde_json::to_string(&fields).unwrap()).into_bytes();
+        let mut accepted = accepted_manifest(HEADER).unwrap().clone();
+        accepted.file_sha256 = sha256(&[HEADER.as_bytes(), &raw].concat());
+        let pins = &mut accepted.pins;
+        pins.file_bytes = (HEADER.len() + raw.len()) as u64;
+        pins.max_line_bytes = HEADER.len().max(raw.len());
+        pins.input_records = 1;
+        pins.canonical_records_sha256 = sha256(format!("{}\n", fields["source"].get()).as_bytes());
+        pins.printed_records_sha256 = sha256(format!("0\t{id}\t{printed}\n").as_bytes());
+        pins.name_catalog_sha256 = sha256(format!("{name}\n").as_bytes());
+        pins.name_catalog_names = 1;
+        (accepted, raw)
+    }
+
     fn extraction_case(
         selectors: &[String],
         corrupt: bool,
-        override_raw: Option<Vec<u8>>,
-    ) -> (Scratch, Result<serde_json::Value, String>, Vec<u8>) {
-        use sha2::{Digest, Sha256};
+        fixture: &str,
+    ) -> (
+        Scratch,
+        Result<serde_json::Value, String>,
+        AcceptedArchive,
+        Vec<u8>,
+    ) {
         let scratch = Scratch::new();
-        let header = fixtures::MANIFEST.as_bytes().to_vec();
-        let raw = override_raw.unwrap_or_else(|| {
-            embedded_file(Path::new("phase1-r5/island.json"))
-                .unwrap()
-                .into_bytes()
-        });
-        let mut all = header.clone();
-        all.extend(&raw);
-        let mut accepted = accepted_manifest(fixtures::MANIFEST).unwrap().clone();
-        accepted.file_sha256 = Some(format!("{:x}", Sha256::digest(&all)));
+        let header = HEADER.as_bytes().to_vec();
+        let (accepted, raw) = test_archive(fixture);
         fs::write(scratch.0.join(&accepted.manifest_file), &header).unwrap();
         fs::write(
             scratch.0.join("accepted-archives.json"),
@@ -1034,37 +944,41 @@ mod guard_tests {
         };
         let p = scratch.0.join("provenance.json");
         fs::write(&p, serde_json::to_vec(&provenance).unwrap()).unwrap();
-        let mut body = raw.clone();
+        let mut source = accepted.clone();
         if corrupt {
-            body.extend(b"\n");
+            source.file_sha256 = "0".repeat(64);
         }
         let result = extract_verified(
-            Cursor::new(body),
+            Cursor::new(&raw),
             header,
-            &accepted,
+            &source,
             &p,
             selectors,
             accepted_archives().unwrap(),
         );
-        (scratch, result, raw)
+        (scratch, result, accepted, raw)
     }
+
     #[test]
     fn extraction_preserves_raw_bytes_and_records_archive_and_line() {
-        let island: serde_json::Value =
-            strict_read(&embedded_file(Path::new("phase1-r5/island.json")).unwrap()).unwrap();
+        let island: serde_json::Value = strict_read(ISLAND).unwrap();
         let id = island["oracleIdentity"].as_str().unwrap();
-        let (scratch, result, raw) = extraction_case(&["Island".into(), id.into()], false, None);
+        let (scratch, result, accepted, raw) =
+            extraction_case(&["Island".into(), id.into()], false, ISLAND);
         let report = result.unwrap();
         assert_eq!(report["extracted"][0]["archive_line"], 2);
-        assert_eq!(fs::read(scratch.0.join(format!("{id}.json"))).unwrap(), raw);
+        let file = format!("phase1-r7/{}/{id}.json", accepted.manifest_sha256);
+        assert_eq!(report["extracted"][0]["file"], file);
+        assert_eq!(fs::read(scratch.0.join(&file)).unwrap(), raw);
         let p: FixtureProvenance =
             strict_read(&fs::read_to_string(scratch.0.join("provenance.json")).unwrap()).unwrap();
-        assert_eq!(p.records[0].archive, "archive-manifest-phase1-r5.json");
+        assert_eq!(p.records[0].archive, accepted.manifest_file);
         assert_eq!(
             p.records[0].record_sha256,
             sha256(std::str::from_utf8(&raw).unwrap().trim_end().as_bytes())
         );
     }
+
     #[test]
     fn verification_checks_original_lines_bytes_pins_and_provenance() {
         for change in [
@@ -1078,16 +992,12 @@ mod guard_tests {
             "file_hash",
             "origin",
         ] {
-            let (scratch, result, raw) = extraction_case(&["Island".into()], false, None);
+            let (scratch, result, mut accepted, raw) =
+                extraction_case(&["Island".into()], false, ISLAND);
             let report = result.unwrap();
             let file = report["extracted"][0]["file"].as_str().unwrap();
             let path = scratch.0.join("provenance.json");
             let mut p: FixtureProvenance = strict_read(&read_file(&path).unwrap()).unwrap();
-            let mut accepted = accepted_manifest(fixtures::MANIFEST).unwrap().clone();
-            let header = fixtures::MANIFEST.as_bytes();
-            let mut all = header.to_vec();
-            all.extend(&raw);
-            accepted.file_sha256 = Some(sha256(&all));
             match change {
                 "terminator" => {
                     fs::write(scratch.0.join(file), [raw.as_slice(), b"\n"].concat()).unwrap()
@@ -1097,14 +1007,14 @@ mod guard_tests {
                 "past_end" => p.records[0].archive_line = Some(3),
                 "identity" => p.records[0].oracle_id = "wrong".into(),
                 "record_hash" => p.records[0].record_sha256 = "0".repeat(64),
-                "file_hash" => accepted.file_sha256 = Some("0".repeat(64)),
+                "file_hash" => accepted.file_sha256 = "0".repeat(64),
                 "origin" => p.records[0].archive = "archive-manifest-current.json".into(),
                 _ => {}
             }
             fs::write(&path, serde_json::to_vec(&p).unwrap()).unwrap();
             let verified = verify_archive_with(
                 Cursor::new(raw),
-                header,
+                HEADER.as_bytes(),
                 &accepted,
                 &path,
                 accepted_archives().unwrap(),
@@ -1116,6 +1026,7 @@ mod guard_tests {
             }
         }
     }
+
     #[test]
     fn extraction_never_writes_for_bad_file_hash_missing_or_inexact_selector() {
         for (selectors, corrupt) in [
@@ -1123,7 +1034,7 @@ mod guard_tests {
             (vec!["island".into()], false),
             (vec!["Missing".into()], false),
         ] {
-            let (scratch, result, _) = extraction_case(&selectors, corrupt, None);
+            let (scratch, result, _, _) = extraction_case(&selectors, corrupt, ISLAND);
             assert!(result.is_err());
             let p: FixtureProvenance =
                 strict_read(&fs::read_to_string(scratch.0.join("provenance.json")).unwrap())
@@ -1132,23 +1043,11 @@ mod guard_tests {
             assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 3);
         }
     }
+
     #[test]
     fn extraction_keeps_unparsed_records_without_inventing_an_ast_hash() {
-        // Preserve the source/binding raw JSON spellings when changing only
-        // these envelope fields; all are covered by the synthetic file hash.
-        let raw = embedded_file(Path::new("phase1-r5/island.json")).unwrap();
-        let original: serde_json::Value = strict_read(&raw).unwrap();
-        let changed = raw
-            .replace(
-                &format!(
-                    "\"astSha256\":\"{}\"",
-                    original["astSha256"].as_str().unwrap()
-                ),
-                "\"astSha256\":null",
-            )
-            .replace("\"status\":\"parsed\"", "\"status\":\"unparsed\"");
-        let (scratch, result, bytes) =
-            extraction_case(&["Island".into()], false, Some(changed.into_bytes()));
+        let (scratch, result, _, bytes) =
+            extraction_case(&["Boreal Outrider".into()], false, UNPARSED);
         let report = result.unwrap();
         let file = report["extracted"][0]["file"].as_str().unwrap();
         assert_eq!(fs::read(scratch.0.join(file)).unwrap(), bytes);
@@ -1156,43 +1055,43 @@ mod guard_tests {
             strict_read(&fs::read_to_string(scratch.0.join("provenance.json")).unwrap()).unwrap();
         assert_eq!(p.records[0].ast_sha256, None);
         assert!(matches!(
-            compile_frozen_witness(fixtures::MANIFEST, std::str::from_utf8(&bytes).unwrap()),
+            compile_frozen_witness(HEADER, UNPARSED),
             CompileResult::Unsupported { .. }
         ));
     }
+
     #[test]
     fn excluded_records_need_no_faces_and_remain_nonexecutable() {
-        // Preserve raw source spelling while modeling the documented excluded
-        // envelope. The private stream boundary uses its own synthetic file pin.
-        let mut record: std::collections::BTreeMap<String, Box<serde_json::value::RawValue>> =
-            serde_json::from_str(&embedded_file(Path::new("phase1-r5/island.json")).unwrap())
-                .unwrap();
-        for key in [
-            "binding",
-            "bindingSha256",
-            "resolution",
-            "resolutionSha256",
-            "astSha256",
-            "faces",
-        ] {
+        use serde_json::value::RawValue;
+        let mut record: BTreeMap<String, Box<RawValue>> = strict_read(ISLAND).unwrap();
+        for key in ["astSha256", "faces", "printed", "printedSha256"] {
             record.remove(key);
         }
         record.insert(
             "status".into(),
-            serde_json::value::RawValue::from_string("\"excluded\"".into()).unwrap(),
+            RawValue::from_string("\"excluded\"".into()).unwrap(),
         );
-        let mut raw = serde_json::to_vec(&record).unwrap();
-        raw.push(b'\n');
-        let (scratch, result, bytes) = extraction_case(&["Island".into()], false, Some(raw));
+        record.insert(
+            "reason".into(),
+            RawValue::from_string("\"test:excluded\"".into()).unwrap(),
+        );
+        let raw = serde_json::to_string(&record).unwrap();
+        let (scratch, result, mut accepted, bytes) =
+            extraction_case(&["Island".into()], false, &raw);
         let report = result.unwrap();
         let file = report["extracted"][0]["file"].as_str().unwrap();
         assert_eq!(fs::read(scratch.0.join(file)).unwrap(), bytes);
         let p: FixtureProvenance =
             strict_read(&fs::read_to_string(scratch.0.join("provenance.json")).unwrap()).unwrap();
         assert_eq!(p.records[0].ast_sha256, None);
-        assert!(!matches!(
-            compile_frozen_witness(fixtures::MANIFEST, std::str::from_utf8(&bytes).unwrap()),
-            CompileResult::Lowered { .. }
+        let extracted = std::str::from_utf8(&bytes).unwrap();
+        accepted
+            .record_sha256
+            .insert(p.records[0].record_sha256.clone());
+        assert!(matches!(
+            lower_archive_fixture(&accepted, extracted),
+            Err(crate::Failure { path, reason, .. })
+                if path == "printed.P1" && reason == "excluded record has no parse"
         ));
     }
 }

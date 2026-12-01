@@ -8,7 +8,7 @@ import unittest
 spec = importlib.util.spec_from_file_location('regressions', Path(__file__).with_name('check-printed-regressions.py'))
 guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
-HEADER = {'recordType': 'manifest', 'schemaVersion': 5, 'inputRecords': 1, 'legacy': {'fileSha256': 'r5'}}
+HEADER = {'recordType': 'manifest', 'schemaVersion': 5, 'inputRecords': 1, 'cut': 'r7', 'baseline': {'fileSha256': 'baseline'}}
 
 
 def row(blocks, lines):

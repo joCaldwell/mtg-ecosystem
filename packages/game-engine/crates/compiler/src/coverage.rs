@@ -53,7 +53,7 @@ fn pinned_archive(bytes: &[u8]) -> Result<(&str, &'static AcceptedArchive, Strin
     let accepted = crate::ingest::current_manifest(header)
         .map_err(|reason| CoverageError::UnknownArchive { reason })?;
     let hash = sha256(bytes);
-    if accepted.file_sha256.as_deref() != Some(hash.as_str()) {
+    if accepted.file_sha256 != hash {
         return Err(CoverageError::ArchiveHashMismatch);
     }
     Ok((text, accepted, hash))
@@ -102,7 +102,7 @@ pub fn inspect_records(
             records.push(InspectedRecord {
                 name: name.into(),
                 oracle_text: row.source["oracle_text"].as_str().map(str::to_owned),
-                result: compile_result(compose::lower(accepted, row.card_input())),
+                result: compile_result(compose::lower(accepted, row)),
             });
         }
         Ok(())
@@ -288,7 +288,7 @@ pub(crate) fn assess_record(accepted: &AcceptedArchive, row: &VerifiedRow) -> Re
     }
     // A verified aggregate is always an array, so a card-wide reason code
     // carries no node tag; block blockers read their own printed block.
-    match compile_result(compose::lower(accepted, row.card_input())) {
+    match compile_result(compose::lower(accepted, row)) {
         // Lowering validates the definition before returning it. A catalog
         // with this one definition and the current pins adds no checks.
         CompileResult::Lowered { definition } => RecordAssessment::Definition(*definition),
@@ -350,7 +350,7 @@ pub struct Blocker {
 /// report defers the binding checks and goes on past a failed block, so no
 /// blocker is hidden behind another.
 fn record_blockers(accepted: &AcceptedArchive, row: &VerifiedRow) -> Vec<Blocker> {
-    let found = crate::compose::blockers(accepted, row.card_input());
+    let found = crate::compose::blockers(accepted, row);
     let blocks: Vec<_> = row.blocks().collect();
     let mut out: Vec<Blocker> = found
         .bindings
@@ -391,7 +391,7 @@ pub fn composition_gaps(archive: &Path) -> Result<Vec<CompositionGap>, CoverageE
     let (text, accepted, _) = pinned_archive(&bytes)?;
     let mut gaps = vec![];
     verified_rows(accepted, text, |_, row| {
-        if exclusion(row).is_some() || compose::lower(accepted, row.card_input()).is_ok() {
+        if exclusion(row).is_some() || compose::lower(accepted, row).is_ok() {
             return Ok(());
         }
         let blockers = record_blockers(accepted, row);
@@ -674,16 +674,6 @@ mod tests {
             Err(CoverageError::UnknownArchive { .. })
         ));
         assert!(!out.exists());
-        // A registered frozen cut is rejected before its bytes are hashed.
-        fs::write(
-            &archive,
-            include_str!("../../../tests/fixtures/archive-manifest-phase1-r5.json"),
-        )
-        .unwrap();
-        assert!(matches!(
-            coverage(&archive, &out),
-            Err(CoverageError::UnknownArchive { reason }) if reason.contains("R5 is frozen")
-        ));
         fs::write(&archive, include_str!(
             "../../../tests/fixtures/archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json"
         ))

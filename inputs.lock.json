@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "archiveBaseline": "oracle-ast-grammar-batch2-candidate.v3.jsonl",
   "inputs": {
     "oracle-source-f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738.json": {
       "sha256": "f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738",
@@ -31,7 +32,7 @@
       "bytes": 977752,
       "origin": "https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt",
       "captured": "2026-10-10",
-      "usedBy": "R6/R7 archive writer and historical rules citations",
+      "usedBy": "R7 archive writer and rules citations",
       "legacyPath": "generated/stage2-sweep4/pinned-cr.txt"
     },
     "oracle-ast-r7-grammar-b4-candidate.jsonl": {
@@ -63,24 +64,9 @@
       "bytes": 656903779,
       "origin": "Frozen parser cut with header SHA-256 1732e894984e0574d8ae100411c9f01fc22aca12baaa46cd64bc43d7fab7b4af",
       "captured": "2026-11-28",
-      "usedBy": "Registered archive admission, historical witnesses and cut comparisons",
-      "legacyPath": "generated/oracle-ast-grammar-batch2-candidate.v3.jsonl"
-    },
-    "oracle-ast-phase1-r5.jsonl": {
-      "sha256": "7400edf1925081db984d619c56ce17f3f004153f99a57160b5f2f08fd52c5303",
-      "bytes": 492655495,
-      "origin": "Frozen parser cut with header SHA-256 85e4fddf2337c2943a6eff3d0b45700d136cb4e9392aa5f0b2a5a720b4ed6db3",
-      "captured": "2026-11-26",
-      "usedBy": "Registered archive admission, historical witnesses and cut comparisons",
-      "legacyPath": "generated/oracle-ast-phase1-r5.jsonl"
-    },
-    "oracle-ast-phase1-r6-candidate.v4.jsonl": {
-      "sha256": "0548e7bbefc7a8944d398a683f662926a92bec1944c21062b02318ccdf1ce774",
-      "bytes": 656512163,
-      "origin": "Frozen parser cut with header SHA-256 6a4226a5e7c5ed8d0044770ac4ededc8c2e5586217b80e53b454dd4a9f952b37",
-      "captured": "2026-11-27",
-      "usedBy": "Registered archive admission, historical witnesses and cut comparisons",
-      "legacyPath": "generated/oracle-ast-phase1-r6-candidate.v4.jsonl"
+      "usedBy": "Build-only D0 baseline pinned by the immutable R7 headers",
+      "legacyPath": "generated/oracle-ast-grammar-batch2-candidate.v3.jsonl",
+      "headerSha256": "1732e894984e0574d8ae100411c9f01fc22aca12baaa46cd64bc43d7fab7b4af"
     },
     "oracle-ast-phase1-r7-candidate.jsonl": {
       "sha256": "b820bbb5c99e60c3db2e6d256ed4cce69ae467c078376a3135a8623bc4f8c6f9",
@@ -89,70 +75,6 @@
       "captured": "2026-11-29",
       "usedBy": "Registered archive admission, historical witnesses and cut comparisons",
       "legacyPath": "generated/oracle-ast-phase1-r7-candidate.jsonl"
-    },
-    "archive-manifest-r6-candidate-2975dd0e1b442f8bcaa367a7b0ed63b5bbe08e7d00c5ab26cc983a7483aec7f6.json": {
-      "sha256": "8592cf11abacae4f6757acd11de13c7738dd27efbc30bf270bcb6043bf520582",
-      "bytes": 8479,
-      "origin": "Retained schema-5 candidate header, r6 cut",
-      "captured": "2026-11-27",
-      "usedBy": "Historical local candidate headers",
-      "legacyPath": "generated/archive-manifest-r6-candidate-2975dd0e1b442f8bcaa367a7b0ed63b5bbe08e7d00c5ab26cc983a7483aec7f6.json"
-    },
-    "archive-manifest-r6-candidate-3fbf6c18d1906e0efc783e67a846704477441da17e515ef2fe3d23a1b1e4e0e2.json": {
-      "sha256": "883de9ce3662d7b9a7555363599fa6eb4da2bbb6501a23d60f69dfec8000f582",
-      "bytes": 8479,
-      "origin": "Retained schema-5 candidate header, r6 cut",
-      "captured": "2026-11-27",
-      "usedBy": "Historical local candidate headers",
-      "legacyPath": "generated/archive-manifest-r6-candidate-3fbf6c18d1906e0efc783e67a846704477441da17e515ef2fe3d23a1b1e4e0e2.json"
-    },
-    "archive-manifest-r6-candidate-41a55bef0a4dfceb26b2db676439f2468e0e4669c9b9d7a678a58d1a865558fe.json": {
-      "sha256": "e9f6636b0d352ee481e61447a64185c1e68b93f6d2ee5a0c226aaa47508af80a",
-      "bytes": 8503,
-      "origin": "Retained schema-5 candidate header, r6 cut",
-      "captured": "2026-11-28",
-      "usedBy": "Historical local candidate headers",
-      "legacyPath": "generated/archive-manifest-r6-candidate-41a55bef0a4dfceb26b2db676439f2468e0e4669c9b9d7a678a58d1a865558fe.json"
-    },
-    "archive-manifest-r6-candidate-7932502a49904fed9adc56452b824e6a3d8599bbf8d7b5aa8807cfd92a5b295f.json": {
-      "sha256": "499eeaf6e2a84d7e7a5caf3e97da366be5c57c83bbaeaf06f9e41723dd82c0c4",
-      "bytes": 8504,
-      "origin": "Retained schema-5 candidate header, r6 cut",
-      "captured": "2026-11-28",
-      "usedBy": "Historical local candidate headers",
-      "legacyPath": "generated/archive-manifest-r6-candidate-7932502a49904fed9adc56452b824e6a3d8599bbf8d7b5aa8807cfd92a5b295f.json"
-    },
-    "archive-manifest-r6-candidate-8d421c9a7463061f2e5803d4d9a7df7860919b77ceb7fdd9732901ca298b4093.json": {
-      "sha256": "d9399e9a06bc9601ad6a510ac3fdab1518eeb7ac3756f0b961ad7bab3f19024e",
-      "bytes": 8479,
-      "origin": "Retained schema-5 candidate header, r6 cut",
-      "captured": "2026-11-27",
-      "usedBy": "Historical local candidate headers",
-      "legacyPath": "generated/archive-manifest-r6-candidate-8d421c9a7463061f2e5803d4d9a7df7860919b77ceb7fdd9732901ca298b4093.json"
-    },
-    "archive-manifest-r6-candidate-ad3404e1b452787c34c3ff6c979e4a3aac186433cc3b343181027fe6324a619d.json": {
-      "sha256": "d19637d223c634452bea184e8115ad2a937c38036839a1d4f789669f6182e33a",
-      "bytes": 8503,
-      "origin": "Retained schema-5 candidate header, r6 cut",
-      "captured": "2026-11-28",
-      "usedBy": "Historical local candidate headers",
-      "legacyPath": "generated/archive-manifest-r6-candidate-ad3404e1b452787c34c3ff6c979e4a3aac186433cc3b343181027fe6324a619d.json"
-    },
-    "archive-manifest-r6-candidate-c81d51915f583a674fe3abeaa0279f7895413d3f4f72ad47702b72e06a1cb352.json": {
-      "sha256": "cd473eeea6aec80ce1166915b42dcac726a69330e6bfb1d17a0b3396fe2e6e8c",
-      "bytes": 8503,
-      "origin": "Retained schema-5 candidate header, r6 cut",
-      "captured": "2026-11-28",
-      "usedBy": "Historical local candidate headers",
-      "legacyPath": "generated/archive-manifest-r6-candidate-c81d51915f583a674fe3abeaa0279f7895413d3f4f72ad47702b72e06a1cb352.json"
-    },
-    "archive-manifest-r6-candidate-e77e2545cfcff5b519050590f04b99fdaf10969942f2c5bb023e05ee5ee7f90d.json": {
-      "sha256": "d23e1b0e658e3e548f935d29ad5b0731176dbe7f326a9b781db37e755749466f",
-      "bytes": 8479,
-      "origin": "Retained schema-5 candidate header, r6 cut",
-      "captured": "2026-11-27",
-      "usedBy": "Historical local candidate headers",
-      "legacyPath": "generated/archive-manifest-r6-candidate-e77e2545cfcff5b519050590f04b99fdaf10969942f2c5bb023e05ee5ee7f90d.json"
     },
     "archive-manifest-r7-candidate-b1b3157ab11278af121370d0834f14a42c22b45f366ce4f96d64106dd45b6036.json": {
       "sha256": "41c3b477f778737780dfafe6d4e1efc3e0d90760ba3f55c2026511fd20359e0c",

@@ -179,18 +179,11 @@ R5 and R6 retire as live inputs, and cut registration (D0–D2 byte diffs,
 per-cut registration) and the TS↔Rust printed-evidence certification
 (P1–P10) become lighter.
 
-**Until the follow-up tooling lands**, the current contracts still apply:
-
-- The compiler, whole-archive compile, bulk and coverage tools accept only the
-  newest registered R7 cut. A new cut is built, registered and compared with
-  [`archive-cut.py`](game-engine-architecture.md#register-a-cut).
-- Intake applies [P1–P10](game-engine-architecture.md#rust-printed-evidence) to R6
-  and R7 rows before lowering.
-- R5 stays byte-pinned and must never be regenerated: tree
-  `8f765bb4916314b9d508a4be93e0300267c2bda9`, archive SHA-256
-  `7400edf1925081db984d619c56ce17f3f004153f99a57160b5f2f08fd52c5303`, rules
-  edition 2026-09-25. Frozen witnesses, retained profiles and `catalog
-  verify`/`extract` still read R5 and R6 rows.
+Only registered R7 archives reach Rust. Whole-archive compilation uses the
+newest header. [Cut registration](game-engine-architecture.md#register-a-cut)
+still checks D0 against the build-only provenance baseline pinned by immutable
+R7 headers, and [intake](game-engine-architecture.md#rust-printed-evidence)
+checks P1–P10 before lowering.
 
 ## Compatibility
 
@@ -230,7 +223,7 @@ Paths are under `packages/game-engine/crates/`.
   [root projection](game-engine-architecture.md#permitted-capture-and-information-constraints);
   unsupported history and visibility reject at capture. Needed when search
   resumes.
-- **Archive cuts.** Retire R5/R6 as live inputs and lighten cut registration
+- **Archive cuts.** Lighten cut registration
   and printed-evidence certification ([above](#archive-cuts-and-certification)).
 
 ## History

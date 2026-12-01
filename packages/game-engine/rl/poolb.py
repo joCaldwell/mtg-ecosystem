@@ -2,7 +2,7 @@
 """Build the Pool B snapshot (MTGJSON Commander precons) and join it to a coverage receipt.
 usage: poolb.py MTGJSON_DIR RECORDS_TSV BLOCKERS_TSV OUT_DIR [ORACLE_ARCHIVE_JSONL]
 
-With ORACLE_ARCHIVE_JSONL (e.g. generated/oracle-ast-phase1-r5.jsonl), every deck containing a card
+With a locked ORACLE_ARCHIVE_JSONL, every deck containing a card
 whose Commander legality is not 'legal' in that archive (banned, not_legal, or absent) is excluded
 and listed under snap['exclusion'] (direction 2026-11-27: remove decks with illegal cards)."""
 import csv, hashlib, json, sys

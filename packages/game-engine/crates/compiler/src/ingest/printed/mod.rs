@@ -1,5 +1,5 @@
 //! Shared schema-5 printed evidence verification.
-use super::r6::{FaceStatus, Schema5Face};
+use super::schema5::{FaceStatus, Schema5Face};
 use super::{Failure, ParseResult, RawValue, SourceLine, decode, invalid, sha256};
 use mtg_oracle_ast::printed::*;
 use serde::Deserialize;
@@ -51,7 +51,7 @@ impl ArchivedResult {
         }
         let abilities = self.abilities.clone().ok_or_else(super::incomplete_parse)?;
         Ok(ParseResult {
-            name: self.name.clone(),
+            _name: self.name.clone(),
             ok: self.ok,
             abilities,
             lines: self
@@ -81,7 +81,7 @@ impl ArchivedResult {
             .collect();
         let asts: Vec<&Value> = lines.iter().map(|line| &line.ability).collect();
         ParseResult {
-            name: self.name.clone(),
+            _name: self.name.clone(),
             ok: true,
             abilities: RawValue::from_string(
                 serde_json::to_string(&asts).expect("AST values serialize"),

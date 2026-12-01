@@ -77,14 +77,10 @@ class FixturePinsTests(unittest.TestCase):
                     pinned = pins[path.name]
                     self.assertEqual(inputs.MATERIALIZED / path.name, path)
                     self.assertEqual((pinned.sha256, pinned.size), (fixture['sha256'], fixture['bytes']))
-                locations = data.get('r6', {})
-                for key in ('legacyArchive', 'rulesPath'):
-                    if key in locations:
-                        path = (manifest.parent / locations[key]).resolve()
-                        self.assertEqual(inputs.MATERIALIZED / path.name, path)
-                        self.assertIn(path.name, pins)
-                if 'rulesPath' in locations:
-                    self.assertEqual(pins[Path(locations['rulesPath']).name].sha256, data['rules']['sha256'])
+                self.assertNotIn('legacyArchive', data['r6'])
+                rules_path = (manifest.parent / data['r6']['rulesPath']).resolve()
+                self.assertEqual(inputs.MATERIALIZED / rules_path.name, rules_path)
+                self.assertEqual(pins[rules_path.name].sha256, data['rules']['sha256'])
 
 
 if __name__ == '__main__':

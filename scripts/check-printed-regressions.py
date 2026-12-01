@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare D0-verified R6 candidates by face, block and AST node path."""
+"""Compare D0-verified R7 cuts by face, block and AST node path."""
 
 import argparse
 import json
@@ -106,9 +106,10 @@ def compare(baseline, candidate, previous):
     headers = [json.loads(stream.readline()) for stream in (baseline, candidate, previous)]
     expected = headers[0]["inputRecords"]
     if any(header["recordType"] != "manifest" or header["schemaVersion"] != 5
-           or header["inputRecords"] != expected or header["legacy"] != headers[0]["legacy"]
+           or header["cut"] != "r7" or header["inputRecords"] != expected
+           or header["baseline"] != headers[0]["baseline"]
            for header in headers):
-        raise ValueError("Expected schema-5 candidates from the same frozen R5 archive")
+        raise ValueError("Expected R7 cuts from the same D0 baseline")
 
     for index, (old_line, new_line, previous_line) in enumerate(zip_longest(baseline, candidate, previous)):
         if None in (old_line, new_line, previous_line):

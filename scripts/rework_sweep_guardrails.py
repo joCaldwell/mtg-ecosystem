@@ -23,10 +23,13 @@ def binder_guardrails(archive):
 def retired_cut_references(crates, sources, literals):
     """Track retired archive paths and readers through the fixture migration."""
     crates = Path(crates)
-    legacy_symbols = re.compile(r'\b(?:ArchiveCut::R[456]|R5_MANIFEST|frozen::read_r[56])\b')
+    legacy_symbols = re.compile(
+        r'\b(?:ArchiveCut::R[456]|CardInput::R5|R5_MANIFEST|R6Pins|(?:frozen::)?read_r[56])\b'
+    )
     legacy_paths = re.compile(
         r'phase1-r[56](?:/[^"\s,]+|[-.][^"\s,]*)?'
-        r'|(?:expected-|catalogs/)?[\w-]+-r5(?:-ir)?(?:\.json|\.sha256)?'
+        r'|archive-manifest-r[56]-[^"\s,]+'
+        r'|(?:expected-|catalogs/)?[\w-]+-r[56](?:-ir)?(?:\.json|\.sha256)?'
     )
     rust = dict(sources)
     strings = dict(literals)
@@ -53,8 +56,15 @@ def retired_cut_references(crates, sources, literals):
         names.extend(f'accepted-archives.json:{row["manifest_file"]}'
                      for row in json.loads(registry.read_text()) if row.get('cut') in ('r4', 'r5', 'r6'))
     if fixtures.exists():
-        names.extend(sorted(path.relative_to(fixtures).as_posix() for path in fixtures.rglob('*')
-                            if re.search(r'(^|-)r4(-|\.|$)', path.name)))
+        names.extend(sorted(
+            path.relative_to(fixtures).as_posix()
+            for path in fixtures.rglob('*')
+            if path.is_file() and (
+                re.search(r'(^|-)r4(-|\.|$)', path.name)
+                or (path.parent not in (fixtures / 'catalogs', fixtures / 'profiles')
+                    and legacy_paths.search(path.relative_to(fixtures).as_posix()))
+            )
+        ))
         for directory in ('catalogs', 'profiles'):
             for path in sorted((fixtures / directory).glob('*.json')):
                 name = path.relative_to(fixtures).as_posix()
@@ -123,13 +133,13 @@ def old_cut_whole_archive_sites(crates, sources):
         code, _, _ = rust_source(example.read_text())
         names.extend(f'compiler/examples/composition_gaps.rs:{match.group()}'
                      for match in re.finditer(bypass, code))
-    path = 'compiler/src/ingest/r6.rs'
-    code = sources.get(path, '')
     fence = (r'\bfn\s+(current_cut|current_manifest|verify_schema5_row)\b'
              r'|\bimpl\b[^{;]*?\b(CurrentEvidence|Schema5Evidence|VerifiedRow)\b[^{;]*\{')
-    for item in re.finditer(fence, code):
-        names.extend(f'{path}:{item[1] or item[2]}:{match.group()}'
-                     for match in re.finditer(OLD_CUT_ROUTES, body(code, item.start())))
+    for path in ('compiler/src/ingest/r6.rs', 'compiler/src/ingest/schema5.rs'):
+        code = sources.get(path, '')
+        for item in re.finditer(fence, code):
+            names.extend(f'{path}:{item[1] or item[2]}:{match.group()}'
+                         for match in re.finditer(OLD_CUT_ROUTES, body(code, item.start())))
     root = Path(crates).resolve().parents
     scripts = root[2] / 'scripts' if len(root) > 2 else None
     if scripts and scripts.is_dir():
@@ -912,13 +922,13 @@ def compiler_serialized_field_admission_sites(sources):
 def compiler_r5_ingest_bridge_sites(sources, strings):
     """Count the R6/R7-to-R5 conversion, synthesized fields, and copied error."""
     sites = []
-    for file in ('mod.rs', 'r6.rs'):
+    for file in ('mod.rs', 'r6.rs', 'schema5.rs'):
         path = f'compiler/src/ingest/{file}'
         code = sources.get(path, '')
         tests = re.search(r'#\[cfg\(test\)\]', code)
         production = code[:tests.start()] if tests else code
         offsets = [match.start() for match in re.finditer(r'\binto_legacy\s*\(', production)]
-        if file == 'r6.rs':
+        if file in ('r6.rs', 'schema5.rs'):
             synthetic = r'\b_(?:binding|resolution)(?:_sha256)?\s*:\s*serde::de::IgnoredAny\b'
             offsets.extend(match.start() for match in re.finditer(synthetic, production))
             offsets.extend(offset for offset, value in strings.get(path, [])
@@ -951,6 +961,7 @@ def compiler_duplicate_archive_reader_sites(sources):
             r'\bvalidate_index\s*\(\s*&manifest\s*,\s*catalog\.catalog\s*\('
         ),
     }
+    patterns['compiler/src/ingest/schema5.rs'] = patterns['compiler/src/ingest/r6.rs']
     sites = []
     for path, pattern in patterns.items():
         code = sources.get(path, '')

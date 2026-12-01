@@ -8,18 +8,17 @@ import {
   type ArchiveManifest, type ArchiveRecord,
 } from "./archive-parser.ts";
 import { printedIdentity } from "./generate-rust-ast.ts";
+import { archiveBaselinePin, frozenInputs } from "./lib/inputs.ts";
 import { sha256, sourceDigest } from "./validate-parser.ts";
 
-// Frozen input identity and limits come from the R6 grammar-batch-2 compile manifest and Rust
-// bulk contracts. D0 proves the transition only; Rust acceptance belongs to B1.
-const frozen = JSON.parse(readFileSync(new URL(
-  "../packages/game-engine/tests/fixtures/compile-inputs-grammar-batch2.json", import.meta.url,
-), "utf8")) as {
+interface WriterPins {
   oracle: { sha256: string; bytes: number };
   paperEvidence: { sha256: string; bytes: number };
   rules: { edition: string; sha256: string };
-  archive: { file: string; sha256: string; headerSha256: string; bytes: number };
-};
+  archive: LegacyPin & { file: string };
+}
+
+const frozen: WriterPins = { ...frozenInputs, archive: archiveBaselinePin() };
 const ARCHIVE_LIMITS = { bytes: 1024 ** 3, lineBytes: 1024 ** 2, rows: 60_000 };
 const BULK_LIMITS = { catalogBytes: 128 * 1024 ** 2, indexBytes: 32 * 1024 ** 2, manifestBytes: 64 * 1024, reasonBytes: 256 };
 const digestPattern = /^[0-9a-f]{64}$/;
@@ -453,8 +452,8 @@ export async function writeR7Candidate(options: {
       throw error;
     }
   }
-  if (resolve(output) === resolve(baseline) || [pins.archive.file, "oracle-ast-phase1-r5.jsonl"].includes(basename(output)))
-    throw new Error("R7 output must be separate from the frozen R5 and R6 archives");
+  if (resolve(output) === resolve(baseline) || basename(output) === pins.archive.file)
+    throw new Error("R7 output must be separate from the frozen baseline archive");
   if (options.archive?.cacheFile && resolve(output) === resolve(options.archive.cacheFile))
     throw new Error("Archive output must not overwrite its source corpus");
   const baselineStat = await stat(baseline);

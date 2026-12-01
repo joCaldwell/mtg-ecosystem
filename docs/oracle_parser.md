@@ -136,7 +136,7 @@ descriptors with sorted declarations, fields, cases and vocabulary entries.
 The generator pin hashes the generator source bytes. Before lowering, Rust
 verifies edit replay, token spans, quote order, node locations, fact ownership
 and target scope. [Rust printed evidence](game-engine-architecture.md#rust-printed-evidence)
-owns that intake contract and records the three accepted generator identities.
+owns that intake contract.
 
 `PrintedCard::decode` and `PrintedFace::decode` read original JSON and locate
 omitted, null, unknown and malformed values with RFC 6901 pointers. They reject
@@ -146,7 +146,8 @@ order, so decoder round trips establish JSON value equality.
 
 [`archive-cut.py build`](game-engine-architecture.md#register-a-cut) runs the
 writer (`scripts/archive-parser.ts`) over the locked snapshots with
-`--legacy-rows changed` into a fresh output path.
+`--legacy-rows changed` into a fresh output path. The writer resolves the
+immutable R7 headers’ D0 baseline from the input lock.
 
 `--input PATH`, `--paper-evidence PATH` and `--rules PATH` override the
 [locked](game-engine-development.md#storage-and-cleanup) Oracle snapshot, paper
@@ -172,7 +173,7 @@ in `changedRows`, including its before and after statuses. Exclusions still
 require byte equality. Rust acceptance and registration follow the
 [catalog contract](game-engine-architecture.md#archive-cuts).
 
-For cached R6 capture comparisons,
+For registered R7 capture comparisons,
 `python3 scripts/check-printed-regressions.py BASELINE CANDIDATE PREVIOUS`
 reports changes at the same AST paths. It rejects lost token coverage,
 downgrades from recorded, alias or implicit evidence, and blocks that stop
