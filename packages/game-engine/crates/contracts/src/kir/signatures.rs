@@ -624,7 +624,7 @@ pub enum Evaluated<'a> {
     GrantPlay {
         what: &'a SetExpr,
         action: PlayAction,
-        until: Until,
+        until: &'a Until,
     },
     Play {
         what: &'a SetExpr,
@@ -847,7 +847,7 @@ impl Verb {
                 Evaluated::GrantPlay {
                     what,
                     action: *action,
-                    until: *until,
+                    until,
                 },
             )),
             // CR 608.2n: a resolving spell shuffling itself is its own

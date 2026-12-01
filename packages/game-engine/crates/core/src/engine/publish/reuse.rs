@@ -134,6 +134,7 @@ impl Published {
             typed_fault: _,
             match_state,
             effects,
+            pending_effects,
             next_effect_id,
             next_damage_transaction_id,
             pending_triggers,
@@ -194,6 +195,7 @@ impl Published {
             && objects.shares_rows(&was.objects)
             && Shared::same(stack, &was.stack)
             && Shared::same(effects, &was.effects)
+            && *pending_effects == was.pending_effects
             && Shared::same(libraries, &was.libraries)
             && Arc::ptr_eq(cards, &was.cards)
             && Arc::ptr_eq(tokens, &was.tokens)

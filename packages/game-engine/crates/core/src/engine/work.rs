@@ -92,7 +92,8 @@ impl WorkCache {
         next.map(|(_, object)| object)
     }
     fn effects(&mut self, game: &RulesTxn) -> &[EffectKey] {
-        self.effects.get_or_insert_with(|| game.live_effect_keys())
+        self.effects
+            .get_or_insert_with(|| game.published_effect_keys())
     }
 }
 
@@ -551,7 +552,7 @@ impl RulesTxn {
     pub(crate) fn observation_work_units(&self, _viewer: PlayerId) -> Result<u64, String> {
         4u64.checked_add(self.state.rules.objects.len() as u64)
             .and_then(|n| n.checked_add(self.state.rules.stack.len() as u64))
-            .and_then(|n| n.checked_add(self.live_effect_keys().len() as u64))
+            .and_then(|n| n.checked_add(self.published_effect_keys().len() as u64))
             .ok_or_else(|| "observation work resource limit".into())
     }
     // A saved prefix must fit this exact task's row/conversion count. History

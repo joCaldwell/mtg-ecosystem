@@ -343,7 +343,10 @@ mod tests {
                 source_block: 1,
             },
             target_handles: vec![],
-            expires_in_cleanup_of_turn: 10,
+            duration: EffectDuration {
+                until: mtg_contracts::kir::Until::EndOfTurn,
+                turn: 10,
+            },
             kind: ResolvedEffectKind::PreventDamage {
                 kind: mtg_contracts::kir::DamageKindFilter::Combat,
                 to: None,

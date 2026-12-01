@@ -2,7 +2,7 @@
 //! the legal target incarnation or the current members of a stated class.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::super::*;
-use mtg_contracts::kir::{CombatProhibitionScope as Scope, CombatRequirement};
+use mtg_contracts::kir::{CombatProhibitionScope as Scope, CombatRequirement, Until};
 
 impl RulesTxn {
     pub(in crate::engine) fn combat_prohibition_kind(
@@ -67,10 +67,11 @@ impl RulesTxn {
         frame: Resolving,
         affects: &Scope<Ref>,
         restriction: CombatRequirement,
+        until: &Until,
         source_block: u32,
     ) -> Result<(), String> {
         match self.combat_prohibition_kind(&frame, affects, restriction)? {
-            Some(kind) => self.commit_resolved_effect(frame, kind, source_block),
+            Some(kind) => self.commit_resolved_effect(frame, kind, until, source_block),
             None => self.finish_instruction(frame, InstructionOutcome::Effect { actual: None }),
         }
     }

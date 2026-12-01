@@ -90,7 +90,7 @@ impl Walk<'_, '_> {
                     until,
                     Until::EndOfTurn | Until::EndOfControllerNextTurn | Until::Indefinite
                 );
-                let graveyard = until == Until::EndOfTurn
+                let graveyard = *until == Until::EndOfTurn
                     && match what {
                         SetExpr::One {
                             object: Ref::Target { slot },

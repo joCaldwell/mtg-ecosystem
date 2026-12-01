@@ -581,7 +581,7 @@ fn counter_regeneration_shield_clears_damage_and_taps_only_its_recipient() {
     );
     reject(
         &game,
-        |rules| rules["effects"][0]["expires_in_cleanup_of_turn"] = 0.into(),
+        |rules| rules["effects"][0]["duration"]["turn"] = 0.into(),
         "effect state identity invariant",
     );
     // After the invocation leaves, only replay can prove the original

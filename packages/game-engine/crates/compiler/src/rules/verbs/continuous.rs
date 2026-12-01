@@ -14,26 +14,61 @@ pub(super) fn effect(what: SetExpr, changes: Vec<Change>, until: Until) -> Verb 
 }
 
 /// CR 611.2a-b, 514.2: how long a resolving continuous effect lasts. No
-/// stated duration is indefinite; "for as long as" admits only the
-/// permanent source remaining on the battlefield. Each verb admits its own
-/// subset and names its own failure.
+/// stated duration is indefinite. Each verb admits its own subset and names
+/// its own failure.
 pub(super) fn until(context: Context, duration: Option<&ast::Duration>) -> Option<Until> {
     match duration {
         None => Some(Until::Indefinite),
         Some(ast::Duration::EndOfTurn(_) | ast::Duration::ThisTurn(_)) => Some(Until::EndOfTurn),
         Some(ast::Duration::YourNextTurn(_)) => Some(Until::ControllerNextTurn),
-        Some(ast::Duration::AsLongAs(d))
-            if context != Context::Spell
-                && matches!(&*d.condition, ast::Condition::Remains(remains)
-                if is_this_permanent(&remains.what)
-                    && matches!(&*remains.zone, ast::ZoneRef {
-                        zone: ast::Zone::Battlefield, owner: None, depth: None, position: None,
-                    })) =>
-        {
-            Some(Until::SourceLeaves)
+        Some(ast::Duration::AsLongAs(d)) => {
+            as_long_as(context, &d.condition).map(|cond| Until::AsLongAs { cond })
         }
         Some(_) => None,
     }
+}
+
+/// CR 611.2b: a printed "for as long as" bound, lowered by the one
+/// condition lowering ([`crate::compose::condition::lower`]). The checker
+/// admits it at [`kir::CondSite::Duration`]. "This permanent remains on the
+/// battlefield" is its source incarnation there (CR 400.7). A spell's
+/// source is never on the battlefield, so only a permanent's ability has a
+/// bound.
+fn as_long_as(context: Context, condition: &ast::Condition) -> Option<kir::Cond> {
+    if context == Context::Spell {
+        return None;
+    }
+    if let ast::Condition::Remains(remains) = condition {
+        return (is_this_permanent(&remains.what)
+            && matches!(
+                &*remains.zone,
+                ast::ZoneRef {
+                    zone: ast::Zone::Battlefield,
+                    owner: None,
+                    depth: None,
+                    position: None,
+                }
+            ))
+        .then(|| kir::Cond::Exists {
+            set: SetExpr::battlefield(kir::Pred(vec![Atom::Is {
+                object: Ref::Source,
+            }])),
+        });
+    }
+    let reject = || step("duration", "as_long_as");
+    let site = crate::compose::condition::Site {
+        you: PlayerExpr::you(context),
+        resolved: None,
+        event_player: None,
+        set: &|_, _| Err(reject()),
+        amount: &|_| Err(reject()),
+        reject: &|_| reject(),
+        object: None,
+        committed: crate::compose::condition::Committed::Unnamed,
+        turn_history: false,
+        leaf: None,
+    };
+    crate::compose::condition::lower(&site, "duration/condition", condition).ok()
 }
 
 // CR 608.2c: the announced target a singular pronoun names, if it names one.

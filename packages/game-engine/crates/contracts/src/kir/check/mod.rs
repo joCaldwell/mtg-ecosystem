@@ -2205,15 +2205,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                 what,
                 changes,
                 until,
-            } => return self.audit_continuous(what, changes, *until),
+            } => return self.audit_continuous(what, changes, until),
             Verb::RestrictCombat {
                 affects,
                 restriction,
                 until,
-            } => self.audit_combat_prohibition(affects, *restriction, *until),
+            } => self.audit_combat_prohibition(affects, *restriction, until),
             Verb::InstallReplacement { rule, until } => match rule {
                 ReplacementRule::Damage { prevention } => {
-                    self.audit_resolved_prevention(prevention, *until)
+                    self.audit_resolved_prevention(prevention, until)
                 }
                 ReplacementRule::Destruction { what } if *until == Until::EndOfTurn => {
                     self.audit_regenerate(what)
@@ -2460,7 +2460,7 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
             what,
             changes,
             until,
-        } => modify::capabilities(what, changes, *until, out),
+        } => modify::capabilities(what, changes, until, out),
         Verb::RestrictCombat { .. } => {
             out.insert(Capability::TemporaryCombatProhibitionV1);
         }

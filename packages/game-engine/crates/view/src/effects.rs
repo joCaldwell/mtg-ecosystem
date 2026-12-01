@@ -1,6 +1,6 @@
 use super::*;
 use mtg_contracts::kir::{
-    CombatProhibitionScope, CombatRequirement, DamageKindFilter, PlayAction, PlayZone, Pred,
+    CombatProhibitionScope, CombatRequirement, Cond, DamageKindFilter, PlayAction, PlayZone, Pred,
     SubtypeFamily, SubtypeOp,
 };
 /// CR 611.2c-d, 608.2h: one change of a resolved continuous effect, as the
@@ -41,7 +41,7 @@ pub enum ResolvedChange {
     /// Layer 2.
     Controller { player: PlayerId },
 }
-/// How long a resolved continuous effect lasts (CR 611.2a-b, 514.2).
+/// How long a resolved effect lasts (CR 611.2a-b, 514.2).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "duration", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleDuration {
@@ -53,9 +53,11 @@ pub enum VisibleDuration {
     UntilTurnOf { player: PlayerId },
     /// Ends in the cleanup step of `player`'s next turn.
     ThroughTurnOf { player: PlayerId },
-    /// Ends when the source leaves the battlefield. CAP-7 PR 3 replaces
-    /// this arm with `as_long_as`.
-    SourceLeaves {},
+    /// CR 611.2b: lasts while `cond` holds, read with the effect's source
+    /// and controller. A `pending` effect was created during the current
+    /// resolution while `cond` was false and applies nothing yet; it starts
+    /// if `cond` holds after an event batch of that resolution.
+    AsLongAs { cond: Cond, pending: bool },
     /// No stated end.
     Indefinite {},
 }
@@ -163,13 +165,13 @@ visible_effects! {
     RegenerationShield(handle) {
         origin: VisibleEffectSource<O> => nested,
         target: VisibleTarget<O> => nested,
-        expires_in_cleanup_of_turn: u64,
+        duration: VisibleDuration,
     },
     CombatProhibition(handle) {
         origin: VisibleEffectSource<O> => nested,
         affects: CombatProhibitionScope<VisibleTarget<O>> => combat_scope,
         restriction: CombatRequirement,
-        expires_in_cleanup_of_turn: u64,
+        duration: VisibleDuration,
     },
     // CR 611.2c, 613.1: one resolved continuous effect on its captured
     // objects, in KIR change order.
@@ -194,16 +196,16 @@ visible_effects! {
         by_filter: Option<Pred>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remaining: Option<Quantity>,
-        expires_in_cleanup_of_turn: u64,
+        duration: VisibleDuration,
     },
     AdditionalLandPlays(handle) {
         origin: VisibleEffectSource<O> => nested,
         count: Quantity,
-        expires_in_cleanup_of_turn: u64,
+        duration: VisibleDuration,
     },
     // CR 611.2a-b, 400.7: the origin's controller may play or cast these
-    // exact exiled cards. Without a cleanup turn it lasts through the
-    // controller's next turn or while each card remains exiled.
+    // exact exiled cards. An indefinite permission lasts while each card
+    // remains exiled.
     PlayPermission(handle) {
         origin: VisibleEffectSource<O> => nested,
         targets: Vec<VisibleTarget<O>> => targets,
@@ -212,7 +214,6 @@ visible_effects! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         filter: Option<Pred>,
         action: PlayAction,
-        expires_in_cleanup_of_turn: Option<u64>,
-        through_controller_next_turn: bool,
+        duration: VisibleDuration,
     },
 }

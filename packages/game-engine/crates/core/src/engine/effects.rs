@@ -72,32 +72,30 @@ pub struct ResolvedEffect {
     /// CR 613.7b: the time the effect was created.
     pub timestamp: u64,
     pub origin: EffectOrigin,
-    pub expires_in_cleanup_of_turn: u64,
+    pub duration: EffectDuration,
     pub kind: ResolvedEffectKind,
+}
+/// CR 611.2a-b, 514.2: how long a resolved effect lasts, read the same way
+/// for every kind. `turn` is the turn the effect was created in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffectDuration {
+    pub until: Until,
+    pub turn: u64,
 }
 impl ResolvedEffect {
     fn extends_beyond_creation_turn(&self) -> bool {
-        matches!(
-            self.kind,
-            ResolvedEffectKind::Continuous {
-                until: Until::ControllerNextTurn | Until::SourceLeaves | Until::Indefinite,
-                ..
-            } | ResolvedEffectKind::PlayPermission {
-                until: Until::EndOfControllerNextTurn | Until::Indefinite,
-                ..
-            }
-        )
+        !matches!(self.duration.until, Until::EndOfTurn | Until::EndOfCombat)
     }
 
     /// CR 514.2: "until end of turn" effects end in this cleanup step. One
     /// lasting until the end of its controller's next turn ends in the
     /// cleanup step of a later turn that player takes.
     fn survives_cleanup(&self, active: Option<PlayerId>, turn: u64) -> bool {
-        match self.kind {
-            ResolvedEffectKind::PlayPermission {
-                until: Until::EndOfControllerNextTurn,
-                ..
-            } => active != Some(self.origin.controller) || turn <= self.expires_in_cleanup_of_turn,
+        match self.duration.until {
+            Until::EndOfControllerNextTurn => {
+                active != Some(self.origin.controller) || turn <= self.duration.turn
+            }
             _ => self.extends_beyond_creation_turn(),
         }
     }
@@ -105,7 +103,7 @@ impl ResolvedEffect {
     pub(super) fn additional_land_plays(&self, player: PlayerId, turn: u64) -> Option<&Quantity> {
         match &self.kind {
             ResolvedEffectKind::AdditionalLandPlays { count }
-                if self.origin.controller == player && self.expires_in_cleanup_of_turn == turn =>
+                if self.origin.controller == player && self.duration.turn == turn =>
             {
                 Some(count)
             }
@@ -145,7 +143,6 @@ pub enum ResolvedEffectKind {
         changes: Vec<ResolvedChange>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         announced_x: Option<Quantity>,
-        until: Until,
     },
     CombatProhibition {
         affects: CombatProhibitionScope<ObjectId>,
@@ -174,7 +171,6 @@ pub enum ResolvedEffectKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         filter: Option<Pred>,
         action: PlayAction,
-        until: Until,
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1450,6 +1446,31 @@ impl RulesTxn {
         }
         Ok(c)
     }
+    /// A resolved effect row and whether it is pending (CR 611.2b).
+    fn effect_row(&self, id: EffectId) -> Option<(&ResolvedEffect, bool)> {
+        let rules = &self.state.rules;
+        let started = rules.effects.iter().find(|e| e.id == id);
+        started.map(|e| (e, false)).or_else(|| {
+            let pending = rules.pending_effects.iter().find(|e| e.id == id);
+            pending.map(|e| (e, true))
+        })
+    }
+    /// Every resolved effect a player can see, including one pending
+    /// during the resolution that created it (CR 611.2b). Rules readers use
+    /// `live_effect_keys`, which never holds a pending effect.
+    pub(crate) fn published_effect_keys(&self) -> Vec<EffectKey> {
+        let rules = &self.state.rules;
+        let mut ids: Vec<_> = rules
+            .effects
+            .iter()
+            .chain(&rules.pending_effects)
+            .map(|e| e.id)
+            .collect();
+        ids.sort();
+        ids.into_iter()
+            .map(|id| EffectKey::Resolved { id })
+            .collect()
+    }
     pub(crate) fn live_effect_keys(&self) -> Vec<EffectKey> {
         self.state
             .rules
@@ -1488,10 +1509,11 @@ impl RulesTxn {
         &mut self,
         frame: Resolving,
         rule: &mtg_contracts::kir::ReplacementRule,
+        until: &Until,
         source_block: u32,
     ) -> Result<(), String> {
         match self.instruction_replacement(&frame, rule)? {
-            Some(kind) => self.commit_resolved_effect(frame, kind, source_block),
+            Some(kind) => self.commit_resolved_effect(frame, kind, until, source_block),
             None => self.finish_instruction(frame, InstructionOutcome::Effect { actual: None }),
         }
     }
@@ -1500,9 +1522,10 @@ impl RulesTxn {
         &mut self,
         frame: Resolving,
         kind: ResolvedEffectKind,
+        until: &Until,
         block: u32,
     ) -> Result<(), String> {
-        let actual = self.create_resolved_effect(&frame, kind, block)?;
+        let actual = self.create_resolved_effect(&frame, kind, until, block)?;
         self.finish_instruction(
             frame,
             InstructionOutcome::Effect {
@@ -1515,6 +1538,7 @@ impl RulesTxn {
         &mut self,
         frame: &Resolving,
         kind: ResolvedEffectKind,
+        until: &Until,
         block: u32,
     ) -> Result<EventFacts, String> {
         let handles = match &self.entry(frame.stack_id)?.kind {
@@ -1568,7 +1592,10 @@ impl RulesTxn {
                 cursor: frame.cursor,
                 source_block: block,
             },
-            expires_in_cleanup_of_turn: self.state.rules.turn.number,
+            duration: EffectDuration {
+                until: until.clone(),
+                turn: self.state.rules.turn.number,
+            },
             kind,
         };
         self.commit(
@@ -1695,14 +1722,59 @@ impl RulesTxn {
         let distance = |p: PlayerId| (p.0 + seats - previous.0 + seats - 1) % seats;
         let boundary = distance(next);
         self.rules_mut().effects.retain(|effect| {
-            !matches!(
-                effect.kind,
-                ResolvedEffectKind::Continuous {
-                    until: Until::ControllerNextTurn,
-                    ..
-                }
-            ) || distance(effect.origin.controller) > boundary
+            effect.duration.until != Until::ControllerNextTurn
+                || distance(effect.origin.controller) > boundary
         });
+    }
+
+    /// CR 611.2b: end each started "as long as" effect whose bound is false
+    /// and start each pending one whose bound holds. Every bound is read from
+    /// the same state, after an event batch and outside layer application,
+    /// before any effect is removed or started, so one ending cannot reorder
+    /// another. An ended effect is removed and never starts again. Whether
+    /// anything ended or started.
+    pub(super) fn end_durations(&mut self) -> Result<bool, String> {
+        let holds = |effect: &ResolvedEffect| -> Result<Option<bool>, String> {
+            let Until::AsLongAs { cond } = &effect.duration.until else {
+                return Ok(None);
+            };
+            let ctx = CondCtx::Effect {
+                source: effect.origin.source,
+                controller: effect.origin.controller,
+            };
+            self.evaluate_condition(&ctx, cond).map(Some)
+        };
+        let mut ended = BTreeSet::new();
+        for effect in self.state.rules.effects.iter() {
+            if holds(effect)? == Some(false) {
+                ended.insert(effect.id);
+            }
+        }
+        let mut started = BTreeSet::new();
+        for effect in &self.state.rules.pending_effects {
+            match holds(effect)? {
+                Some(true) => {
+                    started.insert(effect.id);
+                }
+                Some(false) => {}
+                None => return Err("pending effect without a bound".into()),
+            }
+        }
+        if ended.is_empty() && started.is_empty() {
+            return Ok(false);
+        }
+        let rules = self.rules_mut();
+        rules.effects.retain(|effect| !ended.contains(&effect.id));
+        let (starting, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut rules.pending_effects)
+            .into_iter()
+            .partition(|effect| started.contains(&effect.id));
+        rules.pending_effects = waiting;
+        for effect in starting {
+            // Effects stay in creation order (CR 613.7).
+            let at = rules.effects.partition_point(|e| e.id < effect.id);
+            rules.effects.insert(at, effect);
+        }
+        Ok(true)
     }
     // CR 702.16e,h/616.1: the existing each-color grant is represented
     // by one candidate for matching prepared damage. Printed named-color
@@ -1938,7 +2010,7 @@ impl RulesTxn {
                 let timestamp = common.unwrap_or(self).state.rules.timestamps.next();
                 if effect.id != EffectId(self.state.rules.next_effect_id)
                     || effect.timestamp != timestamp
-                    || effect.expires_in_cleanup_of_turn != self.state.rules.turn.number
+                    || effect.duration.turn != self.state.rules.turn.number
                     || effect.origin.controller.0 >= 4
                     || effect.origin.source_handles.len() != 4
                 {
@@ -1980,6 +2052,9 @@ impl RulesTxn {
                     source_block,
                 });
                 let instruction = nested.as_ref().unwrap_or(instruction);
+                if effect.duration.until != instruction_until(instruction) {
+                    return Err("invalid continuous effect facts".into());
+                }
                 let valid = match (instruction, &effect.kind) {
                     (
                         Instruction::Kernel {
@@ -2016,13 +2091,12 @@ impl RulesTxn {
                             objects,
                             filter,
                             action: granted,
-                            until: lasts,
                         },
                     ) => {
                         self.is_live(effect.origin.controller)
                             && *source_block == effect.origin.source_block
                             && action == granted
-                            && until == lasts
+                            && *until == effect.duration.until
                             && self.valid_play_scope(
                                 what,
                                 effect.origin.controller,
@@ -2113,7 +2187,13 @@ impl RulesTxn {
                     .checked_add(1)
                     .ok_or("effect identity limit")?;
                 self.allocate_timestamp(common)?;
-                self.rules_mut().effects.push(*effect.clone());
+                // CR 611.2b: an "as long as" effect waits until the end of
+                // this batch reads its bound (`end_durations`).
+                if let Until::AsLongAs { .. } = effect.duration.until {
+                    self.rules_mut().pending_effects.push(*effect.clone());
+                } else {
+                    self.rules_mut().effects.push(*effect.clone());
+                }
                 Ok(EventFacts {
                     effect: Some(effect.clone()),
                     ..Default::default()
@@ -2256,9 +2336,11 @@ impl RulesTxn {
         })
     }
     pub(crate) fn validate_effect_state(&self) -> Result<(), String> {
-        if self.state.rules.effects.len() > self.effect_limit() {
+        let rules = &self.state.rules;
+        if rules.effects.len() + rules.pending_effects.len() > self.effect_limit() {
             return Err("effect capacity".into());
         }
+        self.validate_durations()?;
         // Members of one simultaneous occurrence share a rules timestamp.
         // Effect IDs still order the records and are unique within the cohort.
         if !self
@@ -2270,15 +2352,14 @@ impl RulesTxn {
         {
             return Err("effect creation order invariant".into());
         }
-        for e in &self.state.rules.effects {
+        for e in rules.effects.iter().chain(&rules.pending_effects) {
             if !self.state.rules.timestamps.contains(e.timestamp)
                 || e.id.0 >= self.state.rules.next_effect_id
                 || e.origin.controller.0 >= 4
                 || if e.extends_beyond_creation_turn() {
-                    e.expires_in_cleanup_of_turn == 0
-                        || e.expires_in_cleanup_of_turn > self.state.rules.turn.number
+                    e.duration.turn == 0 || e.duration.turn > self.state.rules.turn.number
                 } else {
-                    e.expires_in_cleanup_of_turn != self.state.rules.turn.number
+                    e.duration.turn != self.state.rules.turn.number
                 }
                 || e.origin.source_handles.len() != 4
                 || !self.state.rules.cards.contains_key(&e.origin.source.card)
@@ -2306,6 +2387,7 @@ impl RulesTxn {
                         ResolvedEffectKind::RegenerationShield { target },
                     ) => {
                         *source_block == e.origin.source_block
+                            && e.duration.until == Until::EndOfTurn
                             && self
                                 .current(*target)
                                 .is_ok_and(|o| o.zone == Zone::Battlefield)
@@ -2333,13 +2415,10 @@ impl RulesTxn {
                             targets,
                             changes: saved,
                             announced_x,
-                            until: lasts,
                         },
                     ) => {
                         *source_block == e.origin.source_block
-                            && until == lasts
-                            && (*until != Until::SourceLeaves
-                                || self.control_source_remains(e.origin.source))
+                            && *until == e.duration.until
                             && self.valid_resolved_changes(e, changes, saved, announced_x.as_ref())
                             && if changes
                                 .iter()
@@ -2374,9 +2453,9 @@ impl RulesTxn {
                             targets,
                             changes: saved,
                             announced_x: None,
-                            until: duration,
                         },
                     ) => {
+                        let duration = &e.duration.until;
                         let owner = PlayerExpr::Is {
                             who: Ref::BoundVar { id: *var },
                         };
@@ -2398,8 +2477,6 @@ impl RulesTxn {
                                         .get(&object.card)
                                         .is_some_and(|card| card.owner == *recipient)
                                 }))
-                            && (*duration != Until::SourceLeaves
-                                || self.control_source_remains(e.origin.source))
                             && targets.iter().any(|&object| {
                                 self.current(object)
                                     .is_ok_and(|o| o.zone == Zone::Battlefield)
@@ -2414,13 +2491,12 @@ impl RulesTxn {
                             objects,
                             filter,
                             action: granted,
-                            until: lasts,
                         },
                     ) => {
                         *source_block == e.origin.source_block
                             && local_node(node, &|node| {
                                 matches!(node, Node::Do(Verb::GrantPlay { what, action, until })
-                                    if action == granted && until == lasts
+                                    if action == granted && *until == e.duration.until
                                         && self.valid_play_scope(what, e.origin.controller, *zone, objects, filter.as_ref(), false))
                             })
                             && objects.len() <= self.event_group_limit()
@@ -2431,6 +2507,7 @@ impl RulesTxn {
                         ResolvedEffectKind::AdditionalLandPlays { count },
                     ) => {
                         *source_block == e.origin.source_block
+                            && e.duration.until == Until::EndOfTurn
                             && amount.as_fixed() == Some(count)
                             && *count > Quantity::zero()
                             && e.target_handles.is_empty()
@@ -2443,7 +2520,6 @@ impl RulesTxn {
                             targets,
                             changes: saved,
                             announced_x: None,
-                            until: lasts,
                         },
                     ) if node.verb().is_none() => {
                         *source_block == e.origin.source_block
@@ -2452,7 +2528,7 @@ impl RulesTxn {
                                     what: what @ SetExpr::Pool { pool: Ref::BoundVar { .. } },
                                     changes,
                                     until,
-                                }) if until == lasts
+                                }) if *until == e.duration.until
                                     && self.valid_resolved_changes(e, changes, saved, None)
                                     && self.valid_continuous_capture(e, what, targets))
                             })
@@ -2470,6 +2546,7 @@ impl RulesTxn {
                         let known =
                             |object: &ObjectId| self.state.rules.cards.contains_key(&object.card);
                         *source_block == e.origin.source_block
+                            && e.duration.until == Until::EndOfTurn
                             && *saved_kind == prevention.kind
                             && to.is_some() == prevention.to.is_some()
                             && match to {
@@ -2514,6 +2591,7 @@ impl RulesTxn {
                     ) => {
                         use CombatProhibitionScope as S;
                         *source_block == e.origin.source_block
+                            && e.duration.until == Until::EndOfTurn
                             && restriction == saved_restriction
                             && match (affects, saved_scope) {
                                 (
@@ -2551,6 +2629,54 @@ impl RulesTxn {
             }
         }
 
+        Ok(())
+    }
+
+    /// CR 611.2b: a started "as long as" effect's bound holds, since the end
+    /// pass runs after every event batch. A pending one exists only during
+    /// the resolution that created it, with its bound false, and every
+    /// effect ID is unique across both lists.
+    fn validate_durations(&self) -> Result<(), String> {
+        let rules = &self.state.rules;
+        let holds = |effect: &ResolvedEffect| match &effect.duration.until {
+            Until::AsLongAs { cond } => self
+                .evaluate_condition(
+                    &CondCtx::Effect {
+                        source: effect.origin.source,
+                        controller: effect.origin.controller,
+                    },
+                    cond,
+                )
+                .map(Some),
+            _ => Ok(None),
+        };
+        for effect in &rules.effects {
+            if holds(effect)? == Some(false) {
+                return Err("ended duration invariant".into());
+            }
+        }
+        if rules.pending_effects.is_empty() {
+            return Ok(());
+        }
+        // CR 611.2b: a pending effect waits only inside the resolution that
+        // created it; `finish_spell` discards any whose bound never held.
+        let resolving = |id| rules.frame.holds(&rules.frames, id);
+        let mut ids: BTreeSet<_> = rules.effects.iter().map(|effect| effect.id).collect();
+        if !rules
+            .pending_effects
+            .windows(2)
+            .all(|rows| rows[0].id < rows[1].id)
+        {
+            return Err("pending effect order invariant".into());
+        }
+        for effect in &rules.pending_effects {
+            if !resolving(effect.origin.stack_id)
+                || holds(effect)? != Some(false)
+                || !ids.insert(effect.id)
+            {
+                return Err("pending duration invariant".into());
+            }
+        }
         Ok(())
     }
 
@@ -2737,7 +2863,7 @@ impl RulesTxn {
     /// Returns the live keys it published handles for. They depend on rules
     /// state alone, so one publication reuses them for every viewer.
     pub(crate) fn refresh_effect_handles(&mut self) -> Result<Vec<EffectKey>, String> {
-        let keys = self.live_effect_keys();
+        let keys = self.published_effect_keys();
         // A printed keyword is already on the public creature. Only a pending
         // damage occurrence needs a command handle for the affected controller.
         let mut intrinsic: [Vec<EffectKey>; 4] = Default::default();
@@ -2844,13 +2970,7 @@ impl RulesTxn {
                 self.object_handle_id(viewer, *source).map(O::from)?,
             ),
             EffectKey::Resolved { id } => {
-                let e = self
-                    .state
-                    .rules
-                    .effects
-                    .iter()
-                    .find(|e| e.id == *id)
-                    .ok_or("missing visible effect")?;
+                let (e, _) = self.effect_row(*id).ok_or("missing visible effect")?;
                 (
                     e.origin.source,
                     e.origin.controller,
@@ -2902,13 +3022,22 @@ impl RulesTxn {
         let EffectKey::Resolved { id } = key else {
             return Err("intrinsic prevention is visible on the damage occurrence".into());
         };
-        let e = self
-            .state
-            .rules
-            .effects
-            .iter()
-            .find(|e| e.id == *id)
-            .ok_or("missing effect row")?;
+        let (e, pending) = self.effect_row(*id).ok_or("missing effect row")?;
+        let duration = {
+            let turn = e.duration.turn;
+            let player = e.origin.controller;
+            match &e.duration.until {
+                Until::EndOfTurn => VisibleDuration::EndOfTurn { turn },
+                Until::EndOfCombat => VisibleDuration::EndOfCombat { turn },
+                Until::ControllerNextTurn => VisibleDuration::UntilTurnOf { player },
+                Until::EndOfControllerNextTurn => VisibleDuration::ThroughTurnOf { player },
+                Until::AsLongAs { cond } => VisibleDuration::AsLongAs {
+                    cond: cond.clone(),
+                    pending,
+                },
+                Until::Indefinite => VisibleDuration::Indefinite {},
+            }
+        };
         let target_view = |object| -> Result<VisibleTarget<O>, String> {
             Ok(VisibleTarget {
                 announced: e
@@ -2937,27 +3066,13 @@ impl RulesTxn {
         };
         Ok(match &e.kind {
             ResolvedEffectKind::Continuous {
-                targets,
-                changes,
-                until,
-                ..
+                targets, changes, ..
             } => VisibleEffect::Continuous {
                 handle,
                 origin,
                 targets: set_views(targets)?,
                 changes: changes.clone(),
-                duration: {
-                    let turn = e.expires_in_cleanup_of_turn;
-                    let player = e.origin.controller;
-                    match until {
-                        Until::EndOfTurn => VisibleDuration::EndOfTurn { turn },
-                        Until::EndOfCombat => VisibleDuration::EndOfCombat { turn },
-                        Until::ControllerNextTurn => VisibleDuration::UntilTurnOf { player },
-                        Until::EndOfControllerNextTurn => VisibleDuration::ThroughTurnOf { player },
-                        Until::SourceLeaves => VisibleDuration::SourceLeaves {},
-                        Until::Indefinite => VisibleDuration::Indefinite {},
-                    }
-                },
+                duration,
             },
             ResolvedEffectKind::CombatProhibition {
                 affects,
@@ -2975,7 +3090,7 @@ impl RulesTxn {
                         S::CreaturesWithoutFlying {} => S::CreaturesWithoutFlying {},
                     },
                     restriction: *restriction,
-                    expires_in_cleanup_of_turn: e.expires_in_cleanup_of_turn,
+                    duration,
                 }
             }
             ResolvedEffectKind::RegenerationShield { target } => {
@@ -2983,7 +3098,7 @@ impl RulesTxn {
                     handle,
                     origin,
                     target: target_view(*target)?,
-                    expires_in_cleanup_of_turn: e.expires_in_cleanup_of_turn,
+                    duration,
                 }
             }
 
@@ -3017,14 +3132,14 @@ impl RulesTxn {
                     _ => None,
                 },
                 remaining: remaining.clone(),
-                expires_in_cleanup_of_turn: e.expires_in_cleanup_of_turn,
+                duration,
             },
             ResolvedEffectKind::AdditionalLandPlays { count } => {
                 VisibleEffect::AdditionalLandPlays {
                     handle,
                     origin,
                     count: count.clone(),
-                    expires_in_cleanup_of_turn: e.expires_in_cleanup_of_turn,
+                    duration,
                 }
             }
             ResolvedEffectKind::PlayPermission {
@@ -3032,7 +3147,6 @@ impl RulesTxn {
                 objects,
                 filter,
                 action,
-                until,
             } => VisibleEffect::PlayPermission {
                 handle,
                 origin,
@@ -3040,17 +3154,15 @@ impl RulesTxn {
                 zone: *zone,
                 filter: filter.clone(),
                 action: *action,
-                expires_in_cleanup_of_turn: (*until == Until::EndOfTurn)
-                    .then_some(e.expires_in_cleanup_of_turn),
-                through_controller_next_turn: *until == Until::EndOfControllerNextTurn,
+                duration,
             },
         })
     }
     #[cfg(feature = "testkit")]
     pub(crate) fn visible_effects(&self, viewer: PlayerId) -> Result<Vec<VisibleEffect>, String> {
-        self.visible_effects_from(viewer, &self.live_effect_keys())
+        self.visible_effects_from(viewer, &self.published_effect_keys())
     }
-    /// `keys` are `live_effect_keys()` of this unchanged rules state.
+    /// `keys` are `published_effect_keys()` of this unchanged rules state.
     pub(super) fn visible_effects_from<
         H: for<'a> From<&'a publish::HandleId<b'e'>>,
         O: for<'a> From<&'a publish::StoredObjectHandle>,
@@ -3830,4 +3942,22 @@ fn local_node(node: &Node, found: &impl Fn(&Node) -> bool) -> bool {
             | Node::IfPays { node: body, .. } => local_node(body, found),
             _ => false,
         }
+}
+
+/// The duration a resolving instruction gives the effect it creates: its
+/// verb's own `until`, otherwise this turn (CR 514.2).
+fn instruction_until(instruction: &Instruction) -> Until {
+    match instruction {
+        Instruction::Kernel {
+            node:
+                Node::Do(
+                    Verb::Continuous { until, .. }
+                    | Verb::InstallReplacement { until, .. }
+                    | Verb::RestrictCombat { until, .. }
+                    | Verb::GrantPlay { until, .. },
+                ),
+            ..
+        } => until.clone(),
+        _ => Until::EndOfTurn,
+    }
 }

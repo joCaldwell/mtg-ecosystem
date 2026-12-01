@@ -422,7 +422,7 @@ pub enum SubtypeFamily {
 }
 
 /// How long a continuous effect lasts (CR 611.2a-b).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Until {
     /// CR 514.2: until the cleanup step of the turn it was created in.
@@ -433,8 +433,14 @@ pub enum Until {
     /// CR 514.2, 611.2a: through the cleanup step of the controller's next
     /// turn ("until the end of your next turn").
     EndOfControllerNextTurn,
-    /// For as long as the source remains on the battlefield.
-    SourceLeaves,
+    /// CR 611.2b: for as long as `cond` holds, read by
+    /// [`super::check_cond`] at [`super::CondSite::Duration`]. It ends the
+    /// first time `cond` is false and never starts again; if `cond` is false
+    /// as the effect is created, it starts only if `cond` becomes true
+    /// before its spell or ability finishes resolving.
+    AsLongAs {
+        cond: Cond,
+    },
     /// No stated duration (CR 611.2a).
     Indefinite,
 }
