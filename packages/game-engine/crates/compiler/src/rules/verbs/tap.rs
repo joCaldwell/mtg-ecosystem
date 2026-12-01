@@ -41,6 +41,9 @@ pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruct
     if let Some(what) = referent::target_group(cx, what)? {
         return Ok(cx.act(Verb::Tap { what }));
     }
+    if let Some(what) = card_result::continuous_result(cx, what)? {
+        return Ok(cx.act(Verb::Tap { what }));
+    }
     if let Some(count) = bind_optional_target_group(cx.program, cx.slots, what)? {
         return Ok(cx.act(Verb::Tap {
             what: SetExpr::Targets {
@@ -75,6 +78,9 @@ pub(super) fn untap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
         }));
     }
     if let Some(what) = referent::target_group(cx, what)? {
+        return Ok(cx.act(Verb::Untap { what }));
+    }
+    if let Some(what) = card_result::continuous_result(cx, what)? {
         return Ok(cx.act(Verb::Untap { what }));
     }
     if let Some(count) = bind_optional_target_group(cx.program, cx.slots, what)? {

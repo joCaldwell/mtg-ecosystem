@@ -471,3 +471,120 @@ fn a_regenerated_host_survives_lethal_damage() {
     );
     checked(&g);
 }
+
+const FIREBREATHING: &str = frozen!("8603bf74-faab-4910-8e45-0f2e3b318efb");
+const ADVENTURING_GEAR: &str = frozen!("17042684-7af4-43a6-88c7-885032cfb27c");
+const LIVING_LANDS: &str = frozen!("8f0179fe-6d7d-49cc-ab06-d3b402c6fc8d");
+const NATURES_REVOLT: &str = frozen!("0df0503b-25e7-499b-a703-a867f2da790c");
+const NATURALIZE: &str = frozen!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
+
+/// Firebreathing on a Forest that Living Lands animates. Naturalize
+/// destroys Living Lands in response to the pump, and Firebreathing goes to
+/// the graveyard (CR 704.5m). The pump resolves on the last-known host, a
+/// land that is not a creature (CR 113.7a, 608.2h): the effect captures it
+/// and changes nothing yet (CR 613.4). When Nature's Revolt makes the land a
+/// creature again in the same turn, it is 2/2 plus +1/+0 (CR 611.2c).
+#[test]
+fn a_pump_captures_its_noncreature_host_until_it_is_a_creature_again() {
+    let mut g = game(
+        &[
+            ("Firebreathing", FIREBREATHING),
+            ("Living Lands", LIVING_LANDS),
+            ("Nature's Revolt", NATURES_REVOLT),
+            ("Naturalize", NATURALIZE),
+        ],
+        &[
+            ("Firebreathing", 0, true),
+            ("Mountain", 0, false),
+            ("Mountain", 0, false),
+            ("Forest", 0, false),
+            ("Living Lands", 0, false),
+            ("Naturalize", 0, true),
+            ("Nature's Revolt", 0, true),
+            ("Forest", 0, false),
+            ("Forest", 0, false),
+            ("Forest", 0, false),
+            ("Forest", 0, false),
+            ("Forest", 0, false),
+            ("Forest", 0, false),
+            ("Forest", 0, false),
+        ],
+    );
+    let forest = Driver::object(&g, 3);
+    assert_eq!(pt(&g, forest), (1.into(), 1.into()));
+    enchant(&mut g, 0, forest);
+    activate(&mut g, 0, 0, vec![]);
+    let living_lands = Driver::object(&g, 4);
+    Driver::cast(&mut g, CardId(5));
+    Driver::pick_object(&mut g, living_lands);
+    Driver::pay(&mut g, &[7, 8]);
+    resolve_all(&mut g);
+    assert_eq!(
+        g.current(Driver::object(&g, 0)).unwrap().zone,
+        Zone::Graveyard { owner: PlayerId(0) }
+    );
+    assert_eq!(g.characteristics(forest).unwrap().power, None);
+    assert!(g.state.rules.effects.iter().any(|effect| matches!(
+        &effect.kind,
+        ResolvedEffectKind::Continuous { targets, .. } if *targets == [forest]
+    )));
+    checked(&g);
+    Driver::cast(&mut g, CardId(6));
+    Driver::pay(&mut g, &[9, 10, 11, 12, 13]);
+    resolve_all(&mut g);
+    assert_eq!(pt(&g, forest), (3.into(), 2.into()));
+    checked(&g);
+}
+
+/// Adventuring Gear equips a Forest that Living Lands animates. A land
+/// enters, and Naturalize destroys Living Lands in response to the landfall
+/// trigger, so the Gear becomes unattached (CR 704.5n). The trigger has no
+/// equipped creature to capture, so it creates no effect (CR 611.2c).
+#[test]
+fn an_unattached_equipment_pump_captures_nothing() {
+    let mut g = game(
+        &[
+            ("Adventuring Gear", ADVENTURING_GEAR),
+            ("Living Lands", LIVING_LANDS),
+            ("Naturalize", NATURALIZE),
+        ],
+        &[
+            ("Adventuring Gear", 0, false),
+            ("Plains", 0, false),
+            ("Forest", 0, false),
+            ("Living Lands", 0, false),
+            ("Naturalize", 0, true),
+            ("Plains", 0, true),
+            ("Forest", 0, false),
+            ("Forest", 0, false),
+        ],
+    );
+    let (gear, forest) = (Driver::object(&g, 0), Driver::object(&g, 2));
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object: gear,
+            ability: 0,
+        },
+    );
+    let r = Driver::request(&mut g, u64::MAX);
+    g.respond(r.player, r.id, r.targets(vec![forest])).unwrap();
+    resolve_all(&mut g);
+    assert_eq!(
+        g.current(gear).unwrap().attached_to,
+        Some(AttachmentHost::Object(forest))
+    );
+    let plains = Driver::object(&g, 5);
+    Driver::action(&mut g, Action::PlayLand { object: plains });
+    assert_eq!(Driver::request(&mut g, u64::MAX).reason, Reason::Priority);
+    assert_eq!(g.state.rules.stack.len(), 1);
+    let living_lands = Driver::object(&g, 3);
+    Driver::cast(&mut g, CardId(4));
+    Driver::pick_object(&mut g, living_lands);
+    Driver::pay(&mut g, &[6, 7]);
+    resolve_all(&mut g);
+    assert_eq!(g.current(gear).unwrap().attached_to, None);
+    assert_eq!(g.characteristics(forest).unwrap().power, None);
+    assert!(g.state.rules.effects.is_empty());
+    checked(&g);
+}
