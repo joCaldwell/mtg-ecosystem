@@ -22,6 +22,7 @@
 //! replacement proofs and cancelled recipients.
 //! A restricted mana pool retains its purchase predicates and spend effect.
 use super::*;
+use mtg_contracts::kir::{Atom, Pred};
 use mtg_contracts::{canonical, sha256};
 use mtg_core::testkit::formats::*;
 use serde_json::Value;
@@ -29,11 +30,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "d4ecf988f6c8b38b3a6a4c6af022c38b45b19308197d1f2b434cbc11fc4ae3f8",
+    "5adaeab63c3791ddb989bad56aaf3333a0d701344cc34e945410ce712d552362",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "816aaa477e618a9b6c6082e8ac70ed98f0129b9273e609a4ff64853cc88485ca",
+    "b8a25a67fd7935aaed9cbcef771a495f5b3ffb8893429e4e98f85cbd7c087b8a",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -669,7 +670,7 @@ fn chosen_cost_shapes() -> Vec<Game> {
                 cost: ObjectCost::Chosen(ChosenObjectCost {
                     minimum_power: None,
                     action,
-                    filter: Pred(vec![mtg_contracts::kir::Atom::Type {
+                    filter: Pred(vec![Atom::Type {
                         kind: CardKind::Land,
                     }]),
                     count: 1,
