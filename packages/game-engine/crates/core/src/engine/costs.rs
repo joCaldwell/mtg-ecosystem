@@ -437,7 +437,7 @@ impl RulesTxn {
             let valid_hybrid = if symbols.is_empty() {
                 entry.hybrid_colors.is_empty()
             } else {
-                stack_costs::validate_hybrid_choice(&symbols, &entry.hybrid_colors).is_ok()
+                stack_costs::validate_hybrid_choice(symbols, &entry.hybrid_colors).is_ok()
             };
             return if entry.cost_lock.is_none()
                 && valid_hybrid
