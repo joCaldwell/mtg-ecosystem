@@ -100,6 +100,12 @@ fn unread(what: &str) -> KirError {
     KirError::Unaudited(format!("condition:{what}"))
 }
 
+/// CR 725.3: a designation read over a domain of players ("an opponent",
+/// "a player"): true when any member holds it, false when none does.
+fn designation_domain(players: &PlayerExpr) -> bool {
+    matches!(players, PlayerExpr::EachOpponent | PlayerExpr::EachPlayer)
+}
+
 fn require(ok: bool, what: &str) -> Result<(), KirError> {
     if ok { Ok(()) } else { Err(unread(what)) }
 }
@@ -175,8 +181,7 @@ impl Checker<'_> {
                 }
                 CondSite::Trigger { .. } => self.designation_players(players, negated),
                 CondSite::Resolution { .. } => require(
-                    players.is_you()
-                        || matches!(players, PlayerExpr::EachOpponent | PlayerExpr::EachPlayer),
+                    players.is_you() || designation_domain(players),
                     "designation",
                 ),
                 CondSite::Activation { .. } | CondSite::Entry | CondSite::Duration => {
@@ -218,7 +223,7 @@ impl Checker<'_> {
     /// trigger: a domain, or one bound player. An event player can have
     /// left the game, where no rule says what "isn't the monarch" means.
     fn designation_players(&self, players: &PlayerExpr, negated: bool) -> Result<(), KirError> {
-        if matches!(players, PlayerExpr::EachOpponent | PlayerExpr::EachPlayer) {
+        if designation_domain(players) {
             return Ok(());
         }
         self.player(players)?;
