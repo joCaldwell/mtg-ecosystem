@@ -1,6 +1,6 @@
-//! current-cut witnesses for static ability loss and type replacement.
-//! CR 113.10, 205.1a-b, 205.3d, 205.4b, 305.6-7, 604.3a, 613.1d, 613.1f,
-//! 613.4a, 613.6, 613.7, 613.8, 614.12, 700.5.
+//! current-cut witnesses for static ability loss, type replacement and
+//! land type grants. CR 113.10, 205.1a-b, 205.3d, 205.4b, 302.6, 305.6-7,
+//! 604.3a, 613.1d, 613.1f, 613.4a-b, 613.6, 613.7, 613.8, 614.12, 700.5.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{Change, Scope, StaticEffect, definition_tiers};
 use mtg_core::testkit::*;
@@ -44,6 +44,12 @@ const TRUE_CONVICTION: &str = record!("fc299c1c-50f3-492a-b6b8-a3664bb72ab7");
 const REGRESS: &str = record!("2fa763ad-4d94-4c3a-a099-13ac22c09ce4");
 const DARU_WARCHIEF: &str = record!("3fce53fb-6914-4f43-b46b-18ca32ab21b2");
 const BLAZING_ARCHON: &str = record!("82a70e4c-01ed-4280-80e4-86cb2bf6e63d");
+const URBORG: &str = record!("db6174d7-211d-4817-b8e4-8384594c83f9");
+const NATURES_REVOLT: &str = record!("0df0503b-25e7-499b-a703-a867f2da790c");
+const ENSOUL_ARTIFACT: &str = record!("02628058-c9d8-4265-afd1-3fb697ec89f7");
+const MIGHTSTONES_ANIMATION: &str = record!("de68a69a-0c4e-43b9-821d-2fe2269b5e48");
+const LIVING_LANDS: &str = record!("8f0179fe-6d7d-49cc-ab06-d3b402c6fc8d");
+const YAVIMAYA: &str = record!("8dd5f5af-d2d8-4356-8617-8381081b930c");
 
 const ALL: &[&str] = &[
     KENRITHS_TRANSFORMATION,
@@ -71,6 +77,12 @@ const ALL: &[&str] = &[
     TRUE_CONVICTION,
     REGRESS,
     BLAZING_ARCHON,
+    URBORG,
+    NATURES_REVOLT,
+    ENSOUL_ARTIFACT,
+    MIGHTSTONES_ANIMATION,
+    LIVING_LANDS,
+    YAVIMAYA,
 ];
 
 fn lowered(raw: &str) -> Definition {
@@ -1091,4 +1103,357 @@ fn pre_e2_simultaneous_auras_read_the_common_attachment_host() {
         g.zone(object(&g, 1)),
         Some(Zone::Graveyard { owner: PlayerId(1) })
     );
+}
+
+/// CR 205.1b, 305.6: Urborg adds Swamp to every land, its own and the
+/// opponent's, keeping their other land types and rules-text mana
+/// abilities, and each taps for {B} too. No land becomes a creature.
+#[test]
+fn urborg_adds_swamp_to_each_land() {
+    let mut g = game(&[
+        ("Forest", 0, B),
+        ("Breeding Pool", 0, B),
+        ("Forest", 1, B),
+        ("Urborg, Tomb of Yawgmoth", 0, H),
+    ]);
+    let (forest, pool, theirs) = (object(&g, 0), object(&g, 1), object(&g, 2));
+    let urborg = object(&g, 3);
+    Driver::action(&mut g, Action::PlayLand { object: urborg });
+    settle(&mut g, &[]);
+    let urborg = g.object_id(CardId(3)).unwrap();
+    for (land, subtypes, mana) in [
+        (forest, &["Forest", "Swamp"][..], &[Color::G, Color::B][..]),
+        (theirs, &["Forest", "Swamp"], &[Color::G, Color::B]),
+        (
+            pool,
+            &["Forest", "Island", "Swamp"],
+            &[Color::G, Color::U, Color::B],
+        ),
+        (urborg, &["Swamp"], &[Color::B]),
+    ] {
+        let c = g.characteristics(land).unwrap();
+        assert_eq!(c.subtypes, subtypes);
+        assert!(!c.has_type(CardKind::Creature));
+        assert_eq!(g.mana_abilities(land).unwrap(), mana);
+    }
+}
+
+/// CR 305.7, 613.8a: Blood Moon removes Urborg's ability, so Urborg's
+/// effect depends on Blood Moon's and never applies, whichever came
+/// first: both board orders, and Urborg played after Blood Moon.
+/// Nonbasic lands are Mountains and a basic Forest only taps for {G}.
+#[test]
+fn blood_moon_removes_urborg_whatever_the_timestamps() {
+    const URBORG_NAME: &str = "Urborg, Tomb of Yawgmoth";
+    for (first, second, played) in [
+        (URBORG_NAME, "Blood Moon", B),
+        ("Blood Moon", URBORG_NAME, B),
+        ("Blood Moon", URBORG_NAME, H),
+    ] {
+        let mut g = game(&[
+            ("Forest", 0, B),
+            ("Breeding Pool", 0, B),
+            ("Mountain", 0, B),
+            (first, 0, B),
+            (second, 0, played),
+        ]);
+        let urborg = if first == URBORG_NAME { 3 } else { 4 };
+        let (forest, pool) = (object(&g, 0), object(&g, 1));
+        if played == H {
+            let object = object(&g, urborg);
+            Driver::action(&mut g, Action::PlayLand { object });
+            settle(&mut g, &[]);
+        }
+        let urborg = g.object_id(CardId(urborg)).unwrap();
+        for land in [pool, urborg] {
+            let c = g.characteristics(land).unwrap();
+            assert_eq!(c.subtypes, ["Mountain"], "{first} then {second}");
+            assert_eq!(g.mana_abilities(land).unwrap(), vec![Color::R]);
+        }
+        assert_eq!(g.characteristics(forest).unwrap().subtypes, ["Forest"]);
+        assert_eq!(g.mana_abilities(forest).unwrap(), vec![Color::G]);
+    }
+}
+
+/// CR 205.1b, 613.4b: Nature's Revolt makes each land a 2/2 creature that
+/// keeps its land types and taps for mana (CR 302.6: the lands were under
+/// control since the turn began); a later Giant Growth applies in 7c.
+/// CR 613.8a: Song of the Dryads makes Keiga a land, which changes what
+/// the earlier Nature's Revolt applies to, so Revolt waits for it; by CR
+/// 613.6 the 7b set is the layer-4 set, so Keiga is a 2/2 too.
+#[test]
+fn natures_revolt_animates_lands_after_song_of_the_dryads() {
+    let mut g = game(&[
+        ("Nature's Revolt", 0, H),
+        ("Song of the Dryads", 0, H),
+        ("Giant Growth", 0, H),
+        ("Keiga, the Tide Star", 1, B),
+        ("Forest", 1, B),
+        ("Forest", 0, B),
+        ("Forest", 0, B),
+        ("Forest", 0, B),
+        ("Forest", 0, B),
+        ("Forest", 0, B),
+        ("Forest", 0, B),
+        ("Forest", 0, B),
+        ("Forest", 0, B),
+        ("Forest", 0, B),
+    ]);
+    let (keiga, theirs, forest) = (object(&g, 3), object(&g, 4), object(&g, 5));
+    cast_on(&mut g, 0, &[], &[5, 6, 7, 8, 9]);
+    for land in [forest, theirs] {
+        let c = g.characteristics(land).unwrap();
+        assert!(c.has_type(CardKind::Land) && c.has_type(CardKind::Creature));
+        assert_eq!(c.subtypes, ["Forest"]);
+        assert_eq!(pt(&g, land), (q(2), q(2)));
+    }
+    assert_eq!(pt(&g, keiga), (q(5), q(5)), "Keiga is not a land yet");
+    cast_on(&mut g, 1, &[keiga], &[10, 11, 12]);
+    let c = g.characteristics(keiga).unwrap();
+    assert!(c.has_type(CardKind::Land) && c.has_type(CardKind::Creature));
+    assert_eq!(c.subtypes, ["Forest"]);
+    assert!(c.colors.is_empty());
+    assert_eq!(pt(&g, keiga), (q(2), q(2)));
+    assert_eq!(g.mana_abilities(keiga).unwrap(), vec![Color::G]);
+    cast_on(&mut g, 2, &[forest], &[13]);
+    assert_eq!(pt(&g, forest), (q(5), q(5)));
+}
+
+/// The land grants lower exactly; each forged shape outside the admitted
+/// rows is rejected. CR 205.1b, 208.3, 305.6, 613.6.
+#[test]
+fn land_type_grants_lower_exactly_and_forged_shapes_reject() {
+    use mtg_contracts::kir::{Atom, Pred, SubtypeFamily, SubtypeOp};
+    type Edit<'a> = &'a dyn Fn(&mut Scope, &mut Vec<Change>);
+    let lands = Scope::Matching {
+        filter: Pred(vec![Atom::Type {
+            kind: CardKind::Land,
+        }]),
+    };
+    let edited = |d: &Definition, edit: Edit| {
+        let mut d = d.clone();
+        let StaticEffect::Continuous {
+            affects, changes, ..
+        } = &mut d.static_abilities[0].effect
+        else {
+            unreachable!()
+        };
+        edit(affects, changes);
+        d.validate()
+    };
+    let urborg = lowered(URBORG);
+    let StaticEffect::Continuous {
+        affects, changes, ..
+    } = &urborg.static_abilities[0].effect
+    else {
+        panic!("Urborg is one continuous static")
+    };
+    assert_eq!(affects, &lands);
+    assert_eq!(
+        changes,
+        &[Change::Subtypes {
+            op: SubtypeOp::Add,
+            family: SubtypeFamily::Land,
+            subtypes: vec!["Swamp".into()],
+        }]
+    );
+    let revolt = lowered(NATURES_REVOLT);
+    let StaticEffect::Continuous {
+        affects, changes, ..
+    } = &revolt.static_abilities[0].effect
+    else {
+        panic!("Nature's Revolt is one continuous static")
+    };
+    assert_eq!(affects, &lands);
+    assert!(matches!(
+        changes.as_slice(),
+        [
+            Change::AddTypes { kinds },
+            Change::SetPowerToughness {
+                power: Some(p),
+                toughness: Some(t),
+            },
+        ] if kinds == &[CardKind::Creature]
+            && p.as_fixed() == Some(&q(2))
+            && t.as_fixed() == Some(&q(2))
+    ));
+    let change = "cell:static:continuous-change";
+    let creatures = |scope: &mut Scope, _: &mut Vec<Change>| {
+        *scope = Scope::Matching {
+            filter: Pred(vec![Atom::Type {
+                kind: CardKind::Creature,
+            }]),
+        };
+    };
+    let subtypes = |list: &'static [&'static str]| {
+        move |_: &mut Scope, changes: &mut Vec<Change>| {
+            let [Change::Subtypes { subtypes, .. }] = changes.as_mut_slice() else {
+                unreachable!()
+            };
+            *subtypes = list.iter().map(|s| s.to_string()).collect();
+        }
+    };
+    for edit in [
+        // Land subtypes only on lands, and only land subtypes.
+        &creatures as Edit,
+        &subtypes(&["Elf"]),
+        &subtypes(&[]),
+        &subtypes(&["Swamp", "Swamp"]),
+    ] {
+        assert_eq!(edited(&urborg, edit).unwrap_err(), change);
+    }
+    for edit in [
+        // A static animation sets both base P/T in the same effect, and
+        // a base P/T needs creatures or that animation.
+        &(|_: &mut Scope, c: &mut Vec<Change>| {
+            c.pop();
+        }) as Edit,
+        &|_: &mut Scope, c: &mut Vec<Change>| {
+            c.remove(0);
+        },
+    ] {
+        assert_eq!(edited(&revolt, edit).unwrap_err(), change);
+    }
+    // CR 613.8: a layer-4 scope reads types only; a color is layer 5.
+    let colored = |scope: &mut Scope, _: &mut Vec<Change>| {
+        let Scope::Matching { filter } = scope else {
+            unreachable!()
+        };
+        filter.0.push(Atom::Color { color: Color::G });
+    };
+    assert_eq!(
+        edited(&revolt, &colored).unwrap_err(),
+        "cell:static:continuous-scope"
+    );
+    assert!(edited(&revolt, &|_, _| {}).is_ok());
+}
+
+/// CR 205.1b, 208.3, 613.4b: Ensoul Artifact makes the enchanted artifact
+/// a creature in addition to its other types, with base P/T 5/5. The
+/// Equipment keeps its card type and subtype.
+#[test]
+fn ensoul_artifact_animates_the_enchanted_artifact() {
+    let mut g = game(&[
+        ("Ensoul Artifact", 0, H),
+        ("Colossus Hammer", 0, B),
+        ("Island", 0, B),
+        ("Island", 0, B),
+    ]);
+    let hammer = object(&g, 1);
+    assert!(
+        !g.characteristics(hammer)
+            .unwrap()
+            .has_type(CardKind::Creature)
+    );
+    cast_on(&mut g, 0, &[hammer], &[2, 3]);
+    let c = g.characteristics(hammer).unwrap();
+    assert!(c.has_type(CardKind::Artifact) && c.has_type(CardKind::Creature));
+    assert_eq!(c.subtypes, ["Equipment"]);
+    assert_eq!(pt(&g, hammer), (q(5), q(5)));
+}
+
+/// CR 613.8a: Yavimaya makes every land a Forest, which changes what
+/// Living Lands applies to, so Living Lands waits for it whichever came
+/// first. Every land, either player's, is a 1/1 Forest creature that
+/// keeps its other land types and mana.
+#[test]
+fn living_lands_waits_for_yavimaya_whatever_the_timestamps() {
+    const LIVING: &str = "Living Lands";
+    const YAVIMAYA_NAME: &str = "Yavimaya, Cradle of Growth";
+    for (first, second) in [(LIVING, YAVIMAYA_NAME), (YAVIMAYA_NAME, LIVING)] {
+        let g = game(&[
+            ("Mountain", 0, B),
+            ("Island", 1, B),
+            (first, 0, B),
+            (second, 0, B),
+        ]);
+        let yavimaya = object(&g, if first == YAVIMAYA_NAME { 2 } else { 3 });
+        for (land, subtypes, mana) in [
+            (
+                object(&g, 0),
+                &["Mountain", "Forest"][..],
+                &[Color::R, Color::G][..],
+            ),
+            (object(&g, 1), &["Island", "Forest"], &[Color::U, Color::G]),
+            (yavimaya, &["Forest"], &[Color::G]),
+        ] {
+            let c = g.characteristics(land).unwrap();
+            assert!(
+                c.has_type(CardKind::Land) && c.has_type(CardKind::Creature),
+                "{first} then {second}"
+            );
+            assert_eq!(c.subtypes, subtypes);
+            assert_eq!(pt(&g, land), (q(1), q(1)));
+            assert_eq!(g.mana_abilities(land).unwrap(), mana);
+        }
+    }
+}
+
+/// CR 613.4b, 613.7: two Auras each set the enchanted artifact's base P/T
+/// in 7b, and the later timestamp wins; a +1/+1 counter applies on top
+/// (CR 613.4c).
+#[test]
+fn two_base_setters_on_one_artifact_follow_timestamps() {
+    // Ensoul Artifact costs {1}{U}; Mightstone's Animation {3}{U}.
+    let cost = |card: u32| if card == 0 { 2 } else { 4 };
+    for (first, second, base) in [(0, 1, 4), (1, 0, 5)] {
+        let mut cards = vec![
+            ("Ensoul Artifact", 0, H),
+            ("Mightstone's Animation", 0, H),
+            ("Colossus Hammer", 0, B),
+        ];
+        cards.extend([("Island", 0, B); 6]);
+        let mut g = game(&cards);
+        let hammer = object(&g, 2);
+        let lands: Vec<u32> = (3..9).collect();
+        let (paid_first, paid_second) = lands.split_at(cost(first));
+        cast_on(&mut g, first, &[hammer], paid_first);
+        cast_on(&mut g, second, &[hammer], paid_second);
+        for aura in [first, second] {
+            let aura = object(&g, aura);
+            assert_eq!(
+                g.current(aura).unwrap().attached_to,
+                Some(AttachmentHost::Object(hammer))
+            );
+        }
+        assert_eq!(
+            pt(&g, hammer),
+            (q(base), q(base)),
+            "base from card {second}"
+        );
+        // The counter is placed directly; no witness card here adds one.
+        g.state
+            .rules
+            .objects
+            .get_mut(&hammer.card)
+            .unwrap()
+            .plus_one_counters = 1.into();
+        assert_eq!(pt(&g, hammer), (q(base + 1), q(base + 1)));
+    }
+}
+
+/// CR 115.1, 601.2c: with only a non-animating land static in play (and
+/// animating statics only in the catalog), a land is not a creature, so
+/// Giant Growth offers only the creature.
+#[test]
+fn giant_growth_cannot_target_an_unanimated_land() {
+    let mut g = game(&[
+        ("Giant Growth", 0, H),
+        ("Llanowar Elves", 0, B),
+        ("Forest", 0, B),
+        ("Urborg, Tomb of Yawgmoth", 0, B),
+    ]);
+    let elves = object(&g, 1);
+    Driver::cast(&mut g, CardId(0));
+    let d = Driver::request(&mut g, u64::MAX);
+    assert!(matches!(d.reason, Reason::Targets { .. }));
+    let offered: Vec<_> = d
+        .candidates
+        .iter()
+        .filter_map(|c| match c {
+            Candidate::Object { object } => Some(*object),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(offered, [elves]);
 }
