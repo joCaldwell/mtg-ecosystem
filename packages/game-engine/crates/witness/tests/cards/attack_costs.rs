@@ -373,7 +373,11 @@ fn ending_the_game_in_a_nested_mana_choice_undoes_the_declaration_tap() {
     activate_mana(&mut g, drum);
     Driver::request(&mut g, 1);
     assert!(g.current(bears).unwrap().tapped);
-    g.concede(P1).unwrap();
+    // Sparse witness boards still have four seats. Keep the attacked
+    // player for last so the terminal concession cancels the declaration.
+    for player in [PlayerId(2), PlayerId(3), P1] {
+        g.concede(player).unwrap();
+    }
     assert_eq!(Driver::settle(&mut g, 1), Advance::Finished { winner: P0 });
     assert!(!g.current(bears).unwrap().tapped);
     assert!(attacking(&g).is_empty());
