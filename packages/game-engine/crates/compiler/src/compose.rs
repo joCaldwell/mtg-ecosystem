@@ -297,9 +297,7 @@ fn activation(
         block,
         &mut BTreeMap::new(),
         Context::Activated,
-        |typed| {
-            validate_damage_sources(typed, DamageSourceBinding::Invocation { first_it_is_self })
-        },
+        |typed| validate_damage_sources(typed, first_it_is_self),
         PlayerBinding::Unbound,
     )?;
     Ok(ability)
@@ -1348,7 +1346,7 @@ fn compose_face(
                             block,
                             slots,
                             Context::Spell,
-                            |typed| validate_damage_sources(typed, DamageSourceBinding::Spell),
+                            |_| Ok(()),
                             PlayerBinding::Unbound,
                         )
                     };
@@ -1417,14 +1415,7 @@ fn compose_face(
                             block,
                             &mut BTreeMap::new(),
                             Context::Activated,
-                            |typed| {
-                                validate_damage_sources(
-                                    typed,
-                                    DamageSourceBinding::Invocation {
-                                        first_it_is_self: false,
-                                    },
-                                )
-                            },
+                            |typed| validate_damage_sources(typed, false),
                             PlayerBinding::Unbound,
                         )?;
                         Ok(program)

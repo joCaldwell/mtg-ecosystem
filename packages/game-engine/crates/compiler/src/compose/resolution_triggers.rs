@@ -71,12 +71,7 @@ pub(crate) fn delayed(
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     direct_sentence(sentence)?;
     let body = std::slice::from_ref(sentence);
-    validate_damage_sources(
-        body,
-        DamageSourceBinding::Invocation {
-            first_it_is_self: false,
-        },
-    )?;
+    validate_damage_sources(body, false)?;
     append_spell_effects(
         &mut program,
         body,

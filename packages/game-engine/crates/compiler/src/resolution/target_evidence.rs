@@ -408,8 +408,25 @@ pub(super) fn verify(
             }
             _ => targets,
         };
+        // CR 608.2c: an anaphor the account resolved to its slot `k` names
+        // the occurrence the account announced as `k` in the same scope;
+        // that occurrence's selection must be announced at `k`.
+        let occurrence = || {
+            paths.indirect_object(path).then_some(())?;
+            block.refs.iter().find_map(|entry| match entry {
+                RefEntry::Ref(occurrence)
+                    if occurrence.scope == reference.scope
+                        && *occurrence.r#ref == *reference.r#ref =>
+                {
+                    let selection = paths.selection_id(&occurrence.path)?;
+                    targets.iter().find(|t| t.selection_id == selection)
+                }
+                _ => None,
+            })
+        };
         if paths
             .announced(path, targets)
+            .or_else(occurrence)
             .is_none_or(|slot| i64::from(slot.slot) != target.slot)
         {
             return Err(unsupported(
