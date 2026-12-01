@@ -1,5 +1,6 @@
 //! Verb and block lowerers composition drives block by block.
 use super::*;
+use crate::compose::vars::VarIds;
 
 mod activations;
 mod procedures;

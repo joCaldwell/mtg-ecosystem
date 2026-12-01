@@ -1122,6 +1122,7 @@ pub(super) fn intervening(
         committed: condition::Committed::Source,
         turn_history: true,
         leaf: None,
+        vars: &VarIds::default(),
     };
     let cond = condition::lower(&site, "", clause)?;
     kir::check_cond(kir::CondSite::Trigger { pattern }, &cond).map_err(|_| reject())?;

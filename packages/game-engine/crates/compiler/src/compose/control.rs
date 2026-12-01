@@ -441,6 +441,8 @@ pub(super) struct Site<'a> {
     /// The printed (pre-canonical) typed block: operands and instruction paths.
     pub typed: &'a ast::Ability,
     pub context: Context,
+    /// The block's bound-variable ids.
+    pub vars: &'a VarIds,
 }
 
 impl Site<'_> {
@@ -693,6 +695,7 @@ impl Site<'_> {
             committed: super::condition::Committed::Unnamed,
             turn_history: false,
             leaf: Some(&leaf),
+            vars: self.vars,
         };
         let condition = super::condition::lower(&site, path, printed)?;
         if let Some((_, uses_result)) = result {

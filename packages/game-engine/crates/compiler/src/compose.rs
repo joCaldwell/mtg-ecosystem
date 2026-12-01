@@ -14,6 +14,7 @@
 //! CR 113.1-113.3, 602.1, 603.1, 608.2 (pinned 2026-09-25).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use vars::VarIds;
 
 mod activation_restrictions;
 mod alternate_spell;
@@ -39,6 +40,7 @@ mod sagas;
 #[cfg(test)]
 mod tests;
 mod turn_facts;
+pub(crate) mod vars;
 
 /// Facts about the printed card that block tables may consult. A table never
 /// sees sibling blocks, so a row cannot depend on the rest of the card.
@@ -268,9 +270,10 @@ fn append_effects(
     slots: &mut BTreeMap<String, u32>,
     context: Context,
     scope: impl Into<Scope>,
+    vars: &VarIds,
 ) -> Result<(), Failure> {
     plain_sentences(sentences)?;
-    append_spell_effects(program, sentences, block, slots, scope, context)
+    append_spell_effects(program, sentences, block, slots, scope, context, vars)
 }
 
 fn activation(
@@ -280,6 +283,7 @@ fn activation(
     timing: SpellTiming,
     block: usize,
     printed: &SourceLine,
+    vars: &VarIds,
 ) -> Result<ActivatedAbility, Failure> {
     let mut ability = activation_header(card, costs, timing, printed)?;
     append_effects(
@@ -289,6 +293,7 @@ fn activation(
         &mut BTreeMap::new(),
         Context::Activated,
         PlayerBinding::Unbound,
+        vars,
     )?;
     Ok(ability)
 }
@@ -334,6 +339,7 @@ fn trigger(
     body: TriggerBody<'_>,
     condition: Option<&ast::Condition>,
     block: usize,
+    vars: &VarIds,
 ) -> Result<TriggeredAbility, Failure> {
     let your_turn = match modifiers.during {
         None => false,
@@ -358,7 +364,7 @@ fn trigger(
             Ok((nth, matches!(per, Some(ast::LitPlayer::Player))))
         })
         .transpose()?;
-    let mut ability = trigger_event(card, event, body, condition, block)?;
+    let mut ability = trigger_event(card, event, body, condition, block, vars)?;
     let TriggerCondition::Event {
         your_turn: window, ..
     } = &mut ability.condition;
@@ -401,6 +407,7 @@ fn trigger_event(
     body: TriggerBody<'_>,
     condition: Option<&ast::Condition>,
     block: usize,
+    vars: &VarIds,
 ) -> Result<TriggeredAbility, Failure> {
     let pattern = events::pattern(card, trigger)?;
     // CR 603.4: the clause is read against the event; a clause no row reads
@@ -461,7 +468,7 @@ fn trigger_event(
                 program.instructions.push(pump);
             } else {
                 let clause = intervening.as_ref().ok().and_then(Option::as_ref);
-                triggered_effects(&condition, clause, effects, block, &mut program)?;
+                triggered_effects(&condition, clause, effects, block, &mut program, vars)?;
             }
         }
     }
@@ -845,6 +852,8 @@ fn compose_face(
         // CR 608.2c: the account answers what each of this block's
         // reference nodes names while it lowers.
         let _references = crate::references::install(&ability, resolution.block_refs(block)?);
+        // The block is one ability: one id space for its bound variables.
+        let vars = VarIds::default();
         // `lower` stops at the first failing block; `blockers` records the
         // first failure of each block and goes on to the next.
         let lowered = (|| -> Result<(), Failure> {
@@ -1308,6 +1317,7 @@ fn compose_face(
                         index: block,
                         typed: &typed_blocks[block],
                         context: Context::Spell,
+                        vars: &vars,
                     };
                     if modal::declared(&effects) {
                         if definition.modal_spell.is_some() {
@@ -1343,6 +1353,7 @@ fn compose_face(
                             slots,
                             Context::Spell,
                             PlayerBinding::Unbound,
+                            &vars,
                         )
                     };
                     lower(program, &mut slots, &peeled.sentences)?;
@@ -1416,6 +1427,7 @@ fn compose_face(
                             &mut BTreeMap::new(),
                             Context::Activated,
                             PlayerBinding::Unbound,
+                            &vars,
                         )?;
                         Ok(program)
                     };
@@ -1425,6 +1437,7 @@ fn compose_face(
                         index: block,
                         typed: &typed_blocks[block],
                         context: Context::Activated,
+                        vars: &vars,
                     };
                     control::apply(&peeled, &site, &mut program.instructions, 0, |prefix| {
                         Ok(lower(prefix)?.instructions.len())
@@ -1508,6 +1521,7 @@ fn compose_face(
                             index: block,
                             typed: &typed_blocks[block],
                             context: Context::Activated,
+                            vars: &vars,
                         };
                         let (mut ability, modal) = modal::lower_ability(
                             &effects,
@@ -1523,6 +1537,7 @@ fn compose_face(
                                     timing,
                                     block,
                                     &result.lines[block],
+                                    &vars,
                                 )
                             },
                             |a: &mut ActivatedAbility| &mut a.program,
@@ -1624,6 +1639,7 @@ fn compose_face(
                                 timing,
                                 block,
                                 &result.lines[block],
+                                &vars,
                             )
                         };
                         let mut ability = lower(&peeled.sentences)?;
@@ -1640,6 +1656,7 @@ fn compose_face(
                             index: block,
                             typed: &typed_blocks[block],
                             context: Context::Activated,
+                            vars: &vars,
                         };
                         control::apply(
                             &peeled,
@@ -1700,6 +1717,7 @@ fn compose_face(
                         index: block,
                         typed: &typed_blocks[block],
                         context: Context::Triggered,
+                        vars: &vars,
                     };
                     let abilities = sagas::chapters(
                         &card,
@@ -1745,6 +1763,7 @@ fn compose_face(
                             index: block,
                             typed: &typed_blocks[block],
                             context: Context::Triggered,
+                            vars: &vars,
                         };
                         let (mut ability, modal) = modal::lower_ability(
                             &effects,
@@ -1760,6 +1779,7 @@ fn compose_face(
                                     TriggerBody::Effects(sentences),
                                     condition.as_deref(),
                                     block,
+                                    &vars,
                                 )
                             },
                             |a: &mut TriggeredAbility| &mut a.program,
@@ -1775,6 +1795,7 @@ fn compose_face(
                         index: block,
                         typed: &typed_blocks[block],
                         context: Context::Triggered,
+                        vars: &vars,
                     };
                     // Read the original payment and body before peeling control.
                     let ability = if exile_pair.is_some_and(|(_, leave)| leave == block) {
@@ -1790,11 +1811,20 @@ fn compose_face(
                             TriggerBody::ReturnFromLinkedExile,
                             condition.as_deref(),
                             block,
+                            &vars,
                         )?
                     } else if let Some(body) =
                         resolution_triggers::reflexive(&effects, &site, &result.lines[block].text)?
                     {
-                        trigger(&card, &event, &modifiers, body, condition.as_deref(), block)?
+                        trigger(
+                            &card,
+                            &event,
+                            &modifiers,
+                            body,
+                            condition.as_deref(),
+                            block,
+                            &vars,
+                        )?
                     } else {
                         let peeled = control::peel(effects)?;
                         let lower = |sentences: &[ast::Sentence]| {
@@ -1805,6 +1835,7 @@ fn compose_face(
                                 TriggerBody::Effects(sentences),
                                 condition.as_deref(),
                                 block,
+                                &vars,
                             )
                         };
                         let mut ability = lower(&peeled.sentences)?;

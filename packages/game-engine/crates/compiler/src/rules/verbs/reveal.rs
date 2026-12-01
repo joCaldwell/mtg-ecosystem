@@ -183,13 +183,14 @@ pub(crate) fn block(
     effects: &[ast::Sentence],
     context: Context,
     source_block: u32,
+    vars: &VarIds,
 ) -> Option<Result<Instruction, Failure>> {
     if top_card_pair(effects) {
         return None;
     }
     let first = effects.first()?;
     let shown = reveal(first)?;
-    Some(lower(effects, first, shown, context, source_block))
+    Some(lower(effects, first, shown, context, source_block, vars))
 }
 
 fn lower(
@@ -198,6 +199,7 @@ fn lower(
     shown: &ast::EffectReveal,
     context: Context,
     source_block: u32,
+    vars: &VarIds,
 ) -> Result<Instruction, Failure> {
     let count = your_prefix(&first.steps[0], shown)?;
     let [_, choose, rest] = effects else {
@@ -210,17 +212,18 @@ fn lower(
     if !rest_to_graveyard(rest) {
         return Err(reject("remainder"));
     }
+    let (shown, chosen) = (vars.bind(), vars.bind());
     Ok(Instruction::Kernel {
         node: Node::RevealTop {
-            var: 0,
+            var: shown.id(),
             player: kir::PlayerExpr::you(context),
             count,
             until: None,
             body: Box::new(Node::Choose {
-                var: 1,
+                var: chosen.id(),
                 chooser: kir::PlayerExpr::you(context),
                 from: SetExpr::Revealed {
-                    var: 0,
+                    var: shown.id(),
                     filter,
                     except: None,
                 },
@@ -229,7 +232,7 @@ fn lower(
                 body: Box::new(Node::Seq(vec![
                     Node::Do(Verb::Move {
                         what: SetExpr::Revealed {
-                            var: 1,
+                            var: chosen.id(),
                             filter: kir::Pred::default(),
                             except: None,
                         },
@@ -237,9 +240,9 @@ fn lower(
                     }),
                     Node::Do(Verb::Move {
                         what: SetExpr::Revealed {
-                            var: 0,
+                            var: shown.id(),
                             filter: kir::Pred::default(),
-                            except: Some(1),
+                            except: Some(chosen.id()),
                         },
                         to: Destination::OwnerGraveyard,
                     }),
@@ -449,9 +452,10 @@ pub(crate) fn top_card_put(
             Some(hand) if hand == own => Destination::OwnerHand,
             Some(_) => return Err(reject("top_card_put_owner")),
         };
+        let shown = cx.vars.bind();
         let put = Node::Do(Verb::Move {
             what: SetExpr::Revealed {
-                var: 0,
+                var: shown.id(),
                 filter,
                 except: None,
             },
@@ -468,7 +472,7 @@ pub(crate) fn top_card_put(
                     _ => Destination::OwnerGraveyard,
                 };
                 let rest = SetExpr::Revealed {
-                    var: 0,
+                    var: shown.id(),
                     filter: kir::Pred::default(),
                     except: None,
                 };
@@ -478,7 +482,7 @@ pub(crate) fn top_card_put(
         };
         Ok(Instruction::Kernel {
             node: Node::RevealTop {
-                var: 0,
+                var: shown.id(),
                 player,
                 count: 1,
                 until: None,
@@ -618,19 +622,24 @@ pub(crate) fn until_put(
             filter: kir::Pred::default(),
             except,
         };
+        // CR 701.20a: the found cards are bound inside the revealed prefix.
+        let (shown, found) = (cx.vars.bind(), cx.vars.bind());
         Ok(Instruction::Kernel {
             node: Node::RevealTop {
-                var: 0,
+                var: shown.id(),
                 player: kir::PlayerExpr::you(cx.context),
                 count,
-                until: Some(kir::RevealUntil { filter, found: 1 }),
+                until: Some(kir::RevealUntil {
+                    filter,
+                    found: found.id(),
+                }),
                 body: Box::new(Node::Seq(vec![
                     Node::Do(Verb::Move {
-                        what: revealed(0, Some(1)),
+                        what: revealed(shown.id(), Some(found.id())),
                         to: Destination::OwnerLibraryBottomRandom,
                     }),
                     Node::Do(Verb::Move {
-                        what: revealed(1, None),
+                        what: revealed(found.id(), None),
                         to,
                     }),
                 ])),

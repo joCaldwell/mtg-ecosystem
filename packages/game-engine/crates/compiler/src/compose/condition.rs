@@ -61,6 +61,8 @@ pub(crate) struct Site<'a> {
     /// those into `turn_facts` with witnesses drops this flag.
     pub(crate) turn_history: bool,
     pub(crate) leaf: Option<&'a LeafAt<'a>>,
+    /// The ability's bound-variable ids.
+    pub(crate) vars: &'a VarIds,
 }
 
 /// Lower `clause`, printed at `path`. Every field of each form is read; any
@@ -493,9 +495,12 @@ fn control_count(
             return Err(reject());
         }
         let opponents = matches!(who, ast::PlayerRef::AnOpponent(_));
-        let them = if opponents {
+        // CR 102.2-102.3: each opponent in turn, bound while the comparison
+        // is read.
+        let member = opponents.then(|| site.vars.bind());
+        let them = if let Some(member) = &member {
             PlayerExpr::Is {
-                who: kir::Ref::BoundVar { id: 0 },
+                who: kir::Ref::BoundVar { id: member.id() },
             }
         } else {
             player(site, &format!("{path}/who"), who)?
@@ -510,9 +515,9 @@ fn control_count(
             cmp: Cmp::AtMost,
             right: count(site.you.clone())?,
         });
-        return Ok(if opponents {
+        return Ok(if let Some(member) = member {
             Cond::AnyPlayer {
-                var: 0,
+                var: member.id(),
                 players: PlayerExpr::EachOpponent,
                 condition: Box::new(more),
             }
