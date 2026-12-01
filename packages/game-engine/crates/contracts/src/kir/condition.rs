@@ -14,12 +14,12 @@
 //! | [`CondSite::Trigger`] | current-state reader over derived facts | board, graveyard and hand-size counts, life, total power, greatest mana value, card types, designation holders, the source's facts and control interval, turn history, the committed cast on a self-entry |
 //! | [`CondSite::Activation`] | the same reader | the same, plus the activation measures |
 //! | [`CondSite::Entry`] | the pre-entry static reader | battlefield counts and the number of opponents |
-//! | [`CondSite::Resolution`] | the resolving frame (`control_amount` / `control_objects`) | what its [`ResolutionScope`] admits: amounts, counted sets and bound objects; designation holders for "you" or a domain |
+//! | [`CondSite::Resolution`] | the resolving frame (`control_amount` / `control_objects`) | what its [`ResolutionScope`] admits: amounts, counted sets and bound objects; designation holders for "you" or a domain; an earlier sibling's decision (CR 118.12) |
 //! | [`CondSite::Duration`] | the current-state reader over layered facts, in the effect's context | the source's facts and battlefield sets, with the effect's controller as "you" |
 //!
 //! At resolution (CR 608.2c, 608.2h) the kernel node checker owns the scope:
-//! the players, announced targets, earlier step results and bound variables
-//! of the resolving instruction ([`super::check`]). It supplies the operand
+//! the players, announced targets, earlier step results and decisions, and
+//! bound variables of the resolving instruction ([`super::check`]). It supplies the operand
 //! audits through [`ResolutionScope`]; this module owns the structure.
 //!
 //! **Visibility.** A trigger's presence and an activation's legality are
@@ -49,6 +49,9 @@ pub trait ResolutionScope {
     fn set(&self, set: &SetExpr) -> Result<(), KirError>;
     /// Whether the frame reads `filter` on the object `object` names.
     fn object(&self, object: &Ref, filter: &Pred) -> Result<(), KirError>;
+    /// CR 118.12: whether sibling `step`, earlier in the same sequence, is a
+    /// decision step whose record the resolving frame keeps.
+    fn decision(&self, step: u32) -> Result<(), KirError>;
 }
 
 impl std::fmt::Debug for dyn ResolutionScope + '_ {
@@ -192,6 +195,13 @@ impl Checker<'_> {
                 let absent = self.satisfies(object, filter)?;
                 require(!(absent && negated), "negated_absent")
             }
+            // CR 118.12: only a resolving instruction records decisions. The
+            // record is never absent once its earlier sibling has run, so a
+            // negation ("if you don't") is a definite reading.
+            Cond::Decision { step, .. } => match self.site {
+                CondSite::Resolution { scope } => scope.decision(*step),
+                _ => Err(unread("decision")),
+            },
             Cond::Measured {
                 measure,
                 cmp,

@@ -21,18 +21,8 @@ fn scenario() -> Prepared {
         .iter_mut()
         .find(|def| def.name == "Cruel Edict")
         .unwrap();
-    let each = Node::ForEach {
-        var: 9,
-        over: Domain::Players {
-            players: PlayerExpr::EachOpponent,
-        },
-        body: Box::new(gain(
-            PlayerExpr::Is {
-                who: Ref::BoundVar { id: 9 },
-            },
-            Amount::fixed(2),
-        )),
-    };
+    // An optional action is one kir::optional_feasible admits (CR 118.3).
+    let each = gain(PlayerExpr::EachOpponent, Amount::fixed(2));
     let chosen = SetExpr::Pool {
         pool: Ref::BoundVar { id: 3 },
     };

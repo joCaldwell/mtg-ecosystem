@@ -125,12 +125,10 @@ fn a_present_read_of_the_one_exiled_card_counts_the_steps_result() {
     reads_exiled_result(body(&negated), Atom::NotType { kind: creature });
 
     skip_printed_lines(false);
-    // The exact row's first block lowers; the card stops at its second.
+    // The exact row lowers, with its optional untap of the source decided
+    // as the choice is offered (`kir::optional_feasible`, CR 701.26a).
     assert_eq!(code_at(SCRIB_NIBBLERS, 0), None);
-    assert_eq!(
-        code_at(SCRIB_NIBBLERS, 1).as_deref(),
-        Some("compose.control:optional_feasibility")
-    );
+    assert_eq!(code_at(SCRIB_NIBBLERS, 1), None);
     let nibblers = composed(&first_line(SCRIB_NIBBLERS));
     let nodes = body(&nibblers);
     assert!(
@@ -317,5 +315,88 @@ fn a_read_of_an_earlier_exile_does_not_count_a_later_one() {
     assert_eq!(
         codes.each_ref().map(Option::as_deref),
         [Some("account:account_ref_ambiguous"); 2]
+    );
+}
+
+const STADIUM_TIDALMAGE: &str = record!("1c45e872-3af8-47a4-9dc7-a99c293338f8");
+
+/// "You may draw a card. If you do, discard a card": the dependent sentence
+/// reads the optional step's decision (CR 118.12), not the draw's result, so
+/// a player who couldn't or didn't choose to draw doesn't discard. "If you
+/// don't" negates the same read. After a mandatory draw there is no
+/// decision to read, and the account still declines the sentence.
+#[test]
+fn if_you_do_reads_the_preceding_decision() {
+    let tidalmage = composed(STADIUM_TIDALMAGE);
+    let [
+        Instruction::Kernel {
+            node: Node::Seq(nodes),
+            ..
+        },
+    ] = tidalmage.triggered[0].program.instructions.as_slice()
+    else {
+        panic!("{:?}", tidalmage.triggered[0].program);
+    };
+    let [
+        Node::Optional { node: draw, .. },
+        Node::If {
+            condition,
+            then,
+            otherwise: None,
+        },
+    ] = nodes.as_slice()
+    else {
+        panic!("{nodes:?}");
+    };
+    assert!(matches!(**draw, Node::Do(Verb::Draw { .. })), "{draw:?}");
+    assert!(matches!(**then, Node::Do(Verb::Discard { .. })), "{then:?}");
+    let does = kir::Cond::Decision {
+        step: 0,
+        is: kir::StepDecision::Accepted,
+    };
+    assert_eq!(*condition, does);
+
+    let dont = changed(STADIUM_TIDALMAGE, |row| {
+        let effects = &mut row["faces"][0]["result"]["abilities"][0]["effects"];
+        effects[1]["condition"]["condition"] = json!("you-dont");
+        let printed = |text: &mut serde_json::Value| {
+            *text = json!(
+                text.as_str()
+                    .unwrap()
+                    .replace("If you do,", "If you don't,")
+            );
+        };
+        printed(&mut row["source"]["oracle_text"]);
+        for line in row["faces"][0]["result"]["lines"].as_array_mut().unwrap() {
+            printed(&mut line["text"]);
+        }
+    });
+    let dont = composed(&dont);
+    let [
+        Instruction::Kernel {
+            node: Node::Seq(nodes),
+            ..
+        },
+    ] = dont.triggered[0].program.instructions.as_slice()
+    else {
+        panic!("{:?}", dont.triggered[0].program);
+    };
+    let [_, Node::If { condition, .. }] = nodes.as_slice() else {
+        panic!("{nodes:?}");
+    };
+    assert_eq!(
+        *condition,
+        kir::Cond::Not {
+            condition: Box::new(does)
+        }
+    );
+
+    let mandatory = changed(STADIUM_TIDALMAGE, |row| {
+        let draw = &mut row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][0];
+        draw.as_object_mut().unwrap().remove("optional");
+    });
+    assert_eq!(
+        code_at(&mandatory, 0).as_deref(),
+        Some("account:account_decision_unlinked")
     );
 }

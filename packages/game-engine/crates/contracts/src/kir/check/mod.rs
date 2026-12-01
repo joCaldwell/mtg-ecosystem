@@ -332,6 +332,9 @@ struct Walk<'a, 'e> {
     bound: Vec<(u32, RefKind)>,
     /// Completed steps of the innermost enclosing `Seq`.
     steps: Vec<Option<StepProducer>>,
+    /// Whether each completed step of that `Seq` records a decision
+    /// (CR 118.12) a later `Cond::Decision` may read.
+    decisions: Vec<bool>,
     direct_sequence_member: bool,
     out: DerivedRequirements,
 }
@@ -402,6 +405,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             event_subject: None,
             bound: vec![],
             steps: Vec::new(),
+            decisions: Vec::new(),
             direct_sequence_member: false,
             out: DerivedRequirements::default(),
         }
@@ -414,6 +418,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             event_subject,
             bound: vec![],
             steps: Vec::new(),
+            decisions: Vec::new(),
             direct_sequence_member: false,
             out: DerivedRequirements::default(),
         }
@@ -1158,6 +1163,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             // CR 725.3: "you" or a domain; [`super::check_cond`] admits the
             // players, and the holder is read from the game state.
             Cond::Designated { .. } => Ok(()),
+            // CR 118.12: [`super::check_cond`] asks the scope for the step.
+            Cond::Decision { .. } => Ok(()),
             Cond::Not { condition } => self.condition_operands(condition),
             Cond::All { conditions } => conditions
                 .iter()
@@ -1491,6 +1498,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// A direct per-player leaf: audited as the instruction's own verb.
     fn member_leaf(&mut self, verb: &Verb) -> Result<(), KirError> {
         let steps = std::mem::take(&mut self.steps);
+        let decisions = std::mem::take(&mut self.decisions);
         let result = self.operands(verb).and_then(|()| {
             if !self.scan {
                 self.out.tiers = self.out.tiers.meet(self.check_verb(verb)?);
@@ -1499,13 +1507,16 @@ impl<'a, 'e> Walk<'a, 'e> {
             Ok(())
         });
         self.steps = steps;
+        self.decisions = decisions;
         result
     }
 
     fn nested(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
         let steps = std::mem::take(&mut self.steps);
+        let decisions = std::mem::take(&mut self.decisions);
         let result = self.node(node, in_control);
         self.steps = steps;
+        self.decisions = decisions;
         result
     }
 
@@ -1524,6 +1535,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             Node::Seq(nodes) => {
                 let steps = std::mem::take(&mut self.steps);
+                let decisions = std::mem::take(&mut self.decisions);
                 let direct = self.direct_sequence_member;
                 let result = nodes.iter().enumerate().try_for_each(|(index, node)| {
                     let final_followup = !in_control
@@ -1547,9 +1559,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                         final_followup || matches!(node, Node::Do(_) | Node::If { .. });
                     self.node(node, !(final_followup || own_recipe))?;
                     self.steps.push(StepProducer::of(node));
+                    self.decisions.push(super::records_decision(node));
                     Ok(())
                 });
                 self.steps = steps;
+                self.decisions = decisions;
                 self.direct_sequence_member = direct;
                 result
             }
@@ -1601,6 +1615,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                     if !self.scan && !chooser.is_you() && !own_draw && !own_copy {
                         return unaudited("optional choice on behalf of another player");
                     }
+                }
+                // CR 118.3, 608.2d: the continuation decides before asking
+                // whether the action can be started.
+                if !self.scan && !super::optional_feasible(child) {
+                    return unaudited("optional action feasibility");
                 }
                 // CR 111.2, 608.2d: a controller may create a fixed recipe.
                 // Token recovery recognizes recipes at a direct optional
@@ -2464,6 +2483,16 @@ impl ResolutionScope for Walk<'_, '_> {
                 Ok(())
             }
             _ => unaudited("resolving condition object"),
+        }
+    }
+
+    /// CR 118.12: an earlier sibling of the innermost sequence that records
+    /// its decision (`core` `kir::control`, `decide`).
+    fn decision(&self, step: u32) -> Result<(), KirError> {
+        if self.decisions.get(step as usize) == Some(&true) {
+            Ok(())
+        } else {
+            scope("decision step does not precede its reader")
         }
     }
 }

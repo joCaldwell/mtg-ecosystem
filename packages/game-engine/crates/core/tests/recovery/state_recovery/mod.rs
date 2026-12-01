@@ -7,6 +7,7 @@ use std::{
 mod architecture_transaction_tests;
 mod budget_query_tests;
 mod data_rules_tests;
+mod decision_tests;
 mod formats_tests;
 mod kernel_control_tests;
 mod prepared_sharing_tests;
