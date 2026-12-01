@@ -820,14 +820,31 @@ impl<'a, 'e> Walk<'a, 'e> {
                 {
                     return unaudited("result without public card characteristics");
                 }
-                if let Some(destination) = destination {
-                    let ZoneExpr::Graveyard { of } = destination else {
-                        return unaudited("result destination");
-                    };
-                    self.player(of)?;
-                    if !of.is_you() && self.player_target(of)?.is_none() {
-                        return unaudited("result destination owner");
+                match destination {
+                    None => {}
+                    Some(ZoneExpr::Graveyard { of }) => {
+                        self.player(of)?;
+                        if !of.is_you() && self.player_target(of)?.is_none() {
+                            return unaudited("result destination owner");
+                        }
                     }
+                    // CR 608.2h: the members a face-up exile put into exile,
+                    // only after a step whose result zone is exile (the
+                    // test `LiveResult` uses). A member a replacement put
+                    // elsewhere instead is not one (CR 614.6).
+                    Some(ZoneExpr::Exile) => {
+                        if !self.scan
+                            && self
+                                .steps
+                                .get(*step as usize)
+                                .and_then(Option::as_ref)
+                                .and_then(|producer| producer.result_zone)
+                                != Some(ResultZone::Exile)
+                        {
+                            return unaudited("result destination");
+                        }
+                    }
+                    Some(_) => return unaudited("result destination"),
                 }
                 Self::library_card_filter(filter)
             }
@@ -1119,6 +1136,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.amount(right)
             }
             Cond::Exists { set } => self.set(set),
+            // CR 725.3: "you" or a domain; [`super::check_cond`] admits the
+            // players, and the holder is read from the game state.
+            Cond::Designated { .. } => Ok(()),
             Cond::Not { condition } => self.condition_operands(condition),
             Cond::All { conditions } => conditions
                 .iter()

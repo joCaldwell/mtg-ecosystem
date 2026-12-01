@@ -699,6 +699,124 @@ impl Site<'_> {
         Ok(condition)
     }
 
+    /// CR 400.7, 608.2h: the step of `nodes` whose result the present-tense
+    /// "it" of the condition at `path` reads, if any. Four guards: the
+    /// mention is bound to one object (the account's step result, or an
+    /// announced target); the last step of `nodes` that may move an object
+    /// is a performed exile of exactly that one object; the exile is face up
+    /// (the kernel producer's result zone is exile; a face-down exile does
+    /// not lower, `verb:exile:exiled_state`); and the site is this
+    /// instruction's resolving condition, not a cast-time one.
+    fn exiled_result(
+        &self,
+        path: &str,
+        what: &ast::ObjectRef,
+        nodes: &[Node],
+    ) -> Result<Option<u32>, Failure> {
+        if !matches!(what, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
+            return Ok(None);
+        }
+        let at = format!("{path}/what");
+        let slot = self.resolution.target_slot_at(self.index, &at)?;
+        // A mention bound to a step's result must name an exile step's, and
+        // that step must be the last printed one before this instruction, so
+        // the last moving node below is that step's: the result of a reveal,
+        // a choice or an earlier exile is not what a later exile moved.
+        if slot.is_none()
+            && !self
+                .resolution
+                .step_objects_at(self.index, &at)?
+                .is_some_and(|step| {
+                    self.exiles_at(step) && self.last_step_before(path).as_deref() == Some(step)
+                })
+        {
+            return Ok(None);
+        }
+        let Some(last) = nodes.iter().rposition(|node| !keeps_objects(node)) else {
+            return Ok(None);
+        };
+        let one = |amount: &kir::Amount| amount.as_fixed() == Some(&Quantity::from(1));
+        let exiled = match kir::step_producer_verb(&nodes[last]) {
+            Some((
+                kir::Verb::ExileLibraryTop {
+                    player: PlayerExpr::Is { .. },
+                    amount,
+                    until: None,
+                },
+                None,
+            )) => slot.is_none() && one(amount),
+            Some((
+                kir::Verb::Move {
+                    to: kir::Destination::Exile,
+                    what,
+                },
+                None,
+            )) => match (slot, what) {
+                (
+                    Some(slot),
+                    SetExpr::One {
+                        object: Ref::Target { slot: exiled },
+                    },
+                ) => *exiled == slot,
+                (Some(slot), SetExpr::Targets { slots }) => slots == &[slot],
+                (None, SetExpr::One { .. }) => true,
+                _ => false,
+            },
+            _ => false,
+        };
+        if !exiled {
+            return Ok(None);
+        }
+        u32::try_from(last)
+            .map(Some)
+            .map_err(|_| invalid("compose.control", "step index overflow"))
+    }
+
+    /// Whether the printed instruction at `step` exiles what it names.
+    fn exiles_at(&self, step: &str) -> bool {
+        let mut exiles = false;
+        self.typed.visit_nodes(|at, node| {
+            if at == step
+                && let ast::AbilityNode::Effect(effect) = node
+            {
+                exiles |= match effect {
+                    ast::Effect::Exile(_) => true,
+                    ast::Effect::MoveZone(effect) => effect.to.zone == ast::Zone::Exile,
+                    _ => false,
+                };
+            }
+        });
+        exiles
+    }
+
+    /// The path of the last printed step of the instructions before the one
+    /// whose condition is at `path` (`…/effects/<i>/condition`).
+    fn last_step_before(&self, path: &str) -> Option<String> {
+        let owner = path.strip_suffix("/condition")?;
+        let (prefix, index) = owner.rsplit_once("/effects/")?;
+        let index: usize = index.parse().ok()?;
+        let mut last: Option<((usize, usize), String)> = None;
+        self.typed.visit_nodes(|at, node| {
+            let ast::AbilityNode::Effect(_) = node else {
+                return;
+            };
+            let Some((instruction, step)) = at
+                .strip_prefix(prefix)
+                .and_then(|rest| rest.strip_prefix("/effects/"))
+                .and_then(|rest| rest.split_once("/steps/"))
+            else {
+                return;
+            };
+            if let (Ok(instruction), Ok(step)) = (instruction.parse(), step.parse()) {
+                let order = (instruction, step);
+                if instruction < index && last.as_ref().is_none_or(|(seen, _)| order > *seen) {
+                    last = Some((order, at.to_owned()));
+                }
+            }
+        });
+        last.map(|(_, at)| at)
+    }
+
     /// The printed conditions only a resolving instruction reads, at any
     /// level of the condition printed at `top`.
     fn leaf(
@@ -723,6 +841,40 @@ impl Site<'_> {
             return Ok(Some(check.query.compare(check.cmp, check.value)));
         }
         Ok(Some(match condition {
+            // CR 608.2h: "if it's a [card filter]" of the one object an
+            // earlier step of this instruction exiled face up reads that
+            // step's result: as it is in exile while it stays there, by its
+            // recorded facts after it leaves. With no result (an empty
+            // library) the condition is false. Only the whole condition:
+            // a negation stays inside the filter ("nonland"), so "not" over
+            // an empty result is never true.
+            C::IsFilter(is)
+                if path == top
+                    && is.time.is_none()
+                    && is.filter.cls == Some(ast::ObjectFilterCls::Card) =>
+            {
+                let Some(step) = siblings
+                    .map(|nodes| self.exiled_result(path, &is.what, nodes))
+                    .transpose()?
+                    .flatten()
+                else {
+                    return Ok(None);
+                };
+                uses_result.set(true);
+                Cond::Compare {
+                    left: kir::Amount::Count {
+                        set: SetExpr::Result {
+                            step,
+                            filter: crate::operands::lower_card_filter(&is.filter)?,
+                            destination: Some(kir::ZoneExpr::Exile),
+                        },
+                    },
+                    cmp: kir::Cmp::AtLeast,
+                    right: kir::Amount::Fixed {
+                        value: Quantity::from(1),
+                    },
+                }
+            }
             // CR 608.2c: a printed count of an earlier card result reads
             // that step's objects.
             C::Count(count) if path == top && siblings.is_some() => {
@@ -1208,6 +1360,40 @@ pub(super) fn apply(
         instructions.push(Instruction::Kernel { node, source_block });
     }
     Ok(())
+}
+
+/// Whether `node` moves no object between zones: it is built only from
+/// verbs that change players, counters, status, mana or permissions, and
+/// payments of mana or life. A sacrifice or discard payment (CR 701.21,
+/// 701.9), a subject choice, and any shape not listed here may move one.
+pub(super) fn keeps_objects(node: &Node) -> bool {
+    match node {
+        Node::Do(verb) => matches!(
+            verb,
+            kir::Verb::GainLife { .. }
+                | kir::Verb::LoseLife { .. }
+                | kir::Verb::Tap { .. }
+                | kir::Verb::Untap { .. }
+                | kir::Verb::PutCounters { .. }
+                | kir::Verb::GiveCounters { .. }
+                | kir::Verb::RemoveCounters { .. }
+                | kir::Verb::AddMana { .. }
+                | kir::Verb::GrantPlay { .. }
+                | kir::Verb::SetDesignation { .. }
+        ),
+        Node::Seq(nodes) => nodes.iter().all(keeps_objects),
+        Node::If {
+            then, otherwise, ..
+        } => keeps_objects(then) && otherwise.as_deref().is_none_or(keeps_objects),
+        Node::Optional { node, .. } => keeps_objects(node),
+        Node::UnlessPays { payment, node, .. } | Node::IfPays { payment, node, .. } => {
+            matches!(
+                payment,
+                ResolutionCost::Mana { .. } | ResolutionCost::PayLife { .. }
+            ) && keeps_objects(node)
+        }
+        _ => false,
+    }
 }
 
 /// CR 400.7j: an earlier step moved announced target `slot` to its owner's

@@ -579,6 +579,9 @@ impl Walker<'_> {
                 onto_battlefield: false,
             } if !operand(path_local) && !moved.is_empty() => match moved.as_slice() {
                 [(Named::Target(slot), _)] => referent(Ok(target_ref(*slot)), Tier::Acted),
+                _ if self.exiled_read(at, path) => {
+                    referent(Ok(step_result(at, StepResultRole::Objects)), Tier::Acted)
+                }
                 _ => referent(Err("ref:moved"), Tier::Acted),
             },
             Named::Produced {
@@ -589,6 +592,46 @@ impl Walker<'_> {
             },
             Named::Player => return Ok(None),
         }))
+    }
+
+    /// CR 608.2h: whether `path` is a present-tense "if it's a [filter]"
+    /// read of the one object the instruction at `step` exiled, with no
+    /// other move between them. Such a read names the step's result, read
+    /// as it is in exile while it stays there and by its last known
+    /// information after it leaves. The condition must be its own
+    /// instruction's resolving condition: a play permission's or an
+    /// alternative cost's condition is read as the spell is cast (CR
+    /// 601.3e), not as this instruction resolves. Whether the exile is face
+    /// up is the lowering's check, on the step's kernel producer.
+    fn exiled_read(&self, step: &str, path: &str) -> bool {
+        let exiles = match self.paths.effect(step) {
+            Some(ast::Effect::Exile(_)) => true,
+            Some(ast::Effect::MoveZone(effect)) => effect.to.zone == ast::Zone::Exile,
+            _ => false,
+        };
+        let Some(owner) = path.strip_suffix("/condition/what") else {
+            return false;
+        };
+        let resolving_condition = owner.rsplit_once("/effects/").is_some_and(|(_, index)| {
+            !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit())
+        });
+        let present = matches!(
+            self.paths.condition(&format!("{owner}/condition")),
+            Some(ast::Condition::IsFilter(is)) if is.time.is_none()
+        );
+        let moved_since = self.moves.iter().any(|moved| {
+            moved != step && after(step, moved) && after(moved, path) && in_scope(moved, path)
+        });
+        // One printed object: "the top card of your library" or a single
+        // chosen or named object. The lowering also checks that one player's
+        // library is meant.
+        let single = match self.paths.object(&format!("{step}/what")) {
+            Some(ast::ObjectRef::LibraryCards(cards)) => {
+                matches!(cards.count.as_ref(), ast::Amount::Fixed(fixed) if fixed.value == 1)
+            }
+            _ => self.produced_number(step) == Some(true),
+        };
+        exiles && resolving_condition && present && single && !moved_since
     }
 
     /// The referent the instruction at `step` acted on, as resolved.

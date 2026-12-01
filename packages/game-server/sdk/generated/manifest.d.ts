@@ -189,6 +189,11 @@ export type Cond =
       var: number;
     }
   | {
+      cond: "designated";
+      designation: PlayerDesignation;
+      players: PlayerExpr;
+    }
+  | {
       cmp: Cmp;
       cond: "measured";
       measure: Measure;
@@ -794,6 +799,13 @@ export type Stat = "power" | "toughness" | "mana_value";
  */
 export type DistinctCharacteristic = "card_type" | "basic_land_type" | "color";
 /**
+ * CR 725.1: a designation belongs to a player, independently of any card.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "PlayerDesignation".
+ */
+export type PlayerDesignation = "monarch";
+/**
  * A measurement read only as an activation begins (CR 602.5); its
  * filters contain only the atoms [`super::check_cond`] admits for it.
  *
@@ -919,14 +931,14 @@ export type Node =
       unless_pays: {
         node: Node;
         payer: PlayerExpr;
-        payment: CostTerm2;
+        payment: Payment;
       };
     }
   | {
       if_pays: {
         node: Node;
         payer: PlayerExpr;
-        payment: CostTerm2;
+        payment: Payment;
         /**
          * A player who can pay must start payment.
          */
@@ -1168,13 +1180,6 @@ export type Verb =
       player: PlayerExpr;
       verb: "shuffle";
     };
-/**
- * CR 725.1: a designation belongs to a player, independently of any card.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "PlayerDesignation".
- */
-export type PlayerDesignation = "monarch";
 /**
  * Who or what damage is dealt to (CR 120.1-120.3).
  *
@@ -1694,55 +1699,41 @@ export type ChoiceSubjects =
       domain: "counter_holders";
     };
 /**
+ * CR 118: what a player may pay during resolution.
+ *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "CostTerm2".
+ * via the `definition` "Payment".
  */
-export type CostTerm2 =
+export type Payment =
   | {
-      cost: ManaRequirement;
-      term: "mana";
-    }
-  | {
-      term: "tap_source";
-    }
-  | {
-      cost: ObjectCost2;
-      term: "object";
+      amount: Amount;
+      cost: "generic";
     }
   | {
       amount: Amount;
-      term: "pay_life";
+      cost: "life";
     }
   | {
-      cost: RemoveCounterCost;
-      term: "remove_source_counters";
+      cost: "mana";
+      mana: ManaCost;
     }
   | {
-      change: ExactQuantity;
-      term: "loyalty";
-    };
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "ObjectCost2".
- */
-export type ObjectCost2 =
-  | {
-      action: ChosenCostAction;
-      subject: "source";
-    }
-  | {
-      action: ChosenCostAction;
       /**
-       * CR 109.1: "another" excludes the paying ability's source.
+       * @minItems 2
+       * @maxItems 2
        */
-      another: boolean;
+      colors: [Color, Color];
+      cost: "hybrid_mana";
+    }
+  | {
+      cost: "sacrifice";
       count: number;
       filter: Pred;
-      /**
-       * CR 702.122a: if set, choose any positive number with this total power.
-       */
-      minimum_power?: number | null;
-      subject: "chosen";
+    }
+  | {
+      cost: "discard";
+      count: number;
+      filter: Pred;
     };
 /**
  * CR 603.7: when a delayed triggered ability triggers.
@@ -3067,17 +3058,6 @@ export interface LookSelection {
 export interface RevealUntil {
   filter: Pred;
   found: number;
-}
-/**
- * CR 118.12 and 608.2h: the mana the resolving instruction asks for.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "ManaRequirement".
- */
-export interface ManaRequirement {
-  colored: Color[];
-  generic: Amount;
-  hybrid_mana?: ColorHybridSymbol[];
 }
 /**
  * CR 702.33a/e: one source-bound optional fixed mana declaration. The

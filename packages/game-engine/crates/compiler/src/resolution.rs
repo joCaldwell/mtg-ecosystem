@@ -421,6 +421,28 @@ impl Resolution {
         }))
     }
 
+    /// An unscoped reference to the objects an instruction of this block
+    /// produced: the account path of the producing step.
+    pub(super) fn step_objects_at(
+        &self,
+        index: usize,
+        path: &str,
+    ) -> Result<Option<&str>, Failure> {
+        let block = self
+            .blocks()?
+            .get(index)
+            .ok_or_else(|| invalid("resolution", "missing block"))?;
+        Ok(block.refs.iter().find_map(|entry| match entry {
+            RefEntry::Ref(r) if r.path == path && r.scope.is_none() => match &*r.r#ref {
+                ResolvedRef::StepResult(p) if p.role == vocabulary::StepResultRole::Objects => {
+                    Some(p.step.as_str())
+                }
+                _ => None,
+            },
+            _ => None,
+        }))
+    }
+
     pub(super) fn binds_target_player_selection(
         &self,
         index: usize,

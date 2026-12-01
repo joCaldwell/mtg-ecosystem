@@ -10,11 +10,11 @@
 //!
 //! | Site | Reader | Reads |
 //! | --- | --- | --- |
-//! | [`CondSite::Static`] | type-layer static reader | counts, counters, devotion, active player, command-zone casts |
-//! | [`CondSite::Trigger`] | current-state reader over derived facts | board, graveyard and hand-size counts, life, total power, greatest mana value, card types, the source's facts and control interval, turn history, the committed cast on a self-entry |
+//! | [`CondSite::Static`] | type-layer static reader | counts, counters, devotion, active player, designation holders, command-zone casts |
+//! | [`CondSite::Trigger`] | current-state reader over derived facts | board, graveyard and hand-size counts, life, total power, greatest mana value, card types, designation holders, the source's facts and control interval, turn history, the committed cast on a self-entry |
 //! | [`CondSite::Activation`] | the same reader | the same, plus the activation measures |
 //! | [`CondSite::Entry`] | the pre-entry static reader | battlefield counts and the number of opponents |
-//! | [`CondSite::Resolution`] | the resolving frame (`control_amount` / `control_objects`) | what its [`ResolutionScope`] admits: amounts, counted sets and bound objects |
+//! | [`CondSite::Resolution`] | the resolving frame (`control_amount` / `control_objects`) | what its [`ResolutionScope`] admits: amounts, counted sets and bound objects; designation holders for "you" or a domain |
 //! | [`CondSite::Duration`] | the current-state reader over layered facts, in the effect's context | the source's facts and battlefield sets, with the effect's controller as "you" |
 //!
 //! At resolution (CR 608.2c, 608.2h) the kernel node checker owns the scope:
@@ -29,7 +29,8 @@
 //! **Absent operands.** A leaf whose operand can be absent at its site is
 //! unsatisfied when it is, and no rule says what negating that means
 //! (CR 607.5a, 208.5 cover narrower cases). Such a leaf under any `Not` is
-//! rejected (`condition:negated_absent`).
+//! rejected (`condition:negated_absent`). An event player tested for a
+//! designation is one such operand: the player may have left the game.
 //!
 //! **Durations.** An "as long as" duration (CR 611.2b) is read after each
 //! event batch, outside layer application, so it reads fully layered facts.
@@ -99,6 +100,12 @@ fn unread(what: &str) -> KirError {
     KirError::Unaudited(format!("condition:{what}"))
 }
 
+/// CR 725.3: a designation read over a domain of players ("an opponent",
+/// "a player"): true when any member holds it, false when none does.
+fn designation_domain(players: &PlayerExpr) -> bool {
+    matches!(players, PlayerExpr::EachOpponent | PlayerExpr::EachPlayer)
+}
+
 fn require(ok: bool, what: &str) -> Result<(), KirError> {
     if ok { Ok(()) } else { Err(unread(what)) }
 }
@@ -163,6 +170,24 @@ impl Checker<'_> {
                 }
                 _ => self.player(player),
             },
+            // CR 725.3: the holder set is read at every admitting site; it
+            // may be empty, a definite false (CR 725.1). Activation and
+            // entry have no consumer; a duration's (Garland, Royal
+            // Kidnapper's "as long as they're the monarch") reads an event
+            // player the effect does not bind yet (CAP-5 PR 3).
+            Cond::Designated { players, .. } => match self.site {
+                CondSite::Static => {
+                    require(super::statics::player_is_bound(players), "designation")
+                }
+                CondSite::Trigger { .. } => self.designation_players(players, negated),
+                CondSite::Resolution { .. } => require(
+                    players.is_you() || designation_domain(players),
+                    "designation",
+                ),
+                CondSite::Activation { .. } | CondSite::Entry | CondSite::Duration => {
+                    Err(unread("designation"))
+                }
+            },
             Cond::Satisfies { object, filter } => {
                 let absent = self.satisfies(object, filter)?;
                 require(!(absent && negated), "negated_absent")
@@ -192,6 +217,23 @@ impl Checker<'_> {
             _ => false,
         };
         require(bound, "player")
+    }
+
+    /// CR 725.3, 800.4a: the players a designation read tests at a
+    /// trigger: a domain, or one bound player. An event player can have
+    /// left the game, where no rule says what "isn't the monarch" means.
+    fn designation_players(&self, players: &PlayerExpr, negated: bool) -> Result<(), KirError> {
+        if designation_domain(players) {
+            return Ok(());
+        }
+        self.player(players)?;
+        let event = matches!(
+            players,
+            PlayerExpr::Is {
+                who: Ref::EventPlayer { .. }
+            }
+        );
+        require(!(event && negated), "negated_absent")
     }
 
     /// Whether the amount can read as absent, or why the site can't read it.

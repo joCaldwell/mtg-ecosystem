@@ -492,7 +492,9 @@ fn linked_rules_compile_the_pinned_pairs_permissions_and_auras() {
 }
 
 #[test]
-fn monarch_neighbours_stop_at_the_unimplemented_duration_and_condition() {
+fn monarch_neighbours_stop_at_the_unimplemented_duration_and_static() {
+    // Palace Jailer's return waits on the designation duration; Fall from
+    // Favor's monarch read is admitted and its untap suppression is not.
     for (raw, expected) in [
         (
             r7!("180eda7c-fca2-403b-85cd-8ffebaf9f408"),
@@ -500,7 +502,7 @@ fn monarch_neighbours_stop_at_the_unimplemented_duration_and_condition() {
         ),
         (
             r7!("e89e1fae-bac3-4cc0-a233-24b9e08a5290"),
-            "account:vocabulary:condition=designation",
+            "account:vocabulary:static=untap-step-suppression",
         ),
     ] {
         let result = mtg_witness::compile_pinned(raw);
