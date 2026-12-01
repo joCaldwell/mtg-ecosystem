@@ -40,6 +40,104 @@ pub fn mana_rider(node: &Node) -> Result<(), KirError> {
     }
 }
 
+/// CR 605.1b, 605.4a: these occurrences happen independently of
+/// activating or resolving a mana ability or adding mana.
+fn stack_mana_trigger(pattern: &EventPattern) -> bool {
+    pattern.alternatives().all(|event| {
+        matches!(
+            event,
+            EventPattern::StepBegins { .. }
+                | EventPattern::Attacks { .. }
+                | EventPattern::AttachedPlayerAttacked
+                | EventPattern::AttackDeclaration { .. }
+                | EventPattern::AttacksAlone { .. }
+                | EventPattern::AttacksWithGreaterPower { .. }
+                | EventPattern::AttacksPlayerWithMostLife { .. }
+                | EventPattern::AttacksUnblocked { .. }
+        )
+    })
+}
+
+impl Walk<'_, '_> {
+    /// CR 608.2h: the production reads a public count or a named counter
+    /// balance once. An immediate producer cannot read its departed source.
+    fn mana_count(
+        &self,
+        symbols: &[Color],
+        count: &Amount,
+        immediate: Option<&ManaAbility>,
+    ) -> Result<(), KirError> {
+        if symbols.is_empty() {
+            return unaudited("empty repeated mana bundle");
+        }
+        let operand = match count {
+            Amount::Times { factor, of } if *factor > Quantity::from(1) => of,
+            count => count,
+        };
+        match operand {
+            Amount::Count {
+                set: SetExpr::Matching { zone, filter },
+            } if immediate.is_some() => match zone {
+                ZoneExpr::Battlefield | ZoneExpr::Graveyards => Self::audited_filter(zone, filter)?,
+                ZoneExpr::Graveyard { of } if *of == PlayerExpr::you(Context::Activated) => {
+                    Self::audited_filter(&ZoneExpr::Graveyards, filter)?;
+                }
+                _ => return unaudited("counted mana zone"),
+            },
+            Amount::Count { .. } => {}
+            Amount::CountersOn {
+                object: Ref::Source,
+                counter: Some(counter),
+            } if counter.admitted() => {
+                if let Some(a) = immediate
+                    && (a.costs
+                        != (crate::PermanentActivationCosts {
+                            tap: true,
+                            ..Default::default()
+                        })
+                        || a.chosen_cost.is_some()
+                        || !a.hybrid_mana.is_empty())
+                {
+                    return unaudited("source-counter mana requires a tap-only cost");
+                }
+            }
+            _ => return unaudited("mana amount"),
+        };
+        self.audit_verb_amount(count)
+    }
+
+    pub(super) fn stack_mana_output(
+        &self,
+        player: &PlayerExpr,
+        production: &ManaProduction,
+        rule: Option<&crate::ManaUnitRule>,
+    ) -> Result<(), KirError> {
+        if *player != PlayerExpr::you(self.env.context) {
+            return unaudited("unbound mana recipient");
+        }
+        if self.env.context == Context::Triggered
+            && !self
+                .env
+                .event
+                .is_some_and(|event| stack_mana_trigger(event.pattern()))
+        {
+            return unaudited("trigger mana origin");
+        }
+        if let Some(rule) = rule
+            && (!rule.valid_production()
+                || rule.reads_creature_type_choice()
+                || matches!(&rule.on_spend, Some(crate::ManaSpendEffect::Trigger { .. })))
+        {
+            return unaudited("unbound mana unit rule");
+        }
+        match production {
+            ManaProduction::Fixed { symbols } if !symbols.is_empty() => Ok(()),
+            ManaProduction::Repeated { symbols, count } => self.mana_count(symbols, count, None),
+            _ => unaudited("unbound mana production choice"),
+        }
+    }
+}
+
 /// Check production and riders, then qualify the activation executor.
 /// Only the single-color and fixed-bundle production paths and their
 /// reviewed payment routes have earned the capability's higher tiers.
@@ -49,37 +147,18 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
         | ManaProduction::AnyColor
         | ManaProduction::CommanderColor
         | ManaProduction::SourceChosenColor => true,
-        ManaProduction::Counted {
-            zone,
-            filter,
-            factor,
-            ..
-        } => {
-            if *factor < Quantity::from(1) {
-                return unaudited("counted mana factor");
-            }
-            match zone {
-                ZoneExpr::Battlefield | ZoneExpr::Graveyards => {
-                    super::Walk::audited_filter(zone, filter)?;
-                }
-                ZoneExpr::Graveyard { of } if *of == PlayerExpr::you(Context::Activated) => {
-                    super::Walk::audited_filter(&ZoneExpr::Graveyards, filter)?;
-                }
-                _ => return unaudited("counted mana zone"),
-            }
-            false
-        }
-        ManaProduction::SourceCounters { .. } => {
-            if a.costs
-                != (crate::PermanentActivationCosts {
-                    tap: true,
-                    ..Default::default()
-                })
-                || a.chosen_cost.is_some()
-                || !a.hybrid_mana.is_empty()
-            {
-                return unaudited("source-counter mana requires a tap-only cost");
-            }
+        ManaProduction::Repeated { symbols, count } => {
+            let env = Env {
+                context: Context::Activated,
+                source_zone: FunctioningZone::Battlefield,
+                targets: &[],
+                event: None,
+                announced_x: false,
+                single_cost_object: false,
+            };
+            let mut walk = Walk::new(&env);
+            Walk::amount(&mut walk, count)?;
+            walk.mana_count(symbols, count, Some(a))?;
             false
         }
         ManaProduction::Instead { original, .. } => {

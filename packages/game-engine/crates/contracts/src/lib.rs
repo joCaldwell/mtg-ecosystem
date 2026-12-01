@@ -1333,25 +1333,18 @@ impl RemoveCounterCost {
         self.kind.admitted() && self.amount > Quantity::zero()
     }
 }
-/// CR 106.1, 106.4: the mana one resolving mana ability adds.
+/// CR 106.1, 106.4: the mana added by one resolving instruction.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "mana", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaProduction {
     Fixed {
         symbols: Vec<Color>,
     },
-    /// CR 605.3b, 608.2h: multiply the symbol by a public count after costs.
-    Counted {
-        color: Color,
-        zone: kir::ZoneExpr,
-        filter: kir::Pred,
-        factor: Quantity,
-    },
-    /// CR 605.3b, 608.2h: add one of this type for each named counter
-    /// currently on the mana ability's source.
-    SourceCounters {
-        color: Color,
-        counter: kir::CounterKind,
+    /// CR 605.3b, 608.2h: add this bundle for each unit of the count
+    /// read at the production step.
+    Repeated {
+        symbols: Vec<Color>,
+        count: Box<kir::Amount>,
     },
     Bundles {
         options: Vec<Vec<Color>>,

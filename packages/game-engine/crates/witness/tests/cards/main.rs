@@ -27,6 +27,7 @@ mod impulse_draw;
 mod keywords;
 mod library;
 mod library_exile_until;
+mod mana_production;
 mod mana_spent;
 mod modal_double_faced;
 mod moved_reads;

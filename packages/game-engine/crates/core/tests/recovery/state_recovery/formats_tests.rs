@@ -29,11 +29,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "561d73064717545d548a661ff67313b15d87260c3b6c47f0634266f66faa7003",
+    "dc7e026b09c6dddcaaf568e6328fd7ba499a1a06706d300a8ff784f12a480708",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "37201cade105f59c17cbbe2da41a9b4875a4e256138d847731d392243e95a5df",
+    "3025fe4a705a2fbf7baf6ed0107f31a34b6bdf4b3440146453b7fc4cffff33c6",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -875,6 +875,48 @@ fn suspended_mana_replacements() -> impl Iterator<Item = Game> {
         Game::restore(game.prepared.as_ref().clone(), &raw).unwrap();
         game
     })
+}
+
+/// CR 605.3a: the saved mana activation retains its repeated production
+/// while it waits for the mana cost to be paid.
+fn suspended_repeated_mana() -> Game {
+    use mtg_contracts::{ManaProduction, kir::Pred};
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let ring = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Sol Ring")
+        .unwrap();
+    let ability = &mut ring.mana_abilities[0];
+    ability.costs.mana = Some(ManaCost {
+        generic: 1.into(),
+        colored: vec![],
+    });
+    ability.production = ManaProduction::Repeated {
+        symbols: vec![Color::C],
+        count: Box::new(Amount::Count {
+            set: SetExpr::battlefield(Pred::default()),
+        }),
+    };
+    ring.capabilities = ring.requirements();
+    let mut game = Game::new(
+        Board::new(catalog, "snapshot-repeated-mana")
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Sol Ring", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .prepare(),
+    );
+    let source = Driver::object(&game, 0);
+    let offer = Driver::request(&mut game, u64::MAX);
+    Driver::answer(&mut game, u64::MAX, offer.activate_mana(source));
+    assert!(matches!(
+        Driver::request(&mut game, u64::MAX).reason,
+        Reason::Mana { .. }
+    ));
+    let raw = game.snapshot().unwrap();
+    assert!(raw.contains(r#""mana":"repeated""#));
+    Game::restore(game.prepared.as_ref().clone(), &raw).unwrap();
+    game
 }
 
 /// Substitute each observed-value variant in a saved resolution check to
@@ -1798,6 +1840,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             registered_move_capture(),
             restricted_mana_pool(),
             suspended_copy_targets(),
+            suspended_repeated_mana(),
         ])
         .chain(suspended_replacement_order())
         .chain(mana_riders())

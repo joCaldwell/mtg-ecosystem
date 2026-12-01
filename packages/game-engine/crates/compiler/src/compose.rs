@@ -1454,6 +1454,7 @@ fn compose_face(
                     labels.activated.push(label);
                 }
                 ast::Ability::Activated(ability) => {
+                    let immediate = is_mana_activation(&typed_blocks[block])?;
                     let ast::AbilityActivated {
                         ability_word: word,
                         restriction,
@@ -1492,10 +1493,9 @@ fn compose_face(
                         .as_ref()
                         .filter(|r| r.once_each_turn && r.window.is_none())
                         .map(|_| ManaActivationRestriction::OnceEachTurn);
-                    // CR 602.2b, 700.2: modes are chosen as the ability is
-                    // activated; a mana ability has no modes here.
+                    // CR 602.2b, 700.2: the stack routes choose modes as
+                    // the ability is activated.
                     if modal::declared(&effects) {
-                        modal::reject_mana_modes(&effects)?;
                         if !cost_changes.is_empty() {
                             return Err(unsupported(
                                 "compose.block",
@@ -1532,15 +1532,16 @@ fn compose_face(
                         definition.activated.push(ability);
                         return printed::choices_printed(text, &typed_blocks[block], &segments);
                     }
-                    if let Some(mana) =
-                        conditional_mana::lower(&effects, &costs, kind, block, &|path| {
-                            resolution.control_player(
-                                block,
-                                &typed_blocks[block],
-                                path,
-                                Context::Activated,
-                            )
-                        })?
+                    if immediate
+                        && let Some(mana) =
+                            conditional_mana::lower(&effects, &costs, kind, block, &|path| {
+                                resolution.control_player(
+                                    block,
+                                    &typed_blocks[block],
+                                    path,
+                                    Context::Activated,
+                                )
+                            })?
                     {
                         if spell_kind
                             || restriction.is_some()
@@ -1557,16 +1558,24 @@ fn compose_face(
                     // CR 605.1a, 605.3b: mana abilities use the complete
                     // typed cost, production and restriction, without
                     // resolution-time control.
-                    let mana = if peeled.is_plain() {
-                        lower_mana_ability(
-                            &costs,
-                            &peeled.sentences,
-                            mana_restriction,
-                            block,
-                            kind,
-                            &|noun| card.is_self(noun),
-                            Some(definition.triggered.len() as u32),
-                        )?
+                    let mana = if immediate {
+                        if !peeled.is_plain() {
+                            return Err(unsupported("mana.activation", "unsupported mana control"));
+                        }
+                        Some(
+                            lower_mana_ability(
+                                &costs,
+                                &peeled.sentences,
+                                mana_restriction,
+                                block,
+                                kind,
+                                &|noun| card.is_self(noun),
+                                Some(definition.triggered.len() as u32),
+                            )?
+                            .ok_or_else(|| {
+                                unsupported("mana.activation", "unproved mana production")
+                            })?,
+                        )
                     } else {
                         None
                     };
