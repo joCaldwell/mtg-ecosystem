@@ -27,14 +27,10 @@ fn main() {
     // paths so repairing an input retriggers the build.
     // https://doc.rust-lang.org/cargo/reference/build-scripts.html#rerun-if-changed
     println!("cargo:rerun-if-changed={}", root.join("catalogs").display());
-    let mut files: BTreeSet<PathBuf> = [
-        "accepted-archives.json",
-        "provenance.json",
-        "archive-manifest-phase1-r5.json",
-    ]
-    .into_iter()
-    .map(PathBuf::from)
-    .collect();
+    let mut files: BTreeSet<PathBuf> = ["accepted-archives.json", "provenance.json"]
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
     let mut provenances = BTreeSet::from([PathBuf::from("provenance.json")]);
     if let Ok(entries) = fs::read_dir(root.join("catalogs")) {
         for entry in entries.flatten() {
@@ -78,9 +74,6 @@ fn main() {
         }
     }
     generated += "];\n";
-    let header =
-        fs::read_to_string(root.join("archive-manifest-phase1-r5.json")).unwrap_or_default();
-    generated += &format!("pub const MANIFEST: &str = {header:?};\n");
     fs::write(
         PathBuf::from(env::var("OUT_DIR").unwrap()).join("fixtures.rs"),
         generated,

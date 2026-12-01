@@ -121,7 +121,6 @@ const INPUT_KEYS: &[(&str, &[&str])] = &[
         "/r6",
         &[
             "archiveManifest",
-            "legacyArchive",
             "rulesPath",
             "legacyRows",
             "printed",
@@ -149,7 +148,6 @@ const LOCATION_FIELDS: &[&str] = &[
     "/paperEvidence/path",
     "/archive/file",
     "/r6/archiveManifest",
-    "/r6/legacyArchive",
     "/r6/rulesPath",
 ];
 
@@ -165,14 +163,13 @@ pub struct FrozenInputs {
     pub rules: RulesPin,
     pub reader: ReaderPin,
     pub archive: ArchivePin,
-    r6: R6InputPins,
+    r6: ArchiveInputPins,
     pub compiler: CompilerPin,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct R6InputPins {
+struct ArchiveInputPins {
     archive_manifest: String,
-    legacy_archive: String,
     rules_path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     legacy_rows: Option<LegacyRows>,
@@ -259,7 +256,7 @@ fn check_keys(manifest: &Value) -> Result<(), CompileError> {
         != Some(u64::from(INPUTS_SCHEMA_VERSION))
     {
         return Err(input(format!(
-            "manifest schemaVersion must be {INPUTS_SCHEMA_VERSION}; schema 1 named the frozen R5 cut"
+            "manifest schemaVersion must be {INPUTS_SCHEMA_VERSION}"
         )));
     }
     for (pointer, keys) in INPUT_KEYS {
@@ -332,7 +329,6 @@ impl FrozenInputs {
         }
         for (pointer, value) in [
             ("/r6/archiveManifest", &r6.archive_manifest),
-            ("/r6/legacyArchive", &r6.legacy_archive),
             ("/r6/rulesPath", &r6.rules_path),
         ] {
             relative(value, pointer)?;
@@ -519,7 +515,7 @@ fn check_registration(inputs: &FrozenInputs) -> Result<&'static AcceptedArchive,
             ))
         })?;
     crate::ingest::current_cut(registered).map_err(fail)?;
-    if registered.file_sha256.as_deref() != Some(archive.sha256.as_str()) {
+    if registered.file_sha256 != archive.sha256 {
         return Err(fail(format!(
             "pinned archive sha256 {} is not the registered full-file pin",
             archive.sha256
@@ -534,11 +530,12 @@ fn check_registration(inputs: &FrozenInputs) -> Result<&'static AcceptedArchive,
         ));
     }
     let r6 = &inputs.r6;
-    let pins = registered
-        .r6
-        .as_ref()
-        .filter(|_| !registered.pending && !registered.candidate)
-        .ok_or_else(|| fail("schema 2 requires a promoted schema-5 registration".into()))?;
+    if registered.candidate {
+        return Err(fail(
+            "schema 2 requires a promoted schema-5 registration".into(),
+        ));
+    }
+    let pins = &registered.pins;
     // The first registration of a cut is its exact D0; later ones of the
     // same cut are grammar cuts with listed row changes.
     let base = accepted_archives()
@@ -735,8 +732,6 @@ fn generate_archive(
     let rules = base.join(&r6.rules_path);
     let length = regular_file(&rules, "rules", CompileError::Input)?;
     verify_file(&rules, "rules", length, &inputs.rules.sha256)?;
-    let legacy = base.join(&r6.legacy_archive);
-    regular_file(&legacy, "legacy archive", CompileError::Input)?;
     let reader = |e: io::Error| CompileError::Reader(e.to_string());
     let scratch = loop {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -758,8 +753,6 @@ fn generate_archive(
         .arg(base.join(&inputs.paper_evidence.path))
         .arg("--rules")
         .arg(rules)
-        .arg("--legacy-baseline")
-        .arg(legacy)
         .arg("--output")
         .arg(scratch.path())
         .arg("--expect-source")

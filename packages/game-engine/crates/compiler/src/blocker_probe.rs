@@ -166,7 +166,7 @@ fn rebuild(face: &mut ParseResult) {
 }
 
 fn read(row: &VerifiedRow, plan: &Plan) -> Result<CardSource, Failure> {
-    let mut card = crate::ingest::read_card(row.card_input())?;
+    let mut card = crate::ingest::read_card(row)?;
     for (face, block, pointer, segment) in &plan.steps {
         let line = &mut card.faces[*face].1.lines[*block];
         remove_pointer(&mut line.ability, pointer);
@@ -417,7 +417,7 @@ fn blocker_probe() {
             return Ok(());
         }
         probe::with(|p| *p = probe::Probe::default());
-        let mut line = if crate::compose::lower(accepted, row.card_input()).is_ok() {
+        let mut line = if crate::compose::lower(accepted, row).is_ok() {
             lowered += 1;
             json!({"status": "lowers"})
         } else {

@@ -12,7 +12,7 @@ import type { ParseCardResult } from "../packages/oracle-parser/src/ast.ts";
 import { readCards, type ScryfallCard } from "./lib/scryfall.ts";
 import { SCOPE, identity, sha256, sourceIdentity } from "./validate-parser.ts";
 import { loadPaperEvidence, paperExclusion, type PaperEvidence } from "./lib/paper-evidence.ts";
-import { frozenSource, inputPath } from "./lib/inputs.ts";
+import { archiveBaselinePin, frozenSource, inputPath } from "./lib/inputs.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const CANDIDATE_OUTPUT = path.join(ROOT, "generated/oracle-ast-phase1-r7-candidate.jsonl");
@@ -216,14 +216,13 @@ async function main(): Promise<void> {
   if ((expectSource === undefined) !== (expectGenerator === undefined))
     throw new Error("--expect-source and --expect-generator go together");
   const expect = expectSource && expectGenerator ? { sourceSha256: expectSource, generatorSha256: expectGenerator } : undefined;
-  const baseline = options.get("--legacy-baseline");
   const verify = options.get("--verify-candidate");
   const rules = options.get("--rules");
-  if (!baseline) throw new Error("--legacy-baseline must name the pinned R6 archive");
   if (verify && expect) throw new Error("--expect-source applies only to writing a candidate");
-  if (verify && options.size !== 2)
+  if (verify && [...options.keys()].some(key => key !== "--verify-candidate" && key !== "--legacy-baseline"))
     throw new Error("--verify-candidate takes only --legacy-baseline in addition to its candidate path");
   const { checkR7Candidate, writeR7Candidate } = await import("./archive-r7.ts");
+  const baseline = options.get("--legacy-baseline") ?? inputPath(archiveBaselinePin().file);
   if (verify) {
     console.log(JSON.stringify(await checkR7Candidate(baseline, verify, d0), null, 2));
     return;

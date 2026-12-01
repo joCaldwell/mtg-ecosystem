@@ -555,7 +555,7 @@ const BLOCKS_FAILED: &str = "blocks failed";
 
 pub(super) fn lower(
     archive: &AcceptedArchive,
-    record: CardInput<'_>,
+    record: &VerifiedRow,
 ) -> Result<Definition, Failure> {
     compose(archive, record, None)
 }
@@ -564,7 +564,7 @@ pub(super) fn lower(
 /// the card-wide binding checks are recorded instead of returned, so the
 /// first block that also fails is named rather than hidden behind them. The
 /// definition built under deferred checks is discarded; only `lower` admits.
-pub(super) fn blockers(archive: &AcceptedArchive, record: CardInput<'_>) -> Blockers {
+pub(super) fn blockers(archive: &AcceptedArchive, record: &VerifiedRow) -> Blockers {
     let mut found = Blockers::default();
     if let Err(failure) = compose(archive, record, Some(&mut found))
         && !(failure.path == "compose" && failure.reason == BLOCKS_FAILED)
@@ -591,7 +591,7 @@ fn binding_gate(
 
 fn compose(
     archive: &AcceptedArchive,
-    record: CardInput<'_>,
+    record: &VerifiedRow,
     deferred: Option<&mut Blockers>,
 ) -> Result<Definition, Failure> {
     compose_card(archive, ingest::read_card(record)?, deferred)

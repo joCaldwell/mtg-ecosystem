@@ -7,7 +7,7 @@ import {
 } from "../src/index.ts";
 import { replayNormalizationEdits } from "../src/printed/replay.ts";
 import { rewriteSourcePronouns, sourcePronounRewrites } from "../src/source-pronouns.ts";
-import { normalizeOracleText as legacyNormalize } from "./support/legacy-normalize.ts";
+import { normalizeOracleText as legacyNormalize } from "./support/reference-normalize.ts";
 
 interface Vector {
   id: string;

@@ -425,7 +425,7 @@ fn foundations_artifact_with_catalog(catalog: Catalog) -> BulkArtifact {
         rules_edition: RULES_EDITION.into(),
         rules_sha256: RULES_SHA256.into(),
         producer_build_id: producer.clone(),
-        archive_sha256: archive.file_sha256.clone().unwrap(),
+        archive_sha256: archive.file_sha256.clone(),
         archive_manifest_sha256: archive.manifest_sha256.clone(),
         parser_revision: archive.parser_revision.clone(),
         parser_source_sha256: archive.parser_source_sha256.clone(),

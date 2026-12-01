@@ -200,13 +200,13 @@ cache may be refreshed separately from these pins.
 Pool B code, curated lists and the captured ROCm requirements live under
 `packages/game-engine/rl/`. Recreate the environment with CPython 3.14.10 `-m
 venv` and install `requirements.lock.txt` from that environment. To build Pool B
-from the locked precons and the R5 legality snapshot, use coverage's records
-and blockers TSVs as `RECORDS` and `BLOCKERS`:
+from the locked precons and the current archive's legality snapshot, use that
+archive's coverage TSVs as `RECORDS` and `BLOCKERS`.
 
 ```sh
 cache=$(python3 scripts/inputs.py materialize mtgjson)
-r5=$(python3 scripts/inputs.py path oracle-ast-phase1-r5.jsonl)
-python3 packages/game-engine/rl/poolb.py "$cache/mtgjson" RECORDS BLOCKERS OUT "$r5"
+archive=$(python3 scripts/inputs.py path "$CURRENT_ARCHIVE_NAME")
+python3 packages/game-engine/rl/poolb.py "$cache/mtgjson" RECORDS BLOCKERS OUT "$archive"
 ```
 
 `engine-cache.py status|list|check` reports and bounds the per-worktree Cargo

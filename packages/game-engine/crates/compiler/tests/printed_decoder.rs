@@ -206,7 +206,7 @@ struct Capture<'a> {
 }
 
 #[test]
-#[ignore = "requires the frozen MTG_R5_ARCHIVE, Node, and the parser's locked dependencies"]
+#[ignore = "requires the locked current archive (MTG_PRINTED_VERIFIER_ROWS), Node, and the parser's locked dependencies"]
 fn round_trips_frozen_capture_sample_and_witness_groups() {
     const WITNESS_GROUPS: &[&[&str]] = &[
         &["Boseiju, Who Shelters All"],
@@ -214,7 +214,8 @@ fn round_trips_frozen_capture_sample_and_witness_groups() {
         &["Junk Diver", "Terastodon"],
         &["Secret Rendezvous", "Wedgelight Rammer"],
     ];
-    let archive = std::env::var_os("MTG_R5_ARCHIVE").expect("set MTG_R5_ARCHIVE");
+    let archive =
+        std::env::var_os("MTG_PRINTED_VERIFIER_ROWS").expect("set MTG_PRINTED_VERIFIER_ROWS");
     let archive = Path::new(ROOT).join(archive).canonicalize().unwrap();
     let output = Command::new("node")
         .current_dir(ROOT)
