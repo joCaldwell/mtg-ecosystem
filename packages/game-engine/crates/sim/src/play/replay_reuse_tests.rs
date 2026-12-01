@@ -47,7 +47,17 @@ fn verified_replay_rejects_forged_terminal_facts() {
         }
     ));
     let mut e = retained(&game, config);
-    assert_eq!(verify_replay(&catalog, &e).unwrap().losses, e.losses);
+    let verified = verify_replay(&catalog, &e).unwrap();
+    assert_eq!(verified.losses, e.losses);
+    // Concessions are the report's one loss reason outside `PlayerLossReason`.
+    assert_eq!(
+        verified.report(&e.final_state_sha256)["losses"],
+        serde_json::json!([
+            {"seat": 1, "reason": "conceded"},
+            {"seat": 2, "reason": "conceded"},
+            {"seat": 3, "reason": "conceded"},
+        ])
+    );
     e.winner = Some(PlayerId(1));
     assert_eq!(
         verify_replay(&catalog, &e).err().unwrap(),
@@ -108,9 +118,29 @@ fn foundations_stream_delivers_every_record_through_terminal_triggers() {
         evidence.survivor_counts,
         survivor_counts(&detailed).unwrap()
     );
+    let verified = verify_replay(&catalog, &evidence).unwrap();
+    assert_eq!(verified.losses, evidence.losses);
+    // The report names each departed seat's verified reason and turn, in
+    // commit order. The last loss ends the game, so it falls on the final turn.
+    let report = verified.report(&evidence.final_state_sha256);
+    let rows = report["losses"].as_array().unwrap();
+    assert_eq!(rows.len(), evidence.losses.len());
+    let mut previous = 1;
+    for (row, (seat, reason)) in rows.iter().zip(&evidence.losses) {
+        assert_eq!(row["seat"], serde_json::json!(seat));
+        assert_eq!(row["reason"], serde_json::json!(reason));
+        let turn = row["turn"].as_u64().unwrap();
+        assert!(previous <= turn && turn <= evidence.turns);
+        previous = turn;
+    }
+    assert_eq!(previous, evidence.turns);
+    let departed: Vec<_> = evidence.losses.iter().map(|(seat, _)| *seat).collect();
     assert_eq!(
-        verify_replay(&catalog, &evidence).unwrap().losses,
-        evidence.losses
+        (0..4)
+            .map(PlayerId)
+            .filter(|seat| !departed.contains(seat))
+            .collect::<Vec<_>>(),
+        evidence.surviving_seats
     );
     assert!(
         detailed

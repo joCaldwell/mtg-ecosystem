@@ -354,6 +354,7 @@ mod tests {
                         "state_sha256": evidence.final_state_sha256,
                         "outcome_verification": "resource_truncation",
                         "resource_fault": resource_fault,
+                        "losses": [],
                     })
                 );
             });

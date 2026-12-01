@@ -94,6 +94,9 @@ jq -e --arg class "$class" --slurpfile game "$run/game.json" --slurpfile replay 
     and .resource_fault == $replay[0].resource_fault
     and .state_sha256 == $game[0].final_state_sha256 and .accepted_inputs == $game[0].decisions
 ' "$run/live-replay.json" >/dev/null
+# Each seat that left, with its verified reason and the turn it left (a
+# concession has no turn). Seats not listed survived.
+jq -r '.losses[] | "seat \(.seat): \(.reason)" + (if .turn then ", turn \(.turn)" else "" end)' "$run/replay.json" >&2
 if [[ $class == resource_truncation ]]; then
     echo "Verified resource truncation ($(jq -r .outcome "$run/game.json")), not a finished game: $seed_domain seed $seed: $run" >&2
 else
