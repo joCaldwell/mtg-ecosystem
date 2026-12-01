@@ -119,7 +119,8 @@ fn opalescence_sizes_each_enchantment_by_its_mana_value() {
         assert!(!creature(&g, card), "{index}");
         assert!(matches!(g.current(card).unwrap().zone, Zone::Battlefield));
     }
-    assert_eq!(pt(&g, bears), (3.into(), 2.into()));
+    // Sun Clasp: "Enchanted creature gets +1/+3."
+    assert_eq!(pt(&g, bears), (3.into(), 5.into()));
     checked(&g);
 }
 
@@ -128,16 +129,23 @@ fn opalescence_sizes_each_enchantment_by_its_mana_value() {
 /// and keeps its ability in both.
 #[test]
 fn humility_and_opalescence_apply_in_timestamp_order() {
+    // The second enchantment is cast, so it has the later timestamp.
     let order = |first: &str, second: &str| {
-        with(
+        let mut g = with(
             board(&[OPALESCENCE, HUMILITY]),
             &[
                 (first, 0, false),
-                (second, 0, false),
+                (second, 0, true),
                 ("Rhystic Study", 0, false),
                 ("Grizzly Bears", 0, false),
+                ("Plains", 0, false),
+                ("Plains", 0, false),
+                ("Plains", 0, false),
+                ("Plains", 0, false),
             ],
-        )
+        );
+        cast_on(&mut g, 1, &[], &[4, 5, 6, 7]);
+        g
     };
     // Humility later: every creature, Humility included, is 1/1.
     let g = order("Opalescence", "Humility");
@@ -168,14 +176,18 @@ fn march_sizes_each_noncreature_artifact_by_its_mana_value() {
     let mut g = with(
         board(&[MARCH_OF_THE_MACHINES]),
         &[
-            ("March of the Machines", 0, false),
+            ("March of the Machines", 0, true),
             ("Darksteel Relic", 0, false),
             ("Izzet Signet", 0, false),
             ("Icy Manipulator", 0, false),
             ("Darksteel Myr", 0, false),
+            ("Island", 0, false),
+            ("Island", 0, false),
+            ("Island", 0, false),
+            ("Island", 0, false),
         ],
     );
-    settle(&mut g, &[]);
+    cast_on(&mut g, 0, &[], &[5, 6, 7, 8]);
     assert!(matches!(
         g.current(object(&g, 1)).unwrap().zone,
         Zone::Graveyard { .. }
