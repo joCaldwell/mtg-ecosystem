@@ -379,8 +379,10 @@ fn a_sacrificed_trigger_source_still_counters_the_cast_spell() {
 /// - Grave Peril and Flame-Kin War Scout pass the account (the sacrificed
 ///   source is not "that creature"), but destroy and damage on the event's
 ///   object stop at their own lowering codes, which are not this rule's.
-/// - Olivia's "it gains haste" binds the discarded card, the move's own
-///   result, which stays `ref:moved`.
+/// - Olivia's "it gains haste" means "that creature", the entered creature,
+///   but the account binds it to the discarded card, the move's own result.
+///   That mis-binding predates this rule and only rejects (`ref:moved`); a
+///   fix that binds it correctly is not a regression of this pin.
 #[test]
 fn actions_after_a_disjoint_move_outside_this_rule_stay_located() {
     for (raw, path, reason) in [
