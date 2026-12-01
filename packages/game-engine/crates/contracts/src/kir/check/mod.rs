@@ -232,7 +232,7 @@ fn battlefield_target_atom(atom: &Atom, top: bool) -> Result<(), KirError> {
 }
 
 /// Characteristics available to both live and preserved chosen-cost readers.
-/// A tap can also read token identity; discard and exile take cards.
+/// Battlefield costs can also read token identity; discard and exile take cards.
 pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
     filter.0.iter().all(|atom| match atom {
         Atom::AnyType { kinds } => !kinds.is_empty(),
@@ -999,6 +999,23 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
     }
 
+    /// CR 608.2d, 118.12: the one named player who decides an optional
+    /// action or a payment, already admitted by [`Self::control_player`].
+    /// CR 608.2b: a target player decides only as the program's one
+    /// required target, so an illegal one leaves nothing to resolve; core
+    /// records a departed decider as unable (CR 800.4a).
+    fn decider(&self, player: &PlayerExpr) -> Result<(), KirError> {
+        match player {
+            PlayerExpr::Is {
+                who: Ref::Target { .. },
+            } if !matches!(self.env.targets, [only] if !only.announcement.optional) => {
+                unaudited("target decider beside other targets")
+            }
+            PlayerExpr::Is { .. } => Ok(()),
+            _ => unaudited("optional choice on behalf of another player"),
+        }
+    }
+
     fn control_player(&mut self, player: &PlayerExpr, single: bool) -> Result<(), KirError> {
         self.player(player)?;
         if self.scan {
@@ -1628,8 +1645,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                 } else {
                     self.control_player(chooser, !own_draw)?;
-                    if !self.scan && !chooser.is_you() && !own_draw && !own_copy {
-                        return unaudited("optional choice on behalf of another player");
+                    if !self.scan && !own_draw && !own_copy {
+                        self.decider(chooser)?;
                     }
                 }
                 // CR 118.3, 608.2d: the continuation decides before asking
@@ -1882,15 +1899,22 @@ impl<'a, 'e> Walk<'a, 'e> {
                                 minimum_power: None,
                                 another: false,
                             }),
-                    } if payer.is_you() => match action {
-                        ChosenCostAction::Sacrifice if *filter == Pred::creatures() => {}
+                    } => match action {
+                        // CR 701.21a: the payer sacrifices a creature they
+                        // control; core offers only those.
+                        ChosenCostAction::Sacrifice if *filter == Pred::creatures() => {
+                            self.decider(payer)?
+                        }
+                        // A hidden hand's eligible cards are offered privately
+                        // only to "you" (CR 402.3).
                         ChosenCostAction::Discard
-                            if matches!(
-                                filter.0.as_slice(),
-                                [Atom::Type {
-                                    kind: CardKind::Artifact
-                                }]
-                            ) => {}
+                            if payer.is_you()
+                                && matches!(
+                                    filter.0.as_slice(),
+                                    [Atom::Type {
+                                        kind: CardKind::Artifact
+                                    }]
+                                ) => {}
                         _ => return unaudited("unsupported resolution object payment"),
                     },
                     _ => return unaudited("unsupported resolution payment"),
