@@ -18,7 +18,6 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'packages/game-engine/tests/fixtures'
 MATERIALIZED = ROOT / 'generated' / 'inputs'
 TARGET_DECKS = ROOT / 'packages/game-engine/rl/data/phase1-target-decks.json'
-CURRENT_COMPILE_INPUTS = FIXTURES / 'compile-inputs-grammar-batch-r7-2.json'
 
 
 class Pin(NamedTuple):
@@ -90,8 +89,19 @@ def input_path(name):
     return path
 
 
+def current_compile_inputs():
+    """The compile manifest of the newest registered cut (as Rust's current_cut)."""
+    registry = json.loads((FIXTURES / 'accepted-archives.json').read_bytes())
+    newest = [entry for entry in registry if entry['cut'] == 'r7'][-1]['manifest_sha256']
+    matches = [path for path in sorted(FIXTURES.glob('compile-inputs-*.json'))
+               if json.loads(path.read_bytes()).get('archive', {}).get('headerSha256') == newest]
+    if len(matches) != 1:
+        raise ValueError(f'newest registered header {newest} has no unique compile inputs')
+    return matches[0]
+
+
 def current_archive():
-    return input_path(json.loads(CURRENT_COMPILE_INPUTS.read_bytes())['archive']['file'])
+    return input_path(json.loads(current_compile_inputs().read_bytes())['archive']['file'])
 
 
 def select_names(names, pins):

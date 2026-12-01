@@ -7,13 +7,40 @@ const GRAMMAR_BATCH_TWO: &str =
 const R7: &str = include_str!("../../../../tests/fixtures/compile-inputs-phase1-r7.json");
 const BATCH_ONE: &str =
     include_str!("../../../../tests/fixtures/compile-inputs-grammar-batch-r7-1.json");
-/// The newest registered R7 header: the only whole-archive compile input.
-const CURRENT: &str =
-    include_str!("../../../../tests/fixtures/compile-inputs-grammar-batch-r7-2.json");
 const PRODUCER: &str = "0000000000000000000000000000000000000000000000000000000000000001";
 
+/// The newest registered R7 header, the only whole-archive compile input.
+/// `scripts/archive-cut.py register` adds its row and compile inputs.
+fn newest() -> &'static AcceptedArchive {
+    mtg_contracts::accepted_archives()
+        .unwrap()
+        .iter()
+        .rfind(|entry| entry.cut == ArchiveCut::R7)
+        .unwrap()
+}
+
+/// The compile inputs of the newest registered R7 header.
+fn current_text() -> String {
+    let newest = newest();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+    let mut matches = fs::read_dir(&fixtures)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            let name = path.file_name().unwrap().to_string_lossy();
+            name.starts_with("compile-inputs-") && name.ends_with(".json")
+        })
+        .map(|path| fs::read_to_string(path).unwrap())
+        .filter(|text| {
+            strict_read::<Value>(text).unwrap()["archive"]["headerSha256"] == newest.manifest_sha256
+        });
+    let text = matches.next().expect("newest R7 header has compile inputs");
+    assert!(matches.next().is_none(), "newest R7 header has one compile inputs file");
+    text
+}
+
 fn current() -> Value {
-    strict_read(CURRENT).unwrap()
+    strict_read(&current_text()).unwrap()
 }
 
 fn read(manifest: &Value) -> Result<FrozenInputs, CompileError> {
@@ -56,7 +83,7 @@ fn local_manifest(dir: &Path, edit: impl FnOnce(&mut Value)) -> PathBuf {
 fn current_manifest_pins_everything_and_logical_identity_drops_locations() {
     let r7 = current();
     let inputs = read(&r7).unwrap();
-    assert_eq!(inputs.archive.sha256, ARCHIVE_CURRENT_SHA256);
+    assert_eq!(Some(&inputs.archive.sha256), newest().file_sha256.as_ref());
     assert_eq!(inputs.compiler.build_id, None);
     let logical = inputs.logical();
     for pointer in [
@@ -85,8 +112,6 @@ fn current_manifest_pins_everything_and_logical_identity_drops_locations() {
     assert_eq!(registration.cut, ArchiveCut::R7);
     assert!(!registration.candidate && !registration.pending);
 }
-const ARCHIVE_CURRENT_SHA256: &str =
-    "cfc2fc48370a2dcebaf4961e738bd032b0169a8f0067beb327055670a4325097";
 
 /// R5 and R6 are frozen: their tracked inputs stay as pins, but the
 /// whole-archive compile rejects them before reading any file.
@@ -247,7 +272,7 @@ printf 'generated archive' > "$2"
 fn oversized_manifest_rejects_before_decoding() {
     let dir = scratch("input-limit");
     let manifest = dir.join("inputs.json");
-    let mut bytes = CURRENT.as_bytes().to_vec();
+    let mut bytes = current_text().into_bytes();
     bytes.resize(INPUTS_MAX_BYTES as usize + 1, b' ');
     fs::write(&manifest, bytes).unwrap();
     assert_eq!(
@@ -351,7 +376,7 @@ fn malformed_pins_reject_before_any_file_is_read() {
             "{pointer}"
         );
     }
-    let duplicate = CURRENT.replacen("\"scope\":", "\"scope\": \"x\", \"scope\":", 1);
+    let duplicate = current_text().replacen("\"scope\":", "\"scope\": \"x\", \"scope\":", 1);
     assert!(matches!(
         FrozenInputs::read(&duplicate),
         Err(CompileError::Input(e)) if e.contains("duplicate")

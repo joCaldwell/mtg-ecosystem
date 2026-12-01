@@ -114,8 +114,7 @@ Its schema-5 manifest declares `executable: false` and pins the corpus, paper
 evidence, parser source, rules, scope, printed contract, name catalog and
 capture counts. Its `baseline` pins the header and file hashes of the cached
 R6 grammar-batch-2 cut. Each R7 cut's compile-input fixture owns its input pins; the
-[newest](../packages/game-engine/tests/fixtures/compile-inputs-grammar-batch-r7-2.json)
-is the current one.
+newest registered cut is the current one.
 
 Each row retains the complete Scryfall object, source index, Oracle identity
 and source hash. The writer emits rows in input order:
@@ -145,15 +144,9 @@ duplicate keys, enforce unsigned 32-bit wire integers and check tuple arity
 and range order. Rust's Serde field order can differ from the archive writer's
 order, so decoder round trips establish JSON value equality.
 
-Write an R7 candidate with the pinned local snapshots and a fresh output path:
-
-```sh
-sh scripts/engine-env.sh node scripts/archive-parser.ts \
-  --legacy-baseline "$(python3 scripts/inputs.py path oracle-ast-grammar-batch2-candidate.v3.jsonl)" \
-  --output NEW-candidate.jsonl
-```
-
-A later R7 cut adds `--legacy-rows changed`; its D0 lists every changed row.
+[`archive-cut.py build`](game-engine-architecture.md#register-a-cut) runs the
+writer (`scripts/archive-parser.ts`) over the locked snapshots with
+`--legacy-rows changed` into a fresh output path.
 
 `--input PATH`, `--paper-evidence PATH` and `--rules PATH` override the
 [locked](game-engine-development.md#storage-and-cleanup) Oracle snapshot, paper
@@ -162,10 +155,7 @@ and publishes the candidate exclusively after the header and original source
 and evidence snapshots are visible. A parser or printed generator identity
 change during generation prevents publication.
 
-D0 and per-cut registration are transitional: the
-[direction](game-engine-rework.md#archive-cuts-and-certification) is one pinned
-source parsed by the current parser with regression tests on what changed. Until
-that follow-up lands, cuts still pass D0. D0 streams the candidate and the pinned R6 baseline. It checks the baseline
+D0 streams the candidate and the pinned R6 baseline. It checks the baseline
 header hash, file hash and length, then requires exact row bytes after removing
 the four retired binder fields from each R6 row. Exclusions retain their full
 bytes. D0 independently checks source and AST hash preimages, the source record

@@ -325,16 +325,19 @@ $SIM catalog extract ARCHIVE.jsonl packages/game-engine/tests/fixtures/provenanc
 $SIM catalog verify ARCHIVE.jsonl packages/game-engine/tests/fixtures/provenance.json
 ```
 
-#### Promote or re-pin R6
+#### Register a cut
 
-**Transitional** until the archive-cut follow-up lands. After reviewing a
-candidate's D0 receipt and producer commit, run
-`sh scripts/promote-archive-cut.sh CANDIDATE D0 --r5 R5 --sim SIM
---producer-revision COMMIT --out NEW_DIR`, adding `--grammar-cut NAME
---previous-r6 PATH` and one `--fixture ORACLE_ID` per witness for a listed grammar
-cut (the same flags promote later R7 cuts over their baseline). The script
-installs fixtures, registry and provenance only if every exact row matches.
-`scripts/compare-archive-cut.py` compares cuts (`d1`, `d2`, `fixtures`).
+`python3 scripts/archive-cut.py` owns cuts. `build NAME` parses the locked
+Oracle snapshot with the committed parser into a new cached file. `register
+NAME --fixture ORACLE_ID... --sim SIM` re-runs D0 against the build receipt,
+runs `catalog extract` and `verify --promotion` (the full printed verifier over
+every row), then adds the new lock
+entry, input-store copy, registry row, header, compile inputs and witness
+fixtures under `phase1-r7/HEADER/`. It refuses a name, archive or header that
+is already registered, so registered cuts are immutable; the newest registered
+R7 row is the current cut. `report OLD NEW` lists the rows whose status, AST or
+evidence changed, the affected witness fixtures and a `changed-ids.txt` for
+`blocker-probe.py run --only`.
 
 #### Rust printed evidence
 

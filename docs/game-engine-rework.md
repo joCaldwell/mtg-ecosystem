@@ -155,9 +155,8 @@ per-cut registration) and the TS↔Rust printed-evidence certification
 **Until the follow-up tooling lands**, the current contracts still apply:
 
 - The compiler, whole-archive compile, bulk and coverage tools accept only the
-  registered R7 cut. A new grammar cut is written, compared and registered as
-  the [parser](oracle_parser.md#ast-archive) and
-  [catalog](game-engine-architecture.md#promote-or-re-pin-r6) contracts describe.
+  newest registered R7 cut. A new cut is built, registered and compared with
+  [`archive-cut.py`](game-engine-architecture.md#register-a-cut).
 - Intake applies [P1–P10](game-engine-architecture.md#rust-printed-evidence) to R6
   and R7 rows before lowering.
 - R5 stays byte-pinned and must never be regenerated: tree
