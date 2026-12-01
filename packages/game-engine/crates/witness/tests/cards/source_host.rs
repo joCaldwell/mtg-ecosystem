@@ -1,0 +1,406 @@
+//! The ability's source and the permanent it is attached to, as mentions.
+//! CR 113.7a, 301.5f, 303.4m, 400.7, 608.2h, 611.2c, 704.5m.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use mtg_compiler::CompileResult;
+use mtg_contracts::kir::{CombatProhibitionScope, CombatRequirement, Ref, Tiers, definition_tiers};
+use mtg_core::testkit::*;
+
+macro_rules! frozen {
+    ($id:literal) => {
+        include_str!(concat!(
+            "../../../../tests/fixtures/phase1-r7/1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42/",
+            $id,
+            ".json"
+        ))
+    };
+}
+
+const ARMOR_OF_FAITH: &str = frozen!("1c482b20-b423-48ef-b162-53960d43b4f7");
+const CROWN_OF_FLAMES: &str = frozen!("f14fb965-5ebc-427a-a5b8-149f54c64171");
+const HEARTFIRE_IMMOLATOR: &str = frozen!("1e414a4f-6e76-4cbe-9c69-d52852cd5bc0");
+const MANACLES_OF_DECAY: &str = frozen!("69095c25-6ae6-42f5-9c3d-1d8f86f03fae");
+const KELDON_MANTLE: &str = frozen!("170cc0c4-0fba-4751-8613-e934b0438364");
+const SUN_CLASP: &str = frozen!("cb8f5ee4-285a-4c37-adcb-514b3e4bdad3");
+
+fn lowered(name: &str, raw: &str) -> Box<mtg_contracts::Definition> {
+    let result = mtg_witness::compile_pinned(raw);
+    let CompileResult::Lowered { definition } = result else {
+        panic!("{name} must lower: {result:?}");
+    };
+    assert_eq!(definition.name, name);
+    definition.validate().unwrap();
+    assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
+    definition
+}
+
+fn mentions(definition: &mtg_contracts::Definition, reference: Ref) -> bool {
+    let needle = format!("{reference:?}");
+    super::has_verb(definition, |verb| format!("{verb:?}").contains(&needle))
+}
+
+#[track_caller]
+fn rejected(raw: &str, path: &str, reason: &str) {
+    let result = mtg_witness::compile_pinned(raw);
+    assert!(
+        matches!(&result, CompileResult::Unsupported { path: p, reason: r } if p == path && r == reason),
+        "expected {path} rejection {reason}, got {result:?}"
+    );
+}
+
+#[test]
+fn the_attached_host_lowers_across_verbs_on_unrelated_cards() {
+    for (name, raw) in [
+        ("Armor of Faith", ARMOR_OF_FAITH),
+        ("Crown of Flames", CROWN_OF_FLAMES),
+        ("Manacles of Decay", MANACLES_OF_DECAY),
+        (
+            "Freed from the Real",
+            frozen!("03d32ace-dd99-48c6-bcae-9b915d041aef"),
+        ),
+        (
+            "Colossification",
+            frozen!("05c5ee65-651b-4bfb-b57f-305026507135"),
+        ),
+        ("Keldon Mantle", KELDON_MANTLE),
+        (
+            "Quiet Disrepair",
+            frozen!("311666bf-705b-4f78-a0b3-0d5bf46db205"),
+        ),
+        ("Cooped Up", frozen!("3e8bcb44-b875-4fe4-b96f-97a20cbfec93")),
+        ("Sun Clasp", SUN_CLASP),
+        (
+            "Fatal Attraction",
+            frozen!("e5d896f0-78ed-4374-bca0-9b1a70cab86c"),
+        ),
+    ] {
+        assert!(
+            mentions(&lowered(name, raw), Ref::AttachedTo),
+            "{name} acts on its host"
+        );
+    }
+}
+
+#[test]
+fn the_source_lowers_as_a_mention_on_unrelated_cards() {
+    for (name, raw) in [
+        ("Heartfire Immolator", HEARTFIRE_IMMOLATOR),
+        (
+            "Phyrexian War Beast",
+            frozen!("0c93c418-e10b-4a6d-bddb-3b786bb6a928"),
+        ),
+        (
+            "Omnath, Locus of Rage",
+            frozen!("1816eede-c5bd-49df-958f-a3af64cb2932"),
+        ),
+    ] {
+        assert!(
+            mentions(&lowered(name, raw), Ref::Source),
+            "{name} names its source"
+        );
+    }
+}
+
+/// Shapes the account or a lowerer declines stay whole-card rejections.
+#[test]
+fn unsupported_source_and_host_neighbours_reject_where_located() {
+    // "When this artifact is put into a graveyard from the battlefield":
+    // a later "this" names the object that has left.
+    rejected(
+        frozen!("5d19c68d-6eb8-4b34-9f31-c26931e59670"),
+        "account",
+        "account:source:left",
+    );
+    // "Return enchanted creature and this Aura": the host after the source
+    // itself has moved in the same instruction.
+    rejected(
+        frozen!("039e2e39-8f7f-43f2-8448-de35ef7b8dc1"),
+        "account",
+        "account:attached:source-moved",
+    );
+    // A +1/+1 counter on an "enchanted permanent" that need not be a creature.
+    rejected(
+        frozen!("6629e5f3-ac59-48f8-b09c-3b98f59b9922"),
+        "operand",
+        "operand:object:attached:noun",
+    );
+    // "That artifact" after its destruction is the moved target, never the
+    // ability's source.
+    rejected(
+        frozen!("0afc2d2f-4fdb-440f-9c35-45bf103c0437"),
+        "operand",
+        "operand:object:pronoun:moved_target",
+    );
+    // "This Equipment" inside an ability granted to the equipped creature
+    // has no bound source there.
+    rejected(
+        frozen!("940909b2-f59e-4f87-a119-675efd60a5bc"),
+        "/effect/modifiers/0/abilities/0/ability/effects/0/steps/0/on",
+        "ref:self:unbound_source",
+    );
+    // A dies trigger counting the source's counters gets past the source
+    // and stops at the token's parameterized keyword.
+    rejected(
+        frozen!("69facbc7-3859-4716-b627-5199571fb3cf"),
+        "effects.token.keywords",
+        "parameterized keyword",
+    );
+    // An Aura granting its host a quoted ability stays a static-grant gap.
+    rejected(
+        frozen!("020225db-5623-49c2-8cdf-1ec2a05b8b0a"),
+        "static",
+        "static:modifier:grant:quoted",
+    );
+}
+
+fn game(extra: &[(&str, &str)], cards: &[(&str, u8, bool)]) -> Game {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    for (name, raw) in extra {
+        catalog.definitions.push(*lowered(name, raw));
+    }
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let mut board = Board::new(catalog, "source-host-witness")
+        .step(TurnStep::PrecombatMain)
+        .seats(3);
+    for &(name, seat, hand) in cards {
+        board = board.permanent_or_hand(name, seat, seat, hand);
+    }
+    Game::new(board.libraries("Forest", 4).prepare())
+}
+
+fn checked(g: &Game) {
+    g.validate_state().unwrap();
+    let snapshot = g.snapshot().unwrap();
+    assert_eq!(
+        Game::restore((*g.prepared).clone(), &snapshot)
+            .unwrap()
+            .snapshot()
+            .unwrap(),
+        snapshot
+    );
+    assert_recoverable(g.into());
+}
+
+fn enchant(g: &mut Game, aura: u32, host: ObjectId) {
+    Driver::cast(g, CardId(aura));
+    let r = Driver::request(g, u64::MAX);
+    g.respond(r.player, r.id, r.targets(vec![host])).unwrap();
+    mtg_witness::equipped::pay_and_resolve(g, u64::MAX, vec![]);
+    assert_eq!(
+        g.current(Driver::object(g, aura)).unwrap().attached_to,
+        Some(AttachmentHost::Object(host))
+    );
+}
+
+fn activate(g: &mut Game, card: u32, ability: u32, targets: Vec<TargetEntity>) {
+    Driver::action(
+        g,
+        Action::ActivateAbility {
+            object: Driver::object(g, card),
+            ability,
+        },
+    );
+    mtg_witness::equipped::pay_to_priority(g, u64::MAX, targets);
+}
+
+fn resolve_all(g: &mut Game) {
+    mtg_witness::equipped::pay_and_resolve(g, u64::MAX, vec![]);
+}
+
+fn pt(g: &Game, object: ObjectId) -> (Quantity, Quantity) {
+    let c = g.characteristics(object).unwrap();
+    (c.power.unwrap(), c.toughness.unwrap())
+}
+
+/// Crown of Flames returns to hand in response to its own pump: the pump
+/// still reaches the creature it was attached to (CR 608.2h, 113.7a).
+#[test]
+fn a_departed_aura_pumps_its_last_known_host() {
+    let mut g = game(
+        &[("Crown of Flames", CROWN_OF_FLAMES)],
+        &[
+            ("Crown of Flames", 0, true),
+            ("Grizzly Bears", 0, false),
+            ("Mountain", 0, false),
+            ("Mountain", 0, false),
+            ("Mountain", 0, false),
+        ],
+    );
+    let bears = Driver::object(&g, 1);
+    enchant(&mut g, 0, bears);
+    activate(&mut g, 0, 0, vec![]);
+    activate(&mut g, 0, 1, vec![]);
+    checked(&g);
+    resolve_all(&mut g);
+    assert_eq!(
+        g.current(Driver::object(&g, 0)).unwrap().zone,
+        Zone::Hand { owner: PlayerId(0) }
+    );
+    assert_eq!(pt(&g, bears), (Quantity::from(3), Quantity::from(2)));
+    checked(&g);
+}
+
+/// Lightning Bolt kills the host in response to Armor of Faith's pump. The
+/// creature in the graveyard is a new object (CR 400.7), so the pump does
+/// nothing; the Aura has gone too (CR 704.5m).
+#[test]
+fn a_host_that_left_is_not_pumped_again() {
+    let mut g = game(
+        &[("Armor of Faith", ARMOR_OF_FAITH)],
+        &[
+            ("Armor of Faith", 0, true),
+            ("Grizzly Bears", 1, false),
+            ("Lightning Bolt", 0, true),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+            ("Mountain", 0, false),
+        ],
+    );
+    let bears = Driver::object(&g, 1);
+    enchant(&mut g, 0, bears);
+    assert_eq!(pt(&g, bears), (Quantity::from(3), Quantity::from(3)));
+    activate(&mut g, 0, 0, vec![]);
+    Driver::cast(&mut g, CardId(2));
+    mtg_witness::equipped::pay_to_priority(
+        &mut g,
+        u64::MAX,
+        vec![TargetEntity::Object { object: bears }],
+    );
+    checked(&g);
+    resolve_all(&mut g);
+    let graveyard = |owner| Zone::Graveyard {
+        owner: PlayerId(owner),
+    };
+    assert_eq!(g.current(Driver::object(&g, 1)).unwrap().zone, graveyard(1));
+    assert_eq!(g.current(Driver::object(&g, 0)).unwrap().zone, graveyard(0));
+    assert!(g.state.rules.effects.is_empty());
+    checked(&g);
+}
+
+/// Heartfire Immolator is sacrificed as a cost; its damage uses its last
+/// known power (CR 113.7a, 608.2h).
+#[test]
+fn a_sacrificed_source_deals_damage_from_last_known_power() {
+    let mut g = game(
+        &[("Heartfire Immolator", HEARTFIRE_IMMOLATOR)],
+        &[
+            ("Heartfire Immolator", 0, false),
+            ("Grizzly Bears", 1, false),
+            ("Mountain", 0, false),
+        ],
+    );
+    let bears = Driver::object(&g, 1);
+    activate(&mut g, 0, 0, vec![TargetEntity::Object { object: bears }]);
+    checked(&g);
+    resolve_all(&mut g);
+    assert_eq!(
+        g.current(Driver::object(&g, 0)).unwrap().zone,
+        Zone::Graveyard { owner: PlayerId(0) }
+    );
+    assert_eq!(
+        g.current(Driver::object(&g, 1)).unwrap().zone,
+        Zone::Graveyard { owner: PlayerId(1) }
+    );
+    checked(&g);
+}
+
+/// Manacles of Decay stops the creature it enchants from blocking this turn
+/// (CR 611.2c).
+#[test]
+fn a_host_combat_restriction_applies_to_the_enchanted_creature() {
+    let mut g = game(
+        &[("Manacles of Decay", MANACLES_OF_DECAY)],
+        &[
+            ("Manacles of Decay", 0, true),
+            ("Grizzly Bears", 1, false),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+            ("Mountain", 0, false),
+        ],
+    );
+    let bears = Driver::object(&g, 1);
+    enchant(&mut g, 0, bears);
+    let ability = g.definition(CardId(0)).unwrap().activated.len() as u32 - 1;
+    activate(&mut g, 0, ability, vec![]);
+    resolve_all(&mut g);
+    assert!(g.state.rules.effects.iter().any(|effect| matches!(
+        &effect.kind,
+        ResolvedEffectKind::CombatProhibition {
+            affects: CombatProhibitionScope::Target { target },
+            restriction: CombatRequirement::CantBlock,
+        } if *target == bears
+    )));
+    checked(&g);
+}
+
+/// Sun Clasp is activated twice. The first resolution returns its host
+/// to hand and the Aura goes to the graveyard (CR 704.5m); the second
+/// finds that host is a new object in hand and does nothing (CR 400.7,
+/// 608.2h).
+#[test]
+fn a_host_moved_by_its_aura_is_not_moved_again() {
+    let mut g = game(
+        &[("Sun Clasp", SUN_CLASP)],
+        &[
+            ("Sun Clasp", 0, true),
+            ("Grizzly Bears", 0, false),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+        ],
+    );
+    let bears = Driver::object(&g, 1);
+    enchant(&mut g, 0, bears);
+    activate(&mut g, 0, 0, vec![]);
+    activate(&mut g, 0, 0, vec![]);
+    checked(&g);
+    resolve_all(&mut g);
+    assert_eq!(
+        g.current(Driver::object(&g, 1)).unwrap().zone,
+        Zone::Hand { owner: PlayerId(0) }
+    );
+    assert_eq!(
+        g.current(Driver::object(&g, 0)).unwrap().zone,
+        Zone::Graveyard { owner: PlayerId(0) }
+    );
+    checked(&g);
+}
+
+/// Keldon Mantle regenerates its host, which then survives Lightning Bolt
+/// tapped (CR 701.19a).
+#[test]
+fn a_regenerated_host_survives_lethal_damage() {
+    let mut g = game(
+        &[("Keldon Mantle", KELDON_MANTLE)],
+        &[
+            ("Keldon Mantle", 0, true),
+            ("Grizzly Bears", 0, false),
+            ("Lightning Bolt", 0, true),
+            ("Mountain", 0, false),
+            ("Mountain", 0, false),
+            ("Swamp", 0, false),
+            ("Mountain", 0, false),
+        ],
+    );
+    let bears = Driver::object(&g, 1);
+    enchant(&mut g, 0, bears);
+    activate(&mut g, 0, 0, vec![]);
+    resolve_all(&mut g);
+    checked(&g);
+    Driver::cast(&mut g, CardId(2));
+    mtg_witness::equipped::pay_and_resolve(
+        &mut g,
+        u64::MAX,
+        vec![TargetEntity::Object { object: bears }],
+    );
+    let host = g.current(bears).unwrap();
+    assert_eq!(host.zone, Zone::Battlefield);
+    assert!(host.tapped);
+    assert_eq!(
+        g.current(Driver::object(&g, 0)).unwrap().attached_to,
+        Some(AttachmentHost::Object(bears))
+    );
+    checked(&g);
+}

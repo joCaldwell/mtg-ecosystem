@@ -30,6 +30,9 @@ fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failur
     if is_this_permanent(what) && cx.context != Context::Spell {
         return Ok(SetExpr::source());
     }
+    if let Some(object) = attached_host(cx, what, false)? {
+        return Ok(SetExpr::One { object });
+    }
     if let Some(slot) = followup_target(cx, what) {
         return Ok(SetExpr::target(slot));
     }

@@ -77,6 +77,8 @@ pub(super) fn lower(
         lower_board_set(what, cx.context)?
     } else if is_this_creature(what) {
         SetExpr::source()
+    } else if let Some(object) = attached_host(cx, what, true)? {
+        SetExpr::One { object }
     } else if let Some(slot) = continuous::followup_target(cx, what) {
         if keywords == [KeywordAbility::Haste] && !continuous::targets_creature(cx, slot) {
             return Ok(cx.act(Verb::SetCharacteristics {

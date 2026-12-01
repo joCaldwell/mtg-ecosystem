@@ -40,6 +40,12 @@ impl RulesTxn {
                     .bound_object_target(entry, *slot as usize)
                     .ok_or("missing regeneration target")?
             }
+            SetExpr::One {
+                object: Ref::AttachedTo,
+            } => match self.source_host(entry)? {
+                Some(host) => host,
+                None => return Ok(None),
+            },
             _ => return Err("regeneration requires one permanent".into()),
         };
         Ok(self
