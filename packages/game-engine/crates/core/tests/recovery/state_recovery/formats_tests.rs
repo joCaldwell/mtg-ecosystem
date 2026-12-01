@@ -29,7 +29,7 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "6494fa7032aade61b57617cf6c853f6b61b0155f62d3143f0d11bfdf89cc85a9",
+    "929f89b8dea152c5bff3fcaa5707fef19d9e5577f1b0b3fdd3f86941721766ca",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
@@ -1145,6 +1145,8 @@ fn suspended_cast_order() -> Game {
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
         .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Hardened Scales", 0, 0, false)
+        .permanent_or_hand("Doubling Season", 0, 0, false)
         .prepare();
     let mut game = Game::new(prepared);
     let target = Driver::object(&game, 2);

@@ -1,4 +1,4 @@
-//! Locked activation quote and public funding observations across the cost migration.
+//! Locked quotes and public funding observations across the cost migration.
 use super::*;
 
 macro_rules! record {
@@ -18,15 +18,10 @@ const LOGBOOK: &str = record!("d9356199-4ce3-44fa-9463-90fc134088f9");
 const MIRROR_ENTITY: &str = record!("17e905ca-c0bd-473d-95a7-e180ba5fea43");
 const HAWKER: &str = record!("215fd0b4-5817-4335-a0ed-1694e44bde41");
 
-fn funding(game: &Game, index: u32) -> Option<(i32, u8, u8)> {
+fn funding(game: &Game, action: Action<Viewer>) -> Option<(i32, u8, u8)> {
     let o = observation(game, 0);
     let d = o.decision.as_ref().unwrap();
-    let object = game
-        .handle_for(PlayerId(0), Driver::object(game, index))
-        .unwrap();
-    let action = d.index(&Candidate::Action {
-        action: Action::ActivateAbility { object, ability: 0 },
-    })? as usize;
+    let action = d.index(&Candidate::Action { action })? as usize;
     let Step::Choose(choices) = Composer::compose(d, &[], None).unwrap() else {
         panic!("expected priority options")
     };
@@ -38,6 +33,21 @@ fn funding(game: &Game, index: u32) -> Option<(i32, u8, u8)> {
         row.ptr_mask[action],
         masked.ptr_mask[action],
     ))
+}
+
+fn handle(game: &Game, index: u32) -> ObjectHandle {
+    game.handle_for(PlayerId(0), Driver::object(game, index))
+        .unwrap()
+}
+
+fn activation_funding(game: &Game, index: u32) -> Option<(i32, u8, u8)> {
+    funding(
+        game,
+        Action::ActivateAbility {
+            object: handle(game, index),
+            ability: 0,
+        },
+    )
 }
 
 #[test]
@@ -66,7 +76,7 @@ fn activation_funding_projection_matches_shared_quotes() {
         };
         let mut g = Game::new(b.prepare());
         expect(&mut g, 0, Reason::Priority);
-        let projection = funding(&g, 0);
+        let projection = activation_funding(&g, 0);
         assert_eq!(projection, expected);
         observed.push((with_helpers, with_forest, projection));
     }
@@ -78,7 +88,7 @@ fn activation_funding_projection_matches_shared_quotes() {
             .prepare(),
     );
     expect(&mut druid, 0, Reason::Priority);
-    let unfunded = funding(&druid, 0);
+    let unfunded = activation_funding(&druid, 0);
     assert_eq!(unfunded, Some((0, 1, 0)));
 
     let mut g = Game::new(
@@ -90,7 +100,7 @@ fn activation_funding_projection_matches_shared_quotes() {
             .prepare(),
     );
     expect(&mut g, 0, Reason::Priority);
-    let initial = funding(&g, 0);
+    let initial = activation_funding(&g, 0);
     assert_eq!(initial, Some((2, 1, 1)));
     let logbook = Driver::object(&g, 0);
     Driver::action(&mut g, activate(logbook, 0));
@@ -135,4 +145,59 @@ fn activation_funding_projection_matches_shared_quotes() {
         bounds.push((restricted, bound));
     }
     eprintln!("ACTIVATION_NUMBER_BOUND {bounds:?}");
+}
+
+#[test]
+fn cast_funding_projection_matches_shared_quotes() {
+    let mut readings = Vec::new();
+    for (record, name, land, zone, count) in [
+        (
+            record!("24227761-b50e-4b9e-93a2-e82d053b3e3d"),
+            "Fling",
+            "Mountain",
+            Zone::Hand { owner: PlayerId(0) },
+            2,
+        ),
+        (
+            record!("579cbd92-797f-4cdf-91ed-fca7a523eae5"),
+            "Deep Analysis",
+            "Island",
+            Zone::Graveyard { owner: PlayerId(0) },
+            2,
+        ),
+        (
+            record!("fd51dce2-8e8a-4686-910e-1bbc2825d190"),
+            "Radical Idea",
+            "Island",
+            Zone::Graveyard { owner: PlayerId(0) },
+            2,
+        ),
+    ] {
+        for lands in [count - 1, count] {
+            let b = board(&[(record, None)])
+                .card(name, 0, 0, zone.clone())
+                .permanent_or_hand("Grizzly Bears", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, true);
+            let b = (0..lands).fold(b, |b, _| b.permanent_or_hand(land, 0, 0, false));
+            let mut g = Game::new(b.prepare());
+            expect(&mut g, 0, Reason::Priority);
+            let card = handle(&g, 0);
+            let quote = g.quote_cast_cost(PlayerId(0), &card, None).unwrap();
+            assert_eq!(quote.generic, 1.into(), "{name}");
+            assert_eq!(
+                quote.colored,
+                [if land == "Island" { Color::U } else { Color::R }],
+                "{name}"
+            );
+            let funded = lands == count;
+            let projection = funding(&g, Action::Cast { card });
+            assert_eq!(
+                projection,
+                Some((i32::from(funded), 1, u8::from(funded))),
+                "{name}"
+            );
+            readings.push((name, lands, quote, projection));
+        }
+    }
+    eprintln!("CAST_FUNDING {readings:?}");
 }

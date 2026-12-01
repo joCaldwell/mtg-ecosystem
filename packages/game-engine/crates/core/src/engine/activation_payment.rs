@@ -1,4 +1,4 @@
-//! CR 601.2h, 602.2b, 605.3: check and settle complete activation payments.
+//! CR 601.2h, 602.2b, 605.3: check and settle spell and activation payments.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use history_query::{HistoryId, HistoryLedger};
@@ -326,8 +326,9 @@ impl BoundPayment {
                 }
             }
         }
-        // The contract admits one term per slot. A symbolic life payment
-        // adds at most one slot and cannot co-occur with a printed life term.
+        // A cast admits at most one spell term and one graveyard term.
+        // Activations admit at most five nonmana terms. A Phyrexian
+        // payment combines its symbols into at most one additional term.
         debug_assert!(self.terms.len() < u8::BITS as usize);
         let mut permutations_in_order = vec![];
         permutations(
