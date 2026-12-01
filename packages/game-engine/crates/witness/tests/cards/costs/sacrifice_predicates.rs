@@ -131,7 +131,7 @@ fn heartfire_sacrifices_a_creature_or_planeswalker() {
 
 #[test]
 fn ooze_garden_clause_only_excludes_oozes_from_the_cost() {
-    use mtg_contracts::kir::{Atom, CostTerm, ObjectCost, Pred};
+    use mtg_contracts::kir::{Atom, Pred};
 
     // Checked synthetic, clause only. The printed X/X token body is still
     // unsupported. Use Magmaw's damage effect to witness the cost at runtime.
@@ -162,6 +162,8 @@ fn ooze_garden_clause_only_excludes_oozes_from_the_cost() {
             subtype: "Ooze".into(),
         },
     ]);
+    definition.source_labels = None;
+    definition.capabilities = definition.requirements();
     definition.validate().unwrap();
     let mut catalog = FixtureCatalog::Witness.get().clone();
     catalog.definitions.push(*definition);
