@@ -178,10 +178,12 @@ fn overwhelming_stampede_reads_the_greatest_power_once() {
         &lowered(OVERWHELMING_STAMPEDE),
         |verb| matches!(
             verb,
-            Verb::ModifyUntil {
-                change: Change::PowerToughnessX { .. },
-                ..
-            }
+            Verb::Continuous { changes, .. }
+                if changes.iter().any(|change| matches!(
+                    change,
+                    Change::PowerToughness { power, .. }
+                        if !matches!(power, mtg_contracts::kir::Amount::Fixed { .. })
+                ))
         )
     ));
     cast(&mut g, &lands, None);
@@ -284,7 +286,8 @@ fn sanguimancy_draws_and_loses_its_devotion() {
 fn hellkite_igniter_counts_artifacts_for_its_own_pump() {
     let d = lowered(HELLKITE_IGNITER);
     let json = serde_json::to_string(&d.activated).unwrap();
-    assert!(json.contains(r#""delta":"counted""#), "{json}");
+    assert!(json.contains(r#""verb":"continuous""#), "{json}");
+    assert!(json.contains(r#""amount":"count""#), "{json}");
     assert!(!json.contains("announced_x"), "{json}");
 }
 

@@ -6,7 +6,7 @@
 //! decision replays in all trace modes at quanta 1 and u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{
-    Atom, Domain, Node, PlayerExpr, Pred, Ref, SetExpr, Tiers, Verb, definition_tiers,
+    Atom, Change, Domain, Node, PlayerExpr, Pred, Ref, SetExpr, Tiers, Verb, definition_tiers,
 };
 use mtg_contracts::{Definition, Instruction};
 use mtg_core::testkit::*;
@@ -214,10 +214,13 @@ fn a_later_owner_control_effect_overrides_an_earlier_theft() {
 
     let mut forged = g.fork();
     let effect = forged.state.rules.effects.last_mut().unwrap();
-    let ResolvedEffectKind::GainControl { controller, .. } = &mut effect.kind else {
+    let ResolvedEffectKind::Continuous { changes, .. } = &mut effect.kind else {
         panic!("member control effect");
     };
-    *controller = P0;
+    let [ResolvedChange::Controller { player }] = changes.as_mut_slice() else {
+        panic!("member control change");
+    };
+    *player = P0;
     assert!(forged.validate_state().is_err());
 }
 
@@ -348,7 +351,7 @@ fn per_player_forms_stay_bounded() {
     assert!(
         mutate(&|node| {
             if let Node::ForEach { body, .. } = node
-                && let Node::Do(Verb::GainControl {
+                && let Node::Do(Verb::Continuous {
                     what: SetExpr::Matching { filter, .. },
                     ..
                 }) = &mut **body
@@ -364,9 +367,10 @@ fn per_player_forms_stay_bounded() {
     assert!(
         mutate(&|node| {
             if let Node::ForEach { body, .. } = node
-                && let Node::Do(Verb::GainControl { controller, .. }) = &mut **body
+                && let Node::Do(Verb::Continuous { changes, .. }) = &mut **body
+                && let [Change::Controller { player }] = changes.as_mut_slice()
             {
-                *controller = PlayerExpr::EachOpponent;
+                *player = PlayerExpr::EachOpponent;
             }
         })
         .is_err()

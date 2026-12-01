@@ -1123,18 +1123,6 @@ export type Verb =
       what: Ref;
     }
   | {
-      controller: PlayerExpr;
-      until: Until;
-      verb: "gain_control";
-      what: SetExpr;
-    }
-  | {
-      until: Until;
-      values: CharacteristicSet;
-      verb: "set_characteristics";
-      what: SetExpr;
-    }
-  | {
       amount: Amount;
       player: PlayerExpr;
       verb: "additional_land_plays";
@@ -1145,10 +1133,9 @@ export type Verb =
       what: Ref;
     }
   | {
-      change: Change;
-      layer: Layer;
+      changes: Change[];
       until: Until;
-      verb: "modify_until";
+      verb: "continuous";
       what: SetExpr;
     }
   | {
@@ -1458,14 +1445,9 @@ export type Change =
       toughness: Amount;
     }
   | {
-      change: "power_toughness_x";
-      power: PumpDelta;
-      toughness: PumpDelta;
-    }
-  | {
       change: "set_power_toughness";
-      power: Amount;
-      toughness: Amount;
+      power?: Amount | null;
+      toughness?: Amount | null;
     }
   | {
       change: "add_keywords";
@@ -1496,7 +1478,9 @@ export type Change =
       kinds: CardKind[];
     }
   | {
-      change: "add_creature_subtypes";
+      change: "subtypes";
+      family: SubtypeFamily;
+      op: SubtypeOp;
       subtypes: string[];
     }
   | {
@@ -1508,14 +1492,6 @@ export type Change =
       kinds: CardKind[];
     }
   | {
-      change: "set_creature_subtypes";
-      subtypes: string[];
-    }
-  | {
-      change: "set_land_subtypes";
-      subtypes: string[];
-    }
-  | {
       change: "all_creature_types";
     }
   | {
@@ -1524,35 +1500,23 @@ export type Change =
     };
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "PumpDelta".
- */
-export type PumpDelta =
-  | {
-      delta: "fixed";
-      value: ExactQuantity;
-    }
-  | {
-      delta: "x";
-      negative: boolean;
-    }
-  | {
-      amount: Amount;
-      delta: "counted";
-      negative: boolean;
-    };
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "ManaActivationRestriction".
  */
 export type ManaActivationRestriction = "once_each_turn";
 /**
- * CR 613.1: the layer a continuous change applies in.
+ * The card type a subtype correlates with (CR 205.3d, 205.3i).
  *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "Layer".
+ * via the `definition` "SubtypeFamily".
  */
-export type Layer =
-  "copy" | "control" | "text" | "type" | "color" | "ability" | "power_toughness_set" | "power_toughness_modify";
+export type SubtypeFamily = "creature" | "land";
+/**
+ * Whether a subtype change adds to or replaces a family's subtypes.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "SubtypeOp".
+ */
+export type SubtypeOp = "add" | "set";
 /**
  * CR 611.2c: a rules restriction can name one exact object or apply to a
  * live class of creatures. It does not grant or remove an ability.
@@ -3058,40 +3022,6 @@ export interface SearchSpec {
   random?: boolean;
   reveal?: boolean;
   to: Destination;
-}
-/**
- * Fixed values installed by one resolving effect (CR 611.2c, 613.6).
- * An omitted characteristic retains its value from the other effects.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "CharacteristicSet".
- */
-export interface CharacteristicSet {
-  animation?: Animation | null;
-  /**
-   * CR 611.2d: read once for both base stats, then store the resulting values.
-   */
-  base_from?: Amount | null;
-  base_power?: ExactQuantity | null;
-  base_toughness?: ExactQuantity | null;
-  colors?: Color[] | null;
-  keywords?: KeywordAbility[];
-  /**
-   * A second, unconditional layer-4 operation on the captured recipient.
-   */
-  type_change?: Change | null;
-}
-/**
- * CR 205.1b: this permanent becomes a creature while retaining its
- * card types and supertypes. Only its creature subtypes can be replaced.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "Animation".
- */
-export interface Animation {
-  add_artifact: boolean;
-  creature_subtypes: string[];
-  replace_creature_subtypes: boolean;
 }
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema

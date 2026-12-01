@@ -48,13 +48,14 @@ fn assert_pump(game: &Game, cards: &[u32], delta: i64, stats: [(i64, i64); 4]) {
     let [effect] = game.state.rules.effects.as_slice() else {
         panic!("one set pump effect")
     };
-    let ResolvedEffectKind::PumpSet {
-        targets,
-        power,
-        toughness,
+    let ResolvedEffectKind::Continuous {
+        targets, changes, ..
     } = &effect.kind
     else {
         panic!("set pump")
+    };
+    let [ResolvedChange::PowerToughness { power, toughness }] = changes.as_slice() else {
+        panic!("set pump change")
     };
     let expected: Vec<_> = cards
         .iter()

@@ -970,7 +970,7 @@ fn captures_event_object_handles(ability: &TriggeredAbility) -> bool {
         program.instructions.iter().any(|i| {
             matches!(
                 i.verb(),
-                Some(kir::Verb::ModifyUntil {
+                Some(kir::Verb::Continuous {
                     what: kir::SetExpr::One {
                         object: Ref::EventObject { .. }
                     },

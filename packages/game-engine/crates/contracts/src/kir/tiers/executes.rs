@@ -396,7 +396,7 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
 /// Compare independent leaves after erasing the member slot from their typed
 /// operands. `group_leaf_slot` proves all target reads name that same member.
 fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
-    use kir::{Change, CombatProhibitionScope, DamageTo, Destination, PumpDelta, Ref, SetExpr};
+    use kir::{Change, CombatProhibitionScope, DamageTo, Destination, Ref, SetExpr};
     if node.group_leaf_slot() != Some(member) {
         return None;
     }
@@ -426,22 +426,16 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
             }
             object
         }
-        Verb::ModifyUntil {
+        Verb::Continuous {
             what: SetExpr::One { object },
-            change,
-            ..
+            changes,
+            until: kir::Until::EndOfTurn,
         } => {
-            let independent = match change {
-                Change::PowerToughness { power, toughness } => {
+            let independent = match changes.as_mut_slice() {
+                [Change::PowerToughness { power, toughness }] => {
                     normalize_group_amount(power) && normalize_group_amount(toughness)
                 }
-                Change::PowerToughnessX { power, toughness } => {
-                    [power, toughness].into_iter().all(|delta| match delta {
-                        PumpDelta::Counted { amount, .. } => normalize_group_amount(amount),
-                        PumpDelta::Fixed { .. } | PumpDelta::X { .. } => true,
-                    })
-                }
-                Change::AddKeywords { .. } => true,
+                [Change::AddKeywords { .. }] => true,
                 _ => false,
             };
             if !independent {
@@ -649,11 +643,8 @@ fn validate_target_bindings(
         // and the run's leaves are one action up to that slot, so a leaf that
         // reads only some members cannot silently skip the rest.
         let order_free = |node: &kir::Node| match node.verb() {
-            Some(
-                kir::Verb::ModifyUntil { .. }
-                | kir::Verb::PutCounters { .. }
-                | kir::Verb::RestrictCombat { .. },
-            ) => battlefield,
+            Some(kir::Verb::PutCounters { .. } | kir::Verb::RestrictCombat { .. }) => battlefield,
+            Some(verb) if verb.temporary_modification().is_some() => battlefield,
             Some(kir::Verb::Damage { .. }) => battlefield && context == Some(Context::Spell),
             Some(kir::Verb::Move {
                 to: kir::Destination::OwnerHand | kir::Destination::Exile,
@@ -692,8 +683,9 @@ fn validate_target_bindings(
                         | kir::Verb::Untap { what }
                         | kir::Verb::Move { what, .. }
                         | kir::Verb::PutCounters { on: what, .. }
-                        | kir::Verb::ModifyUntil { what, .. }
                     ) if *what == kir::SetExpr::target(slot))
+                        && !matches!(node, kir::Node::Do(verb)
+                            if verb.temporary_modification().is_some_and(|(what, _)| *what == kir::SetExpr::target(slot)))
                         && !(optional == 0 && skips_on_absent_target(node))
                         && !matches!(node, kir::Node::If { then, otherwise: None, .. }
                             if matches!(optional_action(then).verb(), Some(kir::Verb::Move { what, .. })
@@ -1149,11 +1141,19 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     }
     let crew =
         matches!(&a.cost, ActivationCost::ChooseObjects(cost) if cost.minimum_power.is_some());
+    // CR 208.3, 702.122a: the vehicle becomes an artifact creature with
+    // its printed power and toughness.
+    let animates = |changes: &[kir::Change]| {
+        changes.iter().any(
+            |c| matches!(c, kir::Change::AddTypes { kinds } if kinds.contains(&CardKind::Creature)),
+        )
+    };
     let statless_animation = a.programs().any(|program| {
         program.instructions.iter().any(|i| {
             matches!(i, Instruction::Kernel {
-            node: kir::Node::Do(kir::Verb::SetCharacteristics { values, .. }), ..
-        } if values.animation.is_some() && values.base_power.is_none())
+            node: kir::Node::Do(kir::Verb::Continuous { changes, .. }), ..
+        } if animates(changes)
+            && !changes.iter().any(|c| matches!(c, kir::Change::SetPowerToughness { power: Some(_), .. })))
         })
     });
     if crew != statless_animation
@@ -1164,8 +1164,8 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 || a.program.timing != SpellTiming::Instant
                 || !a.program.targets.is_empty()
                 || !matches!(a.program.instructions.as_slice(), [Instruction::Kernel {
-            node: kir::Node::Do(kir::Verb::SetCharacteristics { values, until: kir::Until::EndOfTurn, .. }), ..
-        }] if values.colors.is_none() && values.keywords.is_empty()))
+            node: kir::Node::Do(kir::Verb::Continuous { changes, until: kir::Until::EndOfTurn, .. }), ..
+        }] if !changes.iter().any(|c| matches!(c, kir::Change::SetColors { .. } | kir::Change::AddKeywords { .. }))))
     {
         return cell("activated", "crew_shape");
     }

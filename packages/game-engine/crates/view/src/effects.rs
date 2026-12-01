@@ -1,8 +1,64 @@
 use super::*;
 use mtg_contracts::kir::{
-    CharacteristicSet, CombatProhibitionScope, CombatRequirement, DamageKindFilter, PlayAction,
-    PlayZone, Pred,
+    CombatProhibitionScope, CombatRequirement, DamageKindFilter, PlayAction, PlayZone, Pred,
+    SubtypeFamily, SubtypeOp,
 };
+/// CR 611.2c-d, 608.2h: one change of a resolved continuous effect, as the
+/// KIR `Change` it came from with each amount read once at resolution and
+/// each player fixed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(rename = "VisibleChange")]
+pub enum ResolvedChange {
+    /// Layer 7c (CR 613.4c).
+    PowerToughness {
+        power: Quantity,
+        toughness: Quantity,
+    },
+    /// Layer 7b (CR 613.4b): either characteristic can be left alone.
+    SetPowerToughness {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        power: Option<Quantity>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        toughness: Option<Quantity>,
+    },
+    /// Layer 6.
+    AddKeywords { keywords: Vec<KeywordAbility> },
+    /// Layer 6 (CR 113.10, 613.1f).
+    RemoveAllAbilities { except_own_grants: bool },
+    /// Layer 5.
+    SetColors { colors: Vec<Color> },
+    /// Layer 4.
+    AddTypes { kinds: Vec<CardKind> },
+    /// Layer 4 (CR 205.1b, 205.3d).
+    Subtypes {
+        op: SubtypeOp,
+        family: SubtypeFamily,
+        subtypes: Vec<String>,
+    },
+    /// Layer 4 (CR 205.3m).
+    AllCreatureTypes,
+    /// Layer 2.
+    Controller { player: PlayerId },
+}
+/// How long a resolved continuous effect lasts (CR 611.2a-b, 514.2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "duration", rename_all = "snake_case", deny_unknown_fields)]
+pub enum VisibleDuration {
+    /// Ends in the cleanup step of `turn`.
+    EndOfTurn { turn: u64 },
+    /// Ends at the end of combat of `turn`.
+    EndOfCombat { turn: u64 },
+    /// Ends as `player`'s next turn begins.
+    UntilTurnOf { player: PlayerId },
+    /// Ends in the cleanup step of `player`'s next turn.
+    ThroughTurnOf { player: PlayerId },
+    /// Ends when the source leaves the battlefield. CAP-7 PR 3 replaces
+    /// this arm with `as_long_as`.
+    SourceLeaves {},
+    /// No stated end.
+    Indefinite {},
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct EffectHandle(pub String);
@@ -109,56 +165,19 @@ visible_effects! {
         target: VisibleTarget<O> => nested,
         expires_in_cleanup_of_turn: u64,
     },
-    GrantKeywordsSet(handle) {
-        origin: VisibleEffectSource<O> => nested,
-        targets: Vec<VisibleTarget<O>> => targets,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        modifier: Option<CreatureStatModifier>,
-        keywords: Vec<KeywordAbility>,
-        expires_in_cleanup_of_turn: u64,
-    },
-    PumpSet(handle) {
-        origin: VisibleEffectSource<O> => nested,
-        targets: Vec<VisibleTarget<O>> => targets,
-        power: Quantity,
-        toughness: Quantity,
-        expires_in_cleanup_of_turn: u64,
-    },
-    GrantKeywords(handle) {
-        origin: VisibleEffectSource<O> => nested,
-        target: VisibleTarget<O> => nested,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        modifier: Option<CreatureStatModifier>,
-        keywords: Vec<KeywordAbility>,
-        expires_in_cleanup_of_turn: u64,
-    },
     CombatProhibition(handle) {
         origin: VisibleEffectSource<O> => nested,
         affects: CombatProhibitionScope<VisibleTarget<O>> => combat_scope,
         restriction: CombatRequirement,
         expires_in_cleanup_of_turn: u64,
     },
-    GainControl(handle) {
+    // CR 611.2c, 613.1: one resolved continuous effect on its captured
+    // objects, in KIR change order.
+    Continuous(handle) {
         origin: VisibleEffectSource<O> => nested,
         targets: Vec<VisibleTarget<O>> => targets,
-        controller: PlayerId,
-        while_source_remains: bool,
-        expires_in_cleanup_of_turn: Option<u64>,
-    },
-    SetCharacteristics(handle) {
-        origin: VisibleEffectSource<O> => nested,
-        targets: Vec<VisibleTarget<O>> => targets,
-        values: CharacteristicSet,
-        expires_in_cleanup_of_turn: Option<u64>,
-        expires_at_controller_next_turn: bool,
-        while_source_remains: bool,
-    },
-    ModifyPowerToughness(handle) {
-        origin: VisibleEffectSource<O> => nested,
-        target: VisibleTarget<O> => nested,
-        power: Quantity,
-        toughness: Quantity,
-        expires_in_cleanup_of_turn: u64,
+        changes: Vec<ResolvedChange>,
+        duration: VisibleDuration,
     },
     // CR 615.1, 615.7: a resolved prevention effect; `remaining` is the
     // shield left of "the next N damage".

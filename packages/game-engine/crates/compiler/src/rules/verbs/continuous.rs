@@ -1,7 +1,40 @@
 //! CR 611.2a,c, 613.1b,e-f, 613.4b: resolved battlefield effects.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use kir::{Animation, CharacteristicSet, Until};
+use kir::{Change, SubtypeFamily, SubtypeOp, Until};
+
+/// CR 611.2c, 613.1: one resolving continuous effect of `changes` on the
+/// objects `what` captures, lasting `until`.
+pub(super) fn effect(what: SetExpr, changes: Vec<Change>, until: Until) -> Verb {
+    Verb::Continuous {
+        what,
+        changes,
+        until,
+    }
+}
+
+/// CR 611.2a-b, 514.2: how long a resolving continuous effect lasts. No
+/// stated duration is indefinite; "for as long as" admits only the
+/// permanent source remaining on the battlefield. Each verb admits its own
+/// subset and names its own failure.
+pub(super) fn until(context: Context, duration: Option<&ast::Duration>) -> Option<Until> {
+    match duration {
+        None => Some(Until::Indefinite),
+        Some(ast::Duration::EndOfTurn(_) | ast::Duration::ThisTurn(_)) => Some(Until::EndOfTurn),
+        Some(ast::Duration::YourNextTurn(_)) => Some(Until::ControllerNextTurn),
+        Some(ast::Duration::AsLongAs(d))
+            if context != Context::Spell
+                && matches!(&*d.condition, ast::Condition::Remains(remains)
+                if is_this_permanent(&remains.what)
+                    && matches!(&*remains.zone, ast::ZoneRef {
+                        zone: ast::Zone::Battlefield, owner: None, depth: None, position: None,
+                    })) =>
+        {
+            Some(Until::SourceLeaves)
+        }
+        Some(_) => None,
+    }
+}
 
 // CR 608.2c: the announced target a singular pronoun names, if it names one.
 pub(super) fn followup_target(cx: &StepCx<'_>, what: &ast::ObjectRef) -> Option<u32> {
@@ -12,15 +45,6 @@ pub(super) fn followup_target(cx: &StepCx<'_>, what: &ast::ObjectRef) -> Option<
         Ok(Ref::Target { slot }) => Some(slot),
         _ => None,
     }
-}
-
-pub(super) fn targets_creature(cx: &StepCx<'_>, slot: u32) -> bool {
-    let target = &cx.program.targets[slot as usize];
-    target.domain == TargetDomain::BattlefieldCreature
-        || target
-            .filter
-            .as_ref()
-            .is_some_and(|filter| filter.types == [CardKind::Creature])
 }
 
 fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
@@ -57,21 +81,12 @@ pub(super) fn control(
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
     let until = match duration {
-        None => Until::Indefinite,
-        Some(duration) => match duration {
-            ast::Duration::EndOfTurn(_) => Until::EndOfTurn,
-            ast::Duration::AsLongAs(d)
-                if cx.context != Context::Spell
-                    && matches!(&*d.condition, ast::Condition::Remains(remains)
-                    if is_this_permanent(&remains.what)
-                        && matches!(&*remains.zone, ast::ZoneRef {
-                            zone: ast::Zone::Battlefield, owner: None, depth: None, position: None,
-                        })) =>
-            {
-                Until::SourceLeaves
-            }
-            d => return Err(step("gain-control", &format!("duration:{}", variant(d)))),
-        },
+        Some(ast::Duration::ThisTurn(_) | ast::Duration::YourNextTurn(_)) => None,
+        _ => until(cx.context, duration),
+    };
+    let Some(until) = until else {
+        let spelled = duration.map(variant).unwrap_or_default();
+        return Err(step("gain-control", &format!("duration:{spelled}")));
     };
     let controller = match who {
         ast::PlayerRef::You(_) => PlayerExpr::you(cx.context),
@@ -101,11 +116,11 @@ pub(super) fn control(
         }
     };
     let what = objects(cx, what)?;
-    Ok(cx.act(Verb::GainControl {
+    Ok(cx.act(effect(
         what,
-        controller,
+        vec![Change::Controller { player: controller }],
         until,
-    }))
+    )))
 }
 
 /// CR 608.2c, 108.3: "each player gains control of all [permanents] they
@@ -144,11 +159,11 @@ fn owners_regain(
             over: kir::Domain::Players {
                 players: PlayerExpr::EachPlayer,
             },
-            body: Box::new(kir::Node::Do(Verb::GainControl {
-                what: SetExpr::battlefield(pred),
-                controller: owner,
+            body: Box::new(kir::Node::Do(effect(
+                SetExpr::battlefield(pred),
+                vec![Change::Controller { player: owner }],
                 until,
-            })),
+            ))),
         },
         source_block: cx.source_block,
     })
@@ -179,47 +194,71 @@ pub(super) fn lower_become(
             && types.iter().any(|t| t == "artifact")
             && types.iter().any(|t| t == "creature")
     });
-    let mut type_change = None;
-    let animation = match (types.as_deref(), in_addition) {
-        (None, None) if subtypes.is_none() => None,
-        // CR 205.1b: "artifact creature" retains existing card types.
-        (_, None) if artifact => Some(Animation {
-            add_artifact: true,
-            replace_creature_subtypes: subtypes.is_some(),
-            creature_subtypes: subtypes.clone().unwrap_or_default(),
-        }),
+    let creature_subtypes = |op| Change::Subtypes {
+        op,
+        family: SubtypeFamily::Creature,
+        subtypes: subtypes.clone().unwrap_or_default(),
+    };
+    let mut changes = match (types.as_deref(), in_addition) {
+        (None, None) if subtypes.is_none() => vec![],
+        // CR 205.1a: "becomes a [creature type]" replaces its creature types.
+        (None, None)
+            if subtypes
+                .as_deref()
+                .is_some_and(|s| s.iter().all(|t| kir::is_creature_subtype(t))) =>
+        {
+            vec![creature_subtypes(SubtypeOp::Set)]
+        }
+        // CR 205.1b: "artifact creature" retains existing card types; a
+        // "[creature type] artifact creature" replaces its creature types.
+        (_, None) if artifact => {
+            let mut changes = vec![Change::AddTypes {
+                kinds: vec![CardKind::Artifact, CardKind::Creature],
+            }];
+            if subtypes.is_some() {
+                changes.push(creature_subtypes(SubtypeOp::Set));
+            }
+            changes
+        }
         (Some([kind]), Some(ast::BecomeSpecInAddition::Types)) if kind == "creature" => {
-            Some(Animation {
-                add_artifact: false,
-                replace_creature_subtypes: false,
-                creature_subtypes: subtypes.clone().unwrap_or_default(),
-            })
+            let mut changes = vec![Change::AddTypes {
+                kinds: vec![CardKind::Creature],
+            }];
+            if subtypes.as_deref().is_some_and(|s| !s.is_empty()) {
+                changes.push(creature_subtypes(SubtypeOp::Add));
+            }
+            changes
         }
         (Some([kind]), Some(ast::BecomeSpecInAddition::Types))
             if kind == "artifact" && subtypes.is_none() =>
         {
-            type_change = Some(kir::Change::AddTypes {
+            vec![Change::AddTypes {
                 kinds: vec![CardKind::Artifact],
-            });
-            None
+            }]
         }
         _ => return Err(step("become", "type_operation")),
     };
-    setter(
-        cx,
-        what,
-        CharacteristicSet {
-            animation,
-            type_change,
-            colors: colors
-                .as_ref()
-                .map(|colors| colors.iter().map(color).collect()),
-            base_power: power.as_deref().map(fixed_stat).transpose()?,
-            base_toughness: toughness.as_deref().map(fixed_stat).transpose()?,
-            ..Default::default()
-        },
-        duration,
-    )
+    if let Some(colors) = colors {
+        changes.push(Change::SetColors {
+            colors: colors.iter().map(color).collect(),
+        });
+    }
+    push_base(
+        &mut changes,
+        power.as_deref().map(fixed_stat).transpose()?,
+        toughness.as_deref().map(fixed_stat).transpose()?,
+    );
+    setter(cx, what, changes, duration)
+}
+
+/// CR 613.4b: a fixed base power, toughness or both.
+fn push_base(changes: &mut Vec<Change>, power: Option<Quantity>, toughness: Option<Quantity>) {
+    if power.is_some() || toughness.is_some() {
+        changes.push(Change::SetPowerToughness {
+            power: power.map(Amount::fixed),
+            toughness: toughness.map(Amount::fixed),
+        });
+    }
 }
 
 fn fixed_stat(amount: &ast::Amount) -> Result<Quantity, Failure> {
@@ -237,35 +276,43 @@ pub(super) fn modify(
     duration: &ast::Duration,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
-    let mut values = CharacteristicSet::default();
+    // Each modifier kind is stated once; the changes keep layer order.
+    let (mut types, mut colors, mut base, mut keywords) = (None, None, None, None);
     for modifier in modifiers {
         use ast::ResolvingCharacteristicModifier as M;
         match modifier {
-            M::Types(m) if values.animation.is_none() && values.type_change.is_none() => {
+            M::Types(m) if types.is_none() => {
                 let mut change = (*m.change).clone();
-                if grants_all_types(&change) {
-                    values.type_change = Some(kir::Change::AllCreatureTypes);
+                let mut changes = vec![];
+                let all = grants_all_types(&change);
+                if all {
                     change.subtypes = None;
                 }
-                if change.card_types.is_some() || values.type_change.is_none() {
-                    values.animation = Some(animation(&change)?);
+                if change.card_types.is_some() || !all {
+                    changes.extend(animation(&change)?);
                 }
+                if all {
+                    changes.push(Change::AllCreatureTypes);
+                }
+                types = Some(changes);
             }
-            M::Colors(m) if values.colors.is_none() => {
+            M::Colors(m) if colors.is_none() => {
                 let ast::ResolvingCharacteristicModifierColors {
                     operation: ast::TypeChangeChosenSubtypeOperation::Set,
-                    colors,
+                    colors: listed,
                 } = &**m
                 else {
                     return Err(step("modify-characteristics", "color_operation"));
                 };
-                let ast::ResolvingCharacteristicModifierColorsColors::Array(colors) = &**colors
+                let ast::ResolvingCharacteristicModifierColorsColors::Array(listed) = &**listed
                 else {
                     return Err(step("modify-characteristics", "color_choice"));
                 };
-                values.colors = Some(colors.iter().map(color).collect());
+                colors = Some(Change::SetColors {
+                    colors: listed.iter().map(color).collect(),
+                });
             }
-            M::Variant(m) if values.base_power.is_none() && values.base_toughness.is_none() => {
+            M::Variant(m) if base.is_none() => {
                 let ast::ResolvingCharacteristicModifierVariant::Modifier(m) = &**m;
                 let ast::ResolvingCharacteristicModifierVariantModifier {
                     modifier: Some(ast::LitBasePt::BasePt),
@@ -279,15 +326,22 @@ pub(super) fn modify(
                 if power.is_none() && toughness.is_none() {
                     return Err(step("modify-characteristics", "missing_base_stats"));
                 }
-                values.base_power = power.as_deref().map(fixed_stat).transpose()?;
-                values.base_toughness = toughness.as_deref().map(fixed_stat).transpose()?;
+                let mut stats = vec![];
+                push_base(
+                    &mut stats,
+                    power.as_deref().map(fixed_stat).transpose()?,
+                    toughness.as_deref().map(fixed_stat).transpose()?,
+                );
+                base = stats.pop();
             }
-            M::Abilities(m) if values.keywords.is_empty() && !m.abilities.is_empty() => {
-                values.keywords = m
-                    .abilities
-                    .iter()
-                    .map(gain_abilities::keyword)
-                    .collect::<Result<_, _>>()?;
+            M::Abilities(m) if keywords.is_none() && !m.abilities.is_empty() => {
+                keywords = Some(Change::AddKeywords {
+                    keywords: m
+                        .abilities
+                        .iter()
+                        .map(gain_abilities::keyword)
+                        .collect::<Result<_, _>>()?,
+                });
             }
             other => return Err(step("modify-characteristics", &variant(other))),
         }
@@ -295,7 +349,11 @@ pub(super) fn modify(
     // CR 611.2e: admitted objects already exist on the battlefield. "Is"
     // or "has" tied to an entering step's result needs a different route.
     let _ = stated_as;
-    setter(cx, what, values, duration)
+    let mut changes = types.unwrap_or_default();
+    changes.extend(colors);
+    changes.extend(keywords);
+    changes.extend(base);
+    setter(cx, what, changes, duration)
 }
 
 fn grants_all_types(change: &ast::TypeChange) -> bool {
@@ -344,25 +402,35 @@ pub(super) fn set_pt(
     else {
         return Err(step("set-pt", "qualified_base_stats"));
     };
-    let mut values = CharacteristicSet::default();
-    match (&**power, &**toughness) {
+    // CR 611.2d: one value read once sets both stats.
+    let stat = match (&**power, &**toughness) {
         (ast::Amount::X(_), ast::Amount::X(_)) => {
-            values.base_from = Some(pilot_amount(cx, power)?);
+            let shared = pilot_amount(cx, power)?;
+            (shared.clone(), shared)
         }
         (ast::Amount::Fixed(_), ast::Amount::Fixed(_)) => {
             uncounted(cx)?;
-            values.base_power = Some(fixed_stat(power)?);
-            values.base_toughness = Some(fixed_stat(toughness)?);
+            (
+                Amount::fixed(fixed_stat(power)?),
+                Amount::fixed(fixed_stat(toughness)?),
+            )
         }
         _ => return Err(step("set-pt", "base_stat_amount")),
-    }
+    };
+    let mut changes = vec![];
     if all_types {
-        values.type_change = Some(kir::Change::AllCreatureTypes);
+        changes.push(Change::AllCreatureTypes);
     }
-    setter(cx, what, values, duration)
+    changes.push(Change::SetPowerToughness {
+        power: Some(stat.0),
+        toughness: Some(stat.1),
+    });
+    setter(cx, what, changes, duration)
 }
 
-fn animation(change: &ast::TypeChange) -> Result<Animation, Failure> {
+/// CR 205.1b: become a creature (and an artifact) keeping the existing card
+/// types, adding or replacing creature subtypes.
+fn animation(change: &ast::TypeChange) -> Result<Vec<Change>, Failure> {
     use ast::TypeChangeCardTypesOperation as Op;
     let ast::TypeChange {
         card_types: Some(card_types),
@@ -403,44 +471,58 @@ fn animation(change: &ast::TypeChange) -> Result<Animation, Failure> {
         },
         _ => return Err(step("modify-characteristics", "type_family")),
     };
-    Ok(Animation {
-        add_artifact,
-        replace_creature_subtypes,
-        creature_subtypes,
-    })
+    let mut changes = vec![Change::AddTypes {
+        kinds: if add_artifact {
+            vec![CardKind::Artifact, CardKind::Creature]
+        } else {
+            vec![CardKind::Creature]
+        },
+    }];
+    if replace_creature_subtypes || !creature_subtypes.is_empty() {
+        changes.push(Change::Subtypes {
+            op: if replace_creature_subtypes {
+                SubtypeOp::Set
+            } else {
+                SubtypeOp::Add
+            },
+            family: SubtypeFamily::Creature,
+            subtypes: creature_subtypes,
+        });
+    }
+    Ok(changes)
 }
 
 fn setter(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
-    values: CharacteristicSet,
+    changes: Vec<Change>,
     duration: &ast::Duration,
 ) -> Result<Instruction, Failure> {
-    let until = characteristic_duration(cx.context, duration)?;
+    let until = until(cx.context, Some(duration))
+        .ok_or_else(|| operand("characteristic_duration", variant(duration)))?;
     let what = objects(cx, what)?;
-    Ok(cx.act(Verb::SetCharacteristics {
-        what,
-        values,
-        until,
-    }))
+    Ok(cx.act(effect(what, changes, until)))
 }
 
-fn characteristic_duration(context: Context, duration: &ast::Duration) -> Result<Until, Failure> {
-    match duration {
-        ast::Duration::EndOfTurn(_) | ast::Duration::ThisTurn(_) => Ok(Until::EndOfTurn),
-        ast::Duration::YourNextTurn(_) => Ok(Until::ControllerNextTurn),
-        ast::Duration::AsLongAs(d)
-            if context != Context::Spell
-                && matches!(&*d.condition, ast::Condition::Remains(remains)
-                if is_this_permanent(&remains.what)
-                    && matches!(&*remains.zone, ast::ZoneRef {
-                        zone: ast::Zone::Battlefield, owner: None, depth: None, position: None,
-                    })) =>
-        {
-            Ok(Until::SourceLeaves)
-        }
-        other => Err(operand("characteristic_duration", variant(other))),
-    }
+/// CR 113.10, 613.1f: "[object] loses all abilities" for a stated duration.
+pub(super) fn lose_abilities(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    removal: &ast::AbilityRemoval,
+    duration: &ast::Duration,
+) -> Result<Instruction, Failure> {
+    uncounted(cx)?;
+    let ast::AbilityRemoval::All(_) = removal else {
+        return Err(step("lose-abilities", &variant(removal)));
+    };
+    setter(
+        cx,
+        what,
+        vec![Change::RemoveAllAbilities {
+            except_own_grants: false,
+        }],
+        duration,
+    )
 }
 
 // CR 305.2, 514.2, 613.11: this changes the rules for the controller this

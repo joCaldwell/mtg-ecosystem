@@ -225,8 +225,8 @@ impl Node {
             | Verb::Move { what, .. }
             | Verb::Tap { what }
             | Verb::Untap { what }
-            | Verb::PutCounters { on: what, .. }
-            | Verb::ModifyUntil { what, .. } => one(what)?,
+            | Verb::PutCounters { on: what, .. } => one(what)?,
+            verb if let Some((what, _)) = verb.temporary_modification() => one(what)?,
             Verb::Damage {
                 source: Ref::Source,
                 to: DamageTo::Ref {

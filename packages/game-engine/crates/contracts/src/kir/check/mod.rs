@@ -1349,19 +1349,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.destination(&search.to)
             }
             Verb::Counter { what } => self.stack_operand(what),
-            Verb::GainControl {
-                what, controller, ..
-            } => {
-                self.set(what)?;
-                self.player(controller)
-            }
-            Verb::SetCharacteristics { what, values, .. } => {
-                self.set(what)?;
-                if let Some(amount) = &values.base_from {
-                    self.amount(amount)?;
-                }
-                Ok(())
-            }
             Verb::Attach { what, to } => {
                 self.expect(what, &[RefKind::Object], "attachment")?;
                 self.expect(to, &[RefKind::Object], "attachment host")
@@ -1392,72 +1379,69 @@ impl<'a, 'e> Walk<'a, 'e> {
                 CombatProhibitionScope::Creatures {}
                 | CombatProhibitionScope::CreaturesWithoutFlying {} => Ok(()),
             },
-            Verb::ModifyUntil {
-                what,
-                layer,
-                change,
-                ..
-            } => {
-                // CR 613.1: the tag is the layer the change applies in.
-                if *layer != change.layer() {
-                    return kind(format!("{layer:?} tag on a {:?} change", change.layer()));
-                }
+            Verb::Continuous { what, changes, .. } => {
                 self.set(what)?;
-                match change {
-                    Change::PowerToughness { power, toughness }
-                    | Change::SetPowerToughness { power, toughness } => {
-                        self.amount(power)?;
-                        self.amount(toughness)
-                    }
-                    Change::PowerToughnessX { power, toughness } => {
-                        for delta in [power, toughness] {
-                            match delta {
-                                PumpDelta::Fixed { .. } => {}
-                                PumpDelta::X { .. } => self
-                                    .expect(
-                                        &Ref::AnnouncedX,
-                                        &[RefKind::Number],
-                                        "announced pump X",
-                                    )
-                                    .map(drop)?,
-                                PumpDelta::Counted { amount, .. } => self.amount(amount)?,
-                            }
-                        }
-                        Ok(())
-                    }
-                    Change::AddKeywords { keywords } | Change::RemoveKeywords { keywords } => {
-                        if keywords.is_empty() {
-                            return kind("empty keyword change");
-                        }
-                        Ok(())
-                    }
-                    Change::SetColors { .. } => Ok(()),
-                    Change::AddTypes { kinds } => {
-                        if kinds.is_empty() {
-                            return kind("empty type change");
-                        }
-                        Ok(())
-                    }
-                    Change::Controller { player } => self.player(player),
-                    Change::AllCreatureTypes
-                    | Change::AddCreatureSubtypes { .. }
-                    | Change::SetCreatureSubtypes { .. } => kind("resolving creature-type change"),
-                    // CR 205.1a, 305.7: resolving type replacement is not admitted.
-                    Change::SetCardTypes { .. }
-                    | Change::RemoveCardTypes { .. }
-                    | Change::SetLandSubtypes { .. } => kind("resolving type replacement"),
-                    // CR 113.10, 613.1f: resolving ability loss is not admitted.
-                    Change::RemoveAllAbilities { .. } | Change::ForbidKeywords { .. } => {
-                        kind("resolving ability loss")
-                    }
-                    // CR 113.10: resolving ability grants are not admitted.
-                    Change::AddManaAbilities { .. } => kind("resolving mana ability grant"),
+                if changes.is_empty() {
+                    return kind("empty continuous effect");
                 }
+                for change in changes {
+                    self.resolving_change(change)?;
+                }
+                Ok(())
             }
             Verb::ChangeFace { what, .. } => {
                 self.expect(what, &[RefKind::Object], "object").map(drop)
             }
             Verb::Shuffle { player } => self.player(player),
+        }
+    }
+
+    /// The operands of one change of a resolving continuous effect.
+    fn resolving_change(&mut self, change: &Change) -> Result<(), KirError> {
+        match change {
+            Change::PowerToughness { power, toughness } => {
+                self.amount(power)?;
+                self.amount(toughness)
+            }
+            Change::SetPowerToughness { power, toughness } => {
+                if power.is_none() && toughness.is_none() {
+                    return kind("empty base power/toughness change");
+                }
+                for amount in [power, toughness].into_iter().flatten() {
+                    self.amount(amount)?;
+                }
+                Ok(())
+            }
+            Change::AddKeywords { keywords } | Change::RemoveKeywords { keywords } => {
+                if keywords.is_empty() {
+                    return kind("empty keyword change");
+                }
+                Ok(())
+            }
+            Change::SetColors { .. } | Change::AllCreatureTypes => Ok(()),
+            Change::AddTypes { kinds } => {
+                if kinds.is_empty() {
+                    return kind("empty type change");
+                }
+                Ok(())
+            }
+            Change::Subtypes {
+                family: SubtypeFamily::Creature,
+                ..
+            } => Ok(()),
+            Change::Controller { player } => self.player(player),
+            Change::RemoveAllAbilities { .. } => Ok(()),
+            // CR 205.1a, 305.7: resolving type replacement is not admitted.
+            Change::SetCardTypes { .. }
+            | Change::RemoveCardTypes { .. }
+            | Change::Subtypes {
+                family: SubtypeFamily::Land,
+                ..
+            } => kind("resolving type replacement"),
+            // CR 613.1f: resolving keyword prohibition is not admitted.
+            Change::ForbidKeywords { .. } => kind("resolving ability loss"),
+            // CR 113.10: resolving ability grants are not admitted.
+            Change::AddManaAbilities { .. } => kind("resolving mana ability grant"),
         }
     }
 
@@ -2013,7 +1997,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 to: Destination::BattlefieldWithEffects { .. },
                 ..
             } => unaudited("entry effects require a direct instruction"),
-            Verb::SetCharacteristics {
+            Verb::Continuous {
                 what:
                     SetExpr::Pool {
                         pool: Ref::BoundVar { .. },
@@ -2022,11 +2006,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             } => Ok(()),
             // This work needs a checked top-level owner for its durable result.
             Verb::CreateTokens { .. }
-            | Verb::ModifyUntil { .. }
+            | Verb::Continuous { .. }
             | Verb::RestrictCombat { .. }
             | Verb::InstallReplacement { .. }
-            | Verb::GainControl { .. }
-            | Verb::SetCharacteristics { .. }
             | Verb::AdditionalLandPlays { .. } => {
                 unaudited("nested leaf needs persistent provenance")
             }
@@ -2219,22 +2201,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 _ => unaudited("lore counter removal recipient"),
             },
-            Verb::ModifyUntil {
+            Verb::Continuous {
                 what,
-                layer,
-                change,
+                changes,
                 until,
-            } => return self.audit_modify(what, *layer, change, *until),
-            Verb::GainControl {
-                what,
-                controller,
-                until,
-            } => self.audit_gain_control(what, controller, *until),
-            Verb::SetCharacteristics {
-                what,
-                values,
-                until,
-            } => self.audit_characteristic_set(what, values, *until),
+            } => return self.audit_continuous(what, changes, *until),
             Verb::RestrictCombat {
                 affects,
                 restriction,
@@ -2485,14 +2456,11 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
             out.insert(Capability::SagaV1);
         }
         Verb::RemoveCounters { .. } => {}
-        Verb::ModifyUntil { what, change, .. } => modify::capabilities(what, change, out),
-        Verb::GainControl { .. } => {
-            out.insert(Capability::ResolvedControlV1);
-        }
-        Verb::SetCharacteristics { values, .. } => {
-            out.insert(Capability::ResolvedCharacteristicsV1);
-            modify::grant_capabilities(&values.keywords, out);
-        }
+        Verb::Continuous {
+            what,
+            changes,
+            until,
+        } => modify::capabilities(what, changes, *until, out),
         Verb::RestrictCombat { .. } => {
             out.insert(Capability::TemporaryCombatProhibitionV1);
         }
@@ -2677,17 +2645,17 @@ fn member_control<'a>(var: u32, over: &Domain, body: &'a Node) -> Option<&'a Ver
         (
             Domain::Players { .. },
             Node::Do(
-                verb @ Verb::GainControl {
+                verb @ Verb::Continuous {
                     what:
                         SetExpr::Matching {
                             zone: ZoneExpr::Battlefield,
                             filter,
                         },
-                    controller,
+                    changes,
                     ..
                 },
             ),
-        ) if *controller == bound
+        ) if matches!(changes.as_slice(), [Change::Controller { player }] if *player == bound)
             && filter.0.contains(&Atom::OwnedBy {
                 player: bound.clone(),
             }) =>

@@ -328,23 +328,25 @@ impl RulesTxn {
             .is_ok_and(|o| o.present_on_battlefield());
         for effect in &self.state.rules.effects {
             let order = (effect.timestamp, 1, 0);
-            match &effect.kind {
-                ResolvedEffectKind::GrantKeywords {
-                    target, keywords, ..
-                } if *target == object && on_battlefield => {
-                    rows.push((order, Row::Grant(keywords)));
+            let ResolvedEffectKind::Continuous {
+                targets, changes, ..
+            } = &effect.kind
+            else {
+                continue;
+            };
+            if !on_battlefield || !targets.contains(&object) {
+                continue;
+            }
+            // CR 613.7: in change order, so "loses all abilities and gains
+            // flying" keeps its own grant.
+            for change in changes {
+                match change {
+                    ResolvedChange::AddKeywords { keywords } => {
+                        rows.push((order, Row::Grant(keywords)))
+                    }
+                    ResolvedChange::RemoveAllAbilities { .. } => rows.push((order, Row::RemoveAll)),
+                    _ => {}
                 }
-                ResolvedEffectKind::GrantKeywordsSet {
-                    targets, keywords, ..
-                } if targets.contains(&object) && on_battlefield => {
-                    rows.push((order, Row::Grant(keywords)));
-                }
-                ResolvedEffectKind::SetCharacteristics {
-                    targets, values, ..
-                } if targets.contains(&object) && on_battlefield => {
-                    rows.push((order, Row::Grant(&values.keywords)));
-                }
-                _ => {}
             }
         }
         rows.sort_by_key(|(order, _)| *order);

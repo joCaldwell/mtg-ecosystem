@@ -1311,33 +1311,6 @@ export type VisibleEffect =
       target: VisibleTarget;
     }
   | {
-      effect: "grant_keywords_set";
-      expires_in_cleanup_of_turn: number;
-      handle: string;
-      keywords: KeywordAbility[];
-      modifier?: CreatureStatModifier | null;
-      origin: VisibleEffectSource;
-      targets: VisibleTarget[];
-    }
-  | {
-      effect: "pump_set";
-      expires_in_cleanup_of_turn: number;
-      handle: string;
-      origin: VisibleEffectSource;
-      power: ExactQuantity;
-      targets: VisibleTarget[];
-      toughness: ExactQuantity;
-    }
-  | {
-      effect: "grant_keywords";
-      expires_in_cleanup_of_turn: number;
-      handle: string;
-      keywords: KeywordAbility[];
-      modifier?: CreatureStatModifier | null;
-      origin: VisibleEffectSource;
-      target: VisibleTarget;
-    }
-  | {
       affects: CombatProhibitionScope;
       effect: "combat_prohibition";
       expires_in_cleanup_of_turn: number;
@@ -1346,32 +1319,12 @@ export type VisibleEffect =
       restriction: CombatRequirement;
     }
   | {
-      controller: number;
-      effect: "gain_control";
-      expires_in_cleanup_of_turn: number | null;
+      changes: VisibleChange[];
+      duration: VisibleDuration;
+      effect: "continuous";
       handle: string;
       origin: VisibleEffectSource;
       targets: VisibleTarget[];
-      while_source_remains: boolean;
-    }
-  | {
-      effect: "set_characteristics";
-      expires_at_controller_next_turn: boolean;
-      expires_in_cleanup_of_turn: number | null;
-      handle: string;
-      origin: VisibleEffectSource;
-      targets: VisibleTarget[];
-      values: CharacteristicSet;
-      while_source_remains: boolean;
-    }
-  | {
-      effect: "modify_power_toughness";
-      expires_in_cleanup_of_turn: number;
-      handle: string;
-      origin: VisibleEffectSource;
-      power: ExactQuantity;
-      target: VisibleTarget;
-      toughness: ExactQuantity;
     }
   | {
       by_filter?: Pred | null;
@@ -1441,44 +1394,31 @@ export type CombatRequirement =
     }
   | "attack_as_though_no_defender";
 /**
+ * CR 611.2c-d, 608.2h: one change of a resolved continuous effect, as the
+ * KIR `Change` it came from with each amount read once at resolution and
+ * each player fixed.
+ *
  * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "Change".
+ * via the `definition` "VisibleChange".
  */
-export type Change =
+export type VisibleChange =
   | {
       change: "power_toughness";
-      power: Amount;
-      toughness: Amount;
-    }
-  | {
-      change: "power_toughness_x";
-      power: PumpDelta;
-      toughness: PumpDelta;
+      power: ExactQuantity;
+      toughness: ExactQuantity;
     }
   | {
       change: "set_power_toughness";
-      power: Amount;
-      toughness: Amount;
+      power?: ExactQuantity | null;
+      toughness?: ExactQuantity | null;
     }
   | {
       change: "add_keywords";
       keywords: KeywordAbility[];
     }
   | {
-      change: "remove_keywords";
-      keywords: KeywordAbility[];
-    }
-  | {
       change: "remove_all_abilities";
       except_own_grants: boolean;
-    }
-  | {
-      change: "forbid_keywords";
-      keywords: KeywordAbility[];
-    }
-  | {
-      abilities: ManaAbility[];
-      change: "add_mana_abilities";
     }
   | {
       change: "set_colors";
@@ -1489,23 +1429,9 @@ export type Change =
       kinds: CardKind[];
     }
   | {
-      change: "add_creature_subtypes";
-      subtypes: string[];
-    }
-  | {
-      change: "set_card_types";
-      kinds: CardKind[];
-    }
-  | {
-      change: "remove_card_types";
-      kinds: CardKind[];
-    }
-  | {
-      change: "set_creature_subtypes";
-      subtypes: string[];
-    }
-  | {
-      change: "set_land_subtypes";
+      change: "subtypes";
+      family: SubtypeFamily;
+      op: SubtypeOp;
       subtypes: string[];
     }
   | {
@@ -1513,26 +1439,99 @@ export type Change =
     }
   | {
       change: "controller";
-      player: PlayerExpr;
+      player: number;
     };
 /**
+ * The card type a subtype correlates with (CR 205.3d, 205.3i).
+ *
  * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "PumpDelta".
+ * via the `definition` "SubtypeFamily".
  */
-export type PumpDelta =
+export type SubtypeFamily = "creature" | "land";
+/**
+ * Whether a subtype change adds to or replaces a family's subtypes.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "SubtypeOp".
+ */
+export type SubtypeOp = "add" | "set";
+/**
+ * How long a resolved continuous effect lasts (CR 611.2a-b, 514.2).
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "VisibleDuration".
+ */
+export type VisibleDuration =
   | {
-      delta: "fixed";
-      value: ExactQuantity;
+      duration: "end_of_turn";
+      turn: number;
     }
   | {
-      delta: "x";
-      negative: boolean;
+      duration: "end_of_combat";
+      turn: number;
     }
   | {
-      amount: Amount;
-      delta: "counted";
-      negative: boolean;
+      duration: "until_turn_of";
+      player: number;
+    }
+  | {
+      duration: "through_turn_of";
+      player: number;
+    }
+  | {
+      duration: "source_leaves";
+    }
+  | {
+      duration: "indefinite";
     };
+/**
+ * CR 120.2, 510.2: the damage a damage rule or prevention effect watches.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "DamageKindFilter".
+ */
+export type DamageKindFilter = "all" | "combat" | "noncombat";
+/**
+ * CR 305.1, 601.2, 611.2: what a permission to play an exiled card allows.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "PlayAction".
+ */
+export type PlayAction = "play" | "cast";
+/**
+ * CR 400.7, 611.2: zone from which a resolved play permission applies.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "PlayZone".
+ */
+export type PlayZone = "exile" | "own_graveyard";
+/**
+ * A CR 614.1c choice attached to one public battlefield incarnation.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "EntrySelection".
+ */
+export type EntrySelection =
+  | {
+      chosen: "color";
+      color: Color;
+    }
+  | {
+      chosen: "creature_type";
+      kind: CreatureType;
+    }
+  | {
+      chosen: "player";
+      player: number;
+    };
+/**
+ * How the two printed parts of one physical card relate (CR 712, 715).
+ * <https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt>
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "FaceLayout".
+ */
+export type FaceLayout = "single" | "modal_double_faced" | "transforming" | "adventurer" | "split";
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "ChosenCostFilter".
@@ -1949,18 +1948,6 @@ export type Verb =
       what: Ref;
     }
   | {
-      controller: PlayerExpr;
-      until: Until;
-      verb: "gain_control";
-      what: SetExpr;
-    }
-  | {
-      until: Until;
-      values: CharacteristicSet;
-      verb: "set_characteristics";
-      what: SetExpr;
-    }
-  | {
       amount: Amount;
       player: PlayerExpr;
       verb: "additional_land_plays";
@@ -1971,10 +1958,9 @@ export type Verb =
       what: Ref;
     }
   | {
-      change: Change;
-      layer: Layer;
+      changes: Change[];
       until: Until;
-      verb: "modify_until";
+      verb: "continuous";
       what: SetExpr;
     }
   | {
@@ -2119,13 +2105,6 @@ export type TokenSpec =
  */
 export type PredefinedToken = "treasure" | "gold" | "food" | "clue";
 /**
- * CR 305.1, 601.2, 611.2: what a permission to play an exiled card allows.
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "PlayAction".
- */
-export type PlayAction = "play" | "cast";
-/**
  * How long a continuous effect lasts (CR 611.2a-b).
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
@@ -2161,13 +2140,69 @@ export type SearchGroup =
     }
   | "shared_land_type";
 /**
- * CR 613.1: the layer a continuous change applies in.
- *
  * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "Layer".
+ * via the `definition` "Change".
  */
-export type Layer =
-  "copy" | "control" | "text" | "type" | "color" | "ability" | "power_toughness_set" | "power_toughness_modify";
+export type Change =
+  | {
+      change: "power_toughness";
+      power: Amount;
+      toughness: Amount;
+    }
+  | {
+      change: "set_power_toughness";
+      power?: Amount | null;
+      toughness?: Amount | null;
+    }
+  | {
+      change: "add_keywords";
+      keywords: KeywordAbility[];
+    }
+  | {
+      change: "remove_keywords";
+      keywords: KeywordAbility[];
+    }
+  | {
+      change: "remove_all_abilities";
+      except_own_grants: boolean;
+    }
+  | {
+      change: "forbid_keywords";
+      keywords: KeywordAbility[];
+    }
+  | {
+      abilities: ManaAbility[];
+      change: "add_mana_abilities";
+    }
+  | {
+      change: "set_colors";
+      colors: Color[];
+    }
+  | {
+      change: "add_types";
+      kinds: CardKind[];
+    }
+  | {
+      change: "subtypes";
+      family: SubtypeFamily;
+      op: SubtypeOp;
+      subtypes: string[];
+    }
+  | {
+      change: "set_card_types";
+      kinds: CardKind[];
+    }
+  | {
+      change: "remove_card_types";
+      kinds: CardKind[];
+    }
+  | {
+      change: "all_creature_types";
+    }
+  | {
+      change: "controller";
+      player: PlayerExpr;
+    };
 /**
  * CR 611.2c: a rules restriction can name one exact object or apply to a
  * live class of creatures. It does not grant or remove an ability.
@@ -2227,13 +2262,6 @@ export type PreventionSources =
       filter: Pred;
       sources: "matching";
     };
-/**
- * CR 120.2, 510.2: the damage a damage rule or prevention effect watches.
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "DamageKindFilter".
- */
-export type DamageKindFilter = "all" | "combat" | "noncombat";
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "PreventionShield".
@@ -2649,40 +2677,6 @@ export type ReflexiveWhen =
       step: number;
       to: ResultZone;
     };
-/**
- * CR 400.7, 611.2: zone from which a resolved play permission applies.
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "PlayZone".
- */
-export type PlayZone = "exile" | "own_graveyard";
-/**
- * A CR 614.1c choice attached to one public battlefield incarnation.
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "EntrySelection".
- */
-export type EntrySelection =
-  | {
-      chosen: "color";
-      color: Color;
-    }
-  | {
-      chosen: "creature_type";
-      kind: CreatureType;
-    }
-  | {
-      chosen: "player";
-      player: number;
-    };
-/**
- * How the two printed parts of one physical card relate (CR 712, 715).
- * <https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt>
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "FaceLayout".
- */
-export type FaceLayout = "single" | "modal_double_faced" | "transforming" | "adventurer" | "split";
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "CreatureRestriction".
@@ -3152,48 +3146,143 @@ export interface VisibleTarget {
   current: string | null;
 }
 /**
- * Fixed signed power/toughness changes belonging to one complete creature effect.
+ * A remembered public tuck. Position is one-based; memory gives no object
+ * handle or authority to inspect or target a card in a hidden library.
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "CreatureStatModifier".
+ * via the `definition` "KnownLibraryPosition".
  */
-export interface CreatureStatModifier {
-  power: ExactQuantity;
-  toughness: ExactQuantity;
+export interface KnownLibraryPosition {
+  library_owner: number;
+  oracle_id: string;
+  position: number;
 }
 /**
- * Fixed values installed by one resolving effect (CR 611.2c, 613.6).
- * An omitted characteristic retains its value from the other effects.
- *
  * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "CharacteristicSet".
+ * via the `definition` "VisibleObject".
  */
-export interface CharacteristicSet {
-  animation?: Animation | null;
+export interface VisibleObject {
+  attached_player?: number | null;
+  attached_to?: string | null;
+  attachments?: string[];
+  attack_ready: boolean;
+  characteristics?: Characteristics | null;
+  controller: number;
   /**
-   * CR 611.2d: read once for both base stats, then store the resulting values.
+   * CR 122.1: the other counter kinds on this permanent, public like
+   * +1/+1 counters, in kind order.
    */
-  base_from?: Amount | null;
-  base_power?: ExactQuantity | null;
-  base_toughness?: ExactQuantity | null;
-  colors?: Color[] | null;
+  counters?: VisibleCounter[];
+  entered_this_turn?: boolean;
+  entry_selection?: EntrySelection | null;
+  exiled_by?: string | null;
+  face_down?: boolean;
+  faces?: VisibleFaces | null;
+  /**
+   * CR 113.10a, 613.1f: mana abilities battlefield statics grant this
+   * permanent now, in timestamp order; public like its keywords.
+   */
+  granted_mana?: ManaAbility[];
+  handle: string;
   keywords?: KeywordAbility[];
-  /**
-   * A second, unconditional layer-4 operation on the captured recipient.
-   */
-  type_change?: Change | null;
+  loyalty_counters?: ExactQuantity;
+  loyalty_used_this_turn?: boolean;
+  mana_ability_used?: boolean | null;
+  marked_damage: ExactQuantity;
+  oracle_id: string;
+  owner: number;
+  phased_out?: boolean;
+  plus_one_counters?: ExactQuantity;
+  restrictions?: CreatureRestriction[];
+  tapped: boolean;
+  token?: VisibleToken | null;
+  zone: Zone;
 }
 /**
- * CR 205.1b: this permanent becomes a creature while retaining its
- * card types and supertypes. Only its creature subtypes can be replaced.
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "Characteristics".
+ */
+export interface Characteristics {
+  /**
+   * Other simultaneous card types; empty preserves existing catalog bytes.
+   */
+  additional_types?: CardKind[];
+  /**
+   * CR 205.3m, 702.73a: this object is every creature type. Printed
+   * changeling and "is every creature type" characteristic-defining
+   * abilities set it in every zone (CR 604.3); layer 4 effects set or
+   * clear it (CR 613.1d). Omitted when false.
+   */
+  all_creature_types?: boolean;
+  basic: boolean;
+  color_identity: Color[];
+  colors: Color[];
+  /**
+   * CR 202.3b, 712.8e: the back face of a nonmodal double-faced card has
+   * no mana cost, but its mana value is calculated from its front face's
+   * mana cost. Present only on such a back face.
+   */
+  front_face_mana_value?: ExactQuantity | null;
+  hybrid_mana?: ColorHybridSymbol[];
+  /**
+   * Canonical execution type: creature first, then land, artifact, enchantment.
+   */
+  kind: CardKind;
+  legendary: boolean;
+  loyalty?: ExactQuantity | null;
+  mana_cost: ManaCost;
+  power: ExactQuantity | null;
+  /**
+   * CR 205.4g; omitted for nonsnow characteristics.
+   */
+  snow?: boolean;
+  subtypes: string[];
+  toughness: ExactQuantity | null;
+}
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ColorHybridSymbol".
+ */
+export interface ColorHybridSymbol {
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  colors: [HybridPayment, HybridPayment];
+}
+/**
+ * CR 122.1: how many counters of one kind a permanent has.
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "Animation".
+ * via the `definition` "VisibleCounter".
  */
-export interface Animation {
-  add_artifact: boolean;
-  creature_subtypes: string[];
-  replace_creature_subtypes: boolean;
+export interface VisibleCounter {
+  count: ExactQuantity;
+  kind: CounterKind;
+}
+/**
+ * The printed parts of a double-faced, adventurer or split card. Available
+ * only when the viewer can identify the card (CR 712.6-7).
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "VisibleFaces".
+ */
+export interface VisibleFaces {
+  /**
+   * The selected face. A split card off the stack has both printed
+   * names and no single active half (CR 709.3b–4, 712.8, 715.3b).
+   */
+  active_face: CardFace | null;
+  /**
+   * The back face, inset Adventure or right split half (CR 709.3, 715.2).
+   */
+  back_name: string;
+  front_name: string;
+  layout: FaceLayout;
+  /**
+   * CR 715.3d: exiled as a resolving Adventure; its controller may play it.
+   */
+  on_adventure?: boolean;
 }
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
@@ -3272,17 +3361,6 @@ export interface PermanentActivationCosts {
 export interface RemoveCounterCost {
   amount: ExactQuantity;
   kind: CounterKind;
-}
-/**
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "ColorHybridSymbol".
- */
-export interface ColorHybridSymbol {
-  /**
-   * @minItems 2
-   * @maxItems 2
-   */
-  colors: [HybridPayment, HybridPayment];
 }
 /**
  * CR 111.3–4: precisely defined creature tokens, never copied card definitions.
@@ -3443,134 +3521,6 @@ export interface OptionalAdditionalManaCost {
 export interface PermanentCompletion {
   delayed: Node;
   grant_haste: boolean;
-}
-/**
- * A remembered public tuck. Position is one-based; memory gives no object
- * handle or authority to inspect or target a card in a hidden library.
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "KnownLibraryPosition".
- */
-export interface KnownLibraryPosition {
-  library_owner: number;
-  oracle_id: string;
-  position: number;
-}
-/**
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "VisibleObject".
- */
-export interface VisibleObject {
-  attached_player?: number | null;
-  attached_to?: string | null;
-  attachments?: string[];
-  attack_ready: boolean;
-  characteristics?: Characteristics | null;
-  controller: number;
-  /**
-   * CR 122.1: the other counter kinds on this permanent, public like
-   * +1/+1 counters, in kind order.
-   */
-  counters?: VisibleCounter[];
-  entered_this_turn?: boolean;
-  entry_selection?: EntrySelection | null;
-  exiled_by?: string | null;
-  face_down?: boolean;
-  faces?: VisibleFaces | null;
-  /**
-   * CR 113.10a, 613.1f: mana abilities battlefield statics grant this
-   * permanent now, in timestamp order; public like its keywords.
-   */
-  granted_mana?: ManaAbility[];
-  handle: string;
-  keywords?: KeywordAbility[];
-  loyalty_counters?: ExactQuantity;
-  loyalty_used_this_turn?: boolean;
-  mana_ability_used?: boolean | null;
-  marked_damage: ExactQuantity;
-  oracle_id: string;
-  owner: number;
-  phased_out?: boolean;
-  plus_one_counters?: ExactQuantity;
-  restrictions?: CreatureRestriction[];
-  tapped: boolean;
-  token?: VisibleToken | null;
-  zone: Zone;
-}
-/**
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "Characteristics".
- */
-export interface Characteristics {
-  /**
-   * Other simultaneous card types; empty preserves existing catalog bytes.
-   */
-  additional_types?: CardKind[];
-  /**
-   * CR 205.3m, 702.73a: this object is every creature type. Printed
-   * changeling and "is every creature type" characteristic-defining
-   * abilities set it in every zone (CR 604.3); layer 4 effects set or
-   * clear it (CR 613.1d). Omitted when false.
-   */
-  all_creature_types?: boolean;
-  basic: boolean;
-  color_identity: Color[];
-  colors: Color[];
-  /**
-   * CR 202.3b, 712.8e: the back face of a nonmodal double-faced card has
-   * no mana cost, but its mana value is calculated from its front face's
-   * mana cost. Present only on such a back face.
-   */
-  front_face_mana_value?: ExactQuantity | null;
-  hybrid_mana?: ColorHybridSymbol[];
-  /**
-   * Canonical execution type: creature first, then land, artifact, enchantment.
-   */
-  kind: CardKind;
-  legendary: boolean;
-  loyalty?: ExactQuantity | null;
-  mana_cost: ManaCost;
-  power: ExactQuantity | null;
-  /**
-   * CR 205.4g; omitted for nonsnow characteristics.
-   */
-  snow?: boolean;
-  subtypes: string[];
-  toughness: ExactQuantity | null;
-}
-/**
- * CR 122.1: how many counters of one kind a permanent has.
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "VisibleCounter".
- */
-export interface VisibleCounter {
-  count: ExactQuantity;
-  kind: CounterKind;
-}
-/**
- * The printed parts of a double-faced, adventurer or split card. Available
- * only when the viewer can identify the card (CR 712.6-7).
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "VisibleFaces".
- */
-export interface VisibleFaces {
-  /**
-   * The selected face. A split card off the stack has both printed
-   * names and no single active half (CR 709.3b–4, 712.8, 715.3b).
-   */
-  active_face: CardFace | null;
-  /**
-   * The back face, inset Adventure or right split half (CR 709.3, 715.2).
-   */
-  back_name: string;
-  front_name: string;
-  layout: FaceLayout;
-  /**
-   * CR 715.3d: exiled as a resolving Adventure; its controller may play it.
-   */
-  on_adventure?: boolean;
 }
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema

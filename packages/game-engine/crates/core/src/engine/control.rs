@@ -32,17 +32,13 @@ impl RulesTxn {
     pub(crate) fn derived_controllers(&self) -> Result<BTreeMap<ObjectId, PlayerId>, String> {
         let mut grants = BTreeMap::new();
         for effect in &self.state.rules.effects {
-            if let ResolvedEffectKind::GainControl {
-                targets,
-                controller,
-                ..
-            } = &effect.kind
-                && self.is_live(*controller)
+            if let Some((targets, controller)) = effect.kind.control_change()
+                && self.is_live(controller)
             {
                 for object in targets {
                     // CR 611.2c, 613.7b, 613.8: fixed recipients and an
                     // unconditional assignment in timestamp order.
-                    grants.insert(*object, ((effect.timestamp, u8::MAX), *controller));
+                    grants.insert(*object, ((effect.timestamp, u8::MAX), controller));
                 }
             }
         }
@@ -141,7 +137,7 @@ impl RulesTxn {
             .filter_map(|effect| {
                 if matches!(
                     effect.kind,
-                    ResolvedEffectKind::SetCharacteristics {
+                    ResolvedEffectKind::Continuous {
                         until: mtg_contracts::kir::Until::SourceLeaves,
                         ..
                     }
@@ -149,18 +145,9 @@ impl RulesTxn {
                 {
                     return Some(effect.id);
                 }
-                let ResolvedEffectKind::GainControl {
-                    targets,
-                    controller,
-                    until,
-                } = &effect.kind
-                else {
-                    return None;
-                };
+                let (targets, controller) = effect.kind.control_change()?;
                 // A phase-out preserves its incarnation (CR 702.26d).
-                (!self.is_live(*controller)
-                    || (*until == mtg_contracts::kir::Until::SourceLeaves
-                        && !self.control_source_remains(effect.origin.source))
+                (!self.is_live(controller)
                     || !targets.iter().any(|&id| {
                         self.current(id)
                             .is_ok_and(|object| object.zone == Zone::Battlefield)

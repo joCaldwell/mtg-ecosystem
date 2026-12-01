@@ -70,25 +70,19 @@ pub(super) fn lower(
             delta(toughness, bound.as_ref())?,
         ),
     };
-    match (power, toughness) {
-        (kir::PumpDelta::Fixed { value: power }, kir::PumpDelta::Fixed { value: toughness }) => {
-            Ok(Instruction::pump(set, power, toughness, cx.source_block))
-        }
-        (power, toughness) => Ok(cx.act(Verb::ModifyUntil {
-            what: set,
-            layer: kir::Layer::PowerToughnessModify,
-            change: kir::Change::PowerToughnessX { power, toughness },
-            until: kir::Until::EndOfTurn,
-        })),
-    }
+    Ok(cx.act(continuous::effect(
+        set,
+        vec![kir::Change::PowerToughness { power, toughness }],
+        kir::Until::EndOfTurn,
+    )))
 }
 
 /// CR 608.2h: "+N/+N for each [filter]" changes by N times the count; a
 /// zero part stays fixed.
-fn per_object(value: &ast::SignedAmount, count: &Amount) -> Result<kir::PumpDelta, Failure> {
+fn per_object(value: &ast::SignedAmount, count: &Amount) -> Result<Amount, Failure> {
     let n = signed_fixed(value)?;
     if n == Quantity::zero() {
-        return Ok(kir::PumpDelta::Fixed { value: n });
+        return Ok(Amount::fixed(n));
     }
     let negative = n.is_negative();
     let mut factor = n;
@@ -97,32 +91,32 @@ fn per_object(value: &ast::SignedAmount, count: &Amount) -> Result<kir::PumpDelt
         positive.subtract(&factor);
         factor = positive;
     }
-    Ok(kir::PumpDelta::Counted {
-        amount: if factor == Quantity::from(1) {
-            count.clone()
-        } else {
-            Amount::Times {
-                factor,
-                of: Box::new(count.clone()),
-            }
-        },
-        negative,
-    })
+    let magnitude = if factor == Quantity::from(1) {
+        count.clone()
+    } else {
+        Amount::Times {
+            factor,
+            of: Box::new(count.clone()),
+        }
+    };
+    Ok(signed(magnitude, negative))
 }
 
-fn delta(value: &ast::SignedAmount, bound: Option<&Amount>) -> Result<kir::PumpDelta, Failure> {
+/// CR 107.3: "+X" reads the announced or bound X; "-X" is its negative.
+fn delta(value: &ast::SignedAmount, bound: Option<&Amount>) -> Result<Amount, Failure> {
     let negative = *value.sign == ast::SignedAmountSign::Minus1;
     if matches!(*value.amount, ast::Amount::X(_)) {
-        Ok(match bound {
-            Some(amount) => kir::PumpDelta::Counted {
-                amount: amount.clone(),
-                negative,
-            },
-            None => kir::PumpDelta::X { negative },
-        })
+        let magnitude = bound.cloned().unwrap_or_else(Amount::announced_x);
+        Ok(signed(magnitude, negative))
     } else {
-        Ok(kir::PumpDelta::Fixed {
-            value: signed_fixed(value)?,
-        })
+        Ok(Amount::fixed(signed_fixed(value)?))
+    }
+}
+
+fn signed(magnitude: Amount, negative: bool) -> Amount {
+    if negative {
+        Amount::negated(magnitude)
+    } else {
+        magnitude
     }
 }

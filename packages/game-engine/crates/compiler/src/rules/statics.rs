@@ -1805,8 +1805,8 @@ fn modify(
                     return Err(gap("modifier:partial-base-pt"));
                 };
                 Change::SetPowerToughness {
-                    power: Amount::fixed(fixed_value(power)?),
-                    toughness: Amount::fixed(fixed_value(toughness)?),
+                    power: Some(Amount::fixed(fixed_value(power)?)),
+                    toughness: Some(Amount::fixed(fixed_value(toughness)?)),
                 }
             }
             M::Abilities(m) => {
@@ -1890,7 +1890,9 @@ fn modify(
                     && item.operation == ast::TypeChangeCardTypesOperation::Add
                     && let ast::TypeChangeSubtypesItemTypes::Array(subtypes) = &*item.types
                 {
-                    changes.push(Change::AddCreatureSubtypes {
+                    changes.push(Change::Subtypes {
+                        op: kir::SubtypeOp::Add,
+                        family: kir::SubtypeFamily::Creature,
                         subtypes: subtypes.clone(),
                     });
                     continue;
@@ -2051,10 +2053,14 @@ fn type_replacement(change: &ast::TypeChange) -> Result<Option<Vec<Change>>, Fai
             return Err(gap("modifier:type-operands"));
         };
         out.push(match (item.family, item.operation) {
-            (ast::SubtypeFamily::Creature, Op::Set) => Change::SetCreatureSubtypes {
+            (ast::SubtypeFamily::Creature, Op::Set) => Change::Subtypes {
+                op: kir::SubtypeOp::Set,
+                family: kir::SubtypeFamily::Creature,
                 subtypes: names.clone(),
             },
-            (ast::SubtypeFamily::Land, Op::Set) => Change::SetLandSubtypes {
+            (ast::SubtypeFamily::Land, Op::Set) => Change::Subtypes {
+                op: kir::SubtypeOp::Set,
+                family: kir::SubtypeFamily::Land,
                 subtypes: names.clone(),
             },
             _ => return Err(gap("modifier:type-operation")),
