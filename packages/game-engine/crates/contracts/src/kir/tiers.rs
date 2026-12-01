@@ -442,7 +442,12 @@ fn reviewed_stack_activation(a: &crate::ActivatedAbility) -> bool {
         && a.cost.chosen().is_none_or(|cost| {
             cost.action == ChosenCostAction::Sacrifice
                 && cost.count == 1
-                && (!cost.filter.types.is_empty() || !cost.filter.subtypes.is_empty())
+                && cost.filter.0.iter().any(|atom| {
+                    matches!(
+                        atom,
+                        Atom::Type { .. } | Atom::AnyType { .. } | Atom::Subtype { .. }
+                    )
+                })
                 && !a.cost.taps_source()
                 && !cost.another
         })

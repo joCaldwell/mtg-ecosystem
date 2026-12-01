@@ -1334,21 +1334,20 @@ pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
 
 fn mana_ability(d: &Definition, a: &ManaAbility) -> Result<(), String> {
     if let Some(cost) = a.costs.chosen()
-        && (!matches!(
-            cost.action,
-            ChosenCostAction::Tap | ChosenCostAction::Sacrifice
-        ) || cost.filter
-            != (SacrificeFilter {
-                types: vec![CardKind::Creature],
-                ..Default::default()
-            })
-            || cost.count != 1
+        && (!match cost.action {
+            ChosenCostAction::Tap => {
+                a.production == ManaProduction::AnyColor
+                    && a.costs.0.len() == 1 + usize::from(a.taps_source())
+            }
+            ChosenCostAction::Sacrifice => {
+                cost.filter == kir::Pred::creatures()
+                    && a.taps_source()
+                    && matches!(a.production, ManaProduction::Fixed { .. })
+                    && a.costs.0.len() == 2
+            }
+            _ => false,
+        } || cost.count != 1
             || cost.minimum_power.is_some()
-            || !a.taps_source()
-            || (cost.action == ChosenCostAction::Tap && a.production != ManaProduction::AnyColor)
-            || (cost.action == ChosenCostAction::Sacrifice
-                && !matches!(a.production, ManaProduction::Fixed { .. }))
-            || a.costs.0.len() != 2
             || !a.hybrid_mana.is_empty()
             || a.condition.is_some()
             || a.restriction.is_some()
@@ -1361,7 +1360,7 @@ fn mana_ability(d: &Definition, a: &ManaAbility) -> Result<(), String> {
         d.characteristics.kind,
         CardKind::Creature | CardKind::Artifact | CardKind::Land
     ) || !a.costs.validate_terms(FunctioningZone::Battlefield, true)
-        || !a.taps_source()
+        || (!a.taps_source() && a.costs.chosen().is_none())
         || a.costs.has_source_object_cost(ChosenCostAction::Sacrifice)
         || a.restriction.is_some()
         || a.spend_restriction.as_ref().is_some_and(|r| {
@@ -1982,9 +1981,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     && match cost.action {
                         ChosenCostAction::Sacrifice => d.flashback.is_some(),
                         ChosenCostAction::Discard => {
-                            d.has_graveyard_discard()
-                                && cost.count == 1
-                                && cost.filter == SacrificeFilter::default()
+                            d.has_graveyard_discard() && cost.count == 1 && cost.filter.is_empty()
                         }
                         _ => false,
                     }

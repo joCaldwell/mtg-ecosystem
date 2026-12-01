@@ -307,7 +307,7 @@ fn modal_ability_executable_shape_is_closed() {
         cost: ObjectCost::Chosen(ChosenObjectCost {
             action: ChosenCostAction::Sacrifice,
             count: 1,
-            filter: SacrificeFilter::default(),
+            filter: Pred::default(),
             another: true,
             minimum_power: None,
         }),

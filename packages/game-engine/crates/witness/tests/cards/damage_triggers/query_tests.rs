@@ -2,7 +2,7 @@
 use super::damage_controller_discard_tests::{answer, settle, to_step};
 use super::*;
 use mtg_contracts::kir::{Atom, Pred, ZoneExpr};
-use mtg_contracts::{CreaturePowerFilter, PermanentFilter, SacrificeFilter};
+use mtg_contracts::{CreaturePowerFilter, PermanentFilter};
 use mtg_core::testkit::query::{self, ObjectFacts, Tri};
 
 const BEARS: &str = "14c8f55d-d177-4c25-a931-ebeb9e6062a0";
@@ -386,21 +386,13 @@ fn query_matches_expected_board_sets_on_derived_and_permitted_facts() {
     let views = views(&g);
     let filters = filters();
     let sacrifices = [
-        SacrificeFilter {
-            types: vec![CardKind::Creature],
-            subtypes: vec![],
-            ..Default::default()
-        },
-        SacrificeFilter {
-            types: vec![CardKind::Artifact, CardKind::Land],
-            subtypes: vec![],
-            ..Default::default()
-        },
-        SacrificeFilter {
-            types: vec![],
-            subtypes: vec!["Bear".into()],
-            ..Default::default()
-        },
+        Pred::creatures(),
+        Pred(vec![Atom::AnyType {
+            kinds: vec![CardKind::Artifact, CardKind::Land],
+        }]),
+        Pred(vec![Atom::Subtype {
+            subtype: "Bear".into(),
+        }]),
     ];
     let keywords = [
         KeywordAbility::Flying,
@@ -525,16 +517,12 @@ fn query_matches_expected_board_sets_on_derived_and_permitted_facts() {
                 );
                 check(
                     expected & CONTROLLED[seat] & bit != 0,
-                    query::matches_sacrifice_filter(&derived, you, filter),
+                    controlled_pred(&derived, you, filter),
                     seen.iter()
                         .map(|(view, object)| {
                             (
-                                query::matches_sacrifice_filter(
-                                    &query::in_view(view, object),
-                                    you,
-                                    filter,
-                                ),
-                                query::matches_sacrifice_filter(*object, you, filter),
+                                controlled_pred(&query::in_view(view, object), you, filter),
+                                controlled_pred(*object, you, filter),
                             )
                         })
                         .collect(),
@@ -788,4 +776,15 @@ fn kernel_filter_atoms_follow_derived_characteristics() {
         seen.iter().all(|n| *n > 0),
         "every atom has a member: {seen:?}"
     );
+}
+
+fn controlled_pred(
+    object: &impl query::ObjectFacts,
+    player: PlayerId,
+    filter: &Pred,
+) -> query::Tri {
+    if !query::is_controlled_permanent(object, player) {
+        return query::Tri::No;
+    }
+    query::matches_battlefield_pred(object, player, filter)
 }

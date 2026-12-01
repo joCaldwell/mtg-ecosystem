@@ -434,6 +434,7 @@ fn endless_ranks_rounds_down_and_glimmer_bairn_sacrifices_a_token() {
             object: zombies[0].id
         }]
     );
+    assert_recoverable((&g).into());
     Driver::pick_object(&mut g, zombies[0].id);
     resolve(&mut g);
     assert!(tokens(&g, P0, "Zombie Token").is_empty());
@@ -447,7 +448,10 @@ fn endless_ranks_rounds_down_and_glimmer_bairn_sacrifices_a_token() {
 #[test]
 fn sacrifice_costs_filter_by_color_and_token_status() {
     let bairn = lowered(GLIMMER_BAIRN);
-    assert!(format!("{:?}", bairn.activated).contains("token: Some(true)"));
+    assert_eq!(
+        bairn.activated[0].cost.chosen().unwrap().filter,
+        Pred(vec![Atom::Token])
+    );
     let jansen = rejected(JAN_JANSEN);
     assert!(
         jansen.contains("unsupported complete sacrifice filter"),
@@ -472,6 +476,7 @@ fn sacrifice_costs_filter_by_color_and_token_status() {
     assert_eq!(d.reason, Reason::SacrificeCost, "{d:?}");
     let rats = Driver::object(&g, 1);
     assert_eq!(d.candidates, vec![Candidate::Object { object: rats }]);
+    assert_recoverable((&g).into());
     Driver::pick_object(&mut g, rats);
     resolve(&mut g);
     assert_eq!(g.zone(Driver::object(&g, 1)), Some(graveyard(0)));
