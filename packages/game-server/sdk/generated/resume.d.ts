@@ -1709,7 +1709,7 @@ export type ObjectCost =
        */
       another: boolean;
       count: number;
-      filter: SacrificeFilter;
+      filter: Pred;
       /**
        * CR 702.122a: if set, choose any positive number with this total power.
        */
@@ -2469,7 +2469,7 @@ export type CostTerm2 =
       term: "tap_source";
     }
   | {
-      cost: ObjectCost2;
+      cost: ObjectCost;
       term: "object";
     }
   | {
@@ -2483,29 +2483,6 @@ export type CostTerm2 =
   | {
       change: ExactQuantity;
       term: "loyalty";
-    };
-/**
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "ObjectCost2".
- */
-export type ObjectCost2 =
-  | {
-      action: ChosenCostAction;
-      subject: "source";
-    }
-  | {
-      action: ChosenCostAction;
-      /**
-       * CR 109.1: "another" excludes the paying ability's source.
-       */
-      another: boolean;
-      count: number;
-      filter: Pred;
-      /**
-       * CR 702.122a: if set, choose any positive number with this total power.
-       */
-      minimum_power?: number | null;
-      subject: "chosen";
     };
 /**
  * CR 603.7: when a delayed triggered ability triggers.
@@ -3403,26 +3380,6 @@ export interface ManaAbility {
   riders?: Node[];
   source_block: number;
   spend_restriction?: ManaUnitRule | null;
-}
-/**
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "SacrificeFilter".
- */
-export interface SacrificeFilter {
-  /**
-   * CR 105.2, 202.2: the listed color (at most one) is one of the
-   * permanent's colors.
-   */
-  colors?: Color[];
-  subtypes: string[];
-  /**
-   * CR 111.1: whether the permanent must (or must not) be a token.
-   */
-  token?: boolean | null;
-  /**
-   * A union of card types; empty means any type.
-   */
-  types: CardKind[];
 }
 /**
  * CR 118.3, 122.1, 602.2b: remove exactly this many counters from the source.
