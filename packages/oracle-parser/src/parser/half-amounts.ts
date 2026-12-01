@@ -65,7 +65,7 @@ export function roundingFollowsSentence(c: Cursor): boolean {
   for (; i < c.tokens.length; i++) {
     const t = c.tokens[i];
     if (t.kind === "punct" && t.value === ".") break;
-    if (t.kind === "punct" && (t.value === "\"" || t.value === "“")) return false;
+    if (t.kind === "punct" && t.value === "\"") return false;
   }
   const word = (k: number, ...values: string[]) => {
     const t = c.tokens[i + k];
