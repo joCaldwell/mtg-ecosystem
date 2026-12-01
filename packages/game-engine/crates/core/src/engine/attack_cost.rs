@@ -251,7 +251,6 @@ impl RulesTxn {
             // controlled by the active player. Read readiness only at 508.1a.
             if self.is_battlefield_creature(attacker)?
                 && self.current(attacker)?.controller == payment.player
-                && self.is_live(defender)
             {
                 attacks.push((attacker, defender, planeswalker));
             }
