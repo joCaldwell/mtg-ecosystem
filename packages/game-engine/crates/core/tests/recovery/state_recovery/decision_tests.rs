@@ -32,6 +32,16 @@ fn when(condition: Cond, then: Node) -> Node {
 /// The decision, then "if you do" (+1), "if you don't" (+10) and "if you
 /// can't" (+100). A player who can't also doesn't (CR 118.12).
 fn branches(decision: Node) -> Node {
+    branches_in(Context::Spell, decision)
+}
+
+fn branches_in(context: Context, decision: Node) -> Node {
+    let gain = |amount| {
+        Node::Do(Verb::GainLife {
+            player: PlayerExpr::you(context),
+            amount: Amount::fixed(amount),
+        })
+    };
     Node::Seq(vec![
         decision,
         when(decided(0, StepDecision::Accepted), gain(1)),
@@ -349,4 +359,169 @@ fn a_decision_recovers_and_a_tampered_record_is_rejected() {
         assert_eq!(count(game, hand), held - 1);
     }
     assert_eq!(original.snapshot().unwrap(), restored.snapshot().unwrap());
+}
+
+/// The opponent whose beginning of combat this is (CR 506.2): a player the
+/// trigger names without targeting.
+fn active_opponent() -> PlayerExpr {
+    PlayerExpr::event(mtg_contracts::kir::EventPlayerRole::ActivePlayer)
+}
+
+/// Player 0's Grizzly Bears: "At the beginning of combat on each opponent's
+/// turn, `node`". Player 1 controls `battlefield`. Priority passes until
+/// the trigger is on the stack on player 1's turn.
+fn opponent_combat_trigger(node: Node, battlefield: &[&str]) -> Game {
+    use mtg_contracts::kir::EventPattern;
+    let mut catalog = FixtureCatalog::Action.get().clone();
+    let bears = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Grizzly Bears")
+        .unwrap();
+    let condition = TriggerCondition::on(EventPattern::StepBegins {
+        step: BeginningStep::BeginningOfCombat,
+        active: PlayerExpr::EachOpponent,
+    });
+    mtg_contracts::kir::check(
+        &node,
+        &mtg_contracts::kir::Env {
+            context: Context::Triggered,
+            source_zone: mtg_contracts::FunctioningZone::Battlefield,
+            targets: &[],
+            event: Some(&condition),
+            announced_x: false,
+            single_cost_object: false,
+        },
+    )
+    .unwrap();
+    bears.source_labels = None;
+    bears.triggered.push(TriggeredAbility {
+        chapter: None,
+        modal: None,
+        functioning_zone: FunctioningZone::Battlefield,
+        condition,
+        program: SpellProgram::instructions(SpellTiming::Instant).with_instructions([
+            Instruction::Kernel {
+                node,
+                source_block: 0,
+            },
+        ]),
+    });
+    bears.capabilities = bears.requirements();
+    let mut board = Board::new(catalog, "decision-event-player")
+        .step(TurnStep::PrecombatMain)
+        .permanent_or_hand("Grizzly Bears", 0, 0, false);
+    for name in battlefield {
+        board = board.permanent_or_hand(name, 1, 1, false);
+    }
+    let mut game = Game::new(board.libraries("Forest", 4).prepare());
+    for _ in 0..256 {
+        if !game.state.rules.stack.is_empty() {
+            assert_eq!(game.state.rules.active, Some(PlayerId(1)));
+            return game;
+        }
+        let request = Driver::request(&mut game, u64::MAX);
+        let answer = match request.reason {
+            Reason::Attackers => request.attack(vec![]),
+            Reason::Priority => request
+                .pick_one(&Candidate::Action {
+                    action: Action::Pass,
+                })
+                .unwrap(),
+            reason => panic!("unexpected {reason:?} before the trigger"),
+        };
+        game.respond(request.player, request.id, answer).unwrap();
+    }
+    panic!("the opponent's combat trigger never reached the stack")
+}
+
+fn opponent_optional_gain() -> Node {
+    Node::Optional {
+        chooser: active_opponent(),
+        node: Box::new(Node::Do(Verb::GainLife {
+            player: active_opponent(),
+            amount: Amount::fixed(1),
+        })),
+    }
+}
+
+fn opponent_required_sacrifice() -> Node {
+    Node::IfPays {
+        payer: active_opponent(),
+        payment: ResolutionCost::chosen(ChosenCostAction::Sacrifice, 1, Pred::creatures()),
+        required: true,
+        node: Box::new(Node::Seq(vec![])),
+    }
+}
+
+/// CR 608.2d, 118.12: a player the trigger names, not a target, decides;
+/// "if that player does / doesn't" reads their record. Once they have left
+/// the game (CR 800.4a), neither the optional question nor the required
+/// sacrifice has a player to decide, and both record "can't".
+#[test]
+fn another_players_decision_and_their_departure_records_cannot() {
+    let cases: [(Node, &[&str], bool, StepDecision); 6] = [
+        (opponent_optional_gain(), &[], true, StepDecision::Accepted),
+        (opponent_optional_gain(), &[], false, StepDecision::Declined),
+        (opponent_optional_gain(), &[], true, StepDecision::Unable),
+        (
+            opponent_required_sacrifice(),
+            &["Isamaru, Hound of Konda"],
+            true,
+            StepDecision::Accepted,
+        ),
+        (
+            opponent_required_sacrifice(),
+            &[],
+            true,
+            StepDecision::Unable,
+        ),
+        (
+            opponent_required_sacrifice(),
+            &["Isamaru, Hound of Konda"],
+            true,
+            StepDecision::Unable,
+        ),
+    ];
+    for (index, (decision, battlefield, accept, expected)) in cases.into_iter().enumerate() {
+        let optional = matches!(decision, Node::Optional { .. });
+        let mut game =
+            opponent_combat_trigger(branches_in(Context::Triggered, decision), battlefield);
+        let departs = expected == StepDecision::Unable && (optional || !battlefield.is_empty());
+        if departs {
+            game.concede(PlayerId(1)).unwrap();
+            game.validate_state().unwrap();
+        }
+        let before = life(&game);
+        // Resolve the trigger, answering only player 1's question.
+        loop {
+            let request = Driver::request(&mut game, u64::MAX);
+            let answer = match request.reason {
+                Reason::Priority if game.state.rules.stack.is_empty() => break,
+                Reason::Priority => request
+                    .pick_one(&Candidate::Action {
+                        action: Action::Pass,
+                    })
+                    .unwrap(),
+                Reason::OptionalEffect => {
+                    assert_eq!(request.player, PlayerId(1), "case {index}");
+                    let flag = if accept { Flag::Accept } else { Flag::Decline };
+                    request.pick_one(&Candidate::Flag { flag }).unwrap()
+                }
+                _ => request.pick_object(request.objects_offered()[0]),
+            };
+            game.respond(request.player, request.id, answer).unwrap();
+            game.validate_state().unwrap();
+        }
+        assert_eq!(
+            life(&game),
+            after(&before, gained(expected)),
+            "case {index}: {expected:?}"
+        );
+        if !departs && !optional {
+            let graveyard = count(&game, Zone::Graveyard { owner: PlayerId(1) });
+            assert_eq!(graveyard, battlefield.len(), "case {index}");
+        }
+        assert_recoverable((&game).into());
+    }
 }
