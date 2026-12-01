@@ -541,9 +541,11 @@ def compiler_trigger_dispatch_sites(sources, strings):
     `Trigger::` arm, the raw "trigger" key indexed or looked up, or the raw
     trigger's null check) and builds or returns an
     event pattern or triggered ability; it dispatches an intervening clause
-    when it returns an `Intervening` or reads a `SourceCondition` arm. Only
-    `events.rs::pattern` and `events.rs::intervening` own those choices, and
-    a raw tag read inside an owner still counts: the owner reads typed AST.
+    when it returns an `Intervening` (frozen trees), reads a `SourceCondition`
+    arm, names `CondSite::Trigger`, or calls `condition::lower` with a trigger
+    site (an `event_player: Some(..)` binding or a `Context::Triggered` "you").
+    Only `events.rs::pattern` and `events.rs::intervening` own those choices,
+    and a raw tag read inside an owner still counts: the owner reads typed AST.
     """
     owners = {('compiler/src/compose/events.rs', 'pattern'), ('compiler/src/compose/events.rs', 'intervening')}
     sites = []
@@ -576,7 +578,11 @@ def compiler_trigger_dispatch_sites(sources, strings):
             if function := innermost(offset):
                 found.setdefault(function, set()).add('intervening')
         for function in functions:
-            if re.search(r'->[^{]*\bIntervening\b', code[function[0]:function[3]]):
+            text = code[function[0]:function[1]]
+            if (re.search(r'->[^{]*\bIntervening\b', code[function[0]:function[3]])
+                    or re.search(r'\bCondSite::Trigger\b', text)
+                    or (re.search(r'\bcondition::lower\s*\(', text)
+                        and re.search(r'\bevent_player:\s*Some\b|\bContext::Triggered\b', text))):
                 found.setdefault(function, set()).add('intervening')
         for (start, end, name, opening), reads in found.items():
             builds = (re.search(r'\bEventPattern::', code[start:end])

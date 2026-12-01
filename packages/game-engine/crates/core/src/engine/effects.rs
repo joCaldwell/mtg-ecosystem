@@ -685,40 +685,65 @@ impl RulesTxn {
         Ok(count)
     }
 
+    /// CR 614.12: whether an entry condition holds against the battlefield
+    /// before `entrant` enters.
     pub(super) fn entry_condition(
         &self,
         entrant: &Object,
-        condition: &mtg_contracts::kir::EntryCondition,
+        condition: &Cond,
     ) -> Result<bool, String> {
-        use mtg_contracts::kir::EntryCondition;
-        Ok(match condition {
-            EntryCondition::UnlessControlled { filter, cmp, count } => {
-                let mut actual = 0;
-                for target in self.battlefield_static_sources(None).filter(|target| {
-                    target.id.card != entrant.id.card && target.controller == entrant.controller
-                }) {
-                    let characteristics = self.structural_characteristics(target.id)?;
-                    if self.static_predicate(
-                        filter,
-                        entrant,
-                        target,
-                        &characteristics,
-                        target.controller,
-                    ) {
-                        actual += 1;
-                    }
-                }
-                !static_compare(&Quantity::from(actual), *cmp, count)
+        self.evaluate_condition(&CondCtx::Entry { entrant }, condition)
+    }
+
+    /// CR 614.12: the permanents matching a battlefield set before
+    /// `entrant` enters; its own card is not yet among them.
+    pub(super) fn entry_count(&self, entrant: &Object, set: &SetExpr) -> Result<usize, String> {
+        let SetExpr::Matching {
+            zone: ZoneExpr::Battlefield,
+            filter,
+        } = set
+        else {
+            return Err("entry condition set has no pre-entry reader".into());
+        };
+        let mut count = 0;
+        for target in self
+            .battlefield_static_sources(None)
+            .filter(|target| target.id.card != entrant.id.card)
+        {
+            let characteristics = self.structural_characteristics(target.id)?;
+            if self.static_predicate(filter, entrant, target, &characteristics, target.controller) {
+                count += 1;
             }
-            EntryCondition::UnlessOpponents { cmp, count } => {
-                let actual = self
-                    .live_players()
+        }
+        Ok(count)
+    }
+
+    /// CR 614.12, 102.3: an entry condition's battlefield count or the
+    /// number of the entering controller's opponents.
+    pub(super) fn entry_amount(
+        &self,
+        entrant: &Object,
+        amount: &Amount,
+    ) -> Result<Quantity, String> {
+        let count = |n: usize| {
+            i64::try_from(n)
+                .map(Quantity::from)
+                .map_err(|_| "condition count limit".to_string())
+        };
+        match amount {
+            Amount::Fixed { value } => Ok(value.clone()),
+            Amount::Count { set } => count(self.entry_count(entrant, set)?),
+            Amount::CountPlayers {
+                players: PlayerExpr::EachOpponent,
+                such_that: None,
+            } => count(
+                self.live_players()
                     .into_iter()
                     .filter(|p| *p != entrant.controller)
-                    .count();
-                !static_compare(&(actual as i64).into(), *cmp, count)
-            }
-        })
+                    .count(),
+            ),
+            _ => Err("entry condition amount has no pre-entry reader".into()),
+        }
     }
 
     /// CR 604.1, 611.3a: whether a static ability's condition holds now.

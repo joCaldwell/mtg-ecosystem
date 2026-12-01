@@ -1578,8 +1578,7 @@ export type Cond =
     };
 /**
  * A measurement read only as an activation begins (CR 602.5); its
- * filters name no controller and contain only
- * [`ActivationCondition::of`]'s admitted atoms.
+ * filters contain only the atoms [`super::check_cond`] admits for it.
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "Measure".
@@ -1595,10 +1594,6 @@ export type Measure =
     }
   | {
       measure: "life_above_starting";
-    }
-  | {
-      filter: Pred;
-      measure: "total_power";
     }
   | {
       measure: "source_entered_this_turn";
@@ -2393,8 +2388,8 @@ export type DelayedEvent =
 /**
  * CR 603.2: an ordinary triggered ability's event, and the intervening
  * "if" it checks when the event occurs and again as it resolves (CR 603.4).
- * [`kir::check_event`] admits the pattern and [`kir::Intervening::of`] the
- * condition.
+ * [`kir::check_event`] admits the pattern and [`kir::check_cond`] at the
+ * trigger site the condition.
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "TriggerCondition".
@@ -3194,7 +3189,8 @@ export interface ManaAbility {
   chosen_cost?: ChosenObjectCost | null;
   /**
    * CR 602.5, 605.3a: "Activate only if"; one
-   * [`kir::ActivationCondition`] read as the activation begins.
+   * [`kir::Cond`] read as the activation begins, admitted by
+   * [`kir::check_cond`] at the activation site.
    */
   condition?: Cond | null;
   costs: PermanentActivationCosts;

@@ -872,7 +872,7 @@ impl RulesTxn {
 mod tests {
     use super::*;
     use crate::testkit::{Board, Driver, FixtureCatalog};
-    use mtg_contracts::kir::{Atom, Cmp, EntryCondition, Pred};
+    use mtg_contracts::kir::{Amount, Atom, Cmp, Cond, PlayerExpr, Pred, SetExpr};
 
     fn entry_land_board(effect: StaticEffect) -> Board {
         let mut catalog = FixtureCatalog::Witness.get().clone();
@@ -1013,12 +1013,21 @@ mod tests {
     #[test]
     fn simultaneous_fastlands_both_count_the_same_prior_lands() {
         let board = entry_land_board(StaticEffect::EntersTappedIf {
-            condition: EntryCondition::UnlessControlled {
-                filter: Pred(vec![Atom::Type {
-                    kind: CardKind::Land,
-                }]),
-                cmp: Cmp::AtMost,
-                count: 2.into(),
+            condition: Cond::Not {
+                condition: Box::new(Cond::Compare {
+                    left: Amount::Count {
+                        set: SetExpr::battlefield(Pred(vec![
+                            Atom::Type {
+                                kind: CardKind::Land,
+                            },
+                            Atom::ControlledBy {
+                                player: PlayerExpr::static_controller(),
+                            },
+                        ])),
+                    },
+                    cmp: Cmp::AtMost,
+                    right: Amount::fixed(2),
+                }),
             },
         })
         .permanent_or_hand("Forest", 0, 0, false)

@@ -2,7 +2,7 @@
 use super::*;
 use mtg_contracts::kir::{
     HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryEvent, HistoryField, HistoryPlayer,
-    HistoryWindow, HistoryZone, Intervening, Pred,
+    HistoryWindow, HistoryZone, Pred,
 };
 use mtg_core::HistoryFact;
 
@@ -81,8 +81,8 @@ fn intervening_history_frozen_conditions_lower() {
             .condition
             .intervening_if()
             .unwrap();
-        assert!(matches!(Intervening::of(condition),
-            Ok(Intervening::History { query, .. })
+        assert!(matches!(condition,
+            mtg_contracts::kir::Cond::Compare { left: mtg_contracts::kir::Amount::History { query }, .. }
                 if query.window == HistoryWindow::Turn && query.player == player && query.event == expected
                     && (!matches!(expected, HistoryEvent::Life { .. })
                         || query.aggregate == (HistoryAggregate::Sum { field: HistoryField::Amount {} }))));

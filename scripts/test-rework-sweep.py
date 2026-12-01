@@ -629,16 +629,26 @@ mod tests { fn test() { let _ = Verb::Draw { amount: 2 }; } }
         (self.out / 'compiler/src/rules/triggers.rs').write_text(
             'fn lower_trigger(t: &ast::Trigger) -> Result<TriggeredAbility, Failure> {\n'
             '    if let ast::Trigger::Dies(d) = t { SourceCondition::WasCast {}; }\n}\n'
-            'fn scope(c: &TriggerCondition) -> Scope { "trigger"; }\n')
+            'fn scope(c: &TriggerCondition) -> Scope { "trigger"; }\n'
+            'fn stray(c: &ast::Condition) -> Result<Cond, Failure> {\n'
+            '    let site = condition::Site { you: PlayerExpr::you(Context::Triggered), event_player: Some(role) };\n'
+            '    condition::lower(&site, "", c)\n}\n'
+            'fn admit(c: &Cond, p: &EventPattern) { kir::check_cond(kir::CondSite::Trigger { pattern: p }, c); }\n'
+            'fn statik(c: &ast::Condition) -> Result<Cond, Failure> {\n'
+            '    let site = condition::Site { you: PlayerExpr::you(Context::Static), event_player: None };\n'
+            '    condition::lower(&site, "", c)\n}\n')
         found = guardrails(self.out)['compiler_trigger_dispatch_sites']
-        self.assertEqual(found['count'], 4)
+        self.assertEqual(found['count'], 6)
         self.assertEqual([site.split()[-1] for site in found['sites']],
-                         ['pattern', 'general', 'board', 'lower_trigger'])
+                         ['pattern', 'general', 'board', 'lower_trigger', 'stray', 'admit'])
         events.write_text(
             'fn pattern(t: &ast::Trigger) -> Result<EventPattern, Failure> {\n'
             '    match t { ast::Trigger::Enters(e) => enters(e), _ => Err(reject()) }\n}\n'
             'fn enters(e: &ast::TriggerEnters) -> Result<EventPattern, Failure> {}\n'
-            'fn intervening(c: &ast::Condition) -> Result<Intervening, Failure> {}\n')
+            'fn intervening(c: &ast::Condition, p: &EventPattern) -> Result<Cond, Failure> {\n'
+            '    let site = condition::Site { event_player: Some(role) };\n'
+            '    let cond = condition::lower(&site, "", c)?;\n'
+            '    kir::check_cond(kir::CondSite::Trigger { pattern: p }, &cond)\n}\n')
         (self.out / 'compiler/src/rules/triggers.rs').write_text('fn scope() {}\n')
         self.assertEqual(guardrails(self.out)['compiler_trigger_dispatch_sites'], {'count': 0, 'sites': []})
 

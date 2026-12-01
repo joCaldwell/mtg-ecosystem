@@ -1,0 +1,687 @@
+//! The one lowering of a printed condition into a Kernel IR [`Cond`]
+//! (CR 603.4 intervening "if", CR 602.5 activation restrictions, CR 604.1
+//! and 611.3a static conditions, CR 614.1d entry replacements; rules of
+//! 2026-09-25). The site supplies only who "you" is, how a printed player
+//! and a printed counted set bind there, and the code a rejection carries.
+//! Lowering admits nothing: each call site admits the result with
+//! [`kir::check_cond`] against its own [`kir::CondSite`].
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+use kir::{Atom, Cmp, Cond};
+
+/// The block's resolution of a printed player path.
+pub(crate) type PlayerAt<'a> = dyn Fn(&str) -> Result<Option<PlayerExpr>, Failure> + 'a;
+
+/// A printed object filter's counted set, optionally limited to the
+/// permanents one player controls. Each site keeps its own filter reading.
+pub(crate) type SetAt<'a> =
+    dyn Fn(&ast::ObjectFilter, Option<PlayerExpr>) -> Result<kir::SetExpr, Failure> + 'a;
+
+/// Where a printed condition is read.
+pub(crate) struct Site<'a> {
+    /// CR 109.5: "you".
+    pub(crate) you: PlayerExpr,
+    /// The block's resolution of each printed player, where the site has one;
+    /// a bound player must resolve to the lowered one.
+    pub(crate) resolved: Option<&'a PlayerAt<'a>>,
+    /// CR 603.2: the player "that player" names at a trigger.
+    pub(crate) event_player: Option<kir::EventPlayerRole>,
+    pub(crate) set: &'a SetAt<'a>,
+    /// Any other printed amount the site reads.
+    pub(crate) amount: &'a dyn Fn(&ast::Amount) -> Result<kir::Amount, Failure>,
+    /// A rejection naming the unread form.
+    pub(crate) reject: &'a dyn Fn(&str) -> Failure,
+}
+
+/// Lower `clause`, printed at `path`. Every field of each form is read; any
+/// other form rejects through the site.
+pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Cond, Failure> {
+    use ast::Condition as C;
+    let reject = |what: &str| (site.reject)(what);
+    if let Some(turn_facts::Check { query, cmp, value }) = turn_facts::lower(clause) {
+        if matches!(
+            clause,
+            C::Attacked(_) | C::LifeChange(_) | C::PlayerActionHistory(_) | C::CastCount(_)
+        ) && let Some(resolved) = site.resolved
+        {
+            require(
+                site,
+                resolved(&format!("{path}/who"))? == Some(site.you.clone()),
+                "who",
+            )?;
+        }
+        return Ok(query.compare(cmp, value));
+    }
+    Ok(match clause {
+        // CR 505.1: whose turn it is.
+        C::YourTurn(_) => Cond::ActivePlayer {
+            player: site.you.clone(),
+        },
+        C::NotYourTurn(_) => not(Cond::ActivePlayer {
+            player: site.you.clone(),
+        }),
+        C::TurnOf(turn) => Cond::ActivePlayer {
+            player: player(site, &format!("{path}/who"), &turn.who)?,
+        },
+        C::Not(negated) => not(lower(site, &format!("{path}/of"), &negated.of)?),
+        C::Conditions(group) => {
+            let ast::ConditionConditions {
+                condition: kind,
+                conditions: parts,
+            } = group.as_ref();
+            require(site, !parts.is_empty(), "conditions")?;
+            let any = *kind == ast::ConditionConditionsCondition::AnyOf;
+            // CR 506.4: "if this creature is attacking or blocking" is one
+            // fact of the source.
+            if any
+                && parts.len() >= 2
+                && let Some(statuses) = parts
+                    .iter()
+                    .map(|part| match part {
+                        C::Status(status) => source_status(status),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<_>>>()
+            {
+                return Ok(source(kir::Pred(vec![Atom::AnyOf {
+                    alternatives: statuses
+                        .into_iter()
+                        .map(|atom| kir::Pred(vec![atom]))
+                        .collect(),
+                }])));
+            }
+            let conditions = parts
+                .iter()
+                .enumerate()
+                .map(|(i, part)| {
+                    lower(site, &format!("{path}/conditions/{i}"), part)
+                        .map(|cond| if any { not(cond) } else { cond })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            // "A or B": at least one holds.
+            let all = Cond::All { conditions };
+            if any { not(all) } else { all }
+        }
+        // CR 601.2: "if you cast it", this permanent's own committed cast.
+        C::WasCast(cast) => match cast.as_ref() {
+            ast::ConditionWasCast {
+                what,
+                by: Some(by),
+                from: None,
+                not_from: None,
+                when: None,
+            } if matches!(**what, ast::ObjectRef::It(_))
+                && matches!(**by, ast::PlayerRef::You(_)) =>
+            {
+                kir::HistoryQuery::own_cast().compare(Cmp::AtLeast, 1.into())
+            }
+            _ => return Err(reject("was_cast")),
+        },
+        C::Control(control) => {
+            let ast::ConditionControl {
+                who,
+                what,
+                time: None,
+                as_of: None,
+            } = control.as_ref()
+            else {
+                return Err(reject("control"));
+            };
+            control_one(site, path, who, what)?
+        }
+        C::ControlCount(count) => {
+            let ast::ConditionControlCount {
+                who,
+                of,
+                comparison,
+            } = count.as_ref();
+            control_count(site, path, who, of, comparison)?
+        }
+        // CR 102.3: the number of opponents.
+        C::OpponentCount(count) => {
+            require(site, matches!(*count.who, ast::PlayerRef::You(_)), "player")?;
+            let (cmp, n) = compared(site, &count.comparison)?;
+            fixed_compare(
+                kir::Amount::CountPlayers {
+                    players: PlayerExpr::EachOpponent,
+                    such_that: None,
+                },
+                cmp,
+                n,
+            )
+        }
+        C::Compare(compare) => {
+            let ast::ConditionCompare { value, comparison } = compare.as_ref();
+            let (cmp, n) = compared(site, comparison)?;
+            match value.as_ref() {
+                // CR 208.1, 107.4: "if this creature's power is N or greater".
+                ast::Amount::Attribute(attribute) => {
+                    let ast::AmountAttribute { of, attribute } = attribute.as_ref();
+                    require(site, is_source(of), "attribute")?;
+                    let value = kir::Amount::fixed(n);
+                    source(kir::Pred(vec![match attribute {
+                        ast::PropertyConstraintProperty::Power => Atom::Power { cmp, value },
+                        ast::PropertyConstraintProperty::Toughness => {
+                            Atom::Toughness { cmp, value }
+                        }
+                        _ => return Err(reject("attribute")),
+                    }]))
+                }
+                value => fixed_compare(amount(site, value)?, cmp, n),
+            }
+        }
+        // CR 400.1: the cards in a zone or the permanents matching a filter.
+        C::Count(count) => {
+            let ast::ConditionCount { of, comparison } = count.as_ref();
+            let (cmp, n) = compared(site, comparison)?;
+            fixed_compare(
+                kir::Amount::Count {
+                    set: (site.set)(of, None)?,
+                },
+                cmp,
+                n,
+            )
+        }
+        // CR 402.3: a player's hand size is public.
+        C::CardsInHand(hand) => {
+            let ast::ConditionCardsInHand { who, comparison } = hand.as_ref();
+            let (cmp, n) = compared(site, comparison)?;
+            fixed_compare(
+                kir::Amount::Count {
+                    set: kir::SetExpr::Matching {
+                        zone: kir::ZoneExpr::Hand {
+                            of: player(site, &format!("{path}/who"), who)?,
+                        },
+                        filter: kir::Pred::default(),
+                    },
+                },
+                cmp,
+                n,
+            )
+        }
+        C::LifeTotal(life) => {
+            let ast::ConditionLifeTotal { who, comparison } = life.as_ref();
+            let who = player(site, &format!("{path}/who"), who)?;
+            // CR 103.4: "at least N life more than your starting life
+            // total"; the measure is zero when the total is not above it.
+            if let ast::Amount::Plus(plus) = comparison.value.as_ref() {
+                let ast::AmountPlus { a, b } = plus.as_ref();
+                let ast::Amount::StartingLifeTotal(start) = a.as_ref() else {
+                    return Err(reject("life_total"));
+                };
+                let ast::AmountStartingLifeTotal { of } = start.as_ref();
+                require(
+                    site,
+                    who == site.you && matches!(of.as_ref(), ast::PlayerRef::You(_)),
+                    "life_total",
+                )?;
+                let (cmp, n) = bound(site, comparison.op, fixed(b))?;
+                require(site, cmp == Cmp::AtLeast && n >= 1.into(), "life_total")?;
+                Cond::Measured {
+                    measure: kir::Measure::LifeAboveStarting {},
+                    cmp,
+                    value: n,
+                }
+            } else {
+                let (cmp, n) = compared(site, comparison)?;
+                fixed_compare(kir::Amount::LifeOf { player: who }, cmp, n)
+            }
+        }
+        // CR 400.7: "if this land entered this turn", the source itself.
+        C::ZoneChangeHistory(history) => {
+            let ast::ConditionZoneChangeHistory {
+                event: ast::ConditionZoneChangeHistoryEvent::Enters,
+                subject,
+                from: None,
+                to: Some(to),
+                controller_at_move: None,
+                during: ast::ConditionZoneChangeHistoryDuring::ThisTurn,
+            } = history.as_ref()
+            else {
+                return Err(reject("zone_change_history"));
+            };
+            let ast::ConditionZoneChangeHistorySubject::Object(subject) = subject.as_ref() else {
+                return Err(reject("zone_change_history"));
+            };
+            let ast::ConditionZoneChangeHistorySubjectObject { what } = subject.as_ref();
+            require(
+                site,
+                is_source(what) && is_zone(to, ast::Zone::Battlefield, false),
+                "zone_change_history",
+            )?;
+            Cond::Measured {
+                measure: kir::Measure::SourceEnteredThisTurn {},
+                cmp: Cmp::AtLeast,
+                value: 1.into(),
+            }
+        }
+        // CR 201.2: "if you control N or more [filter] with the same name".
+        C::ControlsSubset(subset) => {
+            let ast::ConditionControlsSubset {
+                who,
+                of,
+                minimum,
+                group_constraints,
+            } = subset.as_ref();
+            let who = player(site, &format!("{path}/who"), who)?;
+            let [ast::GroupConstraint::SharedValue(shared)] = group_constraints.as_slice() else {
+                return Err(reject("controls_subset"));
+            };
+            let ast::GroupConstraintSharedValue { characteristic } = shared.as_ref();
+            let n = fixed(minimum).filter(|n| *n >= 1);
+            require(
+                site,
+                who == site.you && *characteristic == ast::SharedCharacteristic::Name,
+                "controls_subset",
+            )?;
+            Cond::Measured {
+                measure: kir::Measure::SharedName {
+                    filter: board_pred(site, of, Some(who))?,
+                },
+                cmp: Cmp::AtLeast,
+                value: n.ok_or_else(|| reject("controls_subset"))?.into(),
+            }
+        }
+        // CR 110.5, 506.4: the source's tap or combat status.
+        C::Status(status) => source(kir::Pred(vec![
+            source_status(status).ok_or_else(|| reject("status"))?,
+        ])),
+        other => return Err(reject(&variant(other))),
+    })
+}
+
+/// CR 109.5: "if [player] controls a [filter]" or "your commander".
+fn control_one(
+    site: &Site<'_>,
+    path: &str,
+    who: &ast::PlayerRef,
+    what: &ast::ObjectRef,
+) -> Result<Cond, Failure> {
+    let reject = || (site.reject)("control");
+    match what {
+        ast::ObjectRef::Filter(what) => {
+            let ast::ObjectRefFilter {
+                filter,
+                count,
+                up_to: None,
+                group_constraints: None,
+                random: None,
+            } = what.as_ref()
+            else {
+                return Err(reject());
+            };
+            if fixed(count) != Some(1) {
+                return Err(reject());
+            }
+            // CR 102.2-102.3: one opponent's permanents.
+            if matches!(who, ast::PlayerRef::AnOpponent(_)) {
+                return opponent_controls(site, filter, Cmp::AtLeast, 1.into());
+            }
+            let who = player(site, &format!("{path}/who"), who)?;
+            if let Some(greatest) = greatest_mana_value(site, filter, &who)? {
+                return Ok(greatest);
+            }
+            Ok(Cond::Exists {
+                set: (site.set)(filter, Some(who))?,
+            })
+        }
+        // CR 903.3: "if you control your commander".
+        ast::ObjectRef::Commander(commander)
+            if matches!(who, ast::PlayerRef::You(_))
+                && matches!(*commander.owner, ast::PlayerRef::You(_))
+                && fixed(&commander.count) == Some(1) =>
+        {
+            let you = player(site, &format!("{path}/who"), who)?;
+            Ok(Cond::Exists {
+                set: kir::SetExpr::battlefield(kir::Pred(vec![
+                    Atom::ControlledBy {
+                        player: you.clone(),
+                    },
+                    Atom::CommanderOf { player: you },
+                ])),
+            })
+        }
+        _ => Err(reject()),
+    }
+}
+
+/// CR 202.3, 603.4: "if you control the [kind] with the greatest mana
+/// value", compared with the entire set including the controller's own
+/// permanents. Ties qualify; an empty own set does not.
+fn greatest_mana_value(
+    site: &Site<'_>,
+    filter: &ast::ObjectFilter,
+    who: &PlayerExpr,
+) -> Result<Option<Cond>, Failure> {
+    let only_type = |filter: &ast::ObjectFilter, kind: &str| {
+        present_fields(filter) == ["types"] && filter.types.as_deref() == Some(&[kind.to_owned()])
+    };
+    let (true, Some([kind]), Some([property])) = (
+        present_fields(filter) == ["types", "properties"],
+        filter.types.as_deref(),
+        filter.properties.as_deref(),
+    ) else {
+        return Ok(None);
+    };
+    if property.property != ast::PropertyConstraintProperty::ManaValue
+        || property.comparison.op != ast::ComparisonOp::Eq
+        || !matches!(property.comparison.value.as_ref(), ast::Amount::AttributeExtremum(most)
+            if most.extremum == ast::AmountAttributeExtremumExtremum::Maximum
+                && most.attribute == ast::ObjectFilterImplicitComparisonAttribute::ManaValue
+                && only_type(&most.among, kind))
+    {
+        return Ok(None);
+    }
+    let kind = card_kind(kind, "abilities.condition").map_err(|_| (site.reject)("control"))?;
+    let all = kir::SetExpr::battlefield(kir::Pred(vec![Atom::Type { kind }]));
+    let own = kir::SetExpr::battlefield(kir::Pred(vec![
+        Atom::Type { kind },
+        Atom::ControlledBy {
+            player: who.clone(),
+        },
+    ]));
+    Ok(Some(Cond::All {
+        conditions: vec![
+            Cond::Exists { set: own.clone() },
+            Cond::Compare {
+                left: kir::Amount::Greatest {
+                    set: own,
+                    stat: kir::Stat::ManaValue,
+                },
+                cmp: Cmp::Exactly,
+                right: kir::Amount::Greatest {
+                    set: all,
+                    stat: kir::Stat::ManaValue,
+                },
+            },
+        ],
+    }))
+}
+
+/// "if [player] controls N or more [filter]", and CR 102.2-102.3: "if an
+/// opponent (that player) controls more [filter] than you".
+fn control_count(
+    site: &Site<'_>,
+    path: &str,
+    who: &ast::PlayerRef,
+    of: &ast::ObjectFilter,
+    comparison: &ast::Comparison,
+) -> Result<Cond, Failure> {
+    let reject = || (site.reject)("control_count");
+    if let ast::Amount::Count(mine) = comparison.value.as_ref() {
+        let ast::AmountCount { of: mine } = mine.as_ref();
+        let mut yours = of.clone();
+        yours.control = Some(ast::ObjectFilterControl::You);
+        if comparison.op != ast::ComparisonOp::Gt
+            || of.control.is_some()
+            || of.zone.is_some()
+            || **mine != yours
+        {
+            return Err(reject());
+        }
+        let opponents = matches!(who, ast::PlayerRef::AnOpponent(_));
+        let them = if opponents {
+            PlayerExpr::Is {
+                who: kir::Ref::BoundVar { id: 0 },
+            }
+        } else {
+            player(site, &format!("{path}/who"), who)?
+        };
+        let count = |player| -> Result<kir::Amount, Failure> {
+            Ok(kir::Amount::Count {
+                set: (site.set)(of, Some(player))?,
+            })
+        };
+        let more = not(Cond::Compare {
+            left: count(them)?,
+            cmp: Cmp::AtMost,
+            right: count(site.you.clone())?,
+        });
+        return Ok(if opponents {
+            Cond::AnyPlayer {
+                var: 0,
+                players: PlayerExpr::EachOpponent,
+                condition: Box::new(more),
+            }
+        } else {
+            more
+        });
+    }
+    let (cmp, n) = compared(site, comparison)?;
+    // CR 102.2-102.3, 109.5: one opponent's permanents.
+    if matches!(who, ast::PlayerRef::AnOpponent(_)) {
+        return opponent_controls(site, of, cmp, n);
+    }
+    let who = player(site, &format!("{path}/who"), who)?;
+    let set = (site.set)(of, Some(who))?;
+    // "one or more" and "no" are presence, the form "a [filter]" lowers to.
+    Ok(match (cmp, n.to_u32()) {
+        (Cmp::AtLeast, Some(1)) => Cond::Exists { set },
+        (Cmp::Exactly | Cmp::AtMost, Some(0)) => not(Cond::Exists { set }),
+        _ => fixed_compare(kir::Amount::Count { set }, cmp, n),
+    })
+}
+
+/// "an opponent controls ... [filter]": the filter names no controller.
+fn opponent_controls(
+    site: &Site<'_>,
+    filter: &ast::ObjectFilter,
+    cmp: Cmp,
+    n: Quantity,
+) -> Result<Cond, Failure> {
+    require(site, cmp == Cmp::AtLeast, "control")?;
+    Ok(Cond::Measured {
+        measure: kir::Measure::OpponentControls {
+            filter: board_pred(site, filter, None)?,
+        },
+        cmp,
+        value: n,
+    })
+}
+
+/// The predicate of a printed board filter's counted set.
+fn board_pred(
+    site: &Site<'_>,
+    filter: &ast::ObjectFilter,
+    controller: Option<PlayerExpr>,
+) -> Result<kir::Pred, Failure> {
+    match (site.set)(filter, controller)? {
+        kir::SetExpr::Matching {
+            zone: kir::ZoneExpr::Battlefield,
+            filter,
+        } => Ok(filter),
+        _ => Err((site.reject)("control")),
+    }
+}
+
+/// A printed amount compared against a fixed bound.
+fn amount(site: &Site<'_>, value: &ast::Amount) -> Result<kir::Amount, Failure> {
+    let reject = |what: &str| (site.reject)(what);
+    Ok(match value {
+        ast::Amount::Fixed(n) => kir::Amount::fixed(n.value),
+        ast::Amount::Count(n) => kir::Amount::Count {
+            set: (site.set)(&n.of, None)?,
+        },
+        // CR 208.1: "if creatures you control have total power N or greater".
+        ast::Amount::AttributeSum(sum) => {
+            let ast::AmountAttributeSum { attribute, among } = sum.as_ref();
+            let ast::ObjectRef::Each(among) = among.as_ref() else {
+                return Err(reject("amount:attribute_sum"));
+            };
+            let ast::ObjectRefEach { filter } = among.as_ref();
+            require(
+                site,
+                *attribute == ast::ObjectFilterImplicitComparisonAttribute::Power
+                    && filter.control == Some(ast::ObjectFilterControl::You),
+                "amount:attribute_sum",
+            )?;
+            let mut filter = filter.as_ref().clone();
+            filter.control = None;
+            kir::Amount::Total {
+                set: (site.set)(&filter, Some(site.you.clone()))?,
+                stat: kir::Stat::Power,
+            }
+        }
+        // CR 205.2a: "N or more card types among cards in your graveyard".
+        ast::Amount::DistinctCount(distinct) => {
+            let ast::AmountDistinctCount {
+                characteristic,
+                among,
+            } = distinct.as_ref();
+            let ast::ObjectRef::Each(among) = among.as_ref() else {
+                return Err(reject("amount:distinct_count"));
+            };
+            let ast::ObjectRefEach { filter } = among.as_ref();
+            require(
+                site,
+                *characteristic == ast::AmountDistinctCountCharacteristic::CardType
+                    && present_fields(filter) == ["cls", "zone"]
+                    && filter.cls == Some(ast::ObjectFilterCls::Card)
+                    && filter
+                        .zone
+                        .as_ref()
+                        .is_some_and(|zone| is_zone(zone, ast::Zone::Graveyard, true)),
+                "amount:distinct_count",
+            )?;
+            kir::Amount::Distinct {
+                set: kir::SetExpr::Matching {
+                    zone: kir::ZoneExpr::Graveyard {
+                        of: site.you.clone(),
+                    },
+                    filter: kir::Pred::default(),
+                },
+                characteristic: kir::DistinctCharacteristic::CardType,
+            }
+        }
+        other => (site.amount)(other)?,
+    })
+}
+
+/// A printed player at `path`: "you", each opponent or player, or "that
+/// player" at a trigger whose event names one.
+fn player(site: &Site<'_>, path: &str, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+    let lowered = match who {
+        ast::PlayerRef::You(_) => site.you.clone(),
+        ast::PlayerRef::EachOpponent(_) => PlayerExpr::EachOpponent,
+        ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
+        ast::PlayerRef::ThatPlayer(_) => {
+            PlayerExpr::event(site.event_player.ok_or_else(|| (site.reject)("player"))?)
+        }
+        _ => return Err((site.reject)("player")),
+    };
+    if let Some(resolved) = site.resolved {
+        require(site, resolved(path)? == Some(lowered.clone()), "player")?;
+    }
+    Ok(lowered)
+}
+
+/// CR 506.4, 110.5: the source's current combat or tap status.
+fn source_status(status: &ast::ConditionStatus) -> Option<Atom> {
+    let ast::ConditionStatus {
+        what,
+        status,
+        time: None,
+    } = status
+    else {
+        return None;
+    };
+    if !is_source(what) {
+        return None;
+    }
+    match status.as_str() {
+        "attacking" => Some(Atom::Attacking),
+        "blocking" => Some(Atom::Blocking),
+        "tapped" => Some(Atom::Tapped),
+        "untapped" => Some(Atom::Untapped),
+        _ => None,
+    }
+}
+
+/// "this [noun]" or the card's name: the ability's source.
+fn is_source(what: &ast::ObjectRef) -> bool {
+    matches!(
+        what,
+        ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_)
+    )
+}
+
+/// A whole zone, the controller's own when `yours`.
+pub(crate) fn is_zone(zone: &ast::ZoneRef, expected: ast::Zone, yours: bool) -> bool {
+    let ast::ZoneRef {
+        zone,
+        position: None,
+        depth: None,
+        owner,
+    } = zone
+    else {
+        return false;
+    };
+    *zone == expected
+        && match owner.as_deref() {
+            None => !yours,
+            Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your) => yours,
+            Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::PlayerRef(who)) => {
+                yours && matches!(who.as_ref(), ast::PlayerRef::You(_))
+            }
+            Some(_) => false,
+        }
+}
+
+fn source(filter: kir::Pred) -> Cond {
+    Cond::Satisfies {
+        object: kir::Ref::Source,
+        filter,
+    }
+}
+
+fn not(condition: Cond) -> Cond {
+    Cond::Not {
+        condition: Box::new(condition),
+    }
+}
+
+fn fixed_compare(left: kir::Amount, cmp: Cmp, n: Quantity) -> Cond {
+    Cond::Compare {
+        left,
+        cmp,
+        right: kir::Amount::fixed(n),
+    }
+}
+
+/// A fixed non-negative amount.
+fn fixed(amount: &ast::Amount) -> Option<i64> {
+    match amount {
+        ast::Amount::Fixed(fixed) => Some(fixed.value).filter(|n| *n >= 0),
+        _ => None,
+    }
+}
+
+/// A comparison against a fixed non-negative amount, as an integer bound.
+fn compared(site: &Site<'_>, comparison: &ast::Comparison) -> Result<(Cmp, Quantity), Failure> {
+    let ast::Comparison { op, value } = comparison;
+    bound(site, *op, fixed(value))
+}
+
+fn bound(
+    site: &Site<'_>,
+    op: ast::ComparisonOp,
+    n: Option<i64>,
+) -> Result<(Cmp, Quantity), Failure> {
+    use ast::ComparisonOp::*;
+    let n = n.ok_or_else(|| (site.reject)("comparison"))?;
+    let (cmp, n) = match op {
+        Ge => (Cmp::AtLeast, Some(n)),
+        Gt => (Cmp::AtLeast, n.checked_add(1)),
+        Le => (Cmp::AtMost, Some(n)),
+        Lt => (Cmp::AtMost, n.checked_sub(1).filter(|n| *n >= 0)),
+        Eq => (Cmp::Exactly, Some(n)),
+    };
+    Ok((
+        cmp,
+        n.ok_or_else(|| (site.reject)("comparison-bound"))?.into(),
+    ))
+}
+
+fn require(site: &Site<'_>, ok: bool, what: &str) -> Result<(), Failure> {
+    ok.then_some(()).ok_or_else(|| (site.reject)(what))
+}
