@@ -10,6 +10,11 @@ use mtg_contracts::HybridPayment;
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
+fn answer_candidate(game: &mut Game, decision: &Decision<Rules>, candidate: Candidate<Rules>) {
+    let answer = decision.pick_one(&candidate).unwrap();
+    game.respond(decision.player, decision.id, answer).unwrap();
+}
+
 macro_rules! record {
     ($id:literal) => {
         include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))

@@ -192,11 +192,31 @@ impl RulesTxn {
                 // CR 701.6a, 707.10: a spell (including a copy) leaves a
                 // movement. An ability only leaves the stack. Use the
                 // bound invocation's identity when the slot admits both.
-                let spell = rules.history.cast(*target).and_then(|cast| cast.spell.object)
-                    .or_else(|| rules.tokens.iter().find_map(|(&card, token)| {
-                        matches!(token.spec, tokens::TokenTemplate::SpellCopy { stack_id, .. } if stack_id == *target)
-                            .then_some(ObjectId { card, face: CardFace::Front, incarnation: 0 })
-                    }));
+                let mut spell = rules
+                    .history
+                    .cast(*target)
+                    .and_then(|cast| cast.spell.object);
+                if spell.is_none() {
+                    for (&card, token) in rules.tokens.iter() {
+                        if let tokens::TokenTemplate::SpellCopy {
+                            stack_id,
+                            original,
+                            original_face_down,
+                            ..
+                        } = token.spec
+                            && stack_id == *target
+                        {
+                            let (_, face) =
+                                self.spell_copy_definition(original, original_face_down)?;
+                            spell = Some(ObjectId {
+                                card,
+                                face,
+                                incarnation: 0,
+                            });
+                            break;
+                        }
+                    }
+                }
                 let class_matches = match movement {
                     Some(m) => {
                         domain.stack_allows(StackTargetClass::Spell)

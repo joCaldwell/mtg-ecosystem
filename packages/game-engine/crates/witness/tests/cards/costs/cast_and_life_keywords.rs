@@ -632,11 +632,6 @@ fn departed_cast_restore_checks_the_exact_frozen_announcement() {
 }
 const RETURN_TO_DUST: &str = r7!("3029df1d-d02a-4fed-8ab4-000a2096f823");
 
-fn answer_candidate(game: &mut Game, decision: &Decision<Rules>, candidate: Candidate<Rules>) {
-    let answer = decision.pick_one(&candidate).unwrap();
-    game.respond(decision.player, decision.id, answer).unwrap();
-}
-
 #[test]
 fn chain_of_smog_lets_its_target_copy_the_current_invocation() {
     let mut game = game(
@@ -758,13 +753,13 @@ fn return_to_dust_announces_two_distinct_targets_outside_the_main_phase() {
             .seats(2)
             .step(TurnStep::Draw)
             .permanent_or_hand("Return to Dust", 0, 0, true)
-            .permanent_or_hand("Twincast", 0, 0, true)
+            .permanent_or_hand("Twincast", 1, 1, true)
             .permanent_or_hand("Plains", 0, 0, false)
             .permanent_or_hand("Plains", 0, 0, false)
             .permanent_or_hand("Plains", 0, 0, false)
             .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 1, 1, false)
+            .permanent_or_hand("Island", 1, 1, false)
             .permanent_or_hand("Sol Ring", 1, 1, false)
             .permanent_or_hand("Sol Ring", 1, 1, false),
     );
@@ -796,11 +791,13 @@ fn return_to_dust_announces_two_distinct_targets_outside_the_main_phase() {
     Driver::pay(&mut game, &[2, 3, 4, 5]);
     let original = game.state.rules.stack.last().unwrap().id;
 
+    Driver::pass(&mut game);
     Driver::cast(&mut game, CardId(1));
     let decision = Driver::request(&mut game, 1);
     answer_candidate(&mut game, &decision, Candidate::Stack { stack: original });
     Driver::pay(&mut game, &[6, 7]);
     let decision = pass_until(&mut game, Reason::ResolveEntityChoice);
+    assert_eq!(decision.player, PlayerId(1));
     checked(&game);
     assert_recoverable((&game).into());
     let first = decision
@@ -1150,6 +1147,45 @@ fn a_double_faced_permanent_spell_copy_keeps_both_faces_and_its_back_up() {
     );
     checked(&game);
     assert_recoverable((&game).into());
+    let mut countered = game.fork();
+    let copy_id = countered.state.rules.stack.last().unwrap().id;
+    Driver::cast(&mut countered, CardId(2));
+    let decision = Driver::request(&mut countered, 1);
+    answer_candidate(
+        &mut countered,
+        &decision,
+        Candidate::Stack { stack: copy_id },
+    );
+    Driver::pay(&mut countered, &[11, 12]);
+    for _ in 0..countered.live_players().len() {
+        Driver::pass(&mut countered);
+    }
+    for _ in 0..50 {
+        if matches!(&countered.state.rules.frame, Frame::Resolve { frame } if frame.cursor == 1) {
+            break;
+        }
+        countered.advance(Budget::new(1));
+    }
+    let Frame::Resolve { frame } = &countered.state.rules.frame else {
+        panic!("counter outcome missing");
+    };
+    assert!(matches!(
+        frame.outcomes.as_slice(),
+        [InstructionOutcome::Countered { target, movement: Some(movement) }]
+            if *target == copy_id && movement.previous == copy
+    ));
+    checked(&countered);
+    assert_recoverable((&countered).into());
+    settle(&mut countered);
+    assert_ne!(
+        countered
+            .state
+            .rules
+            .objects
+            .get(&copy.card)
+            .map(|object| object.zone),
+        Some(Zone::Battlefield),
+    );
     settle(&mut game);
     let permanent = &game.state.rules.objects[&copy.card];
     assert_eq!(
