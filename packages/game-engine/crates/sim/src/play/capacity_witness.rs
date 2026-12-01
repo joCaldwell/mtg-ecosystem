@@ -262,6 +262,9 @@ mod tests {
     use mtg_core::{DynamicMatchConfig, DynamicPodTemplate};
     use std::io::Cursor;
 
+    // The separate activation payment step advances the replay boundary.
+    const KRENKO_BOUNDARY: u64 = 4442;
+
     fn live_journal(records: &[serde_json::Value]) -> Vec<u8> {
         let mut bytes = Vec::new();
         for record in records {
@@ -304,8 +307,9 @@ mod tests {
         assert_eq!(evidence.outcome, format!("resource_truncation: {FAULT}"));
         assert_eq!(
             (evidence.turns, evidence.rule_steps, evidence.decisions),
-            (41, 4417, 1542)
+            (41, KRENKO_BOUNDARY, 1542)
         );
+        assert_eq!(evidence.winner, None);
         let evidence: Evidence<DynamicMatchConfig> =
             strict_read(&canonical(&evidence).unwrap()).unwrap();
         let records: Vec<serde_json::Value> = live
@@ -360,14 +364,14 @@ mod tests {
                 assert_eq!(report["resource_fault"], resource_fault);
                 assert_eq!(report["diagnostic_stop_reason_verified"], true);
                 assert_eq!(report["accepted_inputs"], 1542);
-                assert_eq!(report["rule_boundary"], 4417);
+                assert_eq!(report["rule_boundary"], KRENKO_BOUNDARY);
                 assert_eq!(report["state_sha256"], evidence.final_state_sha256);
             });
             // A typed fault cannot be relabelled an untyped rules fault, and a
             // wrong boundary or digest fails, in either verifier.
             let rejected = [
                 ("outcome", serde_json::json!(format!("fault: {FAULT}"))),
-                ("rule_boundary", serde_json::json!(4418)),
+                ("rule_boundary", serde_json::json!(KRENKO_BOUNDARY + 1)),
                 ("state_sha256", serde_json::json!("0".repeat(64))),
             ]
             .map(|(field, value)| {
@@ -383,7 +387,7 @@ mod tests {
                 let base = Game::replay_to_boundary(
                     admit(evidence.config.clone()).unwrap(),
                     &evidence.journal,
-                    4417,
+                    KRENKO_BOUNDARY,
                     TraceMode::Off,
                 )
                 .unwrap();
@@ -422,7 +426,7 @@ mod tests {
                 let short = Game::replay_to_boundary(
                     admit(evidence.config.clone()).unwrap(),
                     &evidence.journal,
-                    4416,
+                    KRENKO_BOUNDARY - 1,
                     TraceMode::Off,
                 )
                 .unwrap();
