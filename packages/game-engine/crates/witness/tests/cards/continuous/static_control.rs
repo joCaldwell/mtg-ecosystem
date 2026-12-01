@@ -270,23 +270,36 @@ fn departed_control_sources_stop_granting() {
     valid(&g);
 }
 
-/// CR 702.26b: a phased-out Mind Control is treated as though it does not
-/// exist, so its host returns to its owner.
+/// CR 702.26b, 702.26d, 702.26f: a phased-out Mind Control is treated as
+/// though it does not exist, so its host returns to its owner. A stolen
+/// creature that phases out takes Mind Control with it, and both phase in
+/// under Mind Control's controller.
 #[test]
-fn a_phased_out_control_aura_grants_nothing() {
-    let mut g = game(
-        &[
-            ("Mind Control", 0, 0, false),
-            ("Grizzly Bears", 1, 1, false),
-        ],
-        &[(0, 1)],
-    );
+fn phased_out_control_auras_grant_nothing() {
+    let cards = [
+        ("Mind Control", 0, 0, false),
+        ("Grizzly Bears", 1, 1, false),
+    ];
+    let mut g = game(&cards, &[(0, 1)]);
     let aura = object(&g, 0);
     g.phase_out_permanents(phasing::PhaseSelection::Target(aura))
         .unwrap();
     g.reconcile_controllers().unwrap();
     assert_eq!(controller(&g, 1), PlayerId(1));
-    g.validate_state().unwrap();
+    valid(&g);
+
+    let mut g = game(&cards, &[(0, 1)]);
+    let bears = object(&g, 1);
+    g.phase_out_permanents(phasing::PhaseSelection::Target(bears))
+        .unwrap();
+    g.reconcile_controllers().unwrap();
+    assert!(!on_battlefield(&g, 0) && !on_battlefield(&g, 1));
+    // Seat 0's untap step, after seat 3's turn.
+    g.phase_in_for_next_untap(PlayerId(3)).unwrap();
+    g.reconcile_controllers().unwrap();
+    assert!(on_battlefield(&g, 0));
+    assert_eq!(controller(&g, 1), PlayerId(0));
+    valid(&g);
 }
 
 /// CR 613.1b, 613.1f, 613.4c: Duskmourn's Domination takes Keiga, which
