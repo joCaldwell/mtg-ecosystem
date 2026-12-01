@@ -25,7 +25,7 @@ class StageDeckTests(unittest.TestCase):
         self.sim.write_text("producer")
         self.deck = {"name": "Test Deck", "cards": [
             {"oracle_id": "leader", "quantity": 1, "is_commander": True},
-            {"oracle_id": "forest", "quantity": 99},
+            {"oracle_id": "forest", "quantity": 99, "is_commander": False},
         ]}
 
     def test_slug_and_named_selection(self):
@@ -66,6 +66,9 @@ class StageDeckTests(unittest.TestCase):
     def test_stage_delegates_to_frozen_compile_and_native_pod_admission(self):
         calls = []
         output = self.root / "out"
+        self.deck.update(id=11, category="precon", commanders=["Leader"])
+        self.deck["cards"][0]["name"] = "Leader"
+        self.deck["cards"][1]["name"] = None
         expected = [
             {"oracle_id": "leader", "quantity": 1, "role": "commander"},
             {"oracle_id": "forest", "quantity": 99, "role": "main"},
@@ -78,6 +81,7 @@ class StageDeckTests(unittest.TestCase):
                 self.assertFalse(capture_stderr)
                 self.assertEqual(args[2:7], ("--inputs", self.archive, "--cache", self.root, "--out"))
                 args[7].mkdir()
+                stage.write(args[7] / "index.json", {"rows": [{"oracle_id": "leader", "facts": {"name": "Leader"}}]})
                 return {"compile_manifest_sha256": "compile-pin",
                         "compile_manifest": {"files": {"manifest.json": {"sha256": "pin"}}}}
             self.assertEqual(args[:2], ("pod-match", "--bulk-artifact"))
@@ -96,6 +100,24 @@ class StageDeckTests(unittest.TestCase):
         producer = stage.read(output / "producer.json")
         self.assertEqual(producer["compile_manifest_sha256"], "compile-pin")
         self.assertEqual(producer["admission"]["admission_digest"], "admitted")
+
+    def test_cli_rejects_bad_commander_fields_before_staging(self):
+        output = self.root / "staged" / "out"
+        decklist = self.root / "deck.json"
+        leader = {"oracle_id": "leader", "quantity": 1}
+        cases = [
+            ({**leader, "isCommander": True}, r"cards\[0\] has unknown key 'isCommander'"),
+            (leader, r"cards\[0\] requires a boolean 'is_commander'"),
+            ({**leader, "is_commander": 1}, r"cards\[0\] requires a boolean 'is_commander'"),
+            ({**leader, "is_commander": False}, "decklist has no commander"),
+        ]
+        for card, error in cases:
+            stage.write(decklist, {**self.deck, "cards": [card, self.deck["cards"][1]]})
+            with self.subTest(card=card), patch.object(stage, "native") as native:
+                with self.assertRaisesRegex(SystemExit, error):
+                    stage.main([str(self.sim), str(output), "--decklist", str(decklist), "--archive", str(self.archive)])
+                native.assert_not_called()
+                self.assertFalse(output.parent.exists())
 
     def test_failed_admission_does_not_publish_output(self):
         report = {"compile_manifest": {"files": {"manifest.json": {"sha256": "pin"}}}}

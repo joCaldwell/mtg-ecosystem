@@ -144,6 +144,12 @@ npm run engine:decks -- play "Jo's Cascade" 0
 npm run engine:decks -- bench SIM --bulk-artifact DIR --manifest-sha SHA --pod-decks A.json --swap SLOT:REMOVE:ADD --blocks 8 --out NEW_DIR
 ```
 
+`--decklist FILE` takes one JSON deck object with a string `name` and a
+`cards` array. Each card has a string `oracle_id`, an integer `quantity`,
+a boolean `is_commander` and an optional display `name` (string or null).
+At least one card needs `"is_commander": true`. Unknown card keys are input
+errors. Additional top-level target-deck metadata is accepted.
+
 `coverage` is a diagnostic; it does not choose work. The planner owns the
 blocker/concept taxonomy and the all-blocker probe on merged main
 ([measurement](game-engine-rework.md#measurement)); it is a diagnostic, not a
