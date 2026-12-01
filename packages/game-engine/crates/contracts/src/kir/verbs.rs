@@ -423,7 +423,7 @@ pub enum SubtypeFamily {
 
 /// How long a continuous effect lasts (CR 611.2a-b).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Until {
     /// CR 514.2: until the cleanup step of the turn it was created in.
     EndOfTurn,
