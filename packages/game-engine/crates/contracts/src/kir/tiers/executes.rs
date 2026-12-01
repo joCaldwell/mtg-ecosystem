@@ -549,7 +549,14 @@ fn batch_group_node(node: &kir::Node, count: usize) -> bool {
         }
         kir::Node::IfPays {
             payer,
-            payment: kir::Payment::Sacrifice { .. },
+            payment:
+                kir::ResolutionCost::Object {
+                    cost:
+                        ObjectCost::Chosen(ChosenObjectCost {
+                            action: ChosenCostAction::Sacrifice,
+                            ..
+                        }),
+                },
             node: body,
             ..
         } if payer.is_you() => batch_group_node(body, count),
@@ -2125,27 +2132,11 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 Instruction::Kernel {
                     node:
                         kir::Node::UnlessPays {
-                            payment: kir::Payment::Mana { mana },
+                            payment: kir::ResolutionCost::Mana { cost },
                             ..
                         },
                     source_block,
-                } => Some((*source_block, mana.clone())),
-                Instruction::Kernel {
-                    node:
-                        kir::Node::UnlessPays {
-                            payment: kir::Payment::Generic { amount },
-                            ..
-                        },
-                    source_block,
-                } => amount.as_fixed().map(|generic| {
-                    (
-                        *source_block,
-                        ManaCost {
-                            generic: generic.clone(),
-                            colored: vec![],
-                        },
-                    )
-                }),
+                } => cost.fixed_cost().map(|mana| (*source_block, mana)),
                 _ => None,
             });
             if !matches!(

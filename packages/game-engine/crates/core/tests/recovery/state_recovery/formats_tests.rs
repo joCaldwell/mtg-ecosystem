@@ -29,11 +29,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "8804ba861145a71fb0971f2f49a491067da59457422653fecc3a1bab67f44f7a",
+    "6494fa7032aade61b57617cf6c853f6b61b0155f62d3143f0d11bfdf89cc85a9",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "d6b88c9a1ba4aa46fe0ba9ae6c8a883997c0721d9146eda60dfebd0ccc5170d8",
+    "57c6db28497e7eb9dc5e088973d48cf031ce8866d34d8e77da8f7cf827b42e9b",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1909,6 +1909,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             suspended_battlefield_entry(),
             suspended_proliferate(),
             super::kernel_control_tests::suspended_control(),
+            super::kernel_control_tests::suspended_computed_payment(),
             super::kernel_control_tests::suspended_counted_draw(),
             super::kernel_control_tests::suspended_creature_payment(false),
             super::kernel_control_tests::suspended_creature_payment(true),

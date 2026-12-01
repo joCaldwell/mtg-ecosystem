@@ -254,23 +254,35 @@ fn a_payment_that_moves_an_object_ends_the_exiled_read() {
         required: false,
         node: Box::new(gain.clone()),
     };
-    let life = pays(kir::Payment::Life {
+    let mana = pays(kir::ResolutionCost::mana(mtg_contracts::ManaCost {
+        generic: 1.into(),
+        colored: vec![],
+    }));
+    let life = pays(kir::ResolutionCost::PayLife {
         amount: kir::Amount::fixed(2),
     });
-    let sacrifice = pays(kir::Payment::Sacrifice {
-        count: 1,
-        filter: Pred(vec![Atom::Type {
-            kind: CardKind::Creature,
+    let sacrifice = pays(kir::ResolutionCost::chosen(
+        mtg_contracts::ChosenCostAction::Sacrifice,
+        1,
+        Pred::creatures(),
+    ));
+    let discard = pays(kir::ResolutionCost::chosen(
+        mtg_contracts::ChosenCostAction::Discard,
+        1,
+        Pred(vec![Atom::Type {
+            kind: CardKind::Artifact,
         }]),
-    });
-    let discard = pays(kir::Payment::Discard {
-        count: 1,
-        filter: Pred(vec![]),
-    });
+    ));
     assert!(super::control::keeps_objects(&Node::Seq(vec![
         gain.clone(),
+        mana.clone(),
         life
     ])));
+    let mut nested = mana;
+    if let Node::IfPays { node, .. } = &mut nested {
+        **node = sacrifice.clone();
+    }
+    assert!(!super::control::keeps_objects(&nested));
     for moves in [sacrifice, discard] {
         assert!(!super::control::keeps_objects(&Node::Seq(vec![
             gain.clone(),

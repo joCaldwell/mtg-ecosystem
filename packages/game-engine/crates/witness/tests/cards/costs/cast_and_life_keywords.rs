@@ -112,11 +112,21 @@ fn extort_offers_either_color_and_counts_each_actual_loss() {
         assert!(observation(&game, 1).decision.is_none());
         checked(&game);
         assert_recoverable((&game).into());
+        let off_color = HybridPayment::Mana(mtg_contracts::Color::U);
+        assert!(
+            d.pick_one(&Candidate::HybridPayment { payment: off_color })
+                .is_err()
+        );
+        assert!(
+            game.quote_resolution_hybrid_payment(d.player, off_color)
+                .is_err()
+        );
         let answer = d
             .pick_one(&Candidate::HybridPayment {
                 payment: HybridPayment::Mana(color),
             })
             .unwrap();
+        assert!(game.respond(PlayerId(1), d.id, answer.clone()).is_err());
         game.respond(d.player, d.id, answer).unwrap();
         Driver::pay(&mut game, &[3]);
         settle(&mut game);
