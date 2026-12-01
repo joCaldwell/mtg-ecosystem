@@ -65,8 +65,10 @@
 //! as a sacrifice cost's own exclusion. A pronoun with no antecedent above,
 //! or more than one, rejects, as does one named in its own instruction's
 //! amount; the account names none once an instruction has moved an object
-//! (CR 400.7) or introduced objects no reference names (a token, milled or
-//! looked-at cards). After a cost moved the source, "it" names the source
+//! (CR 400.7). Objects an instruction introduces ("create a token", "mill
+//! three cards") are candidates for the instructions after it; a keyword
+//! action that prints no noun for its objects (scry, investigate)
+//! introduces none (CR 207.2a). After a cost moved the source, "it" names the source
 //! only as a damage source, by its last known information (CR 608.2h).
 //! "If you do"/"If you don't" follows exactly one optional instruction of
 //! the preceding sentence (CR 608.2c-d); "If you do" also follows a bare
@@ -1385,7 +1387,8 @@ struct Walker<'a> {
     /// The objects instructions moved into a library, and those
     /// instructions (CR 400.2, 608.2h).
     hidden: Vec<(ResolvedRef, String)>,
-    /// The instructions that introduced an object no reference names.
+    /// The instructions inside a step that introduced objects, which are
+    /// candidates only after their own instruction (CR 608.2c).
     introduced: Vec<String>,
     /// A cost moved the source.
     source_moved: bool,
@@ -2958,7 +2961,18 @@ impl<'a> Walker<'a> {
             }
         } else if let Some(effect) = effect {
             if evidence::introduces(effect) {
+                // CR 400.7 changes no other object's identity here: an
+                // instruction a step performs ("Otherwise, create a token")
+                // makes objects a later pronoun may mean, ranked with the
+                // rest (CR 608.2c).
                 self.introduced.push(path.to_owned());
+                self.named.push((
+                    Named::Produced {
+                        moved: vec![],
+                        onto_battlefield: false,
+                    },
+                    path.to_owned(),
+                ));
             }
             if evidence::blocks_prior_object(effect) {
                 self.moves.push(path.to_owned());
