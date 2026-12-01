@@ -18,8 +18,10 @@ pub(crate) type SetAt<'a> =
     dyn Fn(&ast::ObjectFilter, Option<PlayerExpr>) -> Result<kir::SetExpr, Failure> + 'a;
 
 /// CR 608.2c, 608.2h: the object a printed mention at a path names, where
-/// the site binds one; any other mention rejects.
-pub(crate) type ObjectAt<'a> = dyn Fn(&str, &ast::ObjectRef) -> Result<kir::Ref, Failure> + 'a;
+/// the site binds one; any other mention rejects. `previous` is a printed
+/// "was": the object as it last existed, wherever it went since.
+pub(crate) type ObjectAt<'a> =
+    dyn Fn(&str, &ast::ObjectRef, bool) -> Result<kir::Ref, Failure> + 'a;
 
 /// A printed condition only this site reads, tried at every level before the
 /// shared forms; `None` when the clause is not one of them.
@@ -318,21 +320,31 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
                 value: n.ok_or_else(|| reject("controls_subset"))?.into(),
             }
         }
-        // CR 400.7, 608.2h: "if it was a [card filter]", the printed
-        // characteristics of the card the site binds the mention to.
+        // CR 400.7, 608.2h: "if it was a [filter]" / "if it's a [card
+        // filter]": the characteristics of the object the site binds the
+        // mention to, as it is now or as it last existed.
         C::IsFilter(is) => {
             let ast::ConditionIsFilter { what, filter, time } = is.as_ref();
             let Some(object) = site.object else {
                 return Err(reject("is_filter"));
             };
-            require(
-                site,
-                time.is_some() && filter.cls == Some(ast::ObjectFilterCls::Card),
-                "is_filter",
-            )?;
             Cond::Satisfies {
-                object: object(&format!("{path}/what"), what)?,
-                filter: crate::operands::lower_card_filter(filter)?,
+                object: object(&format!("{path}/what"), what, time.is_some())?,
+                filter: match filter.cls {
+                    Some(ast::ObjectFilterCls::Card) => crate::operands::lower_card_filter(filter)?,
+                    _ => crate::operands::lower_object_filter(filter, site.you.clone())?,
+                },
+            }
+        }
+        // CR 110.5, 506.4, 608.2h: a bound object's tap or combat status as
+        // it last existed ("if it was tapped").
+        C::Status(status) if !is_source(&status.what) => {
+            let (Some(object), Some(atom)) = (site.object, status_atom(&status.status)) else {
+                return Err(reject("status"));
+            };
+            Cond::Satisfies {
+                object: object(&format!("{path}/what"), &status.what, status.time.is_some())?,
+                filter: kir::Pred(vec![atom]),
             }
         }
         // CR 110.5, 506.4: the source's tap or combat status.
@@ -641,7 +653,11 @@ fn source_status(status: &ast::ConditionStatus) -> Option<Atom> {
     if !is_source(what) {
         return None;
     }
-    match status.as_str() {
+    status_atom(status)
+}
+
+fn status_atom(status: &str) -> Option<Atom> {
+    match status {
         "attacking" => Some(Atom::Attacking),
         "blocking" => Some(Atom::Blocking),
         "tapped" => Some(Atom::Tapped),

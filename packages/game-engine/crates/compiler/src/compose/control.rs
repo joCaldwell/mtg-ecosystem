@@ -661,9 +661,12 @@ impl Site<'_> {
             self.resolution
                 .control_player(self.index, self.typed, at, self.context)
         };
-        // CR 608.2h: "it" is the announced card an earlier instruction may
-        // have moved. Moved objects and step results are E1's (S1).
-        let object = |at: &str, what: &ast::ObjectRef| -> Result<Ref, Failure> {
+        // CR 608.2h: "it" is the announced object an earlier instruction may
+        // have moved; "was" reads it as it last existed. A present-tense read
+        // is taken only once an earlier step moved it to a hidden zone, where
+        // nothing can find the new object (CR 400.7j); after a move to a
+        // public zone it may name that object, which is E1 PR 2's.
+        let object = |at: &str, what: &ast::ObjectRef, previous: bool| -> Result<Ref, Failure> {
             if !matches!(what, ast::ObjectRef::It(_)) {
                 return reject("condition:is_filter");
             }
@@ -671,6 +674,9 @@ impl Site<'_> {
                 .resolution
                 .target_slot_at(self.index, at)?
                 .ok_or_else(|| unsupported("compose.control", "unbound_previous_card"))?;
+            if !previous && !siblings.is_some_and(|nodes| moved_to_hidden(nodes, slot)) {
+                return reject("condition:object_now");
+            }
             Ok(Ref::Target { slot })
         };
         let site = super::condition::Site {
@@ -1209,6 +1215,31 @@ pub(super) fn apply(
         instructions.push(Instruction::Kernel { node, source_block });
     }
     Ok(())
+}
+
+/// CR 400.7j: an earlier step moved announced target `slot` to its owner's
+/// hand or library, a hidden zone.
+fn moved_to_hidden(nodes: &[Node], slot: u32) -> bool {
+    nodes.iter().any(|node| {
+        matches!(
+            kir::step_producer_verb(node),
+            Some((
+                kir::Verb::Move {
+                    what,
+                    to: kir::Destination::OwnerHand
+                        | kir::Destination::OwnerLibraryTop
+                        | kir::Destination::OwnerLibraryBottom
+                        | kir::Destination::OwnerLibraryBottomRandom
+                        | kir::Destination::OwnerLibraryShuffled,
+                },
+                _,
+            )) if match what {
+                SetExpr::One { object: Ref::Target { slot: s } } => *s == slot,
+                SetExpr::Targets { slots } => slots == &[slot],
+                _ => false,
+            }
+        )
+    })
 }
 
 #[cfg(test)]
