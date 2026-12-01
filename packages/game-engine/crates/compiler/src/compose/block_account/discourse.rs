@@ -30,8 +30,8 @@
 //!    earlier instructions) names that object over the tiers. Within a
 //!    tier, an instruction's operand names its own sentence's object; any
 //!    other tie is ambiguous.
-//! 6. **Liveness.** A pick an intervening move or new object leaves
-//!    unproved (CR 400.7, 608.2h) rejects.
+//! 6. **Liveness.** A pick an intervening move leaves unproved (CR 400.7,
+//!    608.2h) rejects.
 //!
 //! Outcomes, the reason family of every reference rejection here:
 //! `ref:unbound` (no candidate), `ref:ambiguous` (a tie, a refined group,
@@ -261,6 +261,22 @@ impl Walker<'_> {
         // instructions after it, not its own sentence's definitions.
         if matches!(named, Named::Produced { .. }) && !after(at, path) {
             return Ok(false);
+        }
+        // CR 608.2c, 614.6: objects an instruction inside a step introduces
+        // exist only for the instructions after it. Its own step's
+        // replacement condition and original or "instead" event are
+        // checked before it is performed ("If the creature had power 4 or
+        // greater, create two of those tokens instead").
+        if self.introduced.iter().any(|introduced| introduced == at) {
+            let ((_, at_local), (_, path_local)) = (mode_split(at), mode_split(path));
+            let later = instruction(at_local)
+                .zip(instruction(path_local))
+                .is_some_and(|(made, reads)| {
+                    made != reads && !made.starts_with(&format!("{reads}/")) && after(made, reads)
+                });
+            if !later {
+                return Ok(false);
+            }
         }
         // CR 608.2c: once one object is selected from among an
         // instruction's objects, "it" names the selected object; any other
@@ -872,8 +888,9 @@ impl Walker<'_> {
         Ok(pick)
     }
 
-    /// Stage 6: CR 400.7, 608.2h: whether an intervening move or new
-    /// object leaves the pick unproved.
+    /// Stage 6: CR 400.7, 608.2h: whether an intervening move leaves the
+    /// pick unproved. A new object changes no other object's identity; it
+    /// is a candidate (stage 1) instead.
     fn live(&self, path: &str, entry: &ResolvedRef) -> Proof<()> {
         // An object an instruction selected or found after the last move
         // ("sacrifice a land. If you do, search ... put them onto the
@@ -902,9 +919,6 @@ impl Walker<'_> {
         // is where it was expected, else its last-known information; only
         // an instruction acting on it would need the object it became.
         if moved_it && super::acts_on(path) {
-            return Err(no("ref:moved"));
-        }
-        if self.introduced.iter().any(|at| reaches(&at)) {
             return Err(no("ref:moved"));
         }
         // CR 400.7j, 608.2h: a source a cost moved is read by its last
