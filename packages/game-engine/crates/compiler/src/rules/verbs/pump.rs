@@ -48,7 +48,7 @@ pub(super) fn lower(
     } else if let Some(object) = attached_host(cx, what, true)? {
         SetExpr::One { object }
     } else if matches!(what, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
-        match antecedent::permanent(cx, what)? {
+        match referent::permanent(cx, what)? {
             Ref::Target { slot } => SetExpr::target(slot),
             Ref::Source if cx.context != Context::Spell => SetExpr::source(),
             object @ Ref::EventObject { .. } => SetExpr::One { object },

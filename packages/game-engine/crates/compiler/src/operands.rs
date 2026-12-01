@@ -540,21 +540,12 @@ pub(crate) fn bind_target(
 }
 
 /// What an ability's resolving instructions may refer back to besides their
-/// own steps: the trigger's event bindings (CR 603.2, 608.2h), whether the
-/// event object is the source itself (CR 201.5, 700.7), and what earlier steps of
-/// the same block, lowered outside this call, already introduced.
+/// own steps: the trigger's event bindings (CR 603.2, 608.2h) and whether the
+/// event object is the source itself (CR 201.5, 700.7).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Scope {
     pub(crate) player: PlayerBinding,
     pub(crate) event_is_source: bool,
-    /// The card types the trigger's event object pattern names, as
-    /// [`CardKind::CARD_TYPES`] bits; zero names none.
-    pub(crate) event_types: u8,
-    /// CR 201.5, 700.7: the trigger condition names the source apart from its
-    /// event object ("a spell that targets this creature", "this creature
-    /// becomes blocked by a creature").
-    pub(crate) source_named: bool,
-    pub(crate) prior: crate::step_shape::Introduced,
     pub(crate) floor: Floor,
 }
 
@@ -563,9 +554,6 @@ impl From<PlayerBinding> for Scope {
         Self {
             player,
             event_is_source: false,
-            event_types: 0,
-            source_named: false,
-            prior: Default::default(),
             floor: Floor::default(),
         }
     }

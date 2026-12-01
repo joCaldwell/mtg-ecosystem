@@ -114,20 +114,6 @@ impl<'a> Paths<'a> {
         }
     }
 
-    pub(crate) fn static_effect(&self, path: &str) -> Option<&'a ast::StaticEffect> {
-        match self.0.get(path)? {
-            ast::AbilityNode::StaticEffect(effect) => Some(effect),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn gained(&self, path: &str) -> Option<&'a ast::GainedAbility> {
-        match self.0.get(path)? {
-            ast::AbilityNode::GainedAbility(gained) => Some(gained),
-            _ => None,
-        }
-    }
-
     pub(crate) fn effect(&self, path: &str) -> Option<&'a ast::Effect> {
         match self.0.get(path)? {
             ast::AbilityNode::Effect(effect) => Some(effect),

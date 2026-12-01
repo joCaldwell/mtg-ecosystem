@@ -55,7 +55,7 @@ pub(super) fn fight(
 ) -> Result<Instruction, Failure> {
     let first = if matches!(a, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
         // CR 608.2c, 701.14a: the announced creature the pronoun names.
-        let object = match antecedent::permanent(cx, a) {
+        let object = match referent::permanent(cx, a) {
             Ok(object @ kir::Ref::Target { .. }) => object,
             _ => return Err(step("fight", "ambiguous first participant")),
         };

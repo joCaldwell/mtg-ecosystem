@@ -99,12 +99,13 @@ fn the_source_lowers_as_a_mention_on_unrelated_cards() {
 /// Shapes the account or a lowerer declines stay whole-card rejections.
 #[test]
 fn unsupported_source_and_host_neighbours_reject_where_located() {
-    // "When this artifact is put into a graveyard from the battlefield":
-    // a later "this" names the object that has left.
+    // "When this artifact is put into a graveyard from the battlefield, if
+    // it was a creature, return this card": the card it became is moved;
+    // the card stops at its intervening condition.
     rejected(
         frozen!("5d19c68d-6eb8-4b34-9f31-c26931e59670"),
-        "account",
-        "account:source:left",
+        "abilities.condition",
+        "unsupported complete intervening-if condition",
     );
     // "Return enchanted creature and this Aura": the host after the source
     // itself has moved in the same instruction.

@@ -256,23 +256,6 @@ pub(crate) fn optional_block(
     })
 }
 
-/// CR 608.2c/d, 701.20e: certify the complete private selection for reference
-/// admission from the same step proof that lowers it.
-pub(crate) fn certifies_inspection(effects: &[ast::Sentence]) -> bool {
-    let [look, group, rest] = effects else {
-        return false;
-    };
-    let plain = effects.iter().all(|sentence| {
-        sentence.condition.is_none()
-            && sentence.condition_kind.is_none()
-            && sentence.condition_position.is_none()
-            && sentence.otherwise.is_none()
-            && sentence.bindings.as_ref().is_none_or(Vec::is_empty)
-            && sentence.after_conditional.is_none()
-    });
-    certify([&look.steps, &group.steps, &rest.steps], plain).is_ok()
-}
-
 fn certify(steps: [&[ast::Effect]; 3], plain: bool) -> Result<(u32, LookSelection), Failure> {
     let [
         [look],
