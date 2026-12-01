@@ -19,6 +19,21 @@ fn path(node: &PrintedNode) -> &str {
     }
 }
 
+/// The step a path lies in (`/effects/N/steps/M`, through member steps).
+fn step_of(path: &str) -> Option<&str> {
+    fn index(rest: &str) -> Option<&str> {
+        let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+        (digits > 0).then(|| &rest[digits..])
+    }
+    let mut rest = index(path.strip_prefix("/effects/")?)?;
+    let mut step = None;
+    while let Some(after) = rest.strip_prefix("/steps/").and_then(index) {
+        rest = after;
+        step = Some(&path[..path.len() - rest.len()]);
+    }
+    step
+}
+
 fn runs(node: &PrintedNode) -> (&[TokenRun], &[TokenRun]) {
     match node {
         PrintedNode::Recorded(node) => (&node.span, node.folds.as_deref().unwrap_or_default()),
@@ -122,6 +137,45 @@ impl<'a> BlockNodes<'a> {
                 ))
             })
             .collect()
+    }
+
+    /// CR 608.2c ("in the order written"): each AST node's printed start,
+    /// as a byte offset into the block's text. A recorded or hull node
+    /// starts at its first token; an alias where the node it repeats
+    /// starts; an implicit node (printed by no word of its own) where its
+    /// step starts. An unlocated node, or an alias or implicit node whose
+    /// anchor is unlocated, has no start.
+    pub(super) fn starts(
+        &self,
+        offset: usize,
+        lines: &[Line<'_>],
+    ) -> std::collections::BTreeMap<String, Option<usize>> {
+        let start = |runs: &[TokenRun]| {
+            let TokenRun([line, start, _]) = runs.first()?;
+            Some(lines[*line as usize].tokens[*start as usize].n[0] as usize - offset)
+        };
+        let mut starts: std::collections::BTreeMap<String, Option<usize>> = self
+            .entries
+            .iter()
+            .map(|node| {
+                let at = match node {
+                    PrintedNode::Recorded(node) => start(&node.span),
+                    PrintedNode::Hull(node) => start(&node.span),
+                    _ => None,
+                };
+                (path(node).to_owned(), at)
+            })
+            .collect();
+        for node in self.entries {
+            let anchor = match node {
+                PrintedNode::Alias(alias) => starts.get(&alias.of).copied().flatten(),
+                PrintedNode::Implicit(implicit) => step_of(&implicit.path)
+                    .and_then(|step| starts.get(step).copied().flatten()),
+                _ => continue,
+            };
+            starts.insert(path(node).to_owned(), anchor);
+        }
+        starts
     }
 
     /// Innermost node covering every token in the run, or the root for

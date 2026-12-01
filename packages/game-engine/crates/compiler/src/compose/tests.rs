@@ -540,6 +540,7 @@ fn chosen_object_cost_requires_a_recorded_complete_term() {
             ok: true,
             ability: serde_json::Value::Null,
             recorded_costs: BTreeMap::from([(0, 0..printed.len())]),
+            node_starts: BTreeMap::new(),
         };
         assert!(costs::printed(&terms, &line).is_ok());
         line.recorded_costs.get_mut(&0).unwrap().end -= 1;
