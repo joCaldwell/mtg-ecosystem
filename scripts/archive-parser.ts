@@ -12,7 +12,7 @@ import type { ParseCardResult } from "../packages/oracle-parser/src/ast.ts";
 import { readCards, type ScryfallCard } from "./lib/scryfall.ts";
 import { SCOPE, identity, sha256, sourceIdentity } from "./validate-parser.ts";
 import { loadPaperEvidence, paperExclusion, type PaperEvidence } from "./lib/paper-evidence.ts";
-import { currentInputs, currentPredecessor, inputPath } from "./lib/inputs.ts";
+import { currentInputs, currentPredecessor, frozenSource, inputPath } from "./lib/inputs.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const CANDIDATE_OUTPUT = path.join(ROOT, "generated/archive-cuts/oracle-ast-candidate.jsonl");

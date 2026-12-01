@@ -12,7 +12,7 @@ export async function archiveFixture(directory: string, archive: Parameters<type
   await writeFile(rulesFile, rules);
   const records = Array.from(prepared.records());
   const { manifest } = prepared;
-  const pins = { oracle: { ...manifest.corpus, path: archive.cacheFile! },
+  const pins = { oracle: { ...manifest.corpus, path: manifest.corpus.snapshotFile },
     paperEvidence: { ...manifest.paperEvidence, path: manifest.paperEvidence.snapshotFile },
     rules: { edition: manifest.rules.edition, sha256: sha256(rules) } };
   const file = join(directory, "prior", "baseline.jsonl");
