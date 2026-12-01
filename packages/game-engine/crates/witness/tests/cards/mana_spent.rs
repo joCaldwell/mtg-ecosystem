@@ -322,6 +322,12 @@ fn departed_producer_case(mode: TraceMode, q: u64) {
     }
     assert_recoverable((&game).into());
     if mode == TraceMode::Off && q == 1 {
+        let request = Driver::request(&mut game, q);
+        assert_eq!(request.reason, Reason::OrderTriggers);
+        let order = (0..u32::try_from(request.candidates.len()).unwrap()).collect();
+        game.respond(request.player, request.id, Answer::Order { order })
+            .unwrap();
+        Driver::request(&mut game, q);
         let mut forged: Snapshot = strict_read(&game.snapshot().unwrap()).unwrap();
         let spent_id = forged
             .state

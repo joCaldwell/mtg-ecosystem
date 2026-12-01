@@ -382,6 +382,7 @@ impl RulesTxn {
                 return Err("snapshot stack identity invariant".into());
             }
             self.validate_stack_bindings(stack)?;
+            self.validate_stack_cast_history(stack)?;
             let program = self.program_for(stack)?;
             if stack.announced_targets.len() != 4
                 || stack

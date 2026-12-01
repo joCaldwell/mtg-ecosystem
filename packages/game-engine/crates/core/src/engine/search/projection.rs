@@ -303,9 +303,8 @@ impl RulesTxn {
             .iter()
             .map(|row| {
                 let reject = || history_rejection("history");
-                if row.combat.is_some() {
-                    return Err(reject());
-                }
+                // Capture starts outside combat. A later combat has its own
+                // identity, so retained scalar facts only need turn and order.
                 let fact = match &row.fact {
                     HistoryFact::Life { gain, amount } => ProjectedHistoryFact::Life {
                         gain: *gain,

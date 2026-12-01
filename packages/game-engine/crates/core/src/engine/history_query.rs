@@ -311,18 +311,18 @@ impl RulesTxn {
                 return Err(invalid());
             }
         }
-        for entry in &*rules.stack {
-            if !entry.kind.is_spell() {
-                continue;
-            }
-            let cast = history.cast(entry.id);
-            if entry.paid.is_none() || self.is_spell_copy(entry) {
-                if cast.is_some() {
-                    return Err(invalid());
-                }
-                continue;
-            }
-            if !cast.is_some_and(|cast| {
+        Ok(())
+    }
+
+    pub(super) fn validate_stack_cast_history(&self, entry: &StackInstance) -> Result<(), String> {
+        if !entry.kind.is_spell() {
+            return Ok(());
+        }
+        let cast = self.state.rules.history.cast(entry.id);
+        let valid = if entry.paid.is_none() || self.is_spell_copy(entry) {
+            cast.is_none()
+        } else {
+            cast.is_some_and(|cast| {
                 entry.source == Some(cast.spell.object)
                     && entry.controller == cast.spell.controller
                     && entry.cast_from == cast.from
@@ -334,9 +334,10 @@ impl RulesTxn {
                     && self
                         .stack_mana_value(entry)
                         .is_ok_and(|amount| amount == cast.mana_value)
-            }) {
-                return Err(invalid());
-            }
+            })
+        };
+        if !valid {
+            return Err("snapshot history occurrence invariant".into());
         }
         Ok(())
     }
