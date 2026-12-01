@@ -1,6 +1,6 @@
 {
   "protocol_version": 2,
-  "protocol_schema_sha256": "6048577038b48df2e75800eab4c296d6676032f9a6071e88ddb4e5628d6bd346",
+  "protocol_schema_sha256": "73d1d8652c8818d963818b7b47519340cd58fb25735dc3fc24f7cfca6a7cdd50",
   "opening_provenance_sha256": "ebbd290ed649cb7e0ef4d9e11633aa61b662c527362a7e851b7ec9714caac723",
   "shapes": [
     "combat_distribute",
@@ -42,6 +42,7 @@
     "opening_hand",
     "optional_effect",
     "optional_resolution",
+    "order_costs",
     "order_library_bottom",
     "order_library_top",
     "order_triggers",
@@ -62,6 +63,7 @@
     "action",
     "additional_cost",
     "color",
+    "cost_term",
     "creature_type",
     "flag",
     "hybrid_payment",
