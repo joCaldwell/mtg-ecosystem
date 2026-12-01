@@ -165,6 +165,7 @@ fn poacher_with_bears_coalesces_equivalent_orders() {
 fn departing_owner_cancels_the_ordered_payment_for_its_permanent() {
     let mut g = Game::new(
         board(&[(POACHER, None), (MARAXUS, None)])
+            .seats(3)
             .permanent_or_hand("Bushmeat Poacher", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Maraxus of Keld", 2, 0, false)
