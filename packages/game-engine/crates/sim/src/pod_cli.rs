@@ -145,13 +145,10 @@ pub fn match_command(build: BuildIdentity, args: &[String]) -> Result<(), String
             let text = std::fs::read_to_string(evidence).map_err(|e| e.to_string())?;
             let evidence: play::Evidence<PodMatchConfig> = strict_read(&text)?;
             let prepared = evidence.config.prepare(&template)?;
-            play::verify_prepared(prepared, &evidence)?;
+            let verified = play::verify_prepared(prepared, &evidence)?;
             println!(
                 "{}",
-                canonical(&serde_json::json!({
-                    "status": "match_replay_verified",
-                    "state_sha256": evidence.final_state_sha256,
-                }))?
+                canonical(&verified.report(&evidence.final_state_sha256))?
             );
         }
         [mode, journal] if mode == "replay-live" => {

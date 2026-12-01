@@ -158,4 +158,16 @@ impl Game {
     ) -> Result<Self, String> {
         Self::replay_to(prepared, journal, None, mode)
     }
+    /// Replay accepted inputs without crossing a recorded successful-step
+    /// boundary, as snapshot recovery does. A failed rules attempt at that
+    /// boundary is not made: the caller reproduces and classifies the recorded
+    /// end. `replay_with_trace` keeps rejecting a journal that faults.
+    pub fn replay_to_boundary(
+        prepared: Prepared,
+        journal: &ReplayJournal,
+        boundary: u64,
+        mode: TraceMode,
+    ) -> Result<Self, String> {
+        Self::replay_to(prepared, journal, Some(boundary), mode)
+    }
 }

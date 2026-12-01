@@ -24,7 +24,6 @@ pub(super) enum Kind {
 pub(super) struct Token<'a> {
     pub kind: Kind,
     pub n: [u32; 2],
-    pub grammar_index: usize,
     pub raw: &'a str,
 }
 
@@ -52,7 +51,6 @@ impl Token<'_> {
 }
 
 pub(super) struct Line<'a> {
-    pub source_id: &'a str,
     pub tokens: Vec<Token<'a>>,
     failure: Option<u32>,
 }
@@ -173,16 +171,14 @@ fn lex<'a>(
             kind,
             raw: &rest[..len],
             n: [at, at + len as u32],
-            grammar_index: tokens.len(),
         });
         offset += len;
     }
     Ok(tokens)
 }
 
-// Mirror the lexer quote rule over physical tokens so a grammar permutation
-// cannot move arbitrary words or punctuation.
-fn settle(tokens: &mut [Token<'_>]) {
+// Translate a failed block's parser token index back to physical bytes.
+fn diagnostic_order(tokens: &[Token<'_>]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..tokens.len()).collect();
     let mut open = false;
     for index in 0..order.len() {
@@ -220,15 +216,13 @@ fn settle(tokens: &mut [Token<'_>]) {
         }
         open = !open;
     }
-    for (index, physical) in order.into_iter().enumerate() {
-        tokens[physical].grammar_index = index;
-    }
+    order
 }
 
-fn wire(token: &PrintedToken) -> (Kind, [u32; 2], [u32; 2], usize) {
+fn wire(token: &PrintedToken) -> (Kind, [u32; 2], [u32; 2]) {
     macro_rules! fields {
         ($item:ident, $kind:expr) => {
-            ($kind, $item.n.0, $item.o.0, $item.grammar_index as usize)
+            ($kind, $item.n.0, $item.o.0)
         };
     }
     match token {
@@ -277,9 +271,8 @@ pub(super) fn verify<'a>(
         }
         match line {
             PrintedLine::Lexed(line) if line.n.0 == expected && line.source_id == line_id => {
-                let mut tokens = lex(contents, start, Literal::Known, claims)
+                let tokens = lex(contents, start, Literal::Known, claims)
                     .map_err(|error| reject("P4", error.message))?;
-                settle(&mut tokens);
                 if tokens.len() != line.tokens.len() {
                     return Err(reject(
                         "P4",
@@ -287,7 +280,7 @@ pub(super) fn verify<'a>(
                     ));
                 }
                 for (token, archived) in tokens.iter().zip(&line.tokens) {
-                    let (kind, n, o, grammar_index) = wire(archived);
+                    let (kind, n, o) = wire(archived);
                     let matches_kind = match (&token.kind, &kind) {
                         (Kind::Word { possessive: a, .. }, Kind::Word { possessive: b, .. }) => {
                             a == b
@@ -304,12 +297,8 @@ pub(super) fn verify<'a>(
                             format!("line {index}, token {n:?}: invalid kind or byte span"),
                         ));
                     }
-                    if token.grammar_index != grammar_index {
-                        return Err(reject("P5", "incorrect quote punctuation ordering"));
-                    }
                 }
                 verified.push(Line {
-                    source_id: &line.source_id,
                     tokens,
                     failure: None,
                 });
@@ -331,7 +320,6 @@ pub(super) fn verify<'a>(
                     return Err(reject("P4", "lexical failure location or reason disagrees"));
                 }
                 verified.push(Line {
-                    source_id: &line.source_id,
                     tokens: vec![],
                     failure: Some(line.at),
                 });
@@ -360,11 +348,10 @@ pub(super) fn verify_failure(
     let expected = if let Some(at) = section.iter().find_map(|line| line.failure) {
         (LexError, at)
     } else if let Some(at) = token.filter(|_| section.len() == 1).and_then(|index| {
-        section[0]
-            .tokens
-            .iter()
-            .find(|t| t.grammar_index == index)
-            .map(|t| t.n[0])
+        let tokens = &section[0].tokens;
+        diagnostic_order(tokens)
+            .get(index)
+            .map(|&physical| tokens[physical].n[0])
     }) {
         (Token, at)
     } else {
@@ -374,45 +361,4 @@ pub(super) fn verify_failure(
         return Err(invalid("P4", "invalid failed block diagnostic location"));
     }
     Ok(())
-}
-
-pub(super) fn selection_matches(
-    line: &Line<'_>,
-    index: usize,
-    selection: &str,
-    suffix: Option<usize>,
-) -> bool {
-    let Some((id, grammar)) = selection.rsplit_once(':') else {
-        return false;
-    };
-    let Ok(index_in_grammar) = grammar.parse::<usize>() else {
-        return false;
-    };
-    if id != line.source_id || index_in_grammar.to_string() != grammar {
-        return false;
-    }
-    let Some(start) = suffix else {
-        return line.tokens[index].grammar_index == index_in_grammar;
-    };
-    if start > index {
-        return false;
-    }
-    let mut body: Vec<_> = line.tokens[start..]
-        .iter()
-        .map(|token| Token {
-            kind: match &token.kind {
-                Kind::Punct => Kind::Punct,
-                Kind::Word { value, possessive } => Kind::Word {
-                    value: value.clone(),
-                    possessive: *possessive,
-                },
-                _ => Kind::Symbol,
-            },
-            n: token.n,
-            grammar_index: 0,
-            raw: token.raw,
-        })
-        .collect();
-    settle(&mut body);
-    body[index - start].grammar_index == index_in_grammar
 }

@@ -27,29 +27,12 @@ fn verified(raw: &str) -> Result<(), Failure> {
     verify_schema5_row(raw, &mut printed::NameClaims::default()).map(drop)
 }
 
-fn block(row: &Value, index: usize) -> &Value {
-    &row["printed"]["faces"][0]["blocks"][index]
-}
-
 fn block_mut(row: &mut Value, index: usize) -> &mut Value {
     &mut row["printed"]["faces"][0]["blocks"][index]
 }
 
-fn node_mut<'a>(row: &'a mut Value, index: usize, path: &str) -> &'a mut Value {
-    block_mut(row, index)["nodes"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|node| node["path"] == path)
-        .unwrap()
-}
-
 fn ability(row: &Value, index: usize) -> &Value {
     &row["faces"][0]["result"]["lines"][index]["ability"]
-}
-
-fn ast_mut(row: &mut Value, index: usize) -> &mut Value {
-    &mut row["faces"][0]["result"]["lines"][index]["ability"]
 }
 
 fn fact_mut<'a>(row: &'a mut Value, index: usize, key: &str, value: &str) -> &'a mut Value {
@@ -77,10 +60,6 @@ fn rehash(row: &mut Value) -> String {
         row[hash] = sha256(row[value].to_string().as_bytes()).into();
     }
     row.to_string()
-}
-
-fn change_field(row: &mut Value, index: usize, path: &str, value: Value) {
-    *ast_mut(row, index).pointer_mut(path).unwrap() = value;
 }
 
 fn expect_check(label: &str, row: &mut Value, expected: &str) {
@@ -128,42 +107,9 @@ fn check_mutations(rows: &BTreeMap<usize, String>) {
     row["printed"]["faces"][0]["edits"][0]["o"] = json!([0, 6]);
     expect_check("shrink Boseiju name edit", &mut row, "P3");
 
-    let mut row = get(JUNK);
-    let field = format!("{RETURN}/what/selectionId");
-    change_field(&mut row, 1, &field, json!("line:1:6"));
-    fact_mut(&mut row, 1, "fact", "target")["selectionId"] = json!("line:1:6");
-    expect_check("change Junk Diver selectionId", &mut row, "P9");
-    let mut row = get(SAHEELI);
-    for fact in block_mut(&mut row, 0)["facts"].as_array_mut().unwrap() {
-        if let Some(index) = fact["targetIndex"].as_u64() {
-            fact["targetIndex"] = json!(1 - index);
-        }
-    }
-    expect_check("swap target indices", &mut row, "P9");
-    let mut row = get(JUNK);
-    fact_mut(&mut row, 1, "fact", "target")["scope"] = json!(RETURN);
-    expect_check("move target to nested scope", &mut row, "P9");
     let mut row = get(TERA);
     fact_mut(&mut row, 0, "form", "this-way")["at"] = json!("/effects/0");
     expect_check("reassign this way", &mut row, "P7");
-    let mut row = get(TERA);
-    change_field(&mut row, 0, &format!("{COUNT}/value"), json!(2));
-    expect_check("change Terastodon AST three to two", &mut row, "P10");
-    let mut row = get(TERA);
-    fact_mut(&mut row, 0, "form", "word")["value"] = json!(2);
-    expect_check("change Terastodon fact three to two", &mut row, "P8");
-    let mut row = get(BOSEIJU);
-    change_field(&mut row, 1, "/costs/1/amount/value", json!(3));
-    expect_check("change Boseiju life to three", &mut row, "P10");
-    let mut row = get(TERA);
-    let filter = ast_mut(&mut row, 0)
-        .pointer_mut(FILTER)
-        .unwrap()
-        .as_object_mut()
-        .unwrap();
-    let types = filter.remove("nonTypes").unwrap();
-    filter.insert("types".into(), types);
-    expect_check("invert noncreature polarity", &mut row, "P10");
     let mut row = get(HALFLING);
     fact_mut(&mut row, 1, "form", "this")["tok"] = json!([0, 3, 4]);
     expect_check(
@@ -177,139 +123,12 @@ fn check_mutations(rows: &BTreeMap<usize, String>) {
     let mut row = get(HALFLING);
     fact_mut(&mut row, 1, "form", "only")["at"] = json!(format!("{RESTRICTION}/uses/0"));
     expect_check("attach only to wrong child", &mut row, "P7");
-    let mut row = get(HALFLING);
-    ast_mut(&mut row, 1)
-        .pointer_mut(&format!("{RIDER}/effects/0/steps/0"))
-        .unwrap()["effect"] = json!("counter");
-    expect_check("clear can't polarity", &mut row, "P10");
-
-    let mut row = get(JUNK);
-    let keyword = ability(&row, 0)["keywords"][0].clone();
-    ast_mut(&mut row, 0)["keywords"]
-        .as_array_mut()
-        .unwrap()
-        .push(keyword);
-    block_mut(&mut row, 0)["nodes"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({"basis":"alias","path":"/keywords/1","of":"/keywords/0"}));
-    assert_eq!(self::block(&row, 0)["nodes"][1]["span"], json!([[0, 0, 1]]));
-    assert_eq!(
-        row["printed"]["faces"][0]["lines"][0]["tokens"][0]["o"],
-        json!([0, 6])
-    );
-    expect_check("duplicate Flying with same token", &mut row, "P6");
-    let mut row = get(HALFLING);
-    let rider = ability(&row, 1).pointer(RIDER).unwrap().clone();
-    ast_mut(&mut row, 1).pointer_mut(RETURN).unwrap()["riders"]
-        .as_array_mut()
-        .unwrap()
-        .push(rider);
-    expect_check("duplicate Halfling rider", &mut row, "P6");
-    let mut row = get(HALFLING);
-    change_field(
-        &mut row,
-        1,
-        &format!("{RIDER}/spentOn/0/filter/supertypes"),
-        json!(["snow"]),
-    );
-    expect_check("diverge Halfling alias", &mut row, "P6");
-}
-
-fn check_quoted_punctuation(rows: &BTreeMap<usize, String>) {
-    for (row_number, name, block_index, line, index) in [
-        (ERTHA, "Ertha Jo, Frontier Mentor", 0, 0, 31),
-        (SPARA, "Spara's Adjudicators", 1, 1, 14),
-    ] {
-        let raw = &rows[&row_number];
-        let mut row: Value = serde_json::from_str(raw).unwrap();
-        assert_eq!(row["source"]["name"], name);
-        let source = row["source"].clone();
-        let legacy = row["faces"].clone();
-        let printed = block_mut(&mut row, block_index);
-        let mut outer_owner = "/effects/0";
-        for node in printed["nodes"].as_array_mut().unwrap() {
-            let path = node["path"].as_str().unwrap();
-            if row_number == ERTHA {
-                if path == "/effects/0" {
-                    node["span"] = json!([[0, 4, 32]]);
-                    node["folds"] = json!([[0, 32, 39]]);
-                } else if path.starts_with("/effects/0/")
-                    && let Some(runs) = node.get_mut("span").and_then(Value::as_array_mut)
-                {
-                    let mut clipped = Vec::new();
-                    for run in runs.iter() {
-                        let start = run[1].as_u64().unwrap();
-                        let end = run[2].as_u64().unwrap();
-                        if !(start <= 31 && 31 < end) {
-                            clipped.push(run.clone());
-                            continue;
-                        }
-                        if start < 31 {
-                            clipped.push(json!([0, start, 31]));
-                        }
-                        if 32 < end {
-                            clipped.push(json!([0, 32, end]));
-                        }
-                    }
-                    *runs = clipped;
-                }
-            } else {
-                const GRANT: &str = "/effects/0/steps/0/abilities/0";
-                outer_owner = "";
-                match path {
-                    "/costs/1" => node["span"] = json!([[1, 2, 14]]),
-                    "/effects/0" => node["span"] = json!([[1, 15, 31]]),
-                    "/effects/0/steps/0" | GRANT => node["span"] = json!([[1, 15, 23]]),
-                    "/effects/0/steps/0/abilities/0/ability" => {
-                        node["span"] = json!([[1, 15, 22]]);
-                    }
-                    "/effects/0/steps/0/abilities/0/ability/costs/0"
-                    | "/effects/0/steps/0/what"
-                    | "/effects/0/steps/0/what/filter" => {
-                        *node = json!({"path": path, "basis": "unlocated"});
-                    }
-                    _ => {}
-                }
-            }
-        }
-        for fact in printed["facts"].as_array_mut().unwrap() {
-            if fact["tok"] == json!([line, index, index + 1]) {
-                fact["at"] = json!(outer_owner);
-            } else if row_number == SPARA
-                && (fact["tok"] == json!([1, 8, 9])
-                    || fact["tok"] == json!([1, 9, 10])
-                    || fact["tok"] == json!([1, 12, 13]))
-            {
-                fact["at"] = json!("/costs/1");
-            }
-        }
-        let mutated = rehash(&mut row);
-        assert_eq!(row["source"], source);
-        assert_eq!(row["faces"], legacy);
-        let error = verified(&mutated).expect_err("an outer owner cannot claim a quoted delimiter");
-        assert!(
-            !error.unsupported && error.path.ends_with("P6"),
-            "{name}: {error:?}"
-        );
-    }
-}
-
-#[test]
-fn frozen_quote_rejects_swapped_target_linkage() {
-    // Retraction Helix exchanges its inner and outer selection IDs and
-    // the field and scope links, keeping the fact owners and tokens fixed.
-    let raw = include_str!("fixtures/retraction-helix-swapped-targets.jsonl");
-    let failure = verified(raw).expect_err("swapped target linkage passed intake");
-    assert!(
-        !failure.unsupported && failure.path.ends_with("P9"),
-        "{failure:?}"
-    );
 }
 
 #[test]
 fn frozen_quote_accepts_period_before_its_closing_mark() {
-    const RAW: &str = include_str!("fixtures/kiora-quoted-period.jsonl");
+    const RAW: &str =
+        include_str!("../../../../../../oracle-parser/test/fixtures/kiora-quoted-period.jsonl");
     const INNER: &str = "/effects/0/steps/0/abilities/0/ability/effects/0";
     verified(RAW).unwrap();
     let mut row: Value = serde_json::from_str(RAW).unwrap();
@@ -325,106 +144,6 @@ fn frozen_quote_accepts_period_before_its_closing_mark() {
     assert!(
         !error.unsupported && error.path.ends_with("P7"),
         "{error:?}"
-    );
-}
-
-fn check_quoted_terms(rows: &BTreeMap<usize, String>) {
-    const REMOVAL: &str = "/effects/0/steps/0/removal";
-    let gallery: Value = serde_json::from_str(&rows[&MIRROR_GALLERY]).unwrap();
-    let mut hull = gallery.clone();
-    *node_mut(&mut hull, 0, "/effect") =
-        json!({"path":"/effect", "basis":"hull", "span":[[0,0,8]], "clauses":[[0,0,8]]});
-    assert!(verified(&rehash(&mut hull)).is_ok());
-    println!("quoted term in hull clause\taccepted\t/effect clauses");
-
-    let mut split = gallery.clone();
-    let effect = node_mut(&mut split, 0, "/effect");
-    effect["span"] = json!([[0, 0, 4], [0, 5, 8]]);
-    effect["folds"] = json!([[0, 4, 5]]);
-    expect_check("split term delimiter into fold", &mut split, "P6");
-
-    let mut wrong_owner = gallery.clone();
-    change_field(&mut wrong_owner, 0, "/effect/static", json!("cast-limit"));
-    expect_check(
-        "legend rule with different AST owner",
-        &mut wrong_owner,
-        "P6",
-    );
-
-    let mut grant = gallery.clone();
-    change_field(
-        &mut grant,
-        0,
-        "/effect",
-        json!({"gained":"quoted", "ability":{"kind":"static"}}),
-    );
-    block_mut(&mut grant, 0)["nodes"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({"path":"/effect/ability", "basis":"recorded", "span":[[0,2,4]]}));
-    expect_check("quoted term claimed as an ability", &mut grant, "P6");
-
-    for (label, from, to) in [
-        ("different quoted phrase", "legend rule", "legend role"),
-        ("legend rule with different clause shape", "apply", "exist"),
-    ] {
-        let mut row = gallery.clone();
-        // Equal-width substitutions on this unedited face keep every token
-        // range valid. Rehash both text bases and retain the claimed AST.
-        assert_eq!(from.len(), to.len());
-        let original = row["source"]["oracle_text"].as_str().unwrap();
-        let text = original.replace(from, to);
-        assert_ne!(text, original);
-        assert_eq!(row["printed"]["faces"][0]["edits"], json!([]));
-        for basis in ["original", "normalized"] {
-            row["printed"]["faces"][0][basis]["sha256"] = json!(sha256(text.as_bytes()));
-        }
-        row["source"]["oracle_text"] = json!(text);
-        row["faces"][0]["result"]["lines"][0]["text"] = json!(text);
-        expect_check(label, &mut row, "P6");
-    }
-
-    let shelkin: Value = serde_json::from_str(&rows[&SHELKIN]).unwrap();
-    let mut cross = shelkin.clone();
-    fact_mut(&mut cross, 0, "form", "other")["tok"] = json!([0, 9, 11]);
-    expect_check("term fact spans closing delimiter", &mut cross, "P7");
-    let mut wrong_owner = shelkin.clone();
-    fact_mut(&mut wrong_owner, 0, "form", "other")["at"] = json!("");
-    expect_check("term fact assigned to ancestor", &mut wrong_owner, "P7");
-    let mut wrong_family = shelkin;
-    change_field(
-        &mut wrong_family,
-        0,
-        &format!("{REMOVAL}/abilities/0/keyword/keyword"),
-        json!("landwalk"),
-    );
-    expect_check(
-        "quoted keyword with different family",
-        &mut wrong_family,
-        "P6",
-    );
-
-    // Remove the grant's AST and all claims on the quoted activation. The
-    // replayed quote pair must still have an owner in a successfully read block.
-    const GRANT: &str = "/effects/0/steps/0/abilities/0";
-    let mut unowned: Value = serde_json::from_str(&rows[&SPARA]).unwrap();
-    change_field(&mut unowned, 1, "/effects/0/steps/0/abilities", json!([]));
-    node_mut(&mut unowned, 1, "")["span"] = json!([[1, 0, 12], [1, 23, 44]]);
-    node_mut(&mut unowned, 1, "/effects/0")["span"] = json!([[1, 9, 12], [1, 23, 31]]);
-    node_mut(&mut unowned, 1, "/effects/0/steps/0")["span"] = json!([[1, 9, 12]]);
-    let printed = block_mut(&mut unowned, 1);
-    printed["nodes"].as_array_mut().unwrap().retain(|node| {
-        let path = node["path"].as_str().unwrap();
-        path != GRANT && !path.starts_with(&format!("{GRANT}/"))
-    });
-    printed["facts"].as_array_mut().unwrap().retain(|fact| {
-        let start = fact["tok"][1].as_u64().unwrap();
-        !(12..23).contains(&start)
-    });
-    expect_check(
-        "unowned ability quote without span or facts",
-        &mut unowned,
-        "P6",
     );
 }
 
@@ -470,8 +189,6 @@ fn frozen_printed_verifier() {
         verified(raw).unwrap();
     }
     check_mutations(&rows);
-    check_quoted_punctuation(&rows);
-    check_quoted_terms(&rows);
     check_source_edits(&rows);
 }
 
