@@ -250,7 +250,8 @@ fn blinking_spirit_returns_its_own_battlefield_incarnation_once() {
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     for _ in 0..2 {
         activate(&mut g, 0, 0);
-        Driver::pay(&mut g, &[]);
+        // The {0} activation requires no mana payment (CR 601.2g, 602.2b).
+        assert_eq!(Driver::request(&mut g, u64::MAX).reason, Reason::Priority);
     }
     assert_eq!(g.state.rules.stack.len(), 2);
     checked(&g);
