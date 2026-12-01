@@ -62,11 +62,15 @@ describe("terminal marks on flavor words (CR 207.2d)", () => {
   const dialogueOption = "• Could you repeat that again? — Exile Dialogue Tree. Return it to its owner's hand at the beginning of the next end step.";
 
   it("records Squirrel Girl's label alongside the unchanged triggered ability", () => {
-    const type = "Legendary Creature — Human Squirrel Hero";
+    const type = "Legendary Creature — Squirrel Human Hero";
     const text = "Do You Like Squirrels? — " + squirrelBody;
     assert.deepEqual(only(text, type, squirrelGirl),
       { ...only(squirrelBody, type, squirrelGirl), abilityWord: "Do You Like Squirrels?" });
-    assert.equal(parse("Hexproof\n" + text, type, squirrelGirl).ok, true);
+    const second = "I LOVE Squirrels! — {1}{G}{G}{G}: Create X 1/1 green Squirrel creature tokens, where X is the number of Squirrels you control.";
+    const result = parse(`${text}\n${second}`, type, squirrelGirl);
+    assert.ok(result.ok, JSON.stringify(result.lines));
+    assert.ok(result.abilities[1].kind === "activated");
+    assert.equal(result.abilities[1].abilityWord, "I LOVE Squirrels!");
   });
 
   it("uses the eight original label tokens and requires adjacent dots with lexical offsets", () => {
@@ -110,6 +114,16 @@ describe("terminal marks on flavor words (CR 207.2d)", () => {
     const step = modal.effects[0].steps[0];
     assert.ok(step.effect === "modal");
     assert.equal(step.options[1].label, "Could you repeat that again?");
+    const dialogue = parse(`Scry 1. When you do, choose one —\n• Yes, I understand my mission. — Draw a card.\n${dialogueOption}`,
+      "Sorcery", "Dialogue Tree");
+    assert.equal(dialogue.ok, false);
+    const line = dialogue.lines[0];
+    assert.ok(!line.ok);
+    assert.match(line.error, /modal option 1: .*"Yes"/);
+    const eightTokens = only(`Choose one —\n• Draw a card.\n• ${doctorLabel} — Scry 1.`, "Sorcery");
+    assert.ok(eightTokens.kind === "spell" && eightTokens.effects[0].steps[0].effect === "modal");
+    assert.equal(eightTokens.effects[0].steps[0].options[1].label, doctorLabel);
+    rejects(`Choose one —\n• Draw a card.\n• Really ${doctorLabel} — Scry 1.`, "Sorcery");
     const dice = only("Roll a d6.\n1 | What Now? — Draw a card.", "Sorcery");
     assert.ok(dice.kind === "spell");
     const roll = dice.effects[0].steps[0];

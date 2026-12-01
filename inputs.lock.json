@@ -34,13 +34,12 @@
       "usedBy": "R7 archive writer and rules citations",
       "legacyPath": "generated/stage2-sweep4/pinned-cr.txt"
     },
-    "oracle-ast-r7-grammar-b4-candidate.jsonl": {
-      "sha256": "3f6d390f0b8164efa2b8c651801f81c399e899bfbec97ab4952b8281ac87691b",
-      "bytes": 422853199,
-      "origin": "Frozen parser cut with header SHA-256 1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42",
-      "captured": "2026-11-30",
-      "usedBy": "Registered archive admission, frozen witnesses and cut comparisons",
-      "legacyPath": "generated/oracle-ast-r7-grammar-b4-candidate.jsonl"
+    "oracle-ast-r7-flavour-label-punctuation.jsonl": {
+      "sha256": "4a6afe9df6e77795ad441e2a1a94c3f83facc4a0aa5b80561501360f85e17e4c",
+      "bytes": 422864453,
+      "origin": "Frozen parser cut with header SHA-256 3fb401898a5268474bbf452a954038b3b74bc4cfbbd58b89fa44ef44fc758a85",
+      "captured": "2026-12-01",
+      "usedBy": "Registered archive admission, witnesses and cut comparisons"
     },
     "poolb-decks.sweep5.json": {
       "sha256": "bb84b3dc46ad1959c619d6ab790333110f74a2a58c8c8d7b17220712d5b455cd",
