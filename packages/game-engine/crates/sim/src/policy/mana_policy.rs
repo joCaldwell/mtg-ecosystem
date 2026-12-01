@@ -1052,7 +1052,7 @@ mod tests {
     /// least fixed point.
     #[test]
     fn could_produce_reads_each_land_relative_to_its_controller() {
-        let c = mtg_compiler::catalog::embedded_catalog("witness-r5").unwrap();
+        let c = mtg_compiler::catalog::embedded_catalog("witness").unwrap();
         let orchard = ManaProduction::LandsCouldProduce {
             controller: ManaLandController::Opponents,
             colors_only: true,
@@ -1085,9 +1085,11 @@ mod tests {
     #[test]
     fn temple_of_the_false_god_is_planned_only_with_five_lands() {
         let mtg_compiler::CompileResult::Lowered { definition } = compile_fixture(
-            include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
             include_str!(
-                "../../../../tests/fixtures/phase1-r5/cfdd5dc6-593e-495a-8cfe-3a56b3c4c7df.json"
+                "../../../../tests/fixtures/archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json"
+            ),
+            include_str!(
+                "../../../../tests/fixtures/cards/cfdd5dc6-593e-495a-8cfe-3a56b3c4c7df.json"
             ),
         ) else {
             panic!("frozen Temple of the False God lowers");
@@ -1172,9 +1174,11 @@ mod tests {
     fn a_filter_land_tries_its_other_hybrid_input() {
         let mut catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
         let mtg_compiler::CompileResult::Lowered { definition } = compile_fixture(
-            include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
             include_str!(
-                "../../../../tests/fixtures/phase1-r5/42bf259d-4bb9-49c3-b4ec-223dca62f4d6.json"
+                "../../../../tests/fixtures/archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json"
+            ),
+            include_str!(
+                "../../../../tests/fixtures/cards/42bf259d-4bb9-49c3-b4ec-223dca62f4d6.json"
             ),
         ) else {
             panic!("frozen Fetid Heath must lower")
@@ -1209,9 +1213,11 @@ mod tests {
     fn a_one_drop_uses_a_forest_before_an_unfundable_cataracts_bundle() {
         let mut catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
         let mtg_compiler::CompileResult::Lowered { definition } = compile_fixture(
-            include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
             include_str!(
-                "../../../../tests/fixtures/phase1-r5/d98b4250-3492-4864-9c4c-42db09b3ccd4.json"
+                "../../../../tests/fixtures/archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json"
+            ),
+            include_str!(
+                "../../../../tests/fixtures/cards/d98b4250-3492-4864-9c4c-42db09b3ccd4.json"
             ),
         ) else {
             panic!("frozen Cascading Cataracts must lower")
@@ -1238,9 +1244,11 @@ mod tests {
     fn mana_with_only_a_spend_rider_can_fund_a_generic_cost() {
         let mut catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
         let mtg_compiler::CompileResult::Lowered { definition } = compile_fixture(
-            include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
             include_str!(
-                "../../../../tests/fixtures/phase1-r5/36937483-30cb-449a-8028-75017a124922.json"
+                "../../../../tests/fixtures/archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json"
+            ),
+            include_str!(
+                "../../../../tests/fixtures/cards/36937483-30cb-449a-8028-75017a124922.json"
             ),
         ) else {
             panic!("frozen Boseiju must lower")
@@ -1262,9 +1270,11 @@ mod tests {
     fn chosen_mana_tap_plans_a_summoning_sick_helper_and_excludes_reserved_objects() {
         let mut catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
         let mtg_compiler::CompileResult::Lowered { definition } = compile_fixture(
-            include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
             include_str!(
-                "../../../../tests/fixtures/phase1-r5/e6b77545-de5c-4f4a-b7ea-83498fb33ba8.json"
+                "../../../../tests/fixtures/archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json"
+            ),
+            include_str!(
+                "../../../../tests/fixtures/cards/e6b77545-de5c-4f4a-b7ea-83498fb33ba8.json"
             ),
         ) else {
             panic!("frozen Holdout Settlement must lower")
@@ -1293,9 +1303,11 @@ mod tests {
     fn counted_mana_plan_reads_taps_in_payment_order() {
         let mut catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
         let mtg_compiler::CompileResult::Lowered { mut definition } = compile_fixture(
-            include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
             include_str!(
-                "../../../../tests/fixtures/phase1-r5/7c427c3d-ecd8-45ef-bebd-8f10f4a311db.json"
+                "../../../../tests/fixtures/archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json"
+            ),
+            include_str!(
+                "../../../../tests/fixtures/cards/7c427c3d-ecd8-45ef-bebd-8f10f4a311db.json"
             ),
         ) else {
             panic!("frozen Cradle must lower")
@@ -1358,9 +1370,11 @@ mod tests {
     fn conditional_mana_plan_quotes_only_the_current_branch() {
         let mut catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
         let mtg_compiler::CompileResult::Lowered { definition } = compile_fixture(
-            include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
             include_str!(
-                "../../../../tests/fixtures/phase1-r5/5f2be3c2-060a-43e1-b63b-9cd3c78ffcb0.json"
+                "../../../../tests/fixtures/archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json"
+            ),
+            include_str!(
+                "../../../../tests/fixtures/cards/5f2be3c2-060a-43e1-b63b-9cd3c78ffcb0.json"
             ),
         ) else {
             panic!("frozen Ilysian Caryatid must lower")
@@ -1389,9 +1403,11 @@ mod tests {
     fn devotion_mana_plan_uses_the_requested_colors_devotion() {
         let mut catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
         let mtg_compiler::CompileResult::Lowered { definition } = compile_fixture(
-            include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
             include_str!(
-                "../../../../tests/fixtures/phase1-r5/cfb8cdde-11f6-441a-942b-32d8c191fc90.json"
+                "../../../../tests/fixtures/archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json"
+            ),
+            include_str!(
+                "../../../../tests/fixtures/cards/cfb8cdde-11f6-441a-942b-32d8c191fc90.json"
             ),
         ) else {
             panic!("frozen Nyx Lotus must lower")

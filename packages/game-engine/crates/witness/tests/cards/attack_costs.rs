@@ -3,7 +3,7 @@
 //! each creature they control that's attacking you". The declaration's
 //! total is locked in, the chosen attackers are tapped while it is paid, and
 //! an unpaid declaration returns the game to the declaration (CR 508.1,
-//! 733.1). Witnessed from frozen R7-2 source; every decision replays in all
+//! 733.1). Witnessed from pinned Oracle text; every decision replays in all
 //! trace modes at quanta 1 and u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{StaticEffect, StaticRule, Tiers, definition_tiers};
@@ -12,12 +12,7 @@ use mtg_core::testkit::*;
 
 macro_rules! r7 {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r7/",
-            "27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -379,10 +374,9 @@ fn unsupported_attack_costs_reject() {
     }
 }
 
-/// Juggernaut, "attacks each combat if able" (frozen R7-1 source).
+/// Juggernaut, "attacks each combat if able" (pinned Oracle text).
 const JUGGERNAUT: &str = include_str!(concat!(
-    "../../../../tests/fixtures/phase1-r7/",
-    "33f7fe92d707c0e03fa5106b6db110bcedfd3446cd7bcb4e3e26944bee90d453/",
+    "../../../../tests/fixtures/cards/",
     "4ac9116f-36bc-4d71-b696-d6ee064e1d58.json"
 ));
 

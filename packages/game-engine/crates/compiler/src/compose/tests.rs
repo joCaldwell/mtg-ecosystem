@@ -1,14 +1,105 @@
 use super::*;
-use crate::compile_frozen_witness as compile;
 use serde_json::json;
 
-fn lower(archive: &AcceptedArchive, raw: &str) -> Result<Definition, Failure> {
-    crate::catalog::lower_frozen_fixture(archive, raw)
+pub(super) enum Fixture<'a> {
+    Exact(&'a str),
+    Edited(&'a EditedSource),
 }
 
-fn blockers(archive: &AcceptedArchive, raw: &str) -> Blockers {
-    let verified = ArchiveEvidence::verify_fixture(archive, raw).unwrap();
-    super::blockers(archive, CardInput::frozen_fixture(raw, verified.as_ref()))
+pub(super) struct EditedSource {
+    original: String,
+    row: serde_json::Value,
+}
+
+impl<'a> From<&'a str> for Fixture<'a> {
+    fn from(raw: &'a str) -> Self {
+        Self::Exact(raw)
+    }
+}
+
+impl<'a> From<&&'a str> for Fixture<'a> {
+    fn from(raw: &&'a str) -> Self {
+        Self::Exact(raw)
+    }
+}
+
+impl<'a> From<&'a EditedSource> for Fixture<'a> {
+    fn from(edited: &'a EditedSource) -> Self {
+        Self::Edited(edited)
+    }
+}
+
+pub(super) fn edit_source<'a>(
+    fixture: impl Into<Fixture<'a>>,
+    edit: impl FnOnce(&mut serde_json::Value),
+) -> EditedSource {
+    let (original, mut row) = match fixture.into() {
+        Fixture::Exact(raw) => (raw.to_owned(), serde_json::from_str(raw).unwrap()),
+        Fixture::Edited(edited) => (edited.original.clone(), edited.row.clone()),
+    };
+    edit(&mut row);
+    EditedSource { original, row }
+}
+
+/// Synthetic neighbors test semantic lowering after the printed verifier.
+/// Read the seed through the exact input route, then edit the same card input
+/// the verifier normally hands to composition.
+fn edited_card(archive: &AcceptedArchive, edited: &EditedSource) -> Result<CardSource, Failure> {
+    let verified = ArchiveEvidence::verify_fixture(archive, &edited.original)?.unwrap();
+    let mut card = ingest::read_card(verified.card_input())?;
+    let shape = &edited.row["source"];
+    card.source = decode(&shape.to_string(), "source")?;
+    card.record.source = serde_json::value::to_raw_value(shape).unwrap();
+    card.record.source_sha256 = sha256(card.record.source.get().as_bytes());
+    let mut abilities = Vec::new();
+    for (index, (source, result)) in card.faces.iter_mut().enumerate() {
+        let printed = shape.get("card_faces").map_or(shape, |faces| &faces[index]);
+        let face = &edited.row["faces"][index]["result"];
+        *source = decode(&printed.to_string(), "source.face")?;
+        *result = decode(&face.to_string(), "faces.result")?;
+        abilities.push(result.abilities.get());
+    }
+    card.ast_sha256 = sha256(format!("[{}]", abilities.join(",")).as_bytes());
+    // The synthetic source and lines will be checked again by composition.
+    card.verified_faces = false;
+    Ok(card)
+}
+
+fn lower<'a>(
+    archive: &AcceptedArchive,
+    fixture: impl Into<Fixture<'a>>,
+) -> Result<Definition, Failure> {
+    match fixture.into() {
+        Fixture::Exact(raw) => crate::catalog::lower_frozen_fixture(archive, raw),
+        Fixture::Edited(edited) => compose_card(archive, edited_card(archive, edited)?, None),
+    }
+}
+
+pub(super) fn compile<'a>(header: &str, fixture: impl Into<Fixture<'a>>) -> CompileResult {
+    compile_result(
+        accepted_manifest(header)
+            .map_err(|e| invalid("manifest", e))
+            .and_then(|archive| lower(archive, fixture)),
+    )
+}
+
+fn blockers<'a>(archive: &AcceptedArchive, fixture: impl Into<Fixture<'a>>) -> Blockers {
+    match fixture.into() {
+        Fixture::Exact(raw) => {
+            let verified = ArchiveEvidence::verify_fixture(archive, raw).unwrap();
+            super::blockers(archive, CardInput::frozen_fixture(raw, verified.as_ref()))
+        }
+        Fixture::Edited(edited) => {
+            let (mut found, failure) =
+                probe_blockers(archive, edited_card(archive, edited).unwrap());
+            found.card = failure;
+            found
+        }
+    }
+}
+
+fn lower_current<'a>(fixture: impl Into<Fixture<'a>>) -> Result<Definition, Failure> {
+    lower(accepted_manifest(CURRENT).unwrap(), fixture)
 }
 
 fn card(kind: CardKind) -> Card<'static> {
@@ -333,9 +424,8 @@ fn self_events_name_the_source_by_its_own_type() {
 
 #[test]
 fn mentors_event_rejects_by_name() {
-    let raw = include_str!(
-        "../../../../tests/fixtures/phase1-r5/99eb05eb-11ef-456f-9132-166a0691dd04.json"
-    );
+    let raw =
+        include_str!("../../../../tests/fixtures/cards/99eb05eb-11ef-456f-9132-166a0691dd04.json");
     let row: serde_json::Value = serde_json::from_str(raw).unwrap();
     let event = &row["faces"][0]["result"]["abilities"][1]["trigger"];
     let failure = trigger_event(
@@ -348,7 +438,7 @@ fn mentors_event_rejects_by_name() {
     .unwrap_err();
     assert_eq!(failure.reason, "trigger:mentors");
     assert!(matches!(
-        compile(R5, raw),
+        compile(CURRENT, raw),
         CompileResult::Unsupported { .. }
     ));
 }
@@ -390,55 +480,15 @@ fn keyword_rows_reject_parameters_and_unknown_keywords() {
     );
 }
 
-const R5: &str = include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json");
-const R6: &str = include_str!(
-    "../../../../tests/fixtures/archive-manifest-r6-candidate-6a4226a5e7c5ed8d0044770ac4ededc8c2e5586217b80e53b454dd4a9f952b37.json"
-);
+use crate::tests::CURRENT;
 
-#[test]
-fn player_actions_lower_alike_on_both_cuts_without_the_resolution_gate() {
-    for (r5, r6) in [
-        (
-            include_str!(
-                "../../../../tests/fixtures/phase1-r5/a3d287ec-1a39-4f91-acf1-7c1d2c00ed89.json"
-            ),
-            include_str!(
-                "../../../../tests/fixtures/phase1-r6/a3d287ec-1a39-4f91-acf1-7c1d2c00ed89.json"
-            ),
-        ),
-        (
-            include_str!(
-                "../../../../tests/fixtures/phase1-r5/6d42dff5-97ec-4768-b112-84a3584d0b87.json"
-            ),
-            include_str!(
-                "../../../../tests/fixtures/phase1-r6/6d42dff5-97ec-4768-b112-84a3584d0b87.json"
-            ),
-        ),
-    ] {
-        let r5_origin = accepted_manifest(R5).unwrap();
-        let old = lower(r5_origin, r5).unwrap();
-        let new = lower(accepted_manifest(R6).unwrap(), r6).unwrap();
-        assert_eq!(old.spell, new.spell);
-
-        let no_resolution = changed(r5, |row| {
-            let row = row.as_object_mut().unwrap();
-            for key in ["binding", "bindingSha256", "resolution", "resolutionSha256"] {
-                row.remove(key).unwrap();
-            }
-        });
-        assert_eq!(lower(r5_origin, &no_resolution).unwrap().spell, old.spell);
-    }
-}
-const NECTAR_R5: &str = include_str!("../../../../tests/fixtures/phase1-r5/sacred-nectar.json");
-const NECTAR_R6: &str =
-    include_str!("../../../../tests/fixtures/phase1-r6/30870ee5-6ad7-48a9-983e-d3b018f2344f.json");
-const HYMN_R5: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/992d9a72-d34d-47d7-96fb-37f0efb515ef.json");
-const HYMN_R6: &str =
-    include_str!("../../../../tests/fixtures/phase1-r6/992d9a72-d34d-47d7-96fb-37f0efb515ef.json");
+const NECTAR: &str =
+    include_str!("../../../../tests/fixtures/cards/30870ee5-6ad7-48a9-983e-d3b018f2344f.json");
+const HYMN: &str =
+    include_str!("../../../../tests/fixtures/cards/992d9a72-d34d-47d7-96fb-37f0efb515ef.json");
 
 /// Rewrite a one-line spell's printed sentence and its AST step together.
-fn respelled(raw: &str, text: &str, step: serde_json::Value) -> String {
+fn respelled(raw: &str, text: &str, step: serde_json::Value) -> EditedSource {
     changed(raw, |row| {
         row["source"]["oracle_text"] = json!(text);
         row["faces"][0]["result"]["lines"][0]["text"] = json!(text);
@@ -454,28 +504,14 @@ fn only_verb(definition: &Definition) -> &Verb {
 }
 
 #[test]
-fn life_and_discard_lower_alike_on_both_cuts() {
-    let r5 = accepted_manifest(R5).unwrap();
-    let r6 = accepted_manifest(R6).unwrap();
-    for (old, new) in [(NECTAR_R5, NECTAR_R6), (HYMN_R5, HYMN_R6)] {
-        let before = lower(r5, old).unwrap();
-        let after = lower(r6, new).unwrap();
-        assert_eq!(before.spell, after.spell);
-        // The retired binder's fields are never read.
-        let no_resolution = changed(old, |row| {
-            let row = row.as_object_mut().unwrap();
-            for key in ["binding", "bindingSha256", "resolution", "resolutionSha256"] {
-                row.remove(key).unwrap();
-            }
-        });
-        assert_eq!(lower(r5, &no_resolution).unwrap().spell, before.spell);
-    }
+fn printed_life_and_discard_lower() {
+    let archive = accepted_manifest(CURRENT).unwrap();
     assert!(matches!(
-        only_verb(&lower(r5, NECTAR_R5).unwrap()),
+        only_verb(&lower(archive, NECTAR).unwrap()),
         Verb::GainLife { player, amount } if player.is_you() && *amount == Amount::fixed(4)
     ));
     assert!(matches!(
-        only_verb(&lower(r5, HYMN_R5).unwrap()),
+        only_verb(&lower(archive, HYMN).unwrap()),
         Verb::Discard { player: PlayerExpr::Is { who: kir::Ref::Target { slot: 0 } }, amount: Some(amount), random: true }
             if *amount == Amount::fixed(2)
     ));
@@ -483,7 +519,7 @@ fn life_and_discard_lower_alike_on_both_cuts() {
 
 #[test]
 fn each_opponent_reads_alike_for_every_player_action() {
-    let r5 = accepted_manifest(R5).unwrap();
+    let archive = accepted_manifest(CURRENT).unwrap();
     let each = json!({ "player": "each-opponent" });
     let four = json!({ "amount": "fixed", "value": 4 });
     for (text, step) in [
@@ -509,7 +545,7 @@ fn each_opponent_reads_alike_for_every_player_action() {
             "what": { "ref": "filter", "filter": { "cls": "card" }, "count": four } }),
         ),
     ] {
-        let definition = lower(r5, &respelled(NECTAR_R5, text, step)).unwrap();
+        let definition = lower(archive, &respelled(NECTAR, text, step)).unwrap();
         let player = match only_verb(&definition) {
             Verb::LoseLife { player, .. }
             | Verb::GainLife { player, .. }
@@ -522,14 +558,10 @@ fn each_opponent_reads_alike_for_every_player_action() {
     }
 }
 
-const SYPHON_R5: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/abc37d6c-6300-47b5-a679-9db5b83eb54f.json");
-const SYPHON_R6: &str =
-    include_str!("../../../../tests/fixtures/phase1-r6/abc37d6c-6300-47b5-a679-9db5b83eb54f.json");
-const VERDICT_R5: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/670b5dfb-ffdf-43ed-acc3-855006e352fc.json");
-const VERDICT_R6: &str =
-    include_str!("../../../../tests/fixtures/phase1-r6/670b5dfb-ffdf-43ed-acc3-855006e352fc.json");
+const SYPHON: &str =
+    include_str!("../../../../tests/fixtures/cards/abc37d6c-6300-47b5-a679-9db5b83eb54f.json");
+const VERDICT: &str =
+    include_str!("../../../../tests/fixtures/cards/670b5dfb-ffdf-43ed-acc3-855006e352fc.json");
 
 /// The two verbs of a linked count's one kernel sequence.
 fn linked_verbs(definition: &Definition) -> [&Verb; 2] {
@@ -550,22 +582,8 @@ fn linked_verbs(definition: &Definition) -> [&Verb; 2] {
 }
 
 #[test]
-fn linked_counts_read_the_cards_discarded_this_way_on_both_cuts() {
-    let r5 = accepted_manifest(R5).unwrap();
-    let r6 = accepted_manifest(R6).unwrap();
-    for (old, new) in [(SYPHON_R5, SYPHON_R6), (VERDICT_R5, VERDICT_R6)] {
-        let before = lower(r5, old).unwrap();
-        let after = lower(r6, new).unwrap();
-        assert_eq!(before.spell, after.spell);
-        // The retired binder's fields are never read.
-        let no_resolution = changed(old, |row| {
-            let row = row.as_object_mut().unwrap();
-            for key in ["binding", "bindingSha256", "resolution", "resolutionSha256"] {
-                row.remove(key).unwrap();
-            }
-        });
-        assert_eq!(lower(r5, &no_resolution).unwrap().spell, before.spell);
-    }
+fn linked_counts_read_the_cards_discarded_this_way() {
+    let archive = accepted_manifest(CURRENT).unwrap();
     let result = |filter: Vec<kir::Atom>| Amount::Count {
         set: SetExpr::Result {
             step: 0,
@@ -575,7 +593,7 @@ fn linked_counts_read_the_cards_discarded_this_way_on_both_cuts() {
     };
     // CR 806.1, 903.2, 608.2c: each other player discards; you draw one card
     // for each card they actually discarded.
-    let syphon = lower(r5, SYPHON_R5).unwrap();
+    let syphon = lower(archive, SYPHON).unwrap();
     assert!(syphon.spell.as_ref().unwrap().targets.is_empty());
     let [discard, draw] = linked_verbs(&syphon);
     assert!(matches!(discard,
@@ -585,7 +603,7 @@ fn linked_counts_read_the_cards_discarded_this_way_on_both_cuts() {
         matches!(draw, Verb::Draw { player, amount } if player.is_you() && *amount == result(vec![]))
     );
     // Three life for each land card among the target player's two discards.
-    let verdict = lower(r5, VERDICT_R5).unwrap();
+    let verdict = lower(archive, VERDICT).unwrap();
     let [discard, gain] = linked_verbs(&verdict);
     assert!(matches!(discard,
         Verb::Discard { player: PlayerExpr::Is { who: kir::Ref::Target { slot: 0 } }, amount: Some(amount), random: false }
@@ -603,52 +621,43 @@ fn rejects_printed_action(raw: &str, change: impl FnOnce(&mut serde_json::Value)
     let changed = changed(raw, |row| {
         change(&mut row["faces"][0]["result"]["abilities"][0]["effects"]);
     });
-    let failure = lower(accepted_manifest(R5).unwrap(), &changed).unwrap_err();
+    let failure = lower(accepted_manifest(CURRENT).unwrap(), &changed).unwrap_err();
     assert_eq!(failure.path, "account");
     assert_eq!(failure.reason, format!("account:printed:{suffix}"));
 }
 
 #[test]
 fn printed_recipients_and_counts_belong_to_their_action() {
-    let r5 = accepted_manifest(R5).unwrap();
-    let r6 = accepted_manifest(R6).unwrap();
-    let sign = (
-        include_str!(
-            "../../../../tests/fixtures/phase1-r5/c6207f6a-a624-4754-88f5-dbe700c841ff.json"
-        ),
-        include_str!(
-            "../../../../tests/fixtures/phase1-r6/c6207f6a-a624-4754-88f5-dbe700c841ff.json"
-        ),
-    );
-    for (old, new) in [sign, (SYPHON_R5, SYPHON_R6)] {
-        assert_eq!(lower(r5, old).unwrap().spell, lower(r6, new).unwrap().spell);
-    }
+    let archive = accepted_manifest(CURRENT).unwrap();
+    let sign =
+        include_str!("../../../../tests/fixtures/cards/c6207f6a-a624-4754-88f5-dbe700c841ff.json");
+    assert!(lower(archive, sign).is_ok());
     // The draw's two cards cannot prove the other action's printed 2 life.
     rejects_printed_action(
-        sign.0,
+        sign,
         |effects| effects[0]["steps"][1]["amount"]["value"] = json!(3),
         "count:/effects/0/steps/1",
     );
     // The subject of "and loses" still names the announced target.
     rejects_printed_action(
-        sign.0,
+        sign,
         |effects| effects[0]["steps"][1]["who"] = json!({"player": "you"}),
         "recipient:/effects/0/steps/1",
     );
     rejects_printed_action(
-        SYPHON_R5,
+        SYPHON,
         |effects| effects[0]["steps"][0]["who"] = json!({"player": "each-player"}),
         "recipient:/effects/0/steps/0",
     );
     rejects_printed_action(
-        SYPHON_R5,
+        SYPHON,
         |effects| effects[1]["steps"][0]["amount"]["value"] = json!(2),
         "count:/effects/1/steps/0",
     );
     // A fixed draw cannot erase the printed multiplier. The linked result
     // must also preserve the card qualification from the same clause.
     rejects_printed_action(
-        SYPHON_R5,
+        SYPHON,
         |effects| {
             effects[1]["steps"][0]
                 .as_object_mut()
@@ -658,14 +667,13 @@ fn printed_recipients_and_counts_belong_to_their_action() {
         "count:/effects/1/steps/0",
     );
     rejects_printed_action(
-        VERDICT_R5,
+        VERDICT,
         |effects| effects[1]["steps"][0]["forEach"]["types"] = json!(["creature"]),
         "count:/effects/1/steps/0",
     );
-    let collective = include_str!(
-        "../../../../tests/fixtures/phase1-r5/38abf769-e4ef-4b47-9c79-c8cda0b90f6c.json"
-    );
-    assert!(lower(r5, collective).is_ok());
+    let collective =
+        include_str!("../../../../tests/fixtures/cards/38abf769-e4ef-4b47-9c79-c8cda0b90f6c.json");
+    assert!(lower(archive, collective).is_ok());
     rejects_printed_action(
         collective,
         |effects| {
@@ -677,7 +685,7 @@ fn printed_recipients_and_counts_belong_to_their_action() {
         "count:/effects/0/steps/0",
     );
     rejects_printed_action(
-        sign.0,
+        sign,
         |effects| {
             effects[0]["steps"][0]["forEach"] = json!({"types": ["creature"], "control": "you"})
         },
@@ -688,16 +696,8 @@ fn printed_recipients_and_counts_belong_to_their_action() {
 #[test]
 fn printed_counter_multipliers_require_the_name_and_the_count() {
     let mind_unbound =
-        include_str!("../../../../tests/fixtures/0f12aec9-5898-4261-bebd-1b545e0aea68.json");
-    let r6 = include_str!(
-        "../../../../tests/fixtures/phase1-r6/0f12aec9-5898-4261-bebd-1b545e0aea68.json"
-    );
-    assert_eq!(
-        lower(accepted_manifest(R5).unwrap(), mind_unbound)
-            .unwrap()
-            .spell,
-        lower(accepted_manifest(R6).unwrap(), r6).unwrap().spell,
-    );
+        include_str!("../../../../tests/fixtures/cards/0f12aec9-5898-4261-bebd-1b545e0aea68.json");
+    assert!(lower(accepted_manifest(CURRENT).unwrap(), mind_unbound).is_ok());
     let suffix = "count:/effects/0/steps/1";
     rejects_printed_action(
         mind_unbound,
@@ -725,10 +725,9 @@ fn printed_counter_multipliers_require_the_name_and_the_count() {
 
 #[test]
 fn printed_modal_operands_cannot_borrow_another_options_words() {
-    let page = include_str!(
-        "../../../../tests/fixtures/phase1-r5/f1c87913-9374-41d7-ae70-444d427290b4.json"
-    );
-    assert!(lower(accepted_manifest(R5).unwrap(), page).is_ok());
+    let page =
+        include_str!("../../../../tests/fixtures/cards/f1c87913-9374-41d7-ae70-444d427290b4.json");
+    assert!(lower(accepted_manifest(CURRENT).unwrap(), page).is_ok());
     // The first mode prints "You gain 2 life". Neither word belongs to
     // the last mode, which prints "Each opponent loses 1 life".
     rejects_printed_action(
@@ -751,18 +750,15 @@ fn printed_modal_operands_cannot_borrow_another_options_words() {
 
 #[test]
 fn printed_draw_mill_and_discard_prove_x_hand_and_random_operands() {
-    let hymn = include_str!(
-        "../../../../tests/fixtures/phase1-r5/992d9a72-d34d-47d7-96fb-37f0efb515ef.json"
-    );
-    let wheel = include_str!(
-        "../../../../tests/fixtures/phase1-r5/a8abd966-de7b-46a3-8ac7-8747ab35653a.json"
-    );
-    let indignation = include_str!(
-        "../../../../tests/fixtures/phase1-r5/c724dd2e-c62d-4a20-a1b9-54264d0b811a.json"
-    );
-    let r5 = accepted_manifest(R5).unwrap();
+    let hymn =
+        include_str!("../../../../tests/fixtures/cards/992d9a72-d34d-47d7-96fb-37f0efb515ef.json");
+    let wheel =
+        include_str!("../../../../tests/fixtures/cards/a8abd966-de7b-46a3-8ac7-8747ab35653a.json");
+    let indignation =
+        include_str!("../../../../tests/fixtures/cards/c724dd2e-c62d-4a20-a1b9-54264d0b811a.json");
+    let archive = accepted_manifest(CURRENT).unwrap();
     for raw in [hymn, wheel, indignation] {
-        assert!(lower(r5, raw).is_ok());
+        assert!(lower(archive, raw).is_ok());
     }
     let suffix = "count:/effects/0/steps/0";
     rejects_printed_action(
@@ -776,7 +772,7 @@ fn printed_draw_mill_and_discard_prove_x_hand_and_random_operands() {
         suffix,
     );
     rejects_printed_action(
-        SYPHON_R5,
+        SYPHON,
         |effects| effects[0]["steps"][0]["random"] = json!(true),
         suffix,
     );
@@ -801,7 +797,7 @@ fn printed_draw_mill_and_discard_prove_x_hand_and_random_operands() {
 
 #[test]
 fn each_other_player_is_the_only_filtered_player_the_account_admits() {
-    let r5 = accepted_manifest(R5).unwrap();
+    let archive = accepted_manifest(CURRENT).unwrap();
     // CR 102.2, 806.1, 903.2: each other player discards; every other
     // player filter or base rejects at the account's filtered player.
     for who in [
@@ -811,38 +807,41 @@ fn each_other_player_is_the_only_filtered_player_the_account_admits() {
         json!({ "player": "filtered", "base": { "player": "each-player" }, "filter": { "other": true },
             "random": true }),
     ] {
-        let raw = changed(SYPHON_R5, |row| {
+        let raw = changed(SYPHON, |row| {
             row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][0]["who"] =
                 who.clone();
         });
-        let failure = lower(r5, &raw).unwrap_err();
+        let failure = lower(archive, &raw).unwrap_err();
         assert!(failure.unsupported, "{who}");
         assert_eq!(failure.reason, "account:player:filtered", "{who}");
     }
 }
 
-const STRIP: &str = include_str!("../../../../tests/fixtures/phase1-r5/compose-strip-mine.json");
+const STRIP: &str =
+    include_str!("../../../../tests/fixtures/cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json");
 const SEAL: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/compose-seal-of-primordium.json");
-const MARSH: &str = include_str!("../../../../tests/fixtures/phase1-r5/compose-piranha-marsh.json");
+    include_str!("../../../../tests/fixtures/cards/f14dbb39-c9f9-4f64-b22a-38dba28f5b1e.json");
+const MARSH: &str =
+    include_str!("../../../../tests/fixtures/cards/6bc8fd7e-7616-484a-ac23-04d37c93733b.json");
 const DRAGON: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/compose-destructor-dragon.json");
-const PIE: &str = include_str!("../../../../tests/fixtures/phase1-r5/compose-bake-into-a-pie.json");
+    include_str!("../../../../tests/fixtures/cards/b0104d66-5c28-482f-838a-416aabaeaf43.json");
+const PIE: &str =
+    include_str!("../../../../tests/fixtures/cards/1b9ec782-0ba1-41f1-bc39-d3302494ecb3.json");
 const WITNESSES: [&str; 9] = [
-    include_str!("../../../../tests/fixtures/phase1-r5/compose-marble-chalice.json"),
-    include_str!("../../../../tests/fixtures/phase1-r5/compose-rishadan-port.json"),
+    include_str!("../../../../tests/fixtures/cards/236f318e-9bd1-4eb0-8b19-af015b3a74ea.json"),
+    include_str!("../../../../tests/fixtures/cards/f3e8dc56-2810-474e-a6a7-9c3555f94ae9.json"),
     STRIP,
     SEAL,
-    include_str!("../../../../tests/fixtures/phase1-r5/compose-kamahl-pit-fighter.json"),
-    include_str!("../../../../tests/fixtures/phase1-r5/compose-icatian-priest.json"),
+    include_str!("../../../../tests/fixtures/cards/153bb46f-ee8a-4da3-aab4-ae884f6ff403.json"),
+    include_str!("../../../../tests/fixtures/cards/3a9d29ce-e8e2-402f-b0c2-873f70418234.json"),
     MARSH,
     DRAGON,
     PIE,
 ];
 
-fn composed(raw: &str) -> Definition {
-    let CompileResult::Lowered { definition } = compile(R5, raw) else {
-        panic!("composed frozen source must lower: {:?}", compile(R5, raw));
+fn composed<'a>(raw: impl Into<Fixture<'a>>) -> Definition {
+    let CompileResult::Lowered { definition } = compile(CURRENT, raw) else {
+        panic!("composed fixture must lower");
     };
     assert!(
         definition
@@ -853,8 +852,11 @@ fn composed(raw: &str) -> Definition {
 }
 
 /// Re-hash a changed archive row, keeping each line's AST equal to the aggregate.
-fn changed(raw: &str, change: impl FnOnce(&mut serde_json::Value)) -> String {
-    crate::tests::changed_source(raw, |row| {
+fn changed<'a>(
+    raw: impl Into<Fixture<'a>>,
+    change: impl FnOnce(&mut serde_json::Value),
+) -> EditedSource {
+    edit_source(raw, |row| {
         change(row);
         let result = &mut row["faces"][0]["result"];
         let abilities = result["abilities"].as_array().unwrap().clone();
@@ -866,11 +868,10 @@ fn changed(raw: &str, change: impl FnOnce(&mut serde_json::Value)) -> String {
 
 #[test]
 fn continuous_effect_on_a_self_discard_source_rejects_at_its_block() {
-    // Use the R5 carrier for a self-discard trigger with a synthetic body
+    // Use the frozen carrier for a self-discard trigger with a synthetic body
     // that changes the exact source's color (CR 611.2c).
-    const VIZIER: &str = include_str!(
-        "../../../../tests/fixtures/phase1-r5/699fc7cf-1ad3-4c32-b3e4-49f9a2da4b26.json"
-    );
+    const VIZIER: &str =
+        include_str!("../../../../tests/fixtures/cards/699fc7cf-1ad3-4c32-b3e4-49f9a2da4b26.json");
     let rewrite = |recipient, what| {
         changed(VIZIER, |row| {
             let text =
@@ -890,7 +891,7 @@ fn continuous_effect_on_a_self_discard_source_rejects_at_its_block() {
     };
     let source = rewrite("this creature", json!({"ref":"this","noun":"creature"}));
     assert_eq!(
-        compile(R5, &source),
+        compile(CURRENT, &source),
         CompileResult::Unsupported {
             path: "composition".into(),
             reason: "unsupported kernel operation: continuous effect on a source outside the battlefield at source block 2".into(),
@@ -936,11 +937,11 @@ fn frozen_witnesses_lower_block_by_block_and_round_trip_executable_ir() {
 /// a zone move (Scavenging Ooze), and a sacrificed object's toughness
 /// (Disciple of Griselbrand).
 const KESSIG_WOLF_RUN: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/c6911265-54ef-4c16-bcf2-1ffb24b7d426.json");
+    include_str!("../../../../tests/fixtures/cards/c6911265-54ef-4c16-bcf2-1ffb24b7d426.json");
 const SPARKTONGUE_DRAGON: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/1817acd5-5ed0-47b8-8e56-4715a488867e.json");
+    include_str!("../../../../tests/fixtures/cards/1817acd5-5ed0-47b8-8e56-4715a488867e.json");
 const SCAVENGING_OOZE: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67.json");
+    include_str!("../../../../tests/fixtures/cards/1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67.json");
 
 /// The failure lowering reports once binding checks are deferred.
 fn lowering(found: &Blockers) -> Option<&Failure> {
@@ -949,7 +950,7 @@ fn lowering(found: &Blockers) -> Option<&Failure> {
 
 #[test]
 fn deferred_binding_checks_name_the_first_block_blocker_without_admitting() {
-    let archive = accepted_manifest(R5).unwrap();
+    let archive = accepted_manifest(CURRENT).unwrap();
     // Shapes the print contradicts are block blockers: block 0 carries a
     // timing restriction it does not print, block 1 gives +X/+2 where it
     // prints +X/+0.
@@ -1083,7 +1084,8 @@ fn composed_blocks_keep_their_printed_order_cost_and_operands() {
 
 #[test]
 fn printed_text_and_ast_must_agree_on_choices_words_and_numbers() {
-    let rejected = |raw: &str| !matches!(compile(R5, raw), CompileResult::Lowered { .. });
+    let rejected =
+        |raw: &EditedSource| !matches!(compile(CURRENT, raw), CompileResult::Lowered { .. });
     let reworded = |raw: &str, from: &str, to: &str| {
         changed(raw, |row| {
             let text = row["source"]["oracle_text"]
@@ -1141,7 +1143,8 @@ fn printed_text_and_ast_must_agree_on_choices_words_and_numbers() {
 
 #[test]
 fn changed_sources_reject_instead_of_dropping_or_guessing() {
-    let rejected = |raw: &str| !matches!(compile(R5, raw), CompileResult::Lowered { .. });
+    let rejected =
+        |raw: &EditedSource| !matches!(compile(CURRENT, raw), CompileResult::Lowered { .. });
     // An unconsumed step field.
     assert!(rejected(&changed(STRIP, |row| {
         row["faces"][0]["result"]["abilities"][1]["effects"][0]["steps"][0]["unless"] = json!(true);
@@ -1188,7 +1191,7 @@ fn changed_sources_reject_instead_of_dropping_or_guessing() {
     // or Phyrexian symbols are announced; several X, colorless Phyrexian
     // and hybrid Phyrexian symbols have no runtime cost.
     match compile(
-        R5,
+        CURRENT,
         &changed(PIE, |row| {
             row["source"]["mana_cost"] = json!("{X}{B/G}{B/P}")
         }),
@@ -1211,7 +1214,7 @@ fn changed_sources_reject_instead_of_dropping_or_guessing() {
         other => panic!("{other:?}"),
     }
     let CompileResult::Lowered { definition, .. } = compile(
-        R5,
+        CURRENT,
         &changed(PIE, |row| row["source"]["mana_cost"] = json!("{2/B}")),
     ) else {
         panic!("monocolored hybrid lowers");
@@ -1245,7 +1248,7 @@ fn timing_table_lowers_printed_sorcery_speed() {
     // The restriction is one more printed sentence; without it the row's
     // text and AST disagree.
     assert!(!matches!(
-        compile(R5, &changed(SEAL, restrict)),
+        compile(CURRENT, &changed(SEAL, restrict)),
         CompileResult::Lowered { .. }
     ));
     let sorcery = changed(SEAL, |row| {
@@ -1255,7 +1258,7 @@ fn timing_table_lowers_printed_sorcery_speed() {
         row["source"]["oracle_text"] = json!(text);
         row["faces"][0]["result"]["lines"][0]["text"] = json!(text);
     });
-    let CompileResult::Lowered { definition } = compile(R5, &sorcery) else {
+    let CompileResult::Lowered { definition } = compile(CURRENT, &sorcery) else {
         panic!("timing row must lower")
     };
     assert_eq!(
@@ -1362,21 +1365,21 @@ fn timing_table_lowers_printed_sorcery_speed() {
     ));
 }
 
-/// Archive R5 negative mutations: each changes the printed text or a span
+/// Synthetic negative mutations: each changes the printed text or a span
 /// without the other side agreeing, and each rejects with the
 /// check that caught it rather than lowering something else.
 #[test]
-fn r5_resolution_mutations_reject() {
+fn edited_resolution_inputs_reject() {
     const SAGA: &str =
-        include_str!("../../../../tests/fixtures/phase1-r5/burn-burn-tree-and-fern.json");
-    let archive = accepted_manifest(R5).unwrap();
+        include_str!("../../../../tests/fixtures/cards/a97d6c5c-1cff-442d-b535-fc8389160b0b.json");
+    let archive = accepted_manifest(CURRENT).unwrap();
     assert!(lower(archive, SCAVENGING_OOZE).is_ok());
     // A truncated activation restriction: the AST keeps the field, the text
     // no longer prints it.
     let truncated = changed(SCAVENGING_OOZE, |row| {
         row["faces"][0]["result"]["abilities"][0]["restriction"] = json!({"restriction":"sorcery"});
     });
-    let failure = |raw: &str| {
+    let failure = |raw: &EditedSource| {
         let failure = lower(archive, raw).map(|_| ()).unwrap_err();
         (failure.path, failure.reason)
     };
@@ -1418,7 +1421,7 @@ fn r5_resolution_mutations_reject() {
         resolution::Resolution::proved(serde_json::from_value(resolution).unwrap())
     };
     let row: serde_json::Value = serde_json::from_str(SAGA).unwrap();
-    let (_, trace) = crate::reference_trace::traced_record(|| compile(R5, SAGA));
+    let (_, trace) = crate::reference_trace::traced_record(|| compile(CURRENT, SAGA));
     let account = trace.proved_account.unwrap();
     let resolution = read(account.clone());
     let (text, ability) = (
@@ -1437,29 +1440,21 @@ fn r5_resolution_mutations_reject() {
 }
 
 const BONES: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/compose-read-the-bones.json");
+    include_str!("../../../../tests/fixtures/cards/5bf4d8d9-a2b2-4dba-ac05-9d4470a89db2.json");
 const BAUBLE: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/compose-wayfarers-bauble.json");
+    include_str!("../../../../tests/fixtures/cards/31f15274-301b-47c5-ba19-0ced04520878.json");
 const GALVANIC: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/compose-galvanic-blast.json");
+    include_str!("../../../../tests/fixtures/cards/d211c03a-03cd-40c5-b7c8-ada352fd01a6.json");
 
-/// CR 107.3a, 602.2b: composition never reads the retired binder's fields:
-/// Kessig Wolf Run's announced X compiles to the same definition with all
-/// four of them absent.
+/// CR 107.3a, 602.2b: Kessig Wolf Run's announced X compiles from a
+/// current record without the retired binder's fields.
 #[test]
 fn records_compile_without_the_binder_fields() {
-    let without_binder = changed(KESSIG_WOLF_RUN, |row| {
-        for key in ["binding", "bindingSha256", "resolution", "resolutionSha256"] {
-            row.as_object_mut().unwrap().remove(key).unwrap();
-        }
-    });
-    let archive = accepted_manifest(R5).unwrap();
-    let (mut without, with) = (
-        lower(archive, &without_binder).unwrap(),
-        lower(archive, KESSIG_WOLF_RUN).unwrap(),
-    );
-    without.provenance = with.provenance.clone();
-    assert!(without == with);
+    let row: serde_json::Value = serde_json::from_str(KESSIG_WOLF_RUN).unwrap();
+    for key in ["binding", "bindingSha256", "resolution", "resolutionSha256"] {
+        assert!(row.get(key).is_none());
+    }
+    composed(KESSIG_WOLF_RUN);
 }
 
 /// CR 701.22a, 701.23a, 701.24a: Read the Bones scries and Wayfarer's
@@ -1468,7 +1463,7 @@ fn records_compile_without_the_binder_fields() {
 fn library_procedures_have_executes_only_qualification() {
     use kir::{Tiers, definition_tiers};
     for raw in [BONES, BAUBLE] {
-        let CompileResult::Lowered { definition } = compile(R5, raw) else {
+        let CompileResult::Lowered { definition } = compile(CURRENT, raw) else {
             panic!("library procedure did not lower");
         };
         assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
@@ -1509,7 +1504,7 @@ fn library_procedures_have_executes_only_qualification() {
 #[test]
 fn rider_blocks_reject_without_claiming_unaccounted_text() {
     assert!(matches!(
-        compile(R5, GALVANIC),
+        compile(CURRENT, GALVANIC),
         CompileResult::Unsupported { ref path, .. } if path == "lines"
     ));
     let truncated = changed(GALVANIC, |row| {
@@ -1517,23 +1512,24 @@ fn rider_blocks_reject_without_claiming_unaccounted_text() {
         row["source"]["oracle_text"] = format!("{text}\nDraw a card.").into();
     });
     assert!(matches!(
-        compile(R5, &truncated),
+        compile(CURRENT, &truncated),
         CompileResult::Invalid { ref path, .. } if path == "lines"
     ));
 }
 
 #[test]
 fn explicit_nulls_reject_under_their_field_before_any_decoder() {
-    let code = |raw: &str| match compile(R5, raw) {
+    let code = |raw: &EditedSource| match compile(CURRENT, raw) {
         CompileResult::Unsupported { path, reason } => {
             crate::coverage::reason_code(&path, &reason, None)
         }
         other => panic!("{other:?}"),
     };
-    const UNSUMMON: &str = include_str!("../../../../tests/fixtures/phase1-r5/unsummon.json");
+    const UNSUMMON: &str =
+        include_str!("../../../../tests/fixtures/cards/837182db-1bf3-4a2c-bd01-1af9d9873561.json");
     for witness in [MARSH, UNSUMMON] {
         assert!(matches!(
-            compile(R5, witness),
+            compile(CURRENT, witness),
             CompileResult::Lowered { .. }
         ));
     }
@@ -1550,7 +1546,7 @@ fn explicit_nulls_reject_under_their_field_before_any_decoder() {
     });
     assert_eq!(code(&unsummon), "operand:ast:null:types");
     // A null abilities list is named by its own field.
-    let empty = crate::tests::changed_source(UNSUMMON, |row| {
+    let empty = edit_source(UNSUMMON, |row| {
         row["faces"][0]["result"]["abilities"] = serde_json::Value::Null;
     });
     assert_eq!(code(&empty), "operand:ast:null:abilities");
@@ -1564,23 +1560,23 @@ fn explicit_nulls_reject_under_their_field_before_any_decoder() {
     }
 }
 
-// Wave W5 control (CR 118.12, 608.2c-d): frozen R5 witnesses.
+// Wave W5 control (CR 118.12, 608.2c-d): frozen witnesses.
 const RHYSTIC_STUDY: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/53236dd7-845a-444c-96d5-f41ed7325d8f.json");
+    include_str!("../../../../tests/fixtures/cards/53236dd7-845a-444c-96d5-f41ed7325d8f.json");
 const WOODEN_SPHERE: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/0bd8917c-bec4-4603-bc3f-8e0c2afae56a.json");
+    include_str!("../../../../tests/fixtures/cards/0bd8917c-bec4-4603-bc3f-8e0c2afae56a.json");
 const SOULS_ATTENDANT: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/045a9d3d-c20d-427f-a77b-0bffc6f55526.json");
+    include_str!("../../../../tests/fixtures/cards/045a9d3d-c20d-427f-a77b-0bffc6f55526.json");
 const ROADSIDE_RELIQUARY: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/2fb13687-0518-4ba0-a5ae-dd609464b026.json");
+    include_str!("../../../../tests/fixtures/cards/2fb13687-0518-4ba0-a5ae-dd609464b026.json");
 const AESI: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/6511f317-bd38-46d0-b800-7125a3f420da.json");
+    include_str!("../../../../tests/fixtures/cards/6511f317-bd38-46d0-b800-7125a3f420da.json");
 const SCHOLAR_OF_STARS: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/0753aee4-33db-48c5-9854-16a9d91535b2.json");
+    include_str!("../../../../tests/fixtures/cards/0753aee4-33db-48c5-9854-16a9d91535b2.json");
 const MIRE_KAVU: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/0bc58096-7925-4870-bb95-58cce51ea8e7.json");
+    include_str!("../../../../tests/fixtures/cards/0bc58096-7925-4870-bb95-58cce51ea8e7.json");
 const TEMPORAL_MACHINATIONS: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/f0adab66-c3fe-4989-b7c8-ab7bdc7f0fd1.json");
+    include_str!("../../../../tests/fixtures/cards/f0adab66-c3fe-4989-b7c8-ab7bdc7f0fd1.json");
 
 /// A newly opened control surface earns `Executes` and nothing above it.
 fn executes_only(definition: &Definition) {
@@ -1681,7 +1677,7 @@ fn printed_may_unless_and_if_lower_to_kernel_control_nodes() {
 
 #[test]
 fn control_without_its_printed_clause_or_with_an_unread_condition_rejects() {
-    let code = |raw: &str| match compile(R5, raw) {
+    let code = |raw: &EditedSource| match compile(CURRENT, raw) {
         CompileResult::Unsupported { path, reason } => {
             crate::coverage::reason_code(&path, &reason, None)
         }
@@ -1703,7 +1699,7 @@ fn control_without_its_printed_clause_or_with_an_unread_condition_rejects() {
     // A payment no "if you do" reads is no control construct.
     assert!(matches!(
         compile(
-            R5,
+            CURRENT,
             &changed(WOODEN_SPHERE, |row| {
                 ast(row)[0]["steps"][0]
                     .as_object_mut()
@@ -1729,9 +1725,9 @@ fn control_without_its_printed_clause_or_with_an_unread_condition_rejects() {
     );
 }
 
-/// Rewrite one reference entry of block `block` in the R5 resolution.
-fn rejection(raw: &str) -> String {
-    match compile(R5, raw) {
+/// Return the located rejection of a frozen or edited source.
+fn rejection<'a>(raw: impl Into<Fixture<'a>>) -> String {
+    match compile(CURRENT, raw) {
         CompileResult::Unsupported { path, reason } => {
             crate::coverage::reason_code(&path, &reason, None)
         }
@@ -1838,7 +1834,7 @@ fn payers_and_choosers_bind_exactly_the_printed_player() {
     assert_eq!(rejection(&other), "compose.control:optional_chooser");
 }
 
-/// CR 603.4: R5 certifies "When this creature enters, if you control an
+/// CR 603.4: the archive records "When this creature enters, if you control an
 /// artifact," as one header span naming `/trigger` and `/condition`. The
 /// printed guards accept it, and the block reaches the trigger lowerer's own
 /// intervening-if decision instead of a resolution-only `If`.
@@ -1880,13 +1876,13 @@ fn a_certified_trigger_header_with_its_condition_reaches_the_trigger_decision() 
         row["faces"][0]["result"]["lines"][0]["ability"] = ability.clone();
     });
     assert!(!matches!(
-        compile(R5, &dropped),
+        compile(CURRENT, &dropped),
         CompileResult::Lowered { .. }
     ));
 }
 
 const JADE_AVENGER: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/177248b7-f3fd-42f8-b325-2625a2bb28ff.json");
+    include_str!("../../../../tests/fixtures/cards/177248b7-f3fd-42f8-b325-2625a2bb28ff.json");
 /// An AST left with only evergreen keywords under a line that still prints
 /// more is rejected by the printed-keyword account.
 const KEYWORD_LINE_DIFFERS: (&str, &str) = (
@@ -1894,9 +1890,9 @@ const KEYWORD_LINE_DIFFERS: (&str, &str) = (
     "printed keyword line differs from its keywords",
 );
 const THOR_ODINSON: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/ec9b74d0-e4fe-4764-b628-992a62f2a1cf.json");
+    include_str!("../../../../tests/fixtures/cards/ec9b74d0-e4fe-4764-b628-992a62f2a1cf.json");
 const HUNDRED_TALON_KAMI: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/100b4440-c588-423e-93d2-23c9b595614d.json");
+    include_str!("../../../../tests/fixtures/cards/100b4440-c588-423e-93d2-23c9b595614d.json");
 
 /// The one kernel node of a triggered program.
 fn sole_node(ability: &TriggeredAbility) -> &kir::Node {
@@ -1911,7 +1907,6 @@ fn sole_node(ability: &TriggeredAbility) -> &kir::Node {
 /// list, the printed line or the card type does not support rejects.
 #[test]
 fn triggered_keywords_lower_their_defining_triggers_or_reject() {
-    let lowers = |raw: &str| lower(accepted_manifest(R5).unwrap(), raw);
     let pump = |node: &kir::Node| match node.verb() {
         Some(kir::Verb::ModifyUntil {
             what: kir::SetExpr::One {
@@ -1925,7 +1920,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
     };
     let fixed = |n: i64| kir::Amount::fixed(n);
 
-    let jade = lowers(JADE_AVENGER).unwrap();
+    let jade = lower_current(JADE_AVENGER).unwrap();
     let [bushido] = jade.triggered.as_slice() else {
         panic!("one bushido trigger");
     };
@@ -1944,7 +1939,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
 
     // "Flying, vigilance, prowess, prowess": two evergreen keywords and two
     // separate prowess triggers (CR 702.108b).
-    let thor = lowers(THOR_ODINSON).unwrap();
+    let thor = lower_current(THOR_ODINSON).unwrap();
     assert_eq!(
         thor.keywords,
         [KeywordAbility::Flying, KeywordAbility::Vigilance]
@@ -1959,7 +1954,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
         assert_eq!(pump(sole_node(prowess)), (fixed(1), fixed(1)));
     }
 
-    let kami = lowers(HUNDRED_TALON_KAMI).unwrap();
+    let kami = lower_current(HUNDRED_TALON_KAMI).unwrap();
     let [soulshift] = kami.triggered.as_slice() else {
         panic!("one soulshift trigger");
     };
@@ -1997,7 +1992,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
         row["faces"][0]["result"]["lines"][0]["text"] = to.into();
         row["faces"][0]["result"]["abilities"][0]["keywords"][0]["amount"] = n;
     };
-    let three = lowers(&changed(JADE_AVENGER, |row| {
+    let three = lower_current(&changed(JADE_AVENGER, |row| {
         renumbered(row, "Bushido 2", "Bushido 3", json!(3))
     }))
     .unwrap();
@@ -2019,7 +2014,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
                 json!({"keyword":"prowess","amount":1});
         }),
     ] {
-        assert!(lowers(&bad).is_err());
+        assert!(lower_current(&bad).is_err());
     }
     // An AST that drops printed instances while the Oracle line and source
     // keyword list keep them rejects instead of losing the triggers.
@@ -2032,7 +2027,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
         });
         // The printed-keyword account sees a line that no longer spells the
         // instances left.
-        let failure = lowers(&dropped).unwrap_err();
+        let failure = lower_current(&dropped).unwrap_err();
         assert_eq!(
             (failure.path.as_str(), failure.reason.as_str()),
             KEYWORD_LINE_DIFFERS
@@ -2057,7 +2052,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
         "Flying, vigilance, prowess.",
     ] {
         let intact = reword_line(line);
-        let lowered_line = lowers(&intact).unwrap();
+        let lowered_line = lower_current(&intact).unwrap();
         assert_eq!(
             lowered_line.keywords,
             [KeywordAbility::Flying, KeywordAbility::Vigilance]
@@ -2069,7 +2064,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
                 .unwrap()
                 .truncate(2);
         });
-        let failure = lowers(&dropped).unwrap_err();
+        let failure = lower_current(&dropped).unwrap_err();
         assert_eq!(
             (failure.path.as_str(), failure.reason.as_str()),
             KEYWORD_LINE_DIFFERS
@@ -2107,7 +2102,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
             row["faces"][0]["result"]["lines"][0]["text"] = json!(line);
             row["faces"][0]["result"]["abilities"][0]["keywords"] = kws;
         });
-        let protection_lowered = lowers(&protection_intact).unwrap();
+        let protection_lowered = lower_current(&protection_intact).unwrap();
         assert_eq!(
             protection_lowered.keywords,
             [
@@ -2124,7 +2119,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
         });
         // The printed-keyword account sees a line that no longer spells the
         // instances left.
-        let failure = lowers(&protection_dropped).unwrap_err();
+        let failure = lower_current(&protection_dropped).unwrap_err();
         assert_eq!(
             (failure.path.as_str(), failure.reason.as_str()),
             KEYWORD_LINE_DIFFERS,
@@ -2164,7 +2159,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
             row["faces"][0]["result"]["lines"][0]["text"] = json!(line);
             row["faces"][0]["result"]["abilities"][0]["keywords"] = kws;
         });
-        let all_colors_lowered = lowers(&all_colors_intact).unwrap();
+        let all_colors_lowered = lower_current(&all_colors_intact).unwrap();
         assert_eq!(
             all_colors_lowered.keywords,
             mtg_contracts::fixed_color_protection::KEYWORDS,
@@ -2176,7 +2171,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
                 {"keyword": "protection", "from": [{"scope": "all-colors"}]}
             ]);
         });
-        let failure = lowers(&all_colors_dropped).unwrap_err();
+        let failure = lower_current(&all_colors_dropped).unwrap_err();
         assert_eq!(
             (failure.path.as_str(), failure.reason.as_str()),
             KEYWORD_LINE_DIFFERS,
@@ -2227,7 +2222,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
             row["faces"][0]["result"]["lines"][0]["text"] = json!(line);
             row["faces"][0]["result"]["abilities"][0]["keywords"] = kws.clone();
         });
-        let failure = lowers(&corrupted).unwrap_err();
+        let failure = lower_current(&corrupted).unwrap_err();
         // Every instance here is one the printed-keyword account claims, so
         // it rejects a line that does not spell them before the keyword
         // lowerer reads it.
@@ -2243,7 +2238,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
         "Flying, vigilance ; and prowess",
     ] {
         let intact = reword_line(line);
-        let lowered_line = lowers(&intact).unwrap();
+        let lowered_line = lower_current(&intact).unwrap();
         assert_eq!(
             lowered_line.keywords,
             [KeywordAbility::Flying, KeywordAbility::Vigilance],
@@ -2256,7 +2251,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
                 .unwrap()
                 .truncate(2);
         });
-        let failure = lowers(&dropped).unwrap_err();
+        let failure = lower_current(&dropped).unwrap_err();
         assert_eq!(
             (failure.path.as_str(), failure.reason.as_str()),
             KEYWORD_LINE_DIFFERS,
@@ -2271,14 +2266,17 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
         "Flying, vigilance, prowess..",
     ] {
         let malformed = reword_line(line);
-        assert!(lowers(&malformed).is_err(), "{line}");
+        assert!(lower_current(&malformed).is_err(), "{line}");
         let dropped = changed(&malformed, |row| {
             row["faces"][0]["result"]["abilities"][0]["keywords"]
                 .as_array_mut()
                 .unwrap()
                 .truncate(2);
         });
-        assert!(lowers(&dropped).is_err(), "{line} with dropped prowess");
+        assert!(
+            lower_current(&dropped).is_err(),
+            "{line} with dropped prowess"
+        );
     }
     // Replacing a triggered-keyword line's AST block with a valid static AST
     // (or dropping prowess from non-keyword prose lines) must still reject at
@@ -2295,7 +2293,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
             row["source"]["oracle_text"] = json!(format!("{line}\n{rest}"));
             row["faces"][0]["result"]["lines"][0]["text"] = json!(line);
         });
-        let failure = lowers(&corrupted).unwrap_err();
+        let failure = lower_current(&corrupted).unwrap_err();
         assert_eq!(
             (failure.path.as_str(), failure.reason.as_str()),
             ("keyword", "keyword:triggered:printed_instances")
@@ -2382,20 +2380,19 @@ fn keyword_instances_outside_their_rows_reject_by_name() {
 }
 
 const IGNOBLE_HIERARCH: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/c8de43a3-ebd3-4000-b343-a6ffed11d34d.json");
+    include_str!("../../../../tests/fixtures/cards/c8de43a3-ebd3-4000-b343-a6ffed11d34d.json");
 const CATHEDRAL_OF_WAR: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/5ff647e4-730a-498f-8f2c-5bd64d5a9780.json");
+    include_str!("../../../../tests/fixtures/cards/5ff647e4-730a-498f-8f2c-5bd64d5a9780.json");
 
 const HAMMER_DROPPER: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/088c9fa7-65ec-48c6-90cc-9087bc9df43e.json");
+    include_str!("../../../../tests/fixtures/cards/088c9fa7-65ec-48c6-90cc-9087bc9df43e.json");
 
 /// CR 702.83a: exalted on a creature or a land lowers to "whenever a creature
 /// you control attacks alone, that creature gets +1/+1 until end of turn".
 /// CR 702.134a: mentor targets an attacking creature with power below its source.
 #[test]
 fn combat_keywords_lower_their_defining_triggers() {
-    let lowers = |raw: &str| lower(accepted_manifest(R5).unwrap(), raw);
-    let dropper = lowers(HAMMER_DROPPER).unwrap();
+    let dropper = lower_current(HAMMER_DROPPER).unwrap();
     let [mentor] = dropper.triggered.as_slice() else {
         panic!("one mentor trigger");
     };
@@ -2427,7 +2424,7 @@ fn combat_keywords_lower_their_defining_triggers() {
         kind: CardKind::Creature,
     };
     for raw in [IGNOBLE_HIERARCH, CATHEDRAL_OF_WAR] {
-        let card = lowers(raw).unwrap();
+        let card = lower_current(raw).unwrap();
         let [exalted] = card.triggered.as_slice() else {
             panic!("one exalted trigger");
         };
@@ -2459,13 +2456,11 @@ fn combat_keywords_lower_their_defining_triggers() {
 /// exclusion.
 #[test]
 fn source_exclusion_requires_the_source_referent() {
-    const KAVU_MAULER: &str = include_str!(
-        "../../../../tests/fixtures/phase1-r5/6ffbcaba-5437-4fb6-a2d6-e94b1e6dc1d2.json"
-    );
-    const PILEDRIVER: &str = include_str!(
-        "../../../../tests/fixtures/phase1-r5/4d74d12b-1ffb-482f-8bac-635a8d4d32e9.json"
-    );
-    let archive = accepted_manifest(R5).unwrap();
+    const KAVU_MAULER: &str =
+        include_str!("../../../../tests/fixtures/cards/6ffbcaba-5437-4fb6-a2d6-e94b1e6dc1d2.json");
+    const PILEDRIVER: &str =
+        include_str!("../../../../tests/fixtures/cards/4d74d12b-1ffb-482f-8bac-635a8d4d32e9.json");
+    let archive = accepted_manifest(CURRENT).unwrap();
     for raw in [KAVU_MAULER, PILEDRIVER] {
         let (definition, trace) = crate::reference_trace::traced_record(|| lower(archive, raw));
         definition.unwrap();
@@ -2481,99 +2476,82 @@ fn source_exclusion_requires_the_source_referent() {
     }
 }
 
-/// One R5 fixture and its R6 counterpart.
-macro_rules! both_cuts {
+macro_rules! card_fixture {
     ($id:literal) => {
-        (
-            include_str!(concat!(
-                "../../../../tests/fixtures/phase1-r5/",
-                $id,
-                ".json"
-            )),
-            include_str!(concat!(
-                "../../../../tests/fixtures/phase1-r6/",
-                $id,
-                ".json"
-            )),
-        )
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
 /// The lowering mirror decides no rejection: a shape the complete typed AST
 /// holds and the mirror does not rejects by name at its single owner, on
-/// both cuts: the account (a cast without paying, an X it does not
+/// the current cut: the account (a cast without paying, an X it does not
 /// announce), the step lowerer, the trigger lowerer or the remove-counter
 /// cost. CR 107.3a, 107.7, 602.1a,
 /// 603.2, 606.4, 608.2c.
 #[test]
-fn unlowered_mirror_shapes_reject_at_their_owner_on_both_cuts() {
-    let code = |archive, raw: &str| {
+fn unlowered_mirror_shapes_reject_at_their_owner() {
+    let code = |archive, raw: Fixture<'_>| {
         let failure = lower(archive, raw).unwrap_err();
         crate::coverage::reason_code(&failure.path, &failure.reason, None)
     };
-    let (r5, r6) = (
-        accepted_manifest(R5).unwrap(),
-        accepted_manifest(R6).unwrap(),
-    );
-    for ((old, new), expected) in [
+    let archive = accepted_manifest(CURRENT).unwrap();
+    for (raw, expected) in [
         // Archangel Elspeth: "becomes an artifact in addition to its other types".
         (
-            both_cuts!("0b2481d6-97a0-4f92-b7e5-3451863fd7fb"),
+            card_fixture!("0b2481d6-97a0-4f92-b7e5-3451863fd7fb"),
             "verb:become:duration",
         ),
         // Counterlash: the free cast's "shares a card type with it" relation.
         (
-            both_cuts!("16de96d0-a58e-42a7-9a13-45358542a246"),
+            card_fixture!("16de96d0-a58e-42a7-9a13-45358542a246"),
             "operand:filter:characteristic_relations",
         ),
         // Exalted Angel: "Whenever this creature deals damage".
         (
-            both_cuts!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2"),
+            card_fixture!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2"),
             "trigger:deals-damage:to",
         ),
         // Sidisi, Brood Tyrant: creature cards put into your graveyard from your library.
         (
-            both_cuts!("3fad7072-21e3-446e-a28f-615038c8bfea"),
+            card_fixture!("3fad7072-21e3-446e-a28f-615038c8bfea"),
             "trigger:put-into-graveyard:grouping",
         ),
         // Power Conduit: "Remove a counter from a permanent you control".
         (
-            both_cuts!("2e358f7e-c282-4b92-8255-1436c99cda49"),
+            card_fixture!("2e358f7e-c282-4b92-8255-1436c99cda49"),
             "cost:source_counter_removal_of_any_counter_kind",
         ),
         // Arcbound Javelineer: "Remove X +1/+1 counters from this creature".
         (
-            both_cuts!("48e3f6dd-68ab-420a-ad4d-fe7ee39486d3"),
+            card_fixture!("48e3f6dd-68ab-420a-ad4d-fe7ee39486d3"),
             "account:account_binding_x_unannounced",
         ),
         // Ugin, the Spirit Dragon and Tezzeret the Seeker: [-X].
         (
-            both_cuts!("eecb3047-a563-441a-9175-200421981ac3"),
+            card_fixture!("eecb3047-a563-441a-9175-200421981ac3"),
             "account:account_binding_x_unannounced",
         ),
         (
-            both_cuts!("4aeafdf3-7828-4114-8c74-3bd46357caec"),
+            card_fixture!("4aeafdf3-7828-4114-8c74-3bd46357caec"),
             "account:account_binding_x_unannounced",
         ),
     ] {
-        assert_eq!(code(r5, old), expected);
-        assert_eq!(code(r6, new), expected);
+        assert_eq!(code(archive, Fixture::Exact(raw)), expected);
     }
-    // Neighbours: the mirror's own shapes of the same effects still lower on
-    // both cuts (Spike Feeder, Jace Beleren, Alloy Animist, Goldvein Pick,
+    // Neighbours: the mirror's own shapes of the same effects still lower
+    // (Spike Feeder, Jace Beleren, Alloy Animist, Goldvein Pick,
     // Femeref Enchantress).
-    let spike = both_cuts!("5b147eab-39dd-4c2a-8f59-d778037788aa");
-    let jace = both_cuts!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
-    let animist = both_cuts!("4acacdd2-a736-43a2-ad67-891b9bd124f8");
-    for (old, new) in [
+    let spike = card_fixture!("5b147eab-39dd-4c2a-8f59-d778037788aa");
+    let jace = card_fixture!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
+    let animist = card_fixture!("4acacdd2-a736-43a2-ad67-891b9bd124f8");
+    for raw in [
         spike,
         jace,
         animist,
-        both_cuts!("c1624d10-8838-4af8-aea1-a96c0fe6fd6b"),
-        both_cuts!("8b983a46-580f-4a94-8ef3-5253e503148e"),
+        card_fixture!("c1624d10-8838-4af8-aea1-a96c0fe6fd6b"),
+        card_fixture!("8b983a46-580f-4a94-8ef3-5253e503148e"),
     ] {
-        assert!(lower(r5, old).is_ok());
-        assert!(lower(r6, new).is_ok());
+        assert!(lower(archive, raw).is_ok());
     }
     // One field past the mirror on a lowered card moves it to the owner's
     // rejection, never to a lowering. (An X loyalty cost cannot be forged on
@@ -2585,26 +2563,32 @@ fn unlowered_mirror_shapes_reject_at_their_owner_on_both_cuts() {
             row["faces"][0]["result"]["lines"][block]["ability"] =
                 row["faces"][0]["result"]["abilities"][block].clone();
         };
-    let variable = changed(spike.0, |row| {
+    let variable = changed(spike, |row| {
         ability(row, 2, &|a| a["costs"][0]["count"] = json!({"amount": "x"}))
     });
     // CR 107.3: an X the card does not announce rejects at the account.
-    assert_eq!(code(r5, &variable), "account:account_binding_x_unannounced");
-    let any_kind = changed(spike.0, |row| {
+    assert_eq!(
+        code(archive, (&variable).into()),
+        "account:account_binding_x_unannounced"
+    );
+    let any_kind = changed(spike, |row| {
         ability(row, 2, &|a| a["costs"][0]["counter"] = json!("any"))
     });
     assert_eq!(
-        code(r5, &any_kind),
+        code(archive, (&any_kind).into()),
         "cost:source_counter_removal_of_any_counter_kind"
     );
-    let in_addition = changed(animist.0, |row| {
+    let in_addition = changed(animist, |row| {
         ability(row, 0, &|a| {
             a["effects"][0]["steps"][0]["spec"]["inAddition"] = json!("types")
         })
     });
     // CR 205.1b: the mirror holds "in addition to its other types", so the
     // become lowerer, not the decoder, rejects it.
-    assert_eq!(code(r5, &in_addition), "verb:become:type_operation");
+    assert_eq!(
+        code(archive, (&in_addition).into()),
+        "verb:become:type_operation"
+    );
 }
 
 /// CR 603.2: a typed trigger outside the reviewed forms rejects at the
@@ -2647,42 +2631,24 @@ fn unreviewed_triggers_reject_at_their_field() {
 }
 
 /// CR 109.5, 201.5, 602.1, 603.1, 608.2c, 700.2: whole cards whose
-/// references are AST-local compile from the Rust account on both cuts,
-/// and on R5 to the same definition with the binder's fields absent.
+/// references are AST-local compile from the Rust account.
 #[test]
 fn ast_local_reference_cards_compile_without_the_binder() {
-    let (r5, r6) = (
-        accepted_manifest(R5).unwrap(),
-        accepted_manifest(R6).unwrap(),
-    );
-    let traced = |archive, raw: &str| crate::reference_trace::traced_record(|| lower(archive, raw));
-    let absent = |raw: &str| {
-        crate::tests::changed_source(raw, |row| {
-            let row = row.as_object_mut().unwrap();
-            for key in ["binding", "bindingSha256", "resolution", "resolutionSha256"] {
-                row.remove(key).unwrap();
-            }
-        })
-    };
-    let attendant = both_cuts!("045a9d3d-c20d-427f-a77b-0bffc6f55526");
-    for (old, new) in [
+    let archive = accepted_manifest(CURRENT).unwrap();
+    let attendant = card_fixture!("045a9d3d-c20d-427f-a77b-0bffc6f55526");
+    for raw in [
         // Soul's Attendant: "Whenever another creature enters, you may gain 1 life."
         attendant,
         // Dawnbringer Cleric: an enters trigger choosing one of three bullets,
         // two with targets.
-        both_cuts!("0146f430-da82-48d3-a576-c2b05101797f"),
+        card_fixture!("0146f430-da82-48d3-a576-c2b05101797f"),
         // Vampire Hounds: "Discard a creature card: This creature gets +2/+2
         // until end of turn."
-        both_cuts!("0184d74b-e9aa-4b5a-8db0-b15cecbc17fb"),
+        card_fixture!("0184d74b-e9aa-4b5a-8db0-b15cecbc17fb"),
     ] {
-        for (archive, raw) in [(r5, old), (r6, new)] {
-            let (definition, trace) = traced(archive, raw);
-            definition.unwrap();
-            assert!(trace.proved_account.is_some());
-        }
-        let (mut without, with) = (lower(r5, &absent(old)).unwrap(), lower(r5, old).unwrap());
-        without.provenance = with.provenance.clone();
-        assert!(without == with, "{} differs without the binder", with.name);
+        let (definition, trace) = crate::reference_trace::traced_record(|| lower(archive, raw));
+        definition.unwrap();
+        assert!(trace.proved_account.is_some());
     }
     // Neighbours reject where the account declines, never reading the
     // binder. CR 110.4: "another" on an instant's trigger names no source,
@@ -2703,7 +2669,8 @@ fn ast_local_reference_cards_compile_without_the_binder() {
             "account:face:abilities",
         ),
     ] {
-        let (definition, trace) = traced(r5, &changed(attendant.0, edit));
+        let (definition, trace) =
+            crate::reference_trace::traced_record(|| lower(archive, &changed(attendant, edit)));
         let failure = definition.unwrap_err();
         assert_eq!(
             (failure.path.as_str(), failure.reason.as_str()),
@@ -2714,60 +2681,40 @@ fn ast_local_reference_cards_compile_without_the_binder() {
 }
 
 /// CR 702.1a, 702.2–702.21: a vanilla card and a card printing only
-/// parameterless keywords compile from the printed text on both
-/// cuts, and on R5 to the same definition with the binder's fields
-/// absent.
+/// parameterless keywords compile from the printed text.
 #[test]
 fn printed_keyword_cards_compile_from_text_without_the_binder() {
-    let (r5, r6) = (
-        accepted_manifest(R5).unwrap(),
-        accepted_manifest(R6).unwrap(),
-    );
-    let traced = |archive, raw: &str| crate::reference_trace::traced_record(|| lower(archive, raw));
-    let absent = |raw: &str| {
-        crate::tests::changed_source(raw, |row| {
-            let row = row.as_object_mut().unwrap();
-            for key in ["binding", "bindingSha256", "resolution", "resolutionSha256"] {
-                row.remove(key).unwrap();
-            }
-        })
-    };
-    let nighthawk = both_cuts!("feb244f8-bcb1-44cf-9940-2719221a7309");
-    for (old, new) in [
+    let archive = accepted_manifest(CURRENT).unwrap();
+    let nighthawk = card_fixture!("feb244f8-bcb1-44cf-9940-2719221a7309");
+    for raw in [
         // Vampire Nighthawk: "Flying", "Deathtouch", "Lifelink".
         nighthawk,
         // Storm Crow: "Flying".
-        both_cuts!("000d5588-5a4c-434e-988d-396632ade42c"),
+        card_fixture!("000d5588-5a4c-434e-988d-396632ade42c"),
         // Underground Sea and Swab Goblin print no ability.
-        both_cuts!("4b22be3a-8ce1-47d1-b82e-6c3ccfb0548b"),
-        both_cuts!("343ecf2f-0bbc-4840-8fb3-f5f61b26e76f"),
+        card_fixture!("4b22be3a-8ce1-47d1-b82e-6c3ccfb0548b"),
+        card_fixture!("343ecf2f-0bbc-4840-8fb3-f5f61b26e76f"),
         // Akroma, Angel of Wrath: "..., haste, protection from black and from red".
-        both_cuts!("107f204c-9fd3-490d-8887-be63d14fc6a4"),
+        card_fixture!("107f204c-9fd3-490d-8887-be63d14fc6a4"),
         // Vodalian Zombie: "Protection from green".
-        both_cuts!("58e4f299-bb32-4727-8498-a364166adc38"),
+        card_fixture!("58e4f299-bb32-4727-8498-a364166adc38"),
         // Jade Avenger: "Bushido 2".
-        both_cuts!("177248b7-f3fd-42f8-b325-2625a2bb28ff"),
+        card_fixture!("177248b7-f3fd-42f8-b325-2625a2bb28ff"),
         // Niblis of Dusk: "Flying", "Prowess".
-        both_cuts!("d14d41a5-6f38-43c7-b95c-b4a723002c20"),
+        card_fixture!("d14d41a5-6f38-43c7-b95c-b4a723002c20"),
     ] {
-        for (archive, raw) in [(r5, old), (r6, new)] {
-            let (definition, trace) = traced(archive, raw);
-            definition.unwrap();
-            assert!(trace.proved_account.is_some());
-        }
-        // The edited row re-serializes its source, so only provenance moves.
-        let (mut without, with) = (lower(r5, &absent(old)).unwrap(), lower(r5, old).unwrap());
-        without.provenance = with.provenance.clone();
-        assert!(without == with, "{} differs without the binder", with.name);
+        let (definition, trace) = crate::reference_trace::traced_record(|| lower(archive, raw));
+        definition.unwrap();
+        assert!(trace.proved_account.is_some());
     }
     // A printed line that does not spell its keywords rejects; it never
     // falls back to the binder. (A line the source does not print is an
     // integrity failure first.)
-    let unsourced = changed(nighthawk.0, |row| {
+    let unsourced = changed(nighthawk, |row| {
         row["faces"][0]["result"]["lines"][0]["text"] = json!("Deathtouch");
     });
-    assert_eq!(lower(r5, &unsourced).unwrap_err().path, "lines");
-    let reordered = changed(nighthawk.0, |row| {
+    assert_eq!(lower(archive, &unsourced).unwrap_err().path, "lines");
+    let reordered = changed(nighthawk, |row| {
         let text =
             row["source"]["oracle_text"]
                 .as_str()
@@ -2776,7 +2723,7 @@ fn printed_keyword_cards_compile_from_text_without_the_binder() {
         row["source"]["oracle_text"] = json!(text);
         row["faces"][0]["result"]["lines"][0]["text"] = json!("Deathtouch");
     });
-    let failure = lower(r5, &reordered).unwrap_err();
+    let failure = lower(archive, &reordered).unwrap_err();
     assert_eq!(
         (failure.path.as_str(), failure.reason.as_str()),
         (
@@ -2788,7 +2735,7 @@ fn printed_keyword_cards_compile_from_text_without_the_binder() {
 
 #[test]
 fn devoid_cannot_consume_an_unlowered_keyword_on_the_same_line() {
-    let (nighthawk, _) = both_cuts!("feb244f8-bcb1-44cf-9940-2719221a7309");
+    let nighthawk = card_fixture!("feb244f8-bcb1-44cf-9940-2719221a7309");
     let raw = changed(nighthawk, |row| {
         let text = "Devoid, ward {1}";
         let oracle = row["source"]["oracle_text"]
@@ -2803,7 +2750,7 @@ fn devoid_cannot_consume_an_unlowered_keyword_on_the_same_line() {
             {"keyword":"ward","cost":[{"cost":"mana","symbols":["1"]}]}
         ]);
     });
-    let failure = lower(accepted_manifest(R5).unwrap(), &raw).unwrap_err();
+    let failure = lower(accepted_manifest(CURRENT).unwrap(), &raw).unwrap_err();
     assert_eq!(failure.path, "keyword");
     assert_eq!(failure.reason, "keyword:devoid:combined-line");
 }
@@ -3018,7 +2965,7 @@ fn delayed_registration_on_self_death_uses_source_identity() {
 #[test]
 fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
     let raw: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../tests/fixtures/phase1-r5/049d2e18-8fa9-44d9-8618-f675592cb624.json"
+        "../../../../tests/fixtures/cards/049d2e18-8fa9-44d9-8618-f675592cb624.json"
     ))
     .unwrap();
     let effects = raw["faces"][0]["result"]["abilities"][0]["effects"]
@@ -3092,33 +3039,27 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
 
 #[test]
 fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
-    let r7 = include_str!(
-        "../../../../tests/fixtures/archive-manifest-r7-candidate-0afa21ef4e5f422c8594140c27e7c87e4c0680a3301594a47ac285e9c5f90322.json"
-    );
-    let crackshot = include_str!(
-        "../../../../tests/fixtures/phase1-r7/b1ce2971-fffa-40b3-9bfd-29afdb929e74.json"
-    );
+    let crackshot =
+        include_str!("../../../../tests/fixtures/cards/b1ce2971-fffa-40b3-9bfd-29afdb929e74.json");
     let self_attacks = EventPattern::Attacks {
         attacker: Pred::source(),
     };
-    for (raw, archive, pattern, cost, target) in [
+    for (raw, pattern, cost, target) in [
         (
             SPARKTONGUE_DRAGON,
-            R5,
             EventPattern::self_enters(),
             "{2}{R}",
             TargetDomain::AnyDamageTarget,
         ),
         (
             crackshot,
-            r7,
             self_attacks,
             "{2}{W}",
             TargetDomain::BattlefieldCreature,
         ),
     ] {
         assert!(matches!(
-            compile(archive, raw),
+            compile(CURRENT, raw),
             CompileResult::Lowered { .. }
         ));
         let row: serde_json::Value = serde_json::from_str(raw).unwrap();
@@ -3207,7 +3148,7 @@ fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
             Err(failure) if failure.unsupported && failure.reason == "verb:create-reflexive-trigger:preceding_action"
         ));
     }
-    // R5 permits edited fixtures. Assert the common ingress rejects before
+    // Use an edited source to check that composition rejects before
     // the typed reflexive lowerer can read a null as an absent modifier.
     let with_null = changed(SPARKTONGUE_DRAGON, |row| {
         let triggered = row["faces"][0]["result"]["abilities"]
@@ -3218,7 +3159,7 @@ fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
             .unwrap();
         triggered["effects"][0]["steps"][0]["times"] = json!(null);
     });
-    let result = compile(R5, &with_null);
+    let result = compile(CURRENT, &with_null);
     assert!(
         matches!(&result, CompileResult::Unsupported { path, reason }
             if path == "operand" && reason == "operand:ast:null:times"),
@@ -3228,10 +3169,9 @@ fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
 
 #[test]
 fn typed_delayed_departure_requires_an_event_and_capture() {
-    let lucius = include_str!(
-        "../../../../tests/fixtures/phase1-r5/fa726aac-f4ae-4e34-ac08-36c1f50215f3.json"
-    );
-    let result = compile(R5, lucius);
+    let lucius =
+        include_str!("../../../../tests/fixtures/cards/fa726aac-f4ae-4e34-ac08-36c1f50215f3.json");
+    let result = compile(CURRENT, lucius);
     assert!(
         matches!(&result, CompileResult::Unsupported { path, reason }
             if path == "account" && reason == "account:ref:ambiguous"),
@@ -3257,25 +3197,23 @@ fn typed_delayed_departure_requires_an_event_and_capture() {
 }
 
 /// The single trigger dispatch (`events::pattern` and `events::intervening`)
-/// over whole frozen cards on both cuts, with R5 negative neighbours. Event
+/// over whole frozen cards, with synthetic negative neighbours. Event
 /// subjects (CR 603.2, 700.4, 700.7, 201.5, 301.5, 303.4), tier precedence (the
 /// typed-field gate before the source row), intervening-if (CR 603.4) and the
 /// located rejection codes are each pinned by two unrelated cards.
 #[test]
 fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
-    let (r5, r6) = (
-        accepted_manifest(R5).unwrap(),
-        accepted_manifest(R6).unwrap(),
-    );
-    let condition = |archive, raw: &str| {
-        let definition = lower(archive, raw).unwrap_or_else(|failure| panic!("{failure:?}"));
+    fn condition<'a>(raw: impl Into<Fixture<'a>>) -> TriggerCondition {
+        let definition = lower_current(raw).unwrap_or_else(|failure| panic!("{failure:?}"));
         definition.triggered[0].condition.clone()
-    };
-    let event = |raw: &str| format!("{:?}", condition(r5, raw));
-    let failure = |archive, raw: &str| {
-        let failure = lower(archive, raw).unwrap_err();
+    }
+    fn event<'a>(raw: impl Into<Fixture<'a>>) -> String {
+        format!("{:?}", condition(raw))
+    }
+    fn failure<'a>(raw: impl Into<Fixture<'a>>) -> (String, String) {
+        let failure = lower_current(raw).unwrap_err();
         (failure.path, failure.reason)
-    };
+    }
     let plain = |pattern: &str| {
         format!(
             "Event {{ pattern: {pattern}, intervening_if: None, once_each_turn: false, your_turn: false }}"
@@ -3285,126 +3223,111 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
     let controller = "Is { who: Controller { role: AbilityController } }";
     let cases = [
         // "this creature" and "this land" are the source itself (CR 700.7).
-        (both_cuts!("002a9cea-8cf7-48ba-83eb-e1c87a7024e5"), plain(&format!("Enters {{ object: {source} }}"))),
-        (both_cuts!("00ef1c55-dea1-4564-bd57-66de86cba4df"), plain(&format!("Enters {{ object: {source} }}"))),
+        (card_fixture!("002a9cea-8cf7-48ba-83eb-e1c87a7024e5"), plain(&format!("Enters {{ object: {source} }}"))),
+        (card_fixture!("00ef1c55-dea1-4564-bd57-66de86cba4df"), plain(&format!("Enters {{ object: {source} }}"))),
         // "When Keiga dies" and "When this creature dies" (CR 201.5, 700.4).
-        (both_cuts!("521b1598-58c6-47a0-a7b3-021d70bf2b05"), plain(&format!("Dies {{ object: {source} }}"))),
-        (both_cuts!("cf0936ea-2741-43a4-ad6a-a1258b54945b"), plain(&format!("Dies {{ object: {source} }}"))),
+        (card_fixture!("521b1598-58c6-47a0-a7b3-021d70bf2b05"), plain(&format!("Dies {{ object: {source} }}"))),
+        (card_fixture!("cf0936ea-2741-43a4-ad6a-a1258b54945b"), plain(&format!("Dies {{ object: {source} }}"))),
         // Skullclamp and Bequeathal: the equipped and enchanted creature (CR 301.5, 303.4).
-        (both_cuts!("65986c1b-8e51-4604-b685-d82fa7d1263a"), plain("Dies { object: Pred([Is { object: AttachedTo }, Type { kind: Creature }]) }")),
-        (both_cuts!("2a9054ce-7276-4030-901a-cf6aa18f2b62"), plain("Dies { object: Pred([Is { object: AttachedTo }, Type { kind: Creature }]) }")),
+        (card_fixture!("65986c1b-8e51-4604-b685-d82fa7d1263a"), plain("Dies { object: Pred([Is { object: AttachedTo }, Type { kind: Creature }]) }")),
+        (card_fixture!("2a9054ce-7276-4030-901a-cf6aa18f2b62"), plain("Dies { object: Pred([Is { object: AttachedTo }, Type { kind: Creature }]) }")),
         // "another creature" and "another Elf" exclude this source.
-        (both_cuts!("045a9d3d-c20d-427f-a77b-0bffc6f55526"), plain("Enters { object: Pred([Type { kind: Creature }, IsNot { object: Source }]) }")),
-        (both_cuts!("4163aa30-7e3d-424f-b003-f4a300f0071e"), plain("Enters { object: Pred([Subtype { subtype: \"Elf\" }, IsNot { object: Source }]) }")),
+        (card_fixture!("045a9d3d-c20d-427f-a77b-0bffc6f55526"), plain("Enters { object: Pred([Type { kind: Creature }, IsNot { object: Source }]) }")),
+        (card_fixture!("4163aa30-7e3d-424f-b003-f4a300f0071e"), plain("Enters { object: Pred([Subtype { subtype: \"Elf\" }, IsNot { object: Source }]) }")),
         // Gristle Grinner's "a creature" includes the source; Morbid Opportunist
         // keeps its once-each-turn limit on the general row.
-        (both_cuts!("419f4648-2ace-4bd4-9ae4-8d456688c089"), plain("Dies { object: Pred([Type { kind: Creature }]) }")),
+        (card_fixture!("419f4648-2ace-4bd4-9ae4-8d456688c089"), plain("Dies { object: Pred([Type { kind: Creature }]) }")),
         (
-            both_cuts!("322f44f0-e6da-4ee0-b474-e7d5e9a461c5"),
+            card_fixture!("322f44f0-e6da-4ee0-b474-e7d5e9a461c5"),
             "Event { pattern: Dies { object: Pred([Type { kind: Creature }, IsNot { object: Source }]) }, intervening_if: None, once_each_turn: true, your_turn: false }".into(),
         ),
         // Player subjects.
-        (both_cuts!("2876e74f-a242-4995-9702-0b737a1ab67a"), plain(&format!("Draws {{ player: {controller}, nth: None }}"))),
-        (both_cuts!("95e94dea-5ac0-4d6f-adec-ca147aee861f"), plain(&format!("GainsLife {{ player: {controller}, nth: None }}"))),
+        (card_fixture!("2876e74f-a242-4995-9702-0b737a1ab67a"), plain(&format!("Draws {{ player: {controller}, nth: None }}"))),
+        (card_fixture!("95e94dea-5ac0-4d6f-adec-ca147aee861f"), plain(&format!("GainsLife {{ player: {controller}, nth: None }}"))),
         // Targeting by an opponent's spell or ability, and by your spell.
-        (both_cuts!("2b761ce6-4fb1-4f22-b51c-d9f25f62b39a"), plain(&format!("BecomesTarget {{ object: {source}, by: EachOpponent, kind: SpellOrAbility }}"))),
-        (both_cuts!("a9530416-d5fb-4ddd-ae6f-0eefb9f276c5"), plain(&format!("BecomesTarget {{ object: {source}, by: {controller}, kind: Spell }}"))),
+        (card_fixture!("2b761ce6-4fb1-4f22-b51c-d9f25f62b39a"), plain(&format!("BecomesTarget {{ object: {source}, by: EachOpponent, kind: SpellOrAbility }}"))),
+        (card_fixture!("a9530416-d5fb-4ddd-ae6f-0eefb9f276c5"), plain(&format!("BecomesTarget {{ object: {source}, by: {controller}, kind: Spell }}"))),
         // Intervening-if (CR 603.4): control, turn history, source status, negated cast count.
         (
-            both_cuts!("60e3ccf2-63f5-4435-a752-1d82fefb55d7"),
+            card_fixture!("60e3ccf2-63f5-4435-a752-1d82fefb55d7"),
             format!("Event {{ pattern: Enters {{ object: {source} }}, intervening_if: Some(Exists {{ set: Matching {{ zone: Battlefield, filter: Pred([Type {{ kind: Enchantment }}, ControlledBy {{ player: {controller} }}]) }} }}), once_each_turn: false, your_turn: false }}"),
         ),
         (
-            both_cuts!("009a399b-c78e-475b-8bc3-7db2afc9d676"),
+            card_fixture!("009a399b-c78e-475b-8bc3-7db2afc9d676"),
             format!("Event {{ pattern: Enters {{ object: {source} }}, intervening_if: Some(TurnHistory {{ fact: PermanentLeftUnderYourControl, cmp: AtLeast, value: Quantity(1) }}), once_each_turn: false, your_turn: false }}"),
         ),
         (
-            both_cuts!("d26b27db-a567-4631-b4b6-7294222fbdd1"),
+            card_fixture!("d26b27db-a567-4631-b4b6-7294222fbdd1"),
             "Event { pattern: StepBegins { step: Draw, active: EachPlayer }, intervening_if: Some(Satisfies { object: Source, filter: Pred([Untapped]) }), once_each_turn: false, your_turn: false }".into(),
         ),
         (
-            both_cuts!("4d67357c-5939-45c8-a656-aaf76728a5a6"),
+            card_fixture!("4d67357c-5939-45c8-a656-aaf76728a5a6"),
             format!("Event {{ pattern: StepBegins {{ step: End, active: {controller} }}, intervening_if: Some(TurnHistory {{ fact: SpellsCast, cmp: Exactly, value: Quantity(0) }}), once_each_turn: false, your_turn: false }}"),
         ),
         // "this creature or another creature [you control] dies" is one death
         // matched by either alternative, the source by identity (CR 603.2c, 700.7).
-        (both_cuts!("76b003e0-15af-4f22-bdf2-1ade5430964a"), plain(&format!("Dies {{ object: Pred([AnyOf {{ alternatives: [{source}, Pred([Type {{ kind: Creature }}, ControlledBy {{ player: {controller} }}, IsNot {{ object: Source }}])] }}]) }}"))),
-        (both_cuts!("4cdbc466-42fc-471f-beab-397caec18101"), plain(&format!("Dies {{ object: Pred([AnyOf {{ alternatives: [{source}, Pred([Type {{ kind: Creature }}, ControlledBy {{ player: {controller} }}, IsNot {{ object: Source }}])] }}]) }}"))),
-        (both_cuts!("3739b179-bc81-4737-8376-66a57e16b942"), plain(&format!("Dies {{ object: Pred([AnyOf {{ alternatives: [{source}, Pred([Type {{ kind: Creature }}, IsNot {{ object: Source }}])] }}]) }}"))),
-        (both_cuts!("d61fb9e8-d05a-481a-a90f-5def300c9abb"), plain(&format!("Dies {{ object: Pred([AnyOf {{ alternatives: [{source}, Pred([Type {{ kind: Creature }}, IsNot {{ object: Source }}])] }}]) }}"))),
+        (card_fixture!("76b003e0-15af-4f22-bdf2-1ade5430964a"), plain(&format!("Dies {{ object: Pred([AnyOf {{ alternatives: [{source}, Pred([Type {{ kind: Creature }}, ControlledBy {{ player: {controller} }}, IsNot {{ object: Source }}])] }}]) }}"))),
+        (card_fixture!("4cdbc466-42fc-471f-beab-397caec18101"), plain(&format!("Dies {{ object: Pred([AnyOf {{ alternatives: [{source}, Pred([Type {{ kind: Creature }}, ControlledBy {{ player: {controller} }}, IsNot {{ object: Source }}])] }}]) }}"))),
+        (card_fixture!("3739b179-bc81-4737-8376-66a57e16b942"), plain(&format!("Dies {{ object: Pred([AnyOf {{ alternatives: [{source}, Pred([Type {{ kind: Creature }}, IsNot {{ object: Source }}])] }}]) }}"))),
+        (card_fixture!("d61fb9e8-d05a-481a-a90f-5def300c9abb"), plain(&format!("Dies {{ object: Pred([AnyOf {{ alternatives: [{source}, Pred([Type {{ kind: Creature }}, IsNot {{ object: Source }}])] }}]) }}"))),
     ];
-    for ((old, new), expected) in &cases {
-        assert_eq!(event(old), *expected);
-        assert_eq!(format!("{:?}", condition(r6, new)), *expected);
+    for (raw, expected) in &cases {
+        assert_eq!(event(raw), *expected);
     }
     // The source rows are the shared self patterns the capabilities read.
     assert_eq!(
-        *condition(r5, cases[0].0.0).pattern(),
+        *condition(cases[0].0).pattern(),
         EventPattern::self_enters()
     );
     assert_eq!(
-        *condition(r6, cases[1].0.1).pattern(),
+        *condition(cases[1].0).pattern(),
         EventPattern::self_enters()
     );
-    assert_eq!(
-        *condition(r5, cases[2].0.0).pattern(),
-        EventPattern::self_dies()
-    );
-    assert_eq!(
-        *condition(r6, cases[3].0.1).pattern(),
-        EventPattern::self_dies()
-    );
+    assert_eq!(*condition(cases[2].0).pattern(), EventPattern::self_dies());
+    assert_eq!(*condition(cases[3].0).pattern(), EventPattern::self_dies());
 
     // Located rejections on whole cards: a first-time-each-turn target and a
     // damage trigger with no recipient.
-    for ((old, new), expected) in [
+    for (raw, expected) in [
         (
-            both_cuts!("5b0a4530-6e19-41a2-9ea6-e4c8cf85b6c4"),
+            card_fixture!("5b0a4530-6e19-41a2-9ea6-e4c8cf85b6c4"),
             ("compose.block", "trigger:occurrence:becomes_target"),
         ),
         (
-            both_cuts!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2"),
+            card_fixture!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2"),
             ("abilities.trigger", "trigger:deals-damage:to"),
         ),
     ] {
-        for (archive, raw) in [(r5, old), (r6, new)] {
-            let (path, reason) = failure(archive, raw);
-            assert_eq!((path.as_str(), reason.as_str()), expected);
-        }
+        let (path, reason) = failure(raw);
+        assert_eq!((path.as_str(), reason.as_str()), expected);
     }
 
-    // Negative neighbours on R5, one field away from a witness.
+    // Synthetic negative neighbours, one field away from a witness.
     let ability = |raw: &str, i: usize, change: fn(&mut serde_json::Value)| {
         changed(raw, |row| {
             change(&mut row["faces"][0]["result"]["abilities"][i])
         })
     };
     let (mummy, aura, attendant, crawler, trapper, mine, elder, ambusher) = (
-        cases[0].0.0,
-        cases[3].0.0,
-        cases[6].0.0,
-        cases[10].0.0,
-        both_cuts!("5b0a4530-6e19-41a2-9ea6-e4c8cf85b6c4").0,
-        cases[16].0.0,
-        cases[14].0.0,
-        cases[17].0.0,
+        cases[0].0,
+        cases[3].0,
+        cases[6].0,
+        cases[10].0,
+        card_fixture!("5b0a4530-6e19-41a2-9ea6-e4c8cf85b6c4"),
+        cases[16].0,
+        cases[14].0,
+        cases[17].0,
     );
     // Precedence: an unreviewed field rejects before the source row can match.
     assert_eq!(
-        failure(
-            r5,
-            &ability(mummy, 0, |a| a["trigger"]["from"] =
-                json!({"zone": "graveyard"}))
-        ),
+        failure(&ability(mummy, 0, |a| a["trigger"]["from"] =
+            json!({"zone": "graveyard"}))),
         ("abilities.trigger".into(), "trigger:enters:from".into())
     );
     // Subjects: a creature card's "this artifact" names no object it can be.
     assert_eq!(
-        failure(
-            r5,
-            &ability(aura, 1, |a| a["trigger"]["what"]["noun"] =
-                json!("artifact"))
-        ),
+        failure(&ability(aura, 1, |a| a["trigger"]["what"]["noun"] =
+            json!("artifact"))),
         ("trigger.what".into(), "event object this".into())
     );
     // Without "another", the source is one of the entering creatures.
@@ -3436,7 +3359,7 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
     // stays on the other alternative.
     let cutthroat = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/fixtures/phase1-r5/76b003e0-15af-4f22-bdf2-1ade5430964a.json"
+        "/../../tests/fixtures/cards/76b003e0-15af-4f22-bdf2-1ade5430964a.json"
     ));
     assert_eq!(
         event(&ability(cutthroat, 0, |a| {
@@ -3476,18 +3399,15 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
         "unsupported complete intervening-if condition".into(),
     );
     assert_eq!(
-        failure(
-            r5,
-            &ability(mine, 0, |a| a["condition"]["status"] = json!("attacking"))
-        ),
+        failure(&ability(mine, 0, |a| a["condition"]["status"] = json!("attacking"))),
         unsupported
     );
     assert_eq!(
-        failure(
-            r5,
-            &ability(elder, 0, |a| a["condition"]["what"]["count"]["value"] =
-                json!(2))
-        ),
+        failure(&ability(
+            elder,
+            0,
+            |a| a["condition"]["what"]["count"]["value"] = json!(2)
+        )),
         unsupported
     );
 }
@@ -3496,53 +3416,48 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
 /// clause owns (CR 107.4, 107.5, 107.14, 614.6): mana costs with hybrid,
 /// Phyrexian and announced `{X}`, `{T}`, a mana ability's output and a
 /// counted "six {G}", `{E}`, quoted abilities, a "where X is" cost
-/// reduction and an "… instead" replacement, on whole frozen cards on both
-/// cuts; R5 neighbours one symbol away reject at the account.
+/// reduction and an "… instead" replacement, on whole frozen cards; synthetic neighbours one symbol away reject at the account.
 #[test]
-fn printed_symbols_prove_against_their_clause_fields_on_both_cuts() {
-    let (r5, r6) = (
-        accepted_manifest(R5).unwrap(),
-        accepted_manifest(R6).unwrap(),
-    );
-    let fetid = both_cuts!("42bf259d-4bb9-49c3-b4ec-223dca62f4d6");
-    let castle = both_cuts!("de75e5dd-8a52-406c-b55c-96d686885500");
-    let tune = both_cuts!("4262a726-d1da-4bdc-ab14-73212aa83f9c");
-    let leafkin = both_cuts!("55eb9310-f24b-410b-850b-a7d0d5117946");
-    let lantern = both_cuts!("539f5396-d99a-417d-a84c-dff7930b5900");
-    let dragon = both_cuts!("dc2d67bb-29b3-43d7-8ebf-2100c5287bbf");
-    let wolf_run = both_cuts!("c6911265-54ef-4c16-bcf2-1ffb24b7d426");
-    for (old, new) in [
+fn printed_symbols_prove_against_their_clause_fields() {
+    let archive = accepted_manifest(CURRENT).unwrap();
+    let fetid = card_fixture!("42bf259d-4bb9-49c3-b4ec-223dca62f4d6");
+    let castle = card_fixture!("de75e5dd-8a52-406c-b55c-96d686885500");
+    let tune = card_fixture!("4262a726-d1da-4bdc-ab14-73212aa83f9c");
+    let leafkin = card_fixture!("55eb9310-f24b-410b-850b-a7d0d5117946");
+    let lantern = card_fixture!("539f5396-d99a-417d-a84c-dff7930b5900");
+    let dragon = card_fixture!("dc2d67bb-29b3-43d7-8ebf-2100c5287bbf");
+    let wolf_run = card_fixture!("c6911265-54ef-4c16-bcf2-1ffb24b7d426");
+    for raw in [
         fetid,
         // Flooded Grove: a second hybrid filter land.
-        both_cuts!("dc974eb4-72b9-4213-887b-8ee684b93420"),
+        card_fixture!("dc974eb4-72b9-4213-887b-8ee684b93420"),
         castle,
         tune,
         // Live Fast: "… and get {E}{E}."
-        both_cuts!("04d02394-e17f-43cd-932f-f58e8cc56629"),
+        card_fixture!("04d02394-e17f-43cd-932f-f58e8cc56629"),
         leafkin,
         // River of Tears: "Add {U}. If …, add {B} instead."
-        both_cuts!("8a83d284-75a0-4901-b7d9-c4b7586ee327"),
+        card_fixture!("8a83d284-75a0-4901-b7d9-c4b7586ee327"),
         lantern,
         // Gemhide Sliver: All Slivers have "{T}: Add one mana of any color."
-        both_cuts!("2c09ca09-8e62-4fe3-9b3d-61573dd2ffbc"),
+        card_fixture!("2c09ca09-8e62-4fe3-9b3d-61573dd2ffbc"),
         dragon,
         // Insatiable Souleater: {G/P}.
-        both_cuts!("f81c0ddc-cd3c-42c0-a7d9-0057b69a5df1"),
+        card_fixture!("f81c0ddc-cd3c-42c0-a7d9-0057b69a5df1"),
         wolf_run,
         // Silklash Spider: {X}{G}{G}.
-        both_cuts!("2d0c73da-ed8c-44fc-abd9-7c344b1f890d"),
+        card_fixture!("2d0c73da-ed8c-44fc-abd9-7c344b1f890d"),
         // Ghalta and The Great Henge: "costs {X} less …, where X is".
-        both_cuts!("b0b6be0c-41cf-4757-9f0e-87227b6ba6b3"),
-        both_cuts!("78427103-9543-41fb-b6d4-72963fe87275"),
+        card_fixture!("b0b6be0c-41cf-4757-9f0e-87227b6ba6b3"),
+        card_fixture!("78427103-9543-41fb-b6d4-72963fe87275"),
     ] {
-        lower(r5, old).unwrap();
-        lower(r6, new).unwrap();
+        lower(archive, raw).unwrap();
     }
     let rejects = |raw: &str, block: usize, change: fn(&mut serde_json::Value), reason: &str| {
         let raw = changed(raw, |row| {
             change(&mut row["faces"][0]["result"]["abilities"][block])
         });
-        let failure = lower(r5, &raw).unwrap_err();
+        let failure = lower(archive, &raw).unwrap_err();
         assert_eq!(
             (failure.path.as_str(), failure.reason.as_str()),
             ("account", reason)
@@ -3552,26 +3467,26 @@ fn printed_symbols_prove_against_their_clause_fields_on_both_cuts() {
     let unprinted = "account:symbols:unprinted";
     // A hybrid, Phyrexian or colored cost symbol the text does not print.
     rejects(
-        fetid.0,
+        fetid,
         1,
         |a| a["costs"][0]["symbols"] = json!(["W/U"]),
         unread,
     );
     rejects(
-        dragon.0,
+        dragon,
         1,
         |a| a["costs"][0]["symbols"] = json!(["R"]),
         unread,
     );
     rejects(
-        wolf_run.0,
+        wolf_run,
         1,
         |a| a["costs"][0]["symbols"] = json!(["X", "R", "R"]),
         unread,
     );
     // A printed {T} with no tap cost, and an X the text prints once.
     rejects(
-        wolf_run.0,
+        wolf_run,
         1,
         |a| {
             a["costs"].as_array_mut().unwrap().pop();
@@ -3579,27 +3494,27 @@ fn printed_symbols_prove_against_their_clause_fields_on_both_cuts() {
         unread,
     );
     rejects(
-        wolf_run.0,
+        wolf_run,
         1,
         |a| a["costs"][0]["symbols"] = json!(["X", "X", "R", "G"]),
         unprinted,
     );
     // A mana ability's output: one option, and the count a word prints.
     rejects(
-        fetid.0,
+        fetid,
         1,
         |a| a["effects"][0]["steps"][0]["mana"]["options"][1]["symbols"] = json!(["W", "U"]),
         unread,
     );
     rejects(
-        castle.0,
+        castle,
         2,
         |a| a["effects"][0]["steps"][0]["mana"]["symbols"] = json!(["G", "G", "G", "G", "G"]),
         unread,
     );
     // Clause by clause: the same block total with one {G} moved into the cost.
     rejects(
-        castle.0,
+        castle,
         2,
         |a| {
             a["costs"][0]["symbols"] = json!(["2", "G", "G", "G"]);
@@ -3609,13 +3524,13 @@ fn printed_symbols_prove_against_their_clause_fields_on_both_cuts() {
     );
     // Energy: a count the text does not print, and an unfixed count.
     rejects(
-        tune.0,
+        tune,
         0,
         |a| a["effects"][1]["steps"][0]["count"]["value"] = json!(3),
         unprinted,
     );
     rejects(
-        tune.0,
+        tune,
         0,
         |a| {
             a["effects"][1]["steps"][0]["count"] = json!({
@@ -3627,13 +3542,13 @@ fn printed_symbols_prove_against_their_clause_fields_on_both_cuts() {
     );
     // The "… instead" sentence prints the replacement, not the original.
     rejects(
-        leafkin.0,
+        leafkin,
         0,
         |a| a["effects"][0]["steps"][0]["instead"][0]["mana"]["symbols"] = json!(["G"]),
         unread,
     );
     rejects(
-        leafkin.0,
+        leafkin,
         0,
         |a| {
             let steps = &mut a["effects"][0]["steps"][0];
@@ -3644,7 +3559,7 @@ fn printed_symbols_prove_against_their_clause_fields_on_both_cuts() {
     );
     // A quoted ability's {T} is read inside the granted ability.
     rejects(
-        lantern.0,
+        lantern,
         0,
         |a| a["effect"]["modifiers"][0]["abilities"][0]["ability"]["costs"] = json!([]),
         unread,
@@ -3652,9 +3567,9 @@ fn printed_symbols_prove_against_their_clause_fields_on_both_cuts() {
 }
 
 const GLINT_NEST_CRANE: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/1983478a-cedb-4053-adab-ac5f1a163296.json");
+    include_str!("../../../../tests/fixtures/cards/1983478a-cedb-4053-adab-ac5f1a163296.json");
 const STOCK_UP: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/2251e34e-4ce8-4452-9dc6-d8cce8583996.json");
+    include_str!("../../../../tests/fixtures/cards/2251e34e-4ce8-4452-9dc6-d8cce8583996.json");
 
 /// The block's private look, as the single instruction it lowers to.
 fn looked_selection(definition: &Definition) -> (Quantity, kir::LookSelection) {
@@ -3690,8 +3605,8 @@ fn private_looks_lower_from_typed_steps_and_reject_their_neighbours() {
     for (raw, amount, maximum, optional) in
         [(GLINT_NEST_CRANE, 4, 1, true), (STOCK_UP, 5, 2, false)]
     {
-        let CompileResult::Lowered { definition } = compile(R5, raw) else {
-            panic!("private look must lower: {:?}", compile(R5, raw));
+        let CompileResult::Lowered { definition } = compile(CURRENT, raw) else {
+            panic!("private look must lower: {:?}", compile(CURRENT, raw));
         };
         let (looked, selection) = looked_selection(&definition);
         assert_eq!(
@@ -3720,7 +3635,7 @@ fn private_looks_lower_from_typed_steps_and_reject_their_neighbours() {
     // Each neighbour rejects whole (often first at the printed account), and
     // the typed row itself rejects it at the named boundary.
     let rejects = |raw: &str, change: &dyn Fn(&mut Vec<serde_json::Value>), detail: &str| {
-        let result = compile(R5, &changed(raw, |row| change(effects(row))));
+        let result = compile(CURRENT, &changed(raw, |row| change(effects(row))));
         assert!(
             matches!(&result, CompileResult::Unsupported { .. }),
             "{detail}: {result:?}"
@@ -3803,17 +3718,17 @@ fn private_looks_lower_from_typed_steps_and_reject_their_neighbours() {
 }
 
 const GRISLY_SALVAGE: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/a89ebf63-63c9-42cd-98b4-ec852cd9b0a8.json");
+    include_str!("../../../../tests/fixtures/cards/a89ebf63-63c9-42cd-98b4-ec852cd9b0a8.json");
 
 /// CR 608.2d, 701.20a-b: the public library-prefix reveal lowers from typed
 /// steps in the shared step lowering, distinct from a private look, and its
 /// optional choice stays the choice's lower bound instead of a control wrap.
 #[test]
 fn public_reveals_lower_from_typed_steps_and_reject_their_neighbours() {
-    let CompileResult::Lowered { definition } = compile(R5, GRISLY_SALVAGE) else {
+    let CompileResult::Lowered { definition } = compile(CURRENT, GRISLY_SALVAGE) else {
         panic!(
             "public reveal must lower: {:?}",
-            compile(R5, GRISLY_SALVAGE)
+            compile(CURRENT, GRISLY_SALVAGE)
         );
     };
     let [program] = definition.spell_programs().collect::<Vec<_>>()[..] else {
@@ -3851,7 +3766,10 @@ fn public_reveals_lower_from_typed_steps_and_reject_their_neighbours() {
     // Each neighbour rejects whole, and the typed row rejects it at the
     // named boundary.
     let rejects = |change: &dyn Fn(&mut Vec<serde_json::Value>), detail: &str| {
-        let result = compile(R5, &changed(GRISLY_SALVAGE, |row| change(effects(row))));
+        let result = compile(
+            CURRENT,
+            &changed(GRISLY_SALVAGE, |row| change(effects(row))),
+        );
         assert!(
             matches!(&result, CompileResult::Unsupported { .. }),
             "{detail}: {result:?}"
@@ -3896,7 +3814,7 @@ fn public_reveals_lower_from_typed_steps_and_reject_their_neighbours() {
 }
 
 const COILING_ORACLE: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/69fd4ddf-9ed8-4c56-bef3-9944daf05e4f.json");
+    include_str!("../../../../tests/fixtures/cards/69fd4ddf-9ed8-4c56-bef3-9944daf05e4f.json");
 
 /// CR 608.2c: "If it's a land card, put it onto the battlefield. Otherwise,
 /// put that card into your hand." lowers with the one-card reveal: the put
@@ -3904,8 +3822,8 @@ const COILING_ORACLE: &str =
 /// is still in the library. Every other "otherwise" rejects whole.
 #[test]
 fn a_revealed_cards_otherwise_lowers_with_its_put_and_rejects_its_neighbours() {
-    let CompileResult::Lowered { definition } = compile(R5, COILING_ORACLE) else {
-        panic!("{:?}", compile(R5, COILING_ORACLE));
+    let CompileResult::Lowered { definition } = compile(CURRENT, COILING_ORACLE) else {
+        panic!("{:?}", compile(CURRENT, COILING_ORACLE));
     };
     let [Instruction::Kernel { node, .. }] =
         definition.triggered[0].program.instructions.as_slice()
@@ -3945,7 +3863,7 @@ fn a_revealed_cards_otherwise_lowers_with_its_put_and_rejects_its_neighbours() {
     assert_eq!(rest, &kir::Pred::default());
     let rejects = |change: &dyn Fn(&mut serde_json::Value), detail: &str| {
         let result = compile(
-            R5,
+            CURRENT,
             &changed(COILING_ORACLE, |row| {
                 change(&mut row["faces"][0]["result"]["abilities"][0]["effects"][1]["otherwise"])
             }),
@@ -4004,18 +3922,17 @@ fn a_revealed_cards_otherwise_lowers_with_its_put_and_rejects_its_neighbours() {
 /// rejects instead of moving the found cards.
 #[test]
 fn a_search_joins_only_a_plain_next_sentence_that_moves_its_cards() {
-    const LOTUSLIGHT_DANCERS: &str = include_str!(
-        "../../../../tests/fixtures/phase1-r5/83c8f1ca-194e-4cb6-9d5f-029133c1edbc.json"
-    );
+    const LOTUSLIGHT_DANCERS: &str =
+        include_str!("../../../../tests/fixtures/cards/83c8f1ca-194e-4cb6-9d5f-029133c1edbc.json");
     fn next(row: &mut serde_json::Value) -> &mut serde_json::Value {
         &mut row["faces"][0]["result"]["abilities"][1]["effects"][1]
     }
     assert!(matches!(
-        compile(R5, LOTUSLIGHT_DANCERS),
+        compile(CURRENT, LOTUSLIGHT_DANCERS),
         CompileResult::Lowered { .. }
     ));
-    let rejects = |raw: &str, wanted: &str| {
-        let result = compile(R5, raw);
+    let rejects = |raw: &EditedSource, wanted: &str| {
+        let result = compile(CURRENT, raw);
         assert!(
             matches!(&result, CompileResult::Unsupported { reason, .. } if reason == wanted),
             "{result:?}"
@@ -4053,14 +3970,14 @@ fn the_rest_of_a_reveal_needs_an_earlier_selection_from_among_it() {
             .swap(1, 2);
     });
     assert!(matches!(
-        compile(R5, &raw),
+        compile(CURRENT, &raw),
         CompileResult::Unsupported { ref path, ref reason }
             if path == "account" && reason == "account:rest:group"
     ));
 }
 
 const CULTIVATE: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/8b755881-a72d-4e21-a369-d2924eb4585a.json");
+    include_str!("../../../../tests/fixtures/cards/8b755881-a72d-4e21-a369-d2924eb4585a.json");
 
 /// CR 608.2c, 701.23a: "put one onto the battlefield tapped and the other
 /// into your hand" selects one of the found cards, then moves the rest; "the
@@ -4068,7 +3985,7 @@ const CULTIVATE: &str =
 #[test]
 fn the_rest_of_a_search_needs_an_earlier_selection_from_among_it() {
     assert!(matches!(
-        compile(R5, CULTIVATE),
+        compile(CURRENT, CULTIVATE),
         CompileResult::Lowered { .. }
     ));
     let members = |row: &mut serde_json::Value| {
@@ -4078,7 +3995,7 @@ fn the_rest_of_a_search_needs_an_earlier_selection_from_among_it() {
             .swap(0, 1);
     };
     assert!(matches!(
-        compile(R5, &changed(CULTIVATE, members)),
+        compile(CURRENT, &changed(CULTIVATE, members)),
         CompileResult::Unsupported { ref path, ref reason }
             if path == "account" && reason == "account:rest:group"
     ));
@@ -4097,13 +4014,15 @@ fn absent_source_keywords_stay_distinct_from_empty() {
     };
     let listed =
         |raw: &str, list: serde_json::Value| changed(raw, |row| row["source"]["keywords"] = list);
-    let lowered = |raw: &str| matches!(compile(R5, raw), CompileResult::Lowered { .. });
+    fn lowered<'a>(raw: impl Into<Fixture<'a>>) -> bool {
+        matches!(compile(CURRENT, raw), CompileResult::Lowered { .. })
+    }
     // Intrinsic account: an empty list lowers, an absent one rejects.
     for raw in [STRIP, PIE] {
         assert!(lowered(raw));
         assert!(lowered(&listed(raw, json!([]))));
         assert!(matches!(
-            compile(R5, &without(raw)),
+            compile(CURRENT, &without(raw)),
             CompileResult::Unsupported { ref path, ref reason }
                 if path == "source.keywords" && reason == "keyword list differs from the AST"
         ));
@@ -4112,14 +4031,14 @@ fn absent_source_keywords_stay_distinct_from_empty() {
     // unlisted and reject at that trigger, never at the absent list.
     for raw in [JADE_AVENGER, THOR_ODINSON] {
         assert!(lowered(raw));
-        let absent = format!("{:?}", compile(R5, &without(raw)));
-        let empty = format!("{:?}", compile(R5, &listed(raw, json!([]))));
+        let absent = format!("{:?}", compile(CURRENT, &without(raw)));
+        let empty = format!("{:?}", compile(CURRENT, &listed(raw, json!([]))));
         assert_eq!(absent, empty);
         assert!(absent.contains("path: \"keyword\""), "{absent}");
     }
     // A null list is neither.
     for raw in [STRIP, JADE_AVENGER] {
-        let null = compile(R5, &listed(raw, serde_json::Value::Null));
+        let null = compile(CURRENT, &listed(raw, serde_json::Value::Null));
         assert!(matches!(null, CompileResult::Invalid { .. }), "{null:?}");
     }
 }

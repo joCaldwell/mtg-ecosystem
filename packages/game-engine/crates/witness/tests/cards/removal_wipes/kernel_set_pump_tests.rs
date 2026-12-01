@@ -4,15 +4,13 @@
 use super::*;
 use mtg_compiler::CompileResult;
 
-const PLEDGE: &str = include_str!(
-    "../../../../../tests/fixtures/phase1-r5/32d78ffd-5bed-45e8-be6a-420149a263bb.json"
-);
-const LIGHT: &str = include_str!(
-    "../../../../../tests/fixtures/phase1-r5/8f7dd328-b367-4546-ba79-1efc1e97f2ab.json"
-);
+const PLEDGE: &str =
+    include_str!("../../../../../tests/fixtures/cards/32d78ffd-5bed-45e8-be6a-420149a263bb.json");
+const LIGHT: &str =
+    include_str!("../../../../../tests/fixtures/cards/8f7dd328-b367-4546-ba79-1efc1e97f2ab.json");
 
 fn resolve(record: &str, name: &str) -> Game {
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, record);
+    let result = mtg_witness::compile_pinned(record);
     let CompileResult::Lowered { definition } = result else {
         panic!("{name} rejected: {result:?}");
     };

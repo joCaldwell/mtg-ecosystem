@@ -807,10 +807,7 @@ mod guard_tests {
             .iter()
             .map(|p| p.file_stem().unwrap().to_str().unwrap().to_owned())
             .collect();
-        assert_eq!(
-            names,
-            ["action", "base", "match", "phase1-r5", "witness-r5"]
-        );
+        assert_eq!(names, ["action", "base", "composition", "match", "witness"]);
         for path in manifests {
             let manifest: CatalogManifest = strict_read(&read_file(&path).unwrap()).unwrap();
             let report = generate_catalog(&path, false).unwrap();
@@ -879,10 +876,13 @@ mod guard_tests {
         provenance
             .records
             .iter_mut()
-            .find(|r| r.file == "phase1-r5/grizzly-bears.json")
+            .find(|r| r.file == "cards/14c8f55d-d177-4c25-a931-ebeb9e6062a0.json")
             .unwrap()
             .archive = "archive-manifest-current.json".into();
-        for file in ["accepted-archives.json", "archive-manifest-phase1-r5.json"] {
+        for file in [
+            "accepted-archives.json",
+            "archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json",
+        ] {
             fs::write(
                 scratch.0.join(file),
                 embedded_file(Path::new(file)).unwrap(),
@@ -935,8 +935,8 @@ mod guard_tests {
             "header",
             "version",
         ] {
-            // Two pinned Archive R5 rows that composition lowers.
-            let manifest = serde_json::json!({"schema_version":CURRENT_IR_VERSION,"output_order":"canonical","provenance":"../provenance.json","records":["../phase1-r5/compose-strip-mine.json","../phase1-r5/compose-hire-a-crew.json"],"expected_ir":"unused.json","expected_digest":"unused.sha256"}).to_string();
+            // Two pinned current-cut rows that composition lowers.
+            let manifest = serde_json::json!({"schema_version":CURRENT_IR_VERSION,"output_order":"canonical","provenance":"../provenance.json","records":["../cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json","../cards/6eb7a870-b626-4326-9e4c-45193f8ce138.json"],"expected_ir":"unused.json","expected_digest":"unused.sha256"}).to_string();
             let result = build_with(Path::new("catalogs/compose.json"), |p| {
                 let raw = if p == Path::new("catalogs/compose.json") {
                     manifest.clone()
@@ -956,11 +956,13 @@ mod guard_tests {
                 if p == Path::new("provenance.json") {
                     let rows = v["records"].as_array_mut().unwrap();
                     if change == "missing" {
-                        rows.retain(|r| r["file"] != "phase1-r5/compose-strip-mine.json");
+                        rows.retain(|r| {
+                            r["file"] != "cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json"
+                        });
                     }
                     if let Some(row) = rows
                         .iter_mut()
-                        .find(|r| r["file"] == "phase1-r5/compose-strip-mine.json")
+                        .find(|r| r["file"] == "cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json")
                     {
                         if change == "record" {
                             row["record_sha256"] = "0".repeat(64).into();
@@ -973,13 +975,20 @@ mod guard_tests {
                         }
                     }
                 }
-                if p == Path::new("archive-manifest-phase1-r5.json") && change == "header" {
+                if p == Path::new(
+                    "archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json",
+                ) && change == "header"
+                {
                     v["schemaVersion"] = 3.into();
                 }
                 // Preserve source/header bytes except where deliberately changed.
                 if p == Path::new("catalogs/compose.json")
                     || p == Path::new("provenance.json")
-                    || (p == Path::new("archive-manifest-phase1-r5.json") && change == "header")
+                    || (p
+                        == Path::new(
+                            "archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json",
+                        )
+                        && change == "header")
                 {
                     Ok(v.to_string())
                 } else {
@@ -987,7 +996,7 @@ mod guard_tests {
                 }
             });
             if change == "none" {
-                let (_, catalog) = result.expect("pinned R5 rows build unchanged");
+                let (_, catalog) = result.expect("pinned current rows build unchanged");
                 assert_eq!(catalog.definitions.len(), 2);
                 continue;
             }

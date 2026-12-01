@@ -1,4 +1,4 @@
-//! Frozen R5 zone changes performed by the shared evaluator.
+//! current-cut zone changes performed by the shared evaluator.
 //! CR 110.2a, 400.3, 400.7, 401.4, 603.2, 608.2b-c, 608.2h, 701.24a:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir;
@@ -7,11 +7,7 @@ use mtg_core::testkit::*;
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -24,7 +20,7 @@ const NATURAL_OBSOLESCENCE: &str = record!("fbafbe3a-3980-4457-a77b-3f72df7b3329
 const OBLATION: &str = record!("860e744d-899c-43c7-84bb-d52c69d2f45a");
 const MALANTHROPE: &str = record!("0f99e921-61e7-4fc8-8115-4162712b4737");
 /// "When this creature enters, put target card from an opponent's
-/// graveyard on the bottom of their library." (frozen R5 line 3110)
+/// graveyard on the bottom of their library." (pinned Oracle text)
 const LANDSCAPER_COLOS: &str = record!("144bef8b-3583-4e98-9285-a1965e7e17f8");
 /// "This creature enters with three +1/+1 counters on it."
 const FAITHFUL_WATCHDOG: &str = record!("139fb542-89fd-4b9e-87e6-ec925bcca93a");
@@ -45,7 +41,7 @@ const SILHANA_LEDGEWALKER: &str = record!("5b15dcac-38dc-4957-bc01-40153ea07559"
 const HALLOWED_FOUNTAIN: &str = record!("f1750962-a87c-49f6-b731-02ae971ac6ea");
 
 fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+    let result = mtg_witness::compile_pinned(raw);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
         panic!("frozen evaluated move witness failed: {result:?}");
     };
@@ -263,7 +259,7 @@ fn incoming_controller_pays_for_a_land_owned_by_another_player() {
 
 #[test]
 fn multiple_move_results_with_individual_owners_are_rejected_at_the_return() {
-    let outcome = mtg_witness::compile(mtg_witness::R5_MANIFEST, DISPLACE);
+    let outcome = mtg_witness::compile_pinned(DISPLACE);
     let mtg_compiler::CompileResult::Unsupported { path, reason } = outcome else {
         panic!("expected a located Displace rejection, got {outcome:?}");
     };
@@ -678,7 +674,7 @@ fn malanthrope_counts_the_creature_cards_exiled_this_way() {
 /// permanent that went to its owner's hand tests the permanent's last-known
 /// characteristics; the card now in that hand is not read. Nurturing Pixie's
 /// shape ("return ... to its owner's hand. If a permanent was returned this
-/// way, put a +1/+1 counter on this creature"; frozen R5 line 21521) does not
+/// way, put a +1/+1 counter on this creature") does not
 /// lower yet, so frozen Exclusion Mage's return trigger is followed by frozen
 /// Malanthrope's "put a +1/+1 counter on this creature for each creature card
 /// [moved] this way" step, which reads step 0 with a creature filter.

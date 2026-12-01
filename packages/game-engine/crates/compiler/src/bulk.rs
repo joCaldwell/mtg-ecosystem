@@ -739,9 +739,8 @@ mod tests {
             .unwrap()
             .clone();
         // A current-cut row out of its pinned population fails at its line.
-        let raw = include_str!(
-            "../../../tests/fixtures/phase1-r7/1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42/49be65fd-3755-410d-b0dc-2e5861ea2552.json"
-        );
+        let raw =
+            include_str!("../../../tests/fixtures/cards/49be65fd-3755-410d-b0dc-2e5861ea2552.json");
         let row = [raw.trim_end().as_bytes(), b"\n"].concat();
         assert!(
             intake(Cursor::new(row), header.clone(), &accepted)

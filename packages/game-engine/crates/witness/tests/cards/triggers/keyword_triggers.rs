@@ -1,5 +1,5 @@
 //! Printed triggered keywords lowered to their defining triggers, from exact
-//! frozen R5 source on private boards: CR 702.108 (prowess), 702.45
+//! current-cut source on private boards: CR 702.108 (prowess), 702.45
 //! (bushido), 702.135 (afterlife) and 702.46 (soulshift).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;

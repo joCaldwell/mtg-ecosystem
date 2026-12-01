@@ -3,7 +3,7 @@
 //! trigger's subject, a spell's own source is only a fallback under a
 //! demonstrative, and an instruction's operand names its own sentence's
 //! object. Each witness pins the picked referent in the lowered KIR from
-//! frozen R7-2 source. Destructive Revelry also resolves: "that permanent's
+//! pinned Oracle text. Destructive Revelry also resolves: "that permanent's
 //! controller" reads the destroyed permanent's last-known controller (CR
 //! 608.2h), replayed in all trace modes at quanta 1 and u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
@@ -12,12 +12,7 @@ use serde_json::{Value, json};
 
 macro_rules! r7 {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r7/",
-            "27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 

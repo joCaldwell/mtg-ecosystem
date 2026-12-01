@@ -9,16 +9,15 @@ fn prepared(rows: &[(&str, u8, u8, bool)], commander: bool) -> Prepared {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for raw in [
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/2fa763ad-4d94-4c3a-a099-13ac22c09ce4.json"
+            "../../../../../tests/fixtures/cards/2fa763ad-4d94-4c3a-a099-13ac22c09ce4.json"
         ),
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/9d8fe3f8-5027-4f9e-999e-e277caa96478.json"
+            "../../../../../tests/fixtures/cards/9d8fe3f8-5027-4f9e-999e-e277caa96478.json"
         ),
     ] {
-        let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile(
-            include_str!("../../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
-            raw,
-        ) else {
+        let mtg_compiler::CompileResult::Lowered { definition } =
+            mtg_witness::compile(mtg_witness::CURRENT_MANIFEST, raw)
+        else {
             panic!("complete permanent owner-hand source must lower");
         };
         assert!(

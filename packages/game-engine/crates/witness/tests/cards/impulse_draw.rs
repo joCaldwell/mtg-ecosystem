@@ -1,6 +1,6 @@
 //! Exiling the top of your library with a permission to play the exiled
 //! cards (CR 406.3, 611.2a-b, 305.2, 601.2, 400.7), and amounts counting the
-//! opponents a player has (CR 102.2, 102.3, 800.4a), from frozen R7-2 source.
+//! opponents a player has (CR 102.2, 102.3, 800.4a), from pinned Oracle text.
 //! Every finished resolution replays in all trace modes at quanta 1 and
 //! u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
@@ -9,12 +9,7 @@ use mtg_core::testkit::*;
 
 macro_rules! r7 {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r7/",
-            "27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 

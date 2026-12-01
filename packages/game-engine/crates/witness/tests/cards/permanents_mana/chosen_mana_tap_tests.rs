@@ -5,20 +5,17 @@ use super::*;
 use mtg_compiler::CompileResult;
 use mtg_contracts::{Capability, ChosenCostAction, ChosenCostFilter, kir};
 
-const R5: &str = include_str!("../../../../../tests/fixtures/archive-manifest-phase1-r5.json");
-const SENTINEL: &str = include_str!(
-    "../../../../../tests/fixtures/phase1-r5/e2f98813-4f39-4135-b05b-407e9eb797f6.json"
-);
-const SETTLEMENT: &str = include_str!(
-    "../../../../../tests/fixtures/phase1-r5/e6b77545-de5c-4f4a-b7ea-83498fb33ba8.json"
-);
-const DRUM: &str = include_str!(
-    "../../../../../tests/fixtures/phase1-r5/bdeb440d-a714-40e8-9038-f651e6ae45fb.json"
-);
+const CURRENT: &str = mtg_witness::CURRENT_MANIFEST;
+const SENTINEL: &str =
+    include_str!("../../../../../tests/fixtures/cards/e2f98813-4f39-4135-b05b-407e9eb797f6.json");
+const SETTLEMENT: &str =
+    include_str!("../../../../../tests/fixtures/cards/e6b77545-de5c-4f4a-b7ea-83498fb33ba8.json");
+const DRUM: &str =
+    include_str!("../../../../../tests/fixtures/cards/bdeb440d-a714-40e8-9038-f651e6ae45fb.json");
 
 #[test]
 fn chosen_mana_tap_validates_the_filter_before_deriving_tiers() {
-    let result = mtg_witness::compile(R5, SENTINEL);
+    let result = mtg_witness::compile(CURRENT, SENTINEL);
     let CompileResult::Lowered { mut definition } = result else {
         panic!("Jaspera Sentinel rejected: {result:?}");
     };
@@ -37,7 +34,7 @@ fn chosen_mana_tap_validates_the_filter_before_deriving_tiers() {
 }
 
 fn board(record: &str, name: &str, in_hand: bool) -> Board {
-    let result = mtg_witness::compile(R5, record);
+    let result = mtg_witness::compile(CURRENT, record);
     let CompileResult::Lowered { definition } = result else {
         panic!("{name} rejected: {result:?}");
     };

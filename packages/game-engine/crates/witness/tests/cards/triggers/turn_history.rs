@@ -1,4 +1,4 @@
-//! Frozen R5 witnesses for trigger ordinals, the once-each-turn limit and
+//! current-cut witnesses for trigger ordinals, the once-each-turn limit and
 //! the life-gain, draw and sacrifice events counted in the turn ledger
 //! (CR 119.9, 121.2, 400.7, 601.2i, 603.2, 603.2c, 603.10a, 701.21a).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
@@ -312,7 +312,7 @@ fn turn_history_each_sacrifice_triggers() {
 /// ordinal rejects by name instead of lowering as an unlimited trigger.
 #[test]
 fn turn_history_unledgered_ordinal_rejects_by_name() {
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, MOUSE_TRAPPER);
+    let result = mtg_witness::compile_pinned(MOUSE_TRAPPER);
     assert!(
         format!("{result:?}").contains("trigger:occurrence:becomes_target"),
         "{result:?}"

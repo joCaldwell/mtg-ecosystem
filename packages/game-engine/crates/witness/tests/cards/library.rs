@@ -1,5 +1,5 @@
 //! Track 3A waves W4 and W6: library search, shuffle, scry and surveil from
-//! exact frozen R5 source, on seeded private boards. Every choice is checked
+//! exact current-cut source, on seeded private boards. Every choice is checked
 //! for state validity, an exact snapshot round trip and per-seat privacy;
 //! every finished resolution replays from its journal.
 //! Pinned CR 401.2, 608.2d, 608.2h, 701.22a-d, 701.23a-e, 701.24a,
@@ -16,11 +16,7 @@ use serde_json::{Value, json};
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -79,7 +75,7 @@ fn board(cards: &[&str]) -> Board {
 fn catalog(cards: &[&str]) -> Catalog {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for &raw in cards {
-        let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+        let result = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("frozen library witness failed: {result:?}");
         };
@@ -3339,7 +3335,7 @@ fn private_top_selection_randomizes_remainder_after_taking_or_declining() {
 fn private_top_selection_rejects_adjacent_destination() {
     let planning = record!("02b5acf3-47cb-4d39-9307-e02656f1879b");
     for raw in [ELVISH_REJUVENATOR, planning] {
-        let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+        let result = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Unsupported { path, reason } = result else {
             panic!("different looked-card destination was accepted: {result:?}");
         };

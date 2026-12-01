@@ -3,11 +3,7 @@ use mtg_core::testkit::*;
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -15,7 +11,7 @@ const LIBRARY_SIZE: usize = 92;
 
 fn board(raw: &str, name: &str, in_hand: bool) -> Game {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+    let result = mtg_witness::compile_pinned(raw);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
         panic!("frozen search witness rejected: {result:?}");
     };

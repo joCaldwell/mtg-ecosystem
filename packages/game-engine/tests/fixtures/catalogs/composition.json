@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "provenance": "../provenance.json",
+  "records": [
+    "../cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json",
+    "../cards/f14dbb39-c9f9-4f64-b22a-38dba28f5b1e.json",
+    "../cards/6bc8fd7e-7616-484a-ac23-04d37c93733b.json",
+    "../cards/b0104d66-5c28-482f-838a-416aabaeaf43.json",
+    "../cards/1b9ec782-0ba1-41f1-bc39-d3302494ecb3.json",
+    "../cards/6eb7a870-b626-4326-9e4c-45193f8ce138.json",
+    "../cards/3a9d29ce-e8e2-402f-b0c2-873f70418234.json",
+    "../cards/153bb46f-ee8a-4da3-aab4-ae884f6ff403.json",
+    "../cards/236f318e-9bd1-4eb0-8b19-af015b3a74ea.json",
+    "../cards/f3e8dc56-2810-474e-a6a7-9c3555f94ae9.json"
+  ],
+  "expected_ir": "../expected-composition-ir.json",
+  "expected_digest": "composition.sha256",
+  "output_order": "canonical"
+}

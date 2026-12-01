@@ -1,23 +1,18 @@
-//! Split spells from the frozen R5 archive. CR 709.3–5, 702.102, 702.127.
+//! Split spells from the current-cut archive. CR 709.3–5, 702.102, 702.127.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_core::testkit::*;
 use mtg_sim::policy::{Policy, Strategy};
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 const ASSAULT: &str = record!("fcdeb83f-531c-4087-9254-7f19eb065f00");
 const WARRANT: &str = record!("19053c47-97ce-4a25-a92c-1f4061e85bf3");
 
 fn board(record: &str) -> Board {
-    let mtg_compiler::CompileResult::Lowered { definition } =
-        mtg_witness::compile(mtg_witness::R5_MANIFEST, record)
+    let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(record)
     else {
         panic!("expected a split spell")
     };
@@ -268,7 +263,7 @@ fn split_rejects_rooms_and_deferred_cast_keywords_by_name() {
             "keyword:aftermath",
         ),
     ] {
-        match mtg_witness::compile(mtg_witness::R5_MANIFEST, source) {
+        match mtg_witness::compile_pinned(source) {
             mtg_compiler::CompileResult::Unsupported { path, reason } => {
                 assert_eq!((path.as_str(), reason.as_str()), (field, expected))
             }

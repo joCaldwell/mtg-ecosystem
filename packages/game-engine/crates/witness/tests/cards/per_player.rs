@@ -2,7 +2,7 @@
 //! creatures they own" gives each player control of their own cards (CR
 //! 108.3, 613.1b, 613.7), one effect per player, and "sacrifice all
 //! creatures you control" sacrifices every qualifying permanent at once
-//! without a choice (CR 701.21a). Witnessed from frozen R7-2 source; every
+//! without a choice (CR 701.21a). Witnessed from pinned Oracle text; every
 //! decision replays in all trace modes at quanta 1 and u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{
@@ -13,12 +13,7 @@ use mtg_core::testkit::*;
 
 macro_rules! r7 {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r7/",
-            "27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -27,7 +22,7 @@ const TROSTANI: &str = r7!("9a2fdc0e-e0de-47fc-95e4-04e725ddf060");
 const DEATH_PIT_OFFERING: &str = r7!("d445032b-b243-4203-9c88-a0ac357fb9b5");
 const YUKORA: &str = r7!("10026343-a8cd-4a99-b4d9-ff7611f52052");
 const INVOKE_THE_WINDS: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/721c3255-953c-49cd-a5dd-852c3d09eae4.json");
+    include_str!("../../../../tests/fixtures/cards/721c3255-953c-49cd-a5dd-852c3d09eae4.json");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -190,7 +185,7 @@ fn each_player_gains_control_of_the_creatures_they_own() {
 /// effect giving a player a card they don't own is refused on validation.
 #[test]
 fn a_later_owner_control_effect_overrides_an_earlier_theft() {
-    let invoke = mtg_witness::compile(mtg_witness::R5_MANIFEST, INVOKE_THE_WINDS);
+    let invoke = mtg_witness::compile_pinned(INVOKE_THE_WINDS);
     let mtg_compiler::CompileResult::Lowered { definition: invoke } = invoke else {
         panic!("Invoke the Winds failed to lower");
     };

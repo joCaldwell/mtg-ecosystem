@@ -6,8 +6,7 @@ macro_rules! r7 {
     ($id:literal) => {
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/phase1-r7/",
-            "27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/",
+            "/../../tests/fixtures/cards/",
             $id,
             ".json"
         ))
@@ -463,9 +462,8 @@ const GISA: &str = r7!("20e94d0f-6887-45f8-a137-877011d786c6");
 const LILIANA: &str = r7!("4f66489c-5a19-40ad-9126-461fa8231f1b");
 const BOUNTY: &str = r7!("b6689782-08d8-48e1-a05d-cd040dfe85bc");
 const DISTURBANCE: &str = r7!("6cbd36d9-de47-41b0-9ef4-a72ca01adccd");
-const OPULENCE: &str = include_str!(
-    "../../../../../tests/fixtures/phase1-r7/33f7fe92d707c0e03fa5106b6db110bcedfd3446cd7bcb4e3e26944bee90d453/ba0d3df2-3acf-46d7-8d64-8d67d1579adc.json"
-);
+const OPULENCE: &str =
+    include_str!("../../../../../tests/fixtures/cards/ba0d3df2-3acf-46d7-8d64-8d67d1579adc.json");
 
 #[test]
 fn linked_rules_compile_the_pinned_pairs_permissions_and_auras() {
