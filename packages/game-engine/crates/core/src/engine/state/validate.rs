@@ -245,11 +245,6 @@ impl RulesTxn {
             || s.rules.turn_owner.0 >= 4
             || s.rules.turn.number == 0
             || s.rules.active.is_some_and(|p| !self.is_live(p))
-            || s.rules.cast_history.iter().any(|h| {
-                h.mana_value.is_negative()
-                    || !h.any_cast && (h.exile_cast || h.mana_value != Quantity::zero())
-                    || h.any_cast == h.spells.is_empty()
-            })
             || s.rules.original_seating != (0..4).map(PlayerId).collect::<Vec<_>>()
             || s.rules.priority.0 >= 4
             || (!self.is_live(s.rules.priority) && !matches!(s.rules.frame, Frame::Draw))
@@ -387,6 +382,7 @@ impl RulesTxn {
                 return Err("snapshot stack identity invariant".into());
             }
             self.validate_stack_bindings(stack)?;
+            self.validate_stack_cast_history(stack)?;
             let program = self.program_for(stack)?;
             if stack.announced_targets.len() != 4
                 || stack

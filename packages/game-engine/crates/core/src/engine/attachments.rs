@@ -323,7 +323,6 @@ impl RulesTxn {
         // CR 611.2c/613.1f/400.7: resolved effects affect only the captured
         // incarnation; source departure does not end an already resolved
         // EOT grant.
-        let battlefield_creature = self.is_battlefield_creature(object)?;
         let on_battlefield = self
             .current(object)
             .is_ok_and(|o| o.present_on_battlefield());
@@ -332,7 +331,7 @@ impl RulesTxn {
             match &effect.kind {
                 ResolvedEffectKind::GrantKeywords {
                     target, keywords, ..
-                } if *target == object && battlefield_creature => {
+                } if *target == object && on_battlefield => {
                     rows.push((order, Row::Grant(keywords)));
                 }
                 ResolvedEffectKind::GrantKeywordsSet {

@@ -15,6 +15,7 @@
 //! nothing. CR 608.2h: everything else is read as the verb is performed.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use history_query::HistoryContext;
 use mtg_contracts::kir::{
     Amount, Atom, Destination, Node, PlayerExpr, PlayerMeasure, PlayerTest, Pred, Ref, SetExpr,
     Verb, ZoneExpr,
@@ -290,43 +291,53 @@ impl RulesTxn {
                     || matches!(atom, Atom::AnyOf { alternatives } if alternatives.iter().any(has_bound))
             })
         }
-        let history = Atom::ControllerTookSourceCombatDamage {};
-        let source = filter.0.contains(&history).then_some(ObjectId {
-            face: CardFace::Front,
-            ..entry.source_id()?
-        });
+        let histories: Vec<_> = filter
+            .0
+            .iter()
+            .filter_map(|atom| match atom {
+                Atom::History { query, cmp, value } => Some((query, *cmp, value)),
+                _ => None,
+            })
+            .collect();
         let bound;
-        let filter = if source.is_some() || excluded.is_some() || has_bound(filter) {
+        let filter = if !histories.is_empty() || excluded.is_some() || has_bound(filter) {
             let mut resolved = filter.clone();
-            resolved.0.retain(|a| *a != other && *a != history);
+            resolved
+                .0
+                .retain(|a| *a != other && !matches!(a, Atom::History { .. }));
             bind_bounds(&mut resolved, entry.x.as_ref())?;
             bound = resolved;
             &bound
         } else {
             filter
         };
-        let objects = self
-            .state
-            .rules
-            .objects
-            .values()
-            .filter(|object| {
-                Some(object.id) != excluded
-                    && source.is_none_or(|source| {
-                        self.state.rules.cast_history[object.controller.0 as usize]
-                            .combat_damage_sources
-                            .contains(&source)
-                    })
-                    && crate::query::matches_zone_pred(
-                        &self.object_facts(object),
-                        you,
-                        zone,
-                        filter,
-                    )
+        let mut objects = Vec::new();
+        for object in self.state.rules.objects.values() {
+            if Some(object.id) == excluded
+                || !crate::query::matches_zone_pred(&self.object_facts(object), you, zone, filter)
                     .is_yes()
-            })
-            .map(|object| object.id)
-            .collect();
+            {
+                continue;
+            }
+            let mut matched = true;
+            for (query, cmp, value) in &histories {
+                let observed = self.read_history(
+                    query,
+                    HistoryContext {
+                        source: entry.source,
+                        candidate_controller: Some(object.controller),
+                        ..HistoryContext::for_controller(you)
+                    },
+                )?;
+                if !condition::compare(&observed, *cmp, value) {
+                    matched = false;
+                    break;
+                }
+            }
+            if matched {
+                objects.push(object.id);
+            }
+        }
         Ok((objects, graveyards))
     }
 
@@ -471,7 +482,7 @@ impl RulesTxn {
             .count()
     }
 
-    fn greatest_stat(
+    pub(in crate::engine) fn greatest_stat(
         &self,
         objects: Vec<ObjectId>,
         stat: mtg_contracts::kir::Stat,
@@ -569,45 +580,26 @@ impl RulesTxn {
                     self.devotion(player, colors)
                 }
             }
-            Amount::OtherCastsManaValue { caster } if caster.is_you() => {
-                self.other_casts_mana_value(self.entry(frame.stack_id)?)
-            }
-            Amount::TurnCasts {
-                player,
-                through_event,
-            } if player.is_you() || *player == PlayerExpr::EachPlayer => {
+            Amount::History { query } => {
                 let entry = self.entry(frame.stack_id)?;
-                let count = if *through_event {
-                    let StackKind::Triggered {
-                        witness: TriggerEventWitness::SpellCast { cast },
-                        ..
-                    } = &entry.kind
-                    else {
-                        return Err("cast history has no cast event".into());
-                    };
-                    let counts = cast
-                        .turn_casts_through_event
-                        .ok_or("missing cast history")?;
-                    if player.is_you() {
-                        i64::from(counts[entry.controller.0 as usize])
-                    } else {
-                        counts.into_iter().map(i64::from).sum()
-                    }
-                } else if player.is_you() {
-                    return triggers::TurnCastHistory::measure(
-                        &self.state.rules.cast_history,
-                        entry.controller,
-                        mtg_contracts::kir::TurnFact::SpellsCast,
-                    );
-                } else {
-                    self.state
-                        .rules
-                        .cast_history
-                        .iter()
-                        .map(|row| row.spells.len() as i64)
-                        .sum()
+                let event = match &entry.kind {
+                    StackKind::Triggered { witness, .. } => witness.history_id(),
+                    _ => None,
                 };
-                Ok(Quantity::from(count))
+                let event_player = match &entry.kind {
+                    StackKind::Triggered { witness, .. } => witness.event_player(),
+                    _ => None,
+                };
+                self.read_history(
+                    query,
+                    HistoryContext {
+                        source: entry.source,
+                        event: event.as_ref(),
+                        event_player,
+                        cast: Some(entry.id),
+                        ..HistoryContext::for_controller(entry.controller)
+                    },
+                )
             }
             Amount::Difference {
                 minuend,
@@ -645,24 +637,6 @@ impl RulesTxn {
                 let count = blocking.saturating_sub(*beyond as usize);
                 Ok(Quantity::from(
                     i64::try_from(count).map_err(|_| "blocker count limit")?,
-                ))
-            }
-            // CR 702.121a, 508.6: count opponents attacked directly by the
-            // controller's declared attackers this combat.
-            Amount::OpponentsAttacked {} => {
-                let controller = self.entry(frame.stack_id)?.controller;
-                let count = if self.state.rules.active == Some(controller) {
-                    self.state
-                        .rules
-                        .combat_defenders
-                        .iter()
-                        .filter(|p| **p != controller && self.is_live(**p))
-                        .count()
-                } else {
-                    0
-                };
-                Ok(Quantity::from(
-                    i64::try_from(count).map_err(|_| "defender count limit")?,
                 ))
             }
             // CR 102.2-102.3, 800.4a: the controller's opponents or all

@@ -5,6 +5,7 @@
 //! (flanking).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use mtg_core::HistoryFact;
 
 const IGNOBLE_HIERARCH: &str = record!("c8de43a3-ebd3-4000-b343-a6ffed11d34d");
 const NOBLE_HIERARCH: &str = record!("98aa9424-5912-4bd6-9300-b3972a31d8af");
@@ -128,6 +129,66 @@ fn exalted_instances_each_pump_the_creature_attacking_alone() {
     assert_eq!(power_toughness(&g, bears), pt(4, 4));
     assert_eq!(power_toughness(&g, ignoble), pt(0, 1));
     assert_recoverable((&g).into());
+}
+
+#[test]
+fn cor4_exalted_keeps_a_land_that_turns_face_up_before_resolution() {
+    const CAVERN: &str = record!("3763de30-28e1-4689-a71c-07d2fea3a466");
+    const HYDROFORM: &str = record!("d8b6ea82-da4e-4763-84b1-4caa214ed945");
+    const LEAP: &str = record!("e89a3ce0-6b38-4326-a7af-8575af371baa");
+    let mut g = Game::new(prepare(
+        board_with(
+            compiled(&[CATHEDRAL_OF_WAR, CAVERN, HYDROFORM, LEAP], false),
+            TurnStep::PrecombatMain,
+        )
+        .permanent_or_hand("Zoetic Cavern", 0, 0, true)
+        .permanent_or_hand("Cathedral of War", 0, 0, false)
+        .permanent_or_hand("Hydroform", 0, 0, true)
+        .permanent_or_hand("Leap", 0, 0, true)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false),
+    ));
+    let card = Driver::object(&g, 0);
+    Driver::action(&mut g, Action::CastFaceDown { card });
+    Driver::pay(&mut g, &[4, 5, 6]);
+    settle(&mut g);
+    let land = Driver::object(&g, 0);
+    assert_eq!(power_toughness(&g, land), pt(2, 2));
+
+    drive(&mut g, &[], |g| {
+        g.state.rules.turn.number == 3 && matches!(g.state.rules.frame, Frame::Priority)
+    });
+    declare(&mut g, &[(land, PlayerId(1))]);
+    assert_eq!(triggers_of(&g, Driver::object(&g, 1)), 1);
+    Driver::cast(&mut g, CardId(3));
+    Driver::pick_object(&mut g, land);
+    Driver::pay(&mut g, &[10]);
+    // CR 608.2b, 702.37e, 702.83a: turning face up invalidates Leap's
+    // creature target, while the exalted trigger still names this object.
+    Driver::action(&mut g, Action::TurnFaceUp { object: land });
+    Driver::pay(&mut g, &[7, 8]);
+    settle(&mut g);
+    assert_eq!(power_toughness(&g, land), (None, None));
+    assert!(!g.current_keywords(land).contains(&KeywordAbility::Flying));
+    assert!(g.state.rules.effects.iter().any(|effect| matches!(
+        &effect.kind,
+        ResolvedEffectKind::ModifyPowerToughness { target, .. } if *target == land
+    )));
+    assert_recoverable((&g).into());
+
+    let snapshot = g.snapshot().unwrap();
+    let mut restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
+    Driver::cast(&mut restored, CardId(2));
+    Driver::pick_object(&mut restored, land);
+    Driver::pay(&mut restored, &[9, 11]);
+    settle(&mut restored);
+    assert_eq!(power_toughness(&restored, land), pt(4, 4));
 }
 
 /// Two attackers: neither attacks alone (CR 506.5), so no exalted
@@ -270,8 +331,17 @@ fn check_combat_actuals(doubled: bool) {
         (speaker, &1.into(), nighthawk, &2.into())
     );
     assert_eq!(
-        g.state.rules.cast_history[defender.0 as usize].combat_damage_sources,
-        std::collections::BTreeSet::from([speaker, nighthawk])
+        turn_history(&g, usize::from(defender.0))
+            .filter_map(|fact| match fact {
+                HistoryFact::Damaged {
+                    combat: true,
+                    source,
+                    ..
+                } => Some(source.object),
+                _ => None,
+            })
+            .collect::<std::collections::BTreeSet<_>>(),
+        std::collections::BTreeSet::from([Some(speaker), Some(nighthawk)])
     );
     let taps: Vec<_> = journal
         .actuals
@@ -320,16 +390,18 @@ fn check_combat_actuals(doubled: bool) {
         ),
         (player, Some(nighthawk), (2 * factor).into())
     );
-    let ledger = journal
+    let gains: Vec<_> = journal
         .ledger
-        .seats
+        .records
         .iter()
-        .find(|row| row.seat == player)
-        .unwrap();
-    assert_eq!(
-        (ledger.life_gains, &ledger.life_gained),
-        (2, &(3 * factor).into())
-    );
+        .filter_map(|row| match &row.fact {
+            HistoryFact::Life { gain: true, amount } if row.player == player => {
+                Some(amount.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(gains, [factor.into(), (2 * factor).into()]);
     assert_eq!(
         g.trace()
             .diagnostics()

@@ -70,6 +70,8 @@ operands build values from references; `verbs.rs` defines one game action per
 `Verb`; `nodes.rs` composes them (`Do`, `Seq`, `If`, `Optional`, `ForEach`,
 `Choose`, `ChooseSubjects`, `UnlessPays`, `IfPays`, `Delayed`, `Reflexive`);
 `events.rs` and `statics.rs` hold trigger patterns and continuous effects.
+`history.rs` checks the event, window, player and fields of an occurrence
+query. The same operand supplies quantities and predicates.
 
 `kir::check(node, env)` (`contracts/src/kir/check/mod.rs`) is the one admission
 decision. In one walk it proves every reference in scope with the required
@@ -200,6 +202,12 @@ outcomes serialize as data; clones are independent.
   proposal and each applied replacement, the last being the producer (CR
   614.16). A member carries at most one facet per kind, so an entry counts once
   whether moved or created. The reducer runs identically when nothing matches.
+- **History.** The same ledger retains the current and previous turn by
+  turn number and distinguishes combats by occurrence identity. Match-time
+  ordinals stop at the matched occurrence. Cast rows commit with payment
+  and record the selected costs and actual mana spent. Announcement reads
+  its staged phase before that row exists. Restore verifies live references
+  to retained occurrences and independently replays accepted inputs.
 - **Trigger matching.** An ability can observe alternatives with one
   functioning zone. The checker exposes scalar roles shared by every
   alternative. Matching uses committed members and coalesces overlapping

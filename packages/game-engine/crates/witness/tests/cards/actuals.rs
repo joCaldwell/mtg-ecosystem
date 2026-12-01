@@ -7,6 +7,7 @@
 //! matching listener, and replays, restores and forks at every quantum.
 //! CR 111.1-2, 111.13, 400.7, 603.2c, 603.6a, 603.10a, 608.3, 700.4, 733.1:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use history_query::HistoryFact;
 use mtg_contracts::kir::CounterKind;
 use mtg_core::testkit::*;
 
@@ -109,7 +110,7 @@ struct Gate {
     digest: String,
     pending: String,
     stack: String,
-    history: [triggers::TurnCastHistory; 4],
+    history: history_query::HistoryLedger,
     decision: String,
     actuals: Vec<Actual>,
     events: Vec<EventId>,
@@ -120,7 +121,7 @@ fn gate(g: &Game, journal: &ActualJournal) -> Gate {
         digest: g.state_digest().unwrap(),
         pending: format!("{:?}", g.state.rules.pending_triggers),
         stack: format!("{:?}", g.state.rules.stack),
-        history: g.state.rules.cast_history.clone(),
+        history: g.state.rules.history.clone(),
         decision: format!("{:?}", g.next_test_decision()),
         actuals: journal.actuals.clone(),
         events: journal.events.clone(),
@@ -144,26 +145,13 @@ fn parity(scenario: impl Fn(TraceMode) -> (Game, ActualJournal)) -> (Game, Actua
     last.unwrap()
 }
 
-fn seat(delta: &LedgerDelta, seat: PlayerId) -> Option<&SeatDelta> {
-    delta.seats.iter().find(|row| row.seat == seat)
-}
-
-fn row(seat: PlayerId) -> SeatDelta {
-    SeatDelta {
-        seat,
-        permanent_left: false,
-        creature_died: false,
-        artifacts_entered: 0,
-        creatures_entered: 0,
-        nonlands_entered: 0,
-        tokens_created: 0,
-        life_gains: 0,
-        life_gained: Quantity::zero(),
-        life_lost: Quantity::zero(),
-        cycles: 0,
-        draws: 0,
-        combat_damage_sources: Default::default(),
-    }
+fn ledger_facts(delta: &LedgerDelta, player: PlayerId) -> Vec<&HistoryFact> {
+    delta
+        .records
+        .iter()
+        .filter(|row| row.player == player)
+        .map(|row| &row.fact)
+        .collect()
 }
 
 fn created(journal: &ActualJournal) -> Vec<&Actual> {
@@ -264,19 +252,17 @@ fn creation_and_entry_publish_one_actual_per_token_with_or_without_a_listener() 
         .find_map(|a| a.zone_change().filter(|m| m.from == Zone::Stack))
         .unwrap();
     assert_eq!(spell.destination, Zone::Graveyard { owner: P0 });
-    let expected = LedgerDelta {
-        seats: vec![SeatDelta {
-            creatures_entered: 2,
-            nonlands_entered: 2,
-            tokens_created: 2,
-            ..row(P0)
-        }],
-    };
-    assert_eq!(journal.ledger, expected);
-    let row0 = &g.state.rules.cast_history[0];
+    assert!(matches!(ledger_facts(&journal.ledger, P0).as_slice(),
+        [HistoryFact::Moved { to: Some(Zone::Battlefield), appearance: a, .. },
+         HistoryFact::CreatedToken {},
+         HistoryFact::Moved { to: Some(Zone::Battlefield), appearance: b, .. },
+         HistoryFact::CreatedToken {}]
+        if a.characteristics.has_type(CardKind::Creature) && b.characteristics.has_type(CardKind::Creature)));
     assert_eq!(
-        (row0.tokens_created, row0.creatures_entered.clone()),
-        (2, 2.into())
+        turn_history(&g, 0)
+            .filter(|fact| matches!(fact, HistoryFact::CreatedToken {}))
+            .count(),
+        2
     );
     let tremors = Driver::object(&g, 0);
     assert_eq!(triggers_from(&g, tremors), 2);
@@ -356,12 +342,24 @@ fn movement_retains_the_prior_row_with_or_without_a_listener() {
     );
     assert_eq!(death.origin.root, Root::StateBased);
     assert!(death.facet(FacetKind::Entered).is_none());
-    let died = SeatDelta {
-        permanent_left: true,
-        creature_died: true,
-        ..row(P1)
+    let departures = |delta: &LedgerDelta| {
+        delta
+            .records
+            .iter()
+            .filter(|row| {
+                row.player == P1
+                    && matches!(
+                        row.fact,
+                        HistoryFact::Moved {
+                            from: Some(Zone::Battlefield),
+                            to: Some(Zone::Graveyard { .. }),
+                            ..
+                        }
+                    )
+            })
+            .count()
     };
-    assert_eq!(seat(&journal.ledger, P1), Some(&died));
+    assert_eq!(departures(&journal.ledger), 1);
     let [zombie] = created(&journal)[..] else {
         panic!("one Zombie")
     };
@@ -374,13 +372,9 @@ fn movement_retains_the_prior_row_with_or_without_a_listener() {
             ..
         })
     ));
-    let zombie_row = SeatDelta {
-        creatures_entered: 1,
-        nonlands_entered: 1,
-        tokens_created: 1,
-        ..row(P0)
-    };
-    assert_eq!(seat(&journal.ledger, P0), Some(&zombie_row));
+    assert!(matches!(ledger_facts(&journal.ledger, P0).as_slice(),
+        [HistoryFact::Moved { to: Some(Zone::Battlefield), appearance, .. }, HistoryFact::CreatedToken {}]
+            if appearance.characteristics.has_type(CardKind::Creature)));
     checked(&g);
     assert_recoverable((&g).into());
 
@@ -391,7 +385,8 @@ fn movement_retains_the_prior_row_with_or_without_a_listener() {
         .find(|a| a.departure().is_some())
         .unwrap();
     assert_eq!(silent_death.facets, death.facets);
-    assert_eq!(silent.ledger, LedgerDelta { seats: vec![died] });
+    assert_eq!(departures(&silent.ledger), 1);
+    assert!(ledger_facts(&silent.ledger, P0).is_empty());
     assert!(created(&silent).is_empty());
     assert_recoverable((&quiet).into());
 }
@@ -428,18 +423,34 @@ fn reversed_treasure(mode: TraceMode) -> (Game, ActualJournal) {
     Driver::pay(&mut g, &[4, 5, 6, 7, 8]);
     settle(&mut g);
     let prior = (
-        g.state.rules.cast_history.clone(),
+        g.state.rules.history.clone(),
         format!("{:?}", g.state.rules.pending_triggers),
     );
-    let row0 = &prior.0[0];
+    let facts: Vec<_> = turn_history(&g, 0).collect();
     assert_eq!(
-        (
-            row0.tokens_created,
-            row0.artifacts_entered.clone(),
-            row0.permanent_left
-        ),
-        (2, 2.into(), false)
+        facts
+            .iter()
+            .filter(|fact| matches!(fact, HistoryFact::CreatedToken {}))
+            .count(),
+        2
     );
+    assert_eq!(
+        facts
+            .iter()
+            .filter(|fact| matches!(fact,
+        HistoryFact::Moved { to: Some(Zone::Battlefield), appearance, .. }
+            if appearance.characteristics.has_type(CardKind::Artifact)))
+            .count(),
+        2
+    );
+    assert!(!facts.iter().any(|fact| matches!(
+        fact,
+        HistoryFact::Moved {
+            from: Some(Zone::Battlefield),
+            ..
+        }
+    )));
+
     let korvold = Driver::object(&g, 2);
     let theirs = Driver::object(&g, 3);
     let murder = Driver::object(&g, 1);
@@ -492,15 +503,13 @@ fn reversed_treasure(mode: TraceMode) -> (Game, ActualJournal) {
                 .all(|e| journal.events.contains(e))
         );
         assert_eq!(receipt.ledger, journal.ledger);
-        assert_eq!(
-            receipt.ledger,
-            LedgerDelta {
-                seats: vec![SeatDelta {
-                    permanent_left: true,
-                    ..row(P0)
-                }]
-            }
-        );
+        assert!(matches!(
+            ledger_facts(&receipt.ledger, P0).as_slice(),
+            [HistoryFact::Moved {
+                from: Some(Zone::Battlefield),
+                ..
+            }]
+        ));
         let departure = journal
             .actuals
             .iter()
@@ -514,7 +523,13 @@ fn reversed_treasure(mode: TraceMode) -> (Game, ActualJournal) {
         assert!(receipt.cost_events.contains(&departure.id));
         // Korvold's sacrifice trigger waits on the departure.
         assert_eq!(triggers_from(&g, korvold), 1);
-        assert!(g.state.rules.cast_history[0].permanent_left);
+        assert!(turn_history(&g, 0).any(|fact| matches!(
+            fact,
+            HistoryFact::Moved {
+                from: Some(Zone::Battlefield),
+                ..
+            }
+        )));
         checked(&g);
     }
     Driver::answer(
@@ -530,7 +545,7 @@ fn reversed_treasure(mode: TraceMode) -> (Game, ActualJournal) {
     assert!(g.state.rules.stack.is_empty());
     assert_eq!(
         (
-            g.state.rules.cast_history.clone(),
+            g.state.rules.history.clone(),
             format!("{:?}", g.state.rules.pending_triggers)
         ),
         prior
@@ -650,16 +665,9 @@ fn resolving_permanent_spell_copy_enters_as_a_token_without_creation() {
             ..
         })
     ));
-    assert_eq!(
-        delta,
-        LedgerDelta {
-            seats: vec![SeatDelta {
-                creatures_entered: 1,
-                nonlands_entered: 1,
-                ..row(P0)
-            }]
-        }
-    );
+    assert!(matches!(ledger_facts(&delta, P0).as_slice(),
+        [HistoryFact::Moved { to: Some(Zone::Battlefield), appearance, .. }]
+            if appearance.characteristics.has_type(CardKind::Creature)));
     assert_eq!(delta, real.1);
     // "Whenever a creature you control enters" sees the token enter.
     let tremors = Driver::object(&copy, 0);
@@ -834,22 +842,17 @@ fn proliferate_actuals(mode: TraceMode, include_saga: bool) -> (Game, ActualJour
         assert_eq!(loyalty.id.occurrence.path, [1]);
         assert_eq!(triggers_from(&g, saga), 1);
         assert!(g.state.rules.stack.iter().any(|entry| matches!(&entry.kind,
-            StackKind::Triggered { witness: TriggerEventWitness::LorePlaced { member, change: retained }, .. }
+            StackKind::Triggered { witness: TriggerEventWitness::CounterChanged { member, change: retained, .. }, .. }
                 if *member == lore.id && retained.as_ref() == change
         )));
     } else {
         assert_eq!(loyalty.group, None);
         assert_eq!(triggers_from(&g, saga), 0);
     }
-    assert_eq!(
-        journal.ledger,
-        LedgerDelta {
-            seats: vec![SeatDelta {
-                draws: 1,
-                ..row(P0)
-            }]
-        }
-    );
+    assert!(matches!(
+        ledger_facts(&journal.ledger, P0).as_slice(),
+        [HistoryFact::Drew {}]
+    ));
     let draws = journal
         .actuals
         .iter()
@@ -987,7 +990,7 @@ fn paid_counter_cost(mode: TraceMode) -> (Game, ActualJournal) {
     let bears = Driver::object(&g, 1);
     let forest = Driver::object(&g, 5);
     let before = g.current(source).unwrap().clone();
-    let history = g.state.rules.cast_history.clone();
+    let history = g.state.rules.history.clone();
     assert_eq!(before.plus_one_counters, 2.into());
 
     let activate = |g: &mut Game| {
@@ -1022,7 +1025,7 @@ fn paid_counter_cost(mode: TraceMode) -> (Game, ActualJournal) {
     .unwrap();
     assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
     assert_eq!(g.current(source).unwrap(), &before);
-    assert_eq!(g.state.rules.cast_history, history);
+    assert_eq!(g.state.rules.history, history);
     assert!(g.state.rules.stack.is_empty());
     assert!(!g.current(forest).unwrap().tapped);
     assert!(counter_members(&take_journal(&mut g)).is_empty());
@@ -1136,7 +1139,7 @@ fn abort_after_counter_payment_discards_publication() {
             panic!("expected the cost's counter removal");
         };
         assert_eq!(removed.delta(), (-1).into());
-        assert!(committed.state.rules.cast_history[0].creature_died);
+        assert!(turn_history(&committed, 0).any(|fact| matches!(fact, HistoryFact::Moved { to: Some(Zone::Graveyard { .. }), appearance, .. } if appearance.characteristics.has_type(CardKind::Creature))));
         assert_eq!(triggers_from(&committed, korvold), 1);
         assert_recoverable((&committed).into());
 
@@ -1162,10 +1165,7 @@ fn abort_after_counter_payment_discards_publication() {
                 aborted.current(source).unwrap(),
                 ready.current(source).unwrap()
             );
-            assert_eq!(
-                aborted.state.rules.cast_history,
-                ready.state.rules.cast_history
-            );
+            assert_eq!(aborted.state.rules.history, ready.state.rules.history);
             assert!(aborted.state.rules.pending_triggers.is_empty());
             assert!(aborted.state.rules.stack.is_empty());
             assert_eq!(aborted.trace(), ready.trace());

@@ -29,11 +29,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "f8bfe663d938257f5ca480489e8c4be11d113c31969aa1a0bea6b46e56177fdc",
+    "fa0b1d773aa0da4448eff935349ca1b6d32d954ab5a3f525cefb52ed5815c00d",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "a26c1965761cfe6da472ed98e5dc9dcb6ba99c596f5caa00c97707449556ae96",
+    "ea61f8cf693f4059b270b5078805ce8866b42072c6685b42bb3ebe2fe99b8f94",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -41,7 +41,7 @@ const WORK_PIN: (u32, &str) = (
 );
 const CAPTURE_PIN: (u32, &str) = (
     3,
-    "f59fd064d1dd00a2a1963495bcac068eb0a7c68556936a91549bb96f3ef41dec",
+    "9d6c197bb2c0d7008571e4ce700babe35a5e892b198ec504697259efe32c1e4f",
 );
 
 #[test]
@@ -316,17 +316,10 @@ fn sacrificed_mana_receipt() -> String {
                 );
                 map.insert(
                     "ledger".into(),
-                    serde_json::json!({ "seats": [{
-                        "seat": PlayerId(0),
-                        "permanent_left": true,
-                        "creature_died": true,
-                        "artifacts_entered": 1,
-                        "creatures_entered": 1,
-                        "nonlands_entered": 1,
-                        "tokens_created": 1,
-                        "life_gains": 1,
-                        "life_gained": Quantity::from(2),
-                        "cycles": 1,
+                    serde_json::json!({ "records": [{
+                        "id": {"actual": {"occurrence": {"batch": 1, "path": [0]}, "member": 0}},
+                        "turn": 1, "combat": null, "player": PlayerId(0),
+                        "fact": {"fact": "life", "gain": false, "amount": Quantity::from(2)}
                     }] }),
                 );
                 true
@@ -352,7 +345,7 @@ fn sacrificed_mana_receipt() -> String {
         }
     }
     find(&sample["state"], &mut receipt);
-    assert_eq!(receipt.unwrap().ledger.seats.len(), 1);
+    assert_eq!(receipt.unwrap().ledger.records.len(), 1);
     serde_json::to_string(&sample).unwrap()
 }
 
@@ -884,43 +877,27 @@ fn suspended_mana_replacements() -> impl Iterator<Item = Game> {
     })
 }
 
-/// Substitute each measured variant in a saved resolution check to
+/// Substitute each observed-value variant in a saved resolution check to
 /// fingerprint its wire shape.
 fn intervening_comparison_shapes() -> impl Iterator<Item = String> {
     let mut sample: Value = serde_json::from_str(&mid_resolution().snapshot().unwrap()).unwrap();
-    let controller = PlayerId(0);
     [
-        ControllerMeasurement::Life(5.into()),
-        ControllerMeasurement::HandCount(7),
-        ControllerMeasurement::GraveyardCount(3),
-        ControllerMeasurement::BattlefieldTotal(9.into()),
-        ControllerMeasurement::UpkeepsInControl {
-            since: Some(1),
-            upkeeps: 2,
-        },
+        vec![Observed::Value(5.into())],
+        vec![Observed::Absent],
+        vec![
+            Observed::Members(vec![PlayerId(1), PlayerId(2)]),
+            Observed::Value(2.into()),
+            Observed::Value(3.into()),
+        ],
     ]
     .into_iter()
-    .map(move |observed| InterveningCheck::ControllerComparison {
-        controller,
-        observed,
-        passed: true,
-    })
-    .chain([
-        InterveningCheck::BattlefieldCount {
-            controller,
-            count: 1,
-            passed: true,
-        },
-        InterveningCheck::BoardCountComparison {
-            controller,
-            own: 2,
-            opponents: vec![(PlayerId(1), 3), (PlayerId(2), 2)],
-            passed: true,
-        },
-    ])
-    .map(move |check| {
+    .map(move |observed| {
         sample["state"]["frames"][0]["frame"]["condition_check"] =
-            serde_json::to_value(check).unwrap();
+            serde_json::to_value(ConditionEvidence {
+                passed: true,
+                observed,
+            })
+            .unwrap();
         serde_json::to_string(&sample).unwrap()
     })
 }
@@ -1309,7 +1286,7 @@ fn saga_chapter() -> Game {
             matches!(
                 &entry.kind,
                 StackKind::Triggered {
-                    witness: TriggerEventWitness::LorePlaced { .. },
+                    witness: TriggerEventWitness::CounterChanged { .. },
                     ..
                 }
             )
@@ -1859,27 +1836,24 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
                     event: Box::new(event)
                 },
             }]);
-            let history = &mut sample["state"]["cast_history"][0];
-            history["attacked"] = true.into();
-            history["creature_died"] = true.into();
-            history["permanent_left"] = true.into();
-            history["hand_casts"] = 1.into();
-            history["tokens_created"] = 1.into();
-            for field in ["artifacts_entered", "creatures_entered", "nonlands_entered"] {
-                history[field] = serde_json::to_value(Quantity::from(1)).unwrap();
-            }
-            history["life_gained"] = serde_json::to_value(Quantity::from(2)).unwrap();
-            history["life_lost"] = serde_json::to_value(Quantity::from(3)).unwrap();
-            history["play_permission_uses"] = serde_json::json!([{
-                "permission": {"static": Driver::object(&mid_resolution(), 0)},
-                "count": 1
-            }]);
+            sample["state"]["history"]["records"] = serde_json::json!([
+                {
+                    "id": {"actual": {"occurrence": {"batch": 0, "path": []}, "member": 0}},
+                    "turn": 1, "combat": null, "player": 0, "fact": {"fact": "life", "gain": true, "amount": Quantity::from(2)}
+                },
+                {
+                    "id": {"actual": {"occurrence": {"batch": 1, "path": []}, "member": 0}},
+                    "turn": 1, "combat": null, "player": 0, "fact": {"fact": "created_token"}
+                }
+            ]);
+            sample["state"]["play_permission_uses"] = serde_json::json!([[{
+                "permission": {"static": Driver::object(&mid_resolution(), 0)}, "count": 1
+            }], [], [], []]);
             sample["state"]["monarch"] = serde_json::json!(PlayerId(0));
             sample["state"]["frames"][0]["frame"]["condition_check"] =
-                serde_json::to_value(InterveningCheck::TurnHistory {
-                    controller: PlayerId(0),
-                    observed: 2.into(),
+                serde_json::to_value(ConditionEvidence {
                     passed: true,
+                    observed: vec![Observed::Value(2.into())],
                 })
                 .unwrap();
             serde_json::to_string(&sample).unwrap()
@@ -1926,27 +1900,32 @@ fn suspended_copy_targets() -> Game {
             node: Node::Do(mtg_contracts::kir::Verb::CopySpell {
                 what: mtg_contracts::kir::Ref::Source,
                 count: mtg_contracts::kir::Amount::Difference {
-                    minuend: Box::new(mtg_contracts::kir::Amount::TurnCasts {
-                        player: PlayerExpr::EachPlayer,
-                        through_event: true,
-                    }),
+                    minuend: Box::new(
+                        mtg_contracts::kir::HistoryQuery::casts(
+                            mtg_contracts::kir::HistoryWindow::EventPrefix,
+                            mtg_contracts::kir::HistoryPlayer::Any,
+                            mtg_contracts::kir::HistoryCast::default(),
+                        )
+                        .amount(),
+                    ),
                     subtrahend: Box::new(mtg_contracts::kir::Amount::fixed(1)),
                 },
                 may_retarget: true,
             }),
         });
     copy_source.triggered.push(mtg_contracts::TriggeredAbility {
+        chapter: None,
         modal: None,
         functioning_zone: mtg_contracts::FunctioningZone::Stack,
         condition: TriggerCondition::Event {
             pattern: EventPattern::Cast {
                 caster: PlayerExpr::you(Context::Triggered),
                 spell: Pred::source(),
-                nth: None,
                 targets_source: false,
                 target: Pred::default(),
             },
             intervening_if: None,
+            match_if: None,
             once_each_turn: false,
             your_turn: false,
         },
@@ -2080,6 +2059,20 @@ fn trigger_event_binding_shape() -> String {
     let handles = row["source_handles"].clone();
     assert_eq!(handles.as_array().unwrap().len(), 4);
     row["binding"]["object_handles"] = handles;
+    // A cast-entry intervening condition carries its match evidence and the
+    // completed spell it read (CR 603.4, 601.2).
+    row["match_condition"] = serde_json::to_value(ConditionEvidence {
+        passed: true,
+        observed: vec![Observed::Value(1.into())],
+    })
+    .unwrap();
+    row["entry_cast"] = serde_json::to_value(mtg_core::EntryCast {
+        stack_id: StackId(1),
+        spell: object,
+        caster: PlayerId(0),
+        alternative_cost_paid: true,
+    })
+    .unwrap();
     serde_json::to_string(&sample).unwrap()
 }
 

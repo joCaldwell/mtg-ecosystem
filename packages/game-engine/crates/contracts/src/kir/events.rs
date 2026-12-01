@@ -33,19 +33,6 @@ impl TargetingKind {
     }
 }
 
-/// CR 603.2: "your/their Nth [filtered] spell/card each turn", or with
-/// `any_player` "the Nth [filtered] spell of a turn": the event triggers only
-/// when it is the `nth` matching event of the current turn, counted from the
-/// turn's start whether or not the source was on the battlefield then.
-/// Events of the event's player count, or of every player with `any_player`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct TurnOrdinal {
-    pub nth: u32,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub any_player: bool,
-}
-
 /// CR 603.2c, 700.1: which matching members make one occurrence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -65,8 +52,6 @@ pub enum BlockingSubject {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EventPattern {
-    /// CR 714.2b-c: an independent chapter ability of the source Saga.
-    SagaChapter { number: u32 },
     /// CR 122.1, 122.6–7: one actual change crosses a specified count on a
     /// permanent, including counters the permanent was given as it entered.
     CounterThreshold {
@@ -118,8 +103,6 @@ pub enum EventPattern {
     Cast {
         caster: PlayerExpr,
         spell: Pred,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        nth: Option<TurnOrdinal>,
         /// CR 115.1, 601.2c: "a spell that targets this [permanent]": the
         /// source is among the permanents the spell targets as it becomes
         /// cast.
@@ -144,18 +127,10 @@ pub enum EventPattern {
         kind: TargetingKind,
     },
     /// CR 121.1–2: a player successfully draws one card.
-    Draws {
-        player: PlayerExpr,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        nth: Option<TurnOrdinal>,
-    },
+    Draws { player: PlayerExpr },
     /// CR 119.9, 120.3f: a source causes a player to gain a positive amount
     /// of life; each source's gain is its own event.
-    GainsLife {
-        player: PlayerExpr,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        nth: Option<TurnOrdinal>,
-    },
+    GainsLife { player: PlayerExpr },
     /// CR 701.21a: a player sacrifices a permanent, matched on the
     /// battlefield immediately before the event (CR 603.10a).
     Sacrifices { player: PlayerExpr, object: Pred },
@@ -170,10 +145,6 @@ pub enum EventPattern {
         card: Pred,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         cycled: bool,
-        /// CR 603.2: with `cycled`, "cycle [a card] for the first time each
-        /// turn" counts the event player's cycles this turn.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        nth: Option<TurnOrdinal>,
     },
     /// CR 603.6c, 603.10a: a permanent moves from the battlefield to another
     /// zone, matched on the battlefield immediately before the move.
@@ -248,7 +219,7 @@ impl EventPattern {
         match self {
             Self::AnyOf { first, second } => first.casts_source() && second.casts_source(),
             event => {
-                matches!(event, Self::Cast { caster, spell, nth: None, targets_source: false, target }
+                matches!(event, Self::Cast { caster, spell, targets_source: false, target }
                 if *caster == PlayerExpr::you(Context::Triggered)
                     && *spell == Pred::source() && target.is_empty())
             }
@@ -279,21 +250,8 @@ impl EventPattern {
         }
     }
 
-    /// The turn ordinal this event is counted against, if any.
-    pub fn nth(&self) -> Option<TurnOrdinal> {
-        match self {
-            Self::Cast { nth, .. }
-            | Self::Draws { nth, .. }
-            | Self::GainsLife { nth, .. }
-            | Self::Discards { nth, .. } => *nth,
-            _ => None,
-        }
-    }
-
-    /// Stable reporting vocabulary, independent of the serde representation.
     pub fn reporting_key(&self) -> &'static str {
         match self {
-            Self::SagaChapter { .. } => "saga_chapter",
             Self::CounterThreshold { .. } => "counter_threshold",
             Self::Enters { .. } => "enters",
             Self::Dies { .. } => "dies",
@@ -443,8 +401,7 @@ impl EventPattern {
             | Self::AttacksUnblocked { attacker } => Some(attacker),
             Self::Cast { spell, .. } | Self::ManaSpent { spell } => Some(spell),
             Self::DealsDamage { source, .. } => Some(source),
-            Self::SagaChapter { .. }
-            | Self::StepBegins { .. }
+            Self::StepBegins { .. }
             | Self::Draws { .. }
             | Self::GainsLife { .. }
             | Self::AttachedPlayerAttacked
@@ -624,7 +581,7 @@ fn event_atom(atom: &Atom, depth: usize) -> Result<(), KirError> {
         | Atom::Counters { .. }
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
-        | Atom::ControllerTookSourceCombatDamage {} => false,
+        | Atom::History { .. } => false,
     };
     if ok {
         Ok(())
@@ -713,17 +670,13 @@ fn check_event_branches(
                 ))
             };
         }
-        EventPattern::SagaChapter { number: 0 } => {
-            return Err(KirError::Unaudited("zero chapter number".into()));
-        }
         EventPattern::CounterThreshold {
             counter, threshold, ..
         } if *threshold == 0 || !counter.admitted() => {
             return Err(KirError::Unaudited("counter threshold".into()));
         }
-        // Chapter numbering and spending a unit name an independent
-        // ability slot, not a predicate in a disjunction (CR 106.6, 714.2b).
-        EventPattern::SagaChapter { .. } | EventPattern::ManaSpent { .. } if depth > 0 => {
+        // Spending a unit names an independent ability slot (CR 106.6).
+        EventPattern::ManaSpent { .. } if depth > 0 => {
             return Err(KirError::Scope(
                 "event requires its own ability slot".into(),
             ));
@@ -749,36 +702,6 @@ fn check_event_branches(
         && (*count == 0 || *cmp == Cmp::AtMost)
     {
         return Err(KirError::Unaudited("attack declaration count".into()));
-    }
-    // CR 603.2: the first four ordinals are printed; "the Nth ... of a
-    // turn" counts every caster's spells, so it names each caster.
-    if let Some(nth) = pattern.nth()
-        && (!(1..=4).contains(&nth.nth)
-            || (nth.any_player
-                && !matches!(
-                    pattern,
-                    EventPattern::Cast {
-                        caster: PlayerExpr::EachPlayer,
-                        ..
-                    }
-                )))
-    {
-        return Err(KirError::Unaudited("event turn ordinal".into()));
-    }
-    // The ledger counts every cycle, so an ordinal discard is an unfiltered
-    // cycle ("another card" excludes nothing a battlefield source cycles).
-    if let EventPattern::Discards {
-        nth: Some(ordinal),
-        cycled,
-        card,
-        ..
-    } = pattern
-        && (!*cycled
-            || ordinal.any_player
-            || card.reads_characteristics()
-            || card.is_ref(Ref::Source))
-    {
-        return Err(KirError::Unaudited("discard turn ordinal".into()));
     }
     // CR 601.2c: a cast spell's targeted permanent is read as the spell
     // becomes cast; "this permanent" is `targets_source`.
@@ -935,49 +858,15 @@ fn mentions(pred: &Pred, object: Ref) -> bool {
     )
 }
 
-/// Exact measurements from the current turn (CR 601.2i, 508.1, 700.4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum TurnFact {
-    Attacked,
-    CreatureDied,
-    CreatureDiedUnderYourControl,
-    PermanentLeftUnderYourControl,
-    SpellsCast,
-    NoncreatureSpellsCast,
-    SpellsCastFromHand,
-    SpellsCastFromGraveyard,
-    AbilitiesActivatedFromGraveyard,
-    CardsDrawn,
-    LifeGained,
-    ArtifactsEnteredUnderYourControl,
-    CreaturesEnteredUnderYourControl,
-    CreaturesEnteredUnderOpponentsControl,
-    NonlandPermanentsEnteredUnderYourControl,
-    /// CR 111.2: tokens this player created this turn.
-    TokensCreated,
-    /// CR 601.2i: instant and sorcery spells this player cast this turn.
-    InstantOrSorcerySpellsCast,
-}
-
 /// The intervening "if" clauses a triggered ability can check (CR 603.4).
 /// Each one names one audited evaluation the rules core performs when the
 /// event occurs and again as the ability resolves.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Intervening {
-    TurnHistory {
-        fact: TurnFact,
+    History {
+        query: Box<HistoryQuery>,
         cmp: Cmp,
         value: Quantity,
-    },
-    /// "if you cast it": the entering source came from a spell its
-    /// controller cast (CR 603.4, 400.7).
-    SourceCastByController,
-    /// "if its evoke cost was paid": the entering source came from a spell
-    /// whose caster announced and paid this alternative cost (CR 702.74a,
-    /// 603.4, 400.7).
-    SourceCostPaid {
-        identity: String,
     },
     /// "if you have no cards in hand" (CR 402).
     ControllerHandEmpty,
@@ -1123,19 +1012,10 @@ impl Intervening {
     pub fn condition(&self) -> Cond {
         let you = PlayerExpr::you(Context::Triggered);
         match self {
-            Self::TurnHistory { fact, cmp, value } => Cond::TurnHistory {
-                fact: *fact,
-                cmp: *cmp,
-                value: value.clone(),
-            },
+            Self::History { query, cmp, value } => {
+                query.as_ref().clone().compare(*cmp, value.clone())
+            }
             Self::BoardCountComparison(comparison) => comparison.condition(Context::Triggered),
-            Self::SourceCastByController => Cond::CastBy {
-                object: Ref::Source,
-                caster: you,
-            },
-            Self::SourceCostPaid { identity } => Cond::CostPaid {
-                identity: identity.clone(),
-            },
             Self::ControllerHandEmpty => Cond::Compare {
                 left: Amount::Count {
                     set: SetExpr::Matching {
@@ -1259,22 +1139,35 @@ impl Intervening {
                 }
                 Self::ControlsGreatestManaValue { kind: *kind }
             }
-            Cond::TurnHistory { fact, cmp, value }
-                if !value.is_negative()
-                    && (*fact != TurnFact::CreaturesEnteredUnderOpponentsControl
-                        || (*cmp == Cmp::AtLeast && *value == Quantity::from(1))) =>
+            Cond::Compare {
+                left: Amount::History { query },
+                cmp,
+                right: Amount::Fixed { value },
+            } if !value.is_negative()
+                && !matches!(
+                    query.player,
+                    HistoryPlayer::CandidateController | HistoryPlayer::EventPlayer
+                )
+                && matches!(
+                    query.window,
+                    HistoryWindow::Turn
+                        | HistoryWindow::PreviousTurn
+                        | HistoryWindow::Combat
+                        | HistoryWindow::CommittedCast
+                )
+                && (query.window != HistoryWindow::CommittedCast
+                    || (*cmp == Cmp::AtLeast
+                        && *value == Quantity::from(1)
+                        && (**query == HistoryQuery::own_cast()
+                            || **query == HistoryQuery::paid_cost(crate::EVOKE_COST)))) =>
             {
-                Self::TurnHistory {
-                    fact: *fact,
+                query.check()?;
+                Self::History {
+                    query: query.clone(),
                     cmp: *cmp,
                     value: value.clone(),
                 }
             }
-            Cond::CastBy { .. } => Self::SourceCastByController,
-            // CR 702.74a: the one reviewed entry cost an intervening clause reads.
-            Cond::CostPaid { identity } if identity == crate::EVOKE_COST => Self::SourceCostPaid {
-                identity: identity.clone(),
-            },
             Cond::AnyPlayer { .. } | Cond::Not { .. } => Self::BoardCountComparison(
                 BoardCountComparison::of(condition, Context::Triggered)
                     .ok_or_else(|| KirError::Unaudited("intervening board comparison".into()))?,
@@ -1388,7 +1281,7 @@ impl Intervening {
             return self.admits(first) && self.admits(second);
         }
         match self {
-            Self::SourceCastByController | Self::SourceCostPaid { .. } => {
+            Self::History { query, .. } if query.window == HistoryWindow::CommittedCast => {
                 *pattern == EventPattern::self_enters()
             }
             _ if matches!(pattern, EventPattern::BecomesTarget { .. }) => false,

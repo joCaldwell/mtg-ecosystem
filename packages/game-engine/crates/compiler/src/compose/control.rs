@@ -665,6 +665,12 @@ impl Site<'_> {
     /// CR 608.2c, 109.5: a board condition the continuation reads.
     fn condition(&self, path: &str, condition: &ast::Condition) -> Result<Cond, Failure> {
         use ast::Condition as C;
+        if self.context == Context::Spell
+            && let Some(check) =
+                super::turn_facts::spell_cast(condition, kir::HistoryWindow::CommittedCast)
+        {
+            return Ok(check.query.compare(check.cmp, check.value));
+        }
         match condition {
             C::Not(clause) => Ok(Cond::Not {
                 condition: Box::new(self.condition(&format!("{path}/of"), &clause.of)?),
@@ -713,11 +719,15 @@ impl Site<'_> {
                     return reject("graveyard_history_shape");
                 }
                 let (cmp, value) = compare_fixed(&clause.comparison)?;
-                Ok(Cond::TurnHistory {
-                    fact: kir::TurnFact::SpellsCastFromGraveyard,
-                    cmp,
-                    value,
-                })
+                Ok(kir::HistoryQuery::casts(
+                    kir::HistoryWindow::Turn,
+                    kir::HistoryPlayer::Controller,
+                    kir::HistoryCast {
+                        from: Some(kir::HistoryZone::Graveyard),
+                        ..kir::HistoryCast::default()
+                    },
+                )
+                .compare(cmp, value))
             }
             C::PlayerActionHistory(clause)
                 if matches!(clause.who.as_ref(), ast::PlayerRef::You(_))
@@ -740,11 +750,14 @@ impl Site<'_> {
                     return reject("graveyard_history_shape");
                 }
                 let (cmp, value) = compare_fixed(&clause.comparison)?;
-                Ok(Cond::TurnHistory {
-                    fact: kir::TurnFact::AbilitiesActivatedFromGraveyard,
-                    cmp,
-                    value,
-                })
+                Ok(kir::HistoryQuery::count(
+                    kir::HistoryWindow::Turn,
+                    kir::HistoryEvent::Activate {
+                        from: kir::HistoryZone::Graveyard,
+                    },
+                    kir::HistoryPlayer::Controller,
+                )
+                .compare(cmp, value))
             }
             // CR 608.2h: "if it was a creature card" reads the announced
             // graveyard incarnation, even after the preceding exile.
@@ -795,9 +808,8 @@ impl Site<'_> {
                     && clause.comparison.op == ast::ComparisonOp::Ge
                     && is_one(&clause.comparison.value) =>
             {
-                Ok(Cond::CostPaid {
-                    identity: mtg_contracts::KICKER_COST.into(),
-                })
+                Ok(kir::HistoryQuery::paid_cost(mtg_contracts::KICKER_COST)
+                    .compare(Cmp::AtLeast, 1.into()))
             }
             C::YouDo(_) | C::YouDont(_) => reject("you_do"),
             other => Err(unsupported(

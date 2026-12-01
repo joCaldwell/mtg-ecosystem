@@ -4,6 +4,9 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "amount", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Amount {
+    History {
+        query: Box<HistoryQuery>,
+    },
     Fixed {
         value: Quantity,
     },
@@ -68,28 +71,6 @@ pub enum Amount {
     BlockersOf {
         object: Ref,
         beyond: u32,
-    },
-    /// CR 702.121a, 508.1: the number of opponents of the invocation's
-    /// controller that player declared a creature attacking this combat.
-    /// A creature put onto the battlefield attacking never attacked
-    /// (CR 508.4).
-    OpponentsAttacked {},
-    /// CR 202.3, 601.2i: the total mana value of the spells `caster` cast
-    /// this turn other than the resolving spell.
-    OtherCastsManaValue {
-        caster: PlayerExpr,
-    },
-    /// CR 601.2i, 903.8: completed commander casts by one player from
-    /// the command zone during this game.
-    CommandZoneCasts {
-        player: PlayerExpr,
-    },
-    /// CR 601.2i, 608.2h: completed casts by one player this turn.
-    TurnCasts {
-        player: PlayerExpr,
-        /// Read the history through the triggering cast (CR 603.2).
-        #[serde(default, skip_serializing_if = "super::is_false")]
-        through_event: bool,
     },
     /// CR 107.1, 208.2a: the sum of two or more numbers.
     Sum {
@@ -206,7 +187,7 @@ impl Amount {
             | Self::Devotion { .. }
             | Self::CountersOn { .. }
             | Self::BlockersOf { .. }
-            | Self::OpponentsAttacked {}
+            | Self::History { .. }
             | Self::CountPlayers { .. } => true,
             Self::Times { of, .. } => of.is_resolution_count(),
             _ => false,

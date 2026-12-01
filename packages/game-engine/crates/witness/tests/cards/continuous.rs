@@ -48,6 +48,9 @@ const LEAP: &str = record!("e89a3ce0-6b38-4326-a7af-8575af371baa");
 const SYLVAN_AWAKENING: &str = record!("66b46257-b64c-4672-bf47-12bf0bcd6f8f");
 const SKILLED_ANIMATOR: &str = record!("6e51a0b2-e07f-4c9d-b055-dd1dcd2e29d4");
 const GRIM_CAPTAINS_LOCKER: &str = record!("29931e18-9dac-46fe-b9a4-72d838d79882");
+const AMARANTHINE_WALL: &str = record!("3c9fcda6-3ebc-4f9d-9f73-2bb4252d9420");
+const ONE_WITH_THE_STARS: &str = record!("0ab43fc3-53ec-4686-873d-8dbeee2634f4");
+const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
 
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);
@@ -358,6 +361,65 @@ fn lane4_characteristics_end_when_the_exact_source_leaves() {
             .has_type(CardKind::Creature)
     );
     checked(&g);
+}
+
+#[test]
+fn cor4_a_noncreature_source_gains_indestructible_and_publishes_its_keywords() {
+    // CR 613.1f: the Wall can gain an ability as an enchantment. It also
+    // keeps the flying that Leap granted when it was a legal creature target.
+    let mut g = with(
+        board(&[AMARANTHINE_WALL, ONE_WITH_THE_STARS, DISENCHANT, LEAP]).seats(2),
+        &[
+            ("Amaranthine Wall", 0, false),
+            ("One with the Stars", 0, true),
+            ("Leap", 0, true),
+            ("Disenchant", 0, true),
+            ("Island", 0, false),
+            ("Island", 0, false),
+            ("Forest", 0, false),
+            ("Forest", 0, false),
+            ("Island", 0, false),
+            ("Plains", 0, false),
+            ("Forest", 0, false),
+            ("Forest", 0, false),
+            ("Forest", 0, false),
+        ],
+    );
+    let wall = object(&g, 0);
+    cast_on(&mut g, 2, &[target(wall)], &[8]);
+    cast_on(&mut g, 1, &[target(wall)], &[4, 5, 6, 7]);
+    let c = g.characteristics(wall).unwrap();
+    assert_eq!(c.kind, CardKind::Enchantment);
+    assert_eq!(c.power, None);
+    assert!(keywords(&g, wall).contains(&KeywordAbility::Flying));
+
+    Driver::cast(&mut g, CardId(3));
+    Driver::pick_object(&mut g, wall);
+    Driver::pay(&mut g, &[9, 10]);
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object: wall,
+            ability: 0,
+        },
+    );
+    Driver::pay(&mut g, &[11, 12]);
+    while g.state.rules.stack.len() == 2 {
+        Driver::pass(&mut g);
+        Driver::request(&mut g, u64::MAX);
+    }
+    assert_eq!(g.state.rules.stack.len(), 1);
+    assert!(
+        g.current_keywords(wall)
+            .contains(&KeywordAbility::Indestructible)
+    );
+    assert!(keywords(&g, wall).contains(&KeywordAbility::Indestructible));
+    checked(&g);
+    let snapshot = g.snapshot().unwrap();
+    let mut restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
+    assert_eq!(keywords(&restored, wall), keywords(&g, wall));
+    settle(&mut restored, &[]);
+    assert_eq!(restored.current(wall).unwrap().zone, Zone::Battlefield);
 }
 
 #[test]

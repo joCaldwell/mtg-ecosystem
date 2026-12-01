@@ -31,7 +31,6 @@ fn event_alternatives_check_each_branch_and_intersect_scalar_roles() {
     let own_cast = EventPattern::Cast {
         caster: PlayerExpr::you(Context::Triggered),
         spell: Pred::source(),
-        nth: None,
         targets_source: false,
         target: Pred::default(),
     };
@@ -199,7 +198,6 @@ fn event_players_exist_only_for_events_that_supply_the_role() {
     let cast = TriggerCondition::on(EventPattern::Cast {
         caster: PlayerExpr::EachPlayer,
         spell: Pred::default(),
-        nth: None,
         targets_source: false,
         target: Pred::default(),
     });
@@ -449,9 +447,9 @@ fn control_checks_branches_bindings_payments_and_capabilities() {
             conditions: vec![
                 Cond::Exists { set },
                 Cond::Not {
-                    condition: Box::new(Cond::CostPaid {
-                        identity: "kicker".into(),
-                    }),
+                    condition: Box::new(
+                        HistoryQuery::paid_cost("kicker").compare(Cmp::AtLeast, 1.into()),
+                    ),
                 },
                 Cond::Compare {
                     left: Amount::announced_x(),
@@ -1127,9 +1125,7 @@ fn capabilities_include_the_continuation_and_its_leaves() {
         node: Box::new(Node::Seq(vec![
             gain(PlayerExpr::target(0), Amount::fixed(1)),
             Node::If {
-                condition: Cond::CostPaid {
-                    identity: "kicker".into(),
-                },
+                condition: HistoryQuery::paid_cost("kicker").compare(Cmp::AtLeast, 1.into()),
                 then: Box::new(Node::Do(Verb::LoseLife {
                     player: PlayerExpr::target(0),
                     amount: Amount::fixed(1),
@@ -1454,6 +1450,7 @@ fn a_definition_earns_the_meet_over_its_surfaces_and_execution() {
     // definition at executes, whatever its surfaces earned.
     bears.keywords.clear();
     bears.triggered.push(crate::TriggeredAbility {
+        chapter: None,
         modal: None,
         functioning_zone: crate::FunctioningZone::Battlefield,
         condition: TriggerCondition::on(EventPattern::self_enters()),
@@ -1832,7 +1829,6 @@ fn event_patterns_admit_only_what_collection_and_recovery_agree_on() {
             EventPattern::Cast {
                 caster: PlayerExpr::EachPlayer,
                 spell: Pred(vec![status.clone()]),
-                nth: None,
                 targets_source: false,
                 target: Pred::default(),
             },
@@ -1957,17 +1953,25 @@ fn resolved_prevention_source_filters_reject_object_identity() {
 /// change outcome once its measure is clamped is not admitted.
 #[test]
 fn activation_conditions_admit_only_exact_comparisons() {
-    let history = |fact, cmp, value: i64| Cond::TurnHistory {
-        fact,
-        cmp,
-        value: value.into(),
+    let life_gained = HistoryQuery {
+        window: HistoryWindow::Turn,
+        player: HistoryPlayer::Controller,
+        event: HistoryEvent::Life { gain: true },
+        aggregate: HistoryAggregate::Sum {
+            field: HistoryField::Amount {},
+        },
     };
-    assert!(ActivationCondition::of(&history(TurnFact::LifeGained, Cmp::AtLeast, 1)).is_ok());
-    assert!(ActivationCondition::of(&history(TurnFact::LifeGained, Cmp::Exactly, 4)).is_err());
-    assert!(ActivationCondition::of(&history(TurnFact::LifeGained, Cmp::AtMost, 4)).is_err());
-    assert!(ActivationCondition::of(&history(TurnFact::SpellsCast, Cmp::Exactly, 2)).is_ok());
+    let casts = HistoryQuery::casts(
+        HistoryWindow::Turn,
+        HistoryPlayer::Controller,
+        HistoryCast::default(),
+    );
+    assert!(ActivationCondition::of(&life_gained.clone().compare(Cmp::AtLeast, 1.into())).is_ok());
+    assert!(ActivationCondition::of(&life_gained.clone().compare(Cmp::Exactly, 4.into())).is_err());
+    assert!(ActivationCondition::of(&life_gained.compare(Cmp::AtMost, 4.into())).is_err());
+    assert!(ActivationCondition::of(&casts.clone().compare(Cmp::Exactly, 2.into())).is_ok());
     let beyond = i64::from(u32::MAX) + 1;
-    assert!(ActivationCondition::of(&history(TurnFact::SpellsCast, Cmp::AtLeast, beyond)).is_err());
+    assert!(ActivationCondition::of(&casts.compare(Cmp::AtLeast, beyond.into())).is_err());
     let life = |value: i64| Cond::Measured {
         measure: Measure::LifeAboveStarting {},
         cmp: Cmp::AtLeast,

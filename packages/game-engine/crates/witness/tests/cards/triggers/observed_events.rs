@@ -163,10 +163,9 @@ fn observed_events_guardian_rechecks_commander_at_resolution() {
         else {
             unreachable!();
         };
-        *match_condition = Some(InterveningCheck::BattlefieldCount {
-            controller: PlayerId(0),
-            count: 0,
+        *match_condition = Some(ConditionEvidence {
             passed: true,
+            observed: vec![Observed::Value(0.into())],
         });
         assert_forgery_rejected(&g, forged, "invalid trigger match condition proof");
         if bounce {
@@ -437,11 +436,26 @@ fn observed_events_warhound_compares_each_opponents_lands_separately() {
             else {
                 unreachable!();
             };
-            let Some(InterveningCheck::BoardCountComparison { own, .. }) = match_condition else {
-                unreachable!();
-            };
-            *own = 3;
+            // Every board count read as zero: no opponent controls more.
+            for observed in &mut match_condition.as_mut().unwrap().observed {
+                if let Observed::Value(count) = observed {
+                    *count = 0.into();
+                }
+            }
             assert_forgery_rejected(&g, forged, "invalid trigger match condition proof");
+
+            // CR 800.4a, 603.4: the opponent ahead leaves while the trigger
+            // waits. The players its match read stay valid evidence, and the
+            // resolution check reads only the opponents still in the game.
+            let mut left = g.fork();
+            left.concede(PlayerId(1)).unwrap();
+            checked(&left);
+            settle(&mut left);
+            assert_eq!(
+                left.current(plains).unwrap().zone,
+                Zone::Library { owner: PlayerId(0) }
+            );
+            assert_eq!(intervening(&left, source), [(true, true), (false, false)]);
 
             drive(&mut g, &[], |g| {
                 g.decision_for(PlayerId(0)).is_ok_and(|decision| {

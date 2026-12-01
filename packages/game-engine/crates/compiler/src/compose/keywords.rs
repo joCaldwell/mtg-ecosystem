@@ -1018,6 +1018,7 @@ pub(super) fn token_equipment(
         ),
     ];
     Ok(TriggeredAbility {
+        chapter: None,
         functioning_zone: FunctioningZone::Battlefield,
         condition: TriggerCondition::on(EventPattern::self_enters()),
         modal: None,
@@ -2202,6 +2203,7 @@ pub(super) fn ward_printed(
 
 fn trigger_on(pattern: EventPattern, program: SpellProgram) -> TriggeredAbility {
     TriggeredAbility {
+        chapter: None,
         modal: None,
         functioning_zone: if pattern.casts_source() {
             FunctioningZone::Stack
@@ -2211,6 +2213,7 @@ fn trigger_on(pattern: EventPattern, program: SpellProgram) -> TriggeredAbility 
         condition: TriggerCondition::Event {
             pattern,
             intervening_if: None,
+            match_if: None,
             once_each_turn: false,
             your_turn: false,
         },
@@ -2294,10 +2297,14 @@ pub(super) fn triggered(
                 Node::Do(Verb::CopySpell {
                     what: Ref::Source,
                     count: kir::Amount::Difference {
-                        minuend: Box::new(kir::Amount::TurnCasts {
-                            player: PlayerExpr::EachPlayer,
-                            through_event: true,
-                        }),
+                        minuend: Box::new(
+                            kir::HistoryQuery::casts(
+                                kir::HistoryWindow::EventPrefix,
+                                kir::HistoryPlayer::Any,
+                                kir::HistoryCast::default(),
+                            )
+                            .amount(),
+                        ),
                         subtrahend: Box::new(kir::Amount::fixed(1)),
                     },
                     may_retarget: true,
@@ -2307,7 +2314,6 @@ pub(super) fn triggered(
             EventPattern::Cast {
                 caster: PlayerExpr::you(Context::Triggered),
                 spell: Pred::source(),
-                nth: None,
                 targets_source: false,
                 target: Pred::default(),
             }
@@ -2343,7 +2349,6 @@ pub(super) fn triggered(
             EventPattern::Cast {
                 caster: you,
                 spell: Pred::source(),
-                nth: None,
                 targets_source: false,
                 target: Pred::default(),
             }
@@ -2380,7 +2385,6 @@ pub(super) fn triggered(
             EventPattern::Cast {
                 caster: you,
                 spell: Pred::default(),
-                nth: None,
                 targets_source: false,
                 target: Pred::default(),
             }
@@ -2394,7 +2398,6 @@ pub(super) fn triggered(
                 spell: Pred(vec![Atom::NotType {
                     kind: CardKind::Creature,
                 }]),
-                nth: None,
                 targets_source: false,
                 target: Pred::default(),
             }
@@ -2571,7 +2574,20 @@ pub(super) fn triggered(
         // combat", counted as the ability resolves.
         "melee" if creature => {
             program.instructions.push(kernel(
-                counted_pump(this, kir::Amount::OpponentsAttacked {}),
+                counted_pump(
+                    this,
+                    kir::HistoryQuery {
+                        window: kir::HistoryWindow::Combat,
+                        player: kir::HistoryPlayer::Controller,
+                        event: kir::HistoryEvent::CombatDeclaration {
+                            role: kir::HistoryCombatRole::Attacker,
+                            participant: Pred::default(),
+                            defender: Some(kir::HistoryPlayer::Opponents),
+                        },
+                        aggregate: kir::HistoryAggregate::DistinctDefenders {},
+                    }
+                    .amount(),
+                ),
                 block,
             ));
             EventPattern::Attacks {

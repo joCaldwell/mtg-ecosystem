@@ -14,9 +14,9 @@ pub(in crate::engine) enum PlayPermissionId {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(in crate::engine) struct PlayPermissionUse {
-    pub permission: PlayPermissionId,
-    pub count: u32,
+pub struct PlayPermissionUse {
+    pub(super) permission: PlayPermissionId,
+    pub(super) count: u32,
 }
 
 enum PlayScope<'a> {
@@ -1111,8 +1111,7 @@ impl RulesTxn {
     }
 
     fn permission_uses(&self, player: PlayerId, permission: PlayPermissionId) -> u32 {
-        self.state.rules.cast_history[player.0 as usize]
-            .play_permission_uses
+        self.state.rules.play_permission_uses[player.0 as usize]
             .iter()
             .find(|used| used.permission == permission)
             .map_or(0, |used| used.count)
@@ -1156,8 +1155,7 @@ impl RulesTxn {
         if used >= limit.maximum {
             return Err("cast permission use limit reached".into());
         }
-        let uses =
-            &mut self.rules_mut().cast_history[entry.controller.0 as usize].play_permission_uses;
+        let uses = &mut self.rules_mut().play_permission_uses[entry.controller.0 as usize];
         match uses.binary_search_by_key(&permission, |used| used.permission) {
             Ok(index) => uses[index].count = used + 1,
             Err(index) => uses.insert(

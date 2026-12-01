@@ -5,6 +5,7 @@
 //! Pinned CR 507.1, 508.3a, 603.2, 603.3b, 603.4, 603.6a, 603.10a, 700.4,
 //! 704.5m: https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{EventPattern, Tiers, definition_tiers};
+use mtg_core::HistoryFact;
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -185,7 +186,7 @@ fn intervening(g: &Game, source: ObjectId) -> Vec<(bool, bool)> {
                 ..
             } if *s == source => Some((
                 matches!(stage, InterveningStage::Match { .. }),
-                check.passed(),
+                check.passed,
             )),
             _ => None,
         })
@@ -743,9 +744,7 @@ fn another_sources_spell_damage_triggers_an_identity_observer() {
     assert_eq!(*assigned, 3.into());
     assert!(replacements.is_empty());
     assert!(
-        g.state.rules.cast_history[1]
-            .combat_damage_sources
-            .is_empty()
+        !turn_history(&g, 1).any(|fact| matches!(fact, HistoryFact::Damaged { combat: true, .. }))
     );
     // Bolt left the hand; the observer drew one card.
     assert_eq!(hand(&g, 0), before);
@@ -1098,12 +1097,15 @@ fn lane_d_skullflayer_checks_only_creature_cards_in_its_controllers_graveyard() 
         assert_eq!(triggered(&g), creatures == 3);
         if creatures == 3 {
             checked(&g);
+            // A count below the threshold, one beyond the cards the
+            // controller owns, a value of the wrong kind, an absent read,
+            // and a failed check.
             for (observed, passed) in [
-                (ControllerMeasurement::GraveyardCount(2), true),
-                (ControllerMeasurement::GraveyardCount(5), true),
-                (ControllerMeasurement::GraveyardCount(100), true),
-                (ControllerMeasurement::HandCount(3), true),
-                (ControllerMeasurement::GraveyardCount(2), false),
+                (Observed::Value(2.into()), true),
+                (Observed::Value(100.into()), true),
+                (Observed::Members(vec![PlayerId(0)]), true),
+                (Observed::Absent, true),
+                (Observed::Value(2.into()), false),
             ] {
                 let mut forged: Snapshot = strict_read(&g.snapshot().unwrap()).unwrap();
                 let StackKind::Triggered {
@@ -1112,13 +1114,36 @@ fn lane_d_skullflayer_checks_only_creature_cards_in_its_controllers_graveyard() 
                 else {
                     unreachable!();
                 };
-                *match_condition = Some(InterveningCheck::ControllerComparison {
-                    controller: PlayerId(0),
-                    observed,
+                *match_condition = Some(ConditionEvidence {
                     passed,
+                    observed: vec![observed],
                 });
                 assert_forgery_rejected(&g, forged, "invalid trigger match condition proof");
             }
+            // The graveyard shrinks while the trigger waits: the count its
+            // match read stays a possible one, so the state validates, and
+            // the resolution check reads the smaller count (CR 603.4).
+            let mut shrunk = g.fork();
+            let bear = Driver::object(&shrunk, 3);
+            assert_eq!(
+                shrunk.state.rules.objects[&CardId(3)].zone,
+                Zone::Graveyard { owner: PlayerId(0) }
+            );
+            shrunk
+                .commit_batch(
+                    BatchCause::Fixture,
+                    EventGroup::Occurrence {
+                        proposed: ProposedEvent::Move {
+                            object: bear,
+                            destination: Zone::Exile,
+                        },
+                    },
+                )
+                .unwrap();
+            shrunk.validate_state().unwrap();
+            drive(&mut shrunk, &[], |g| g.state.rules.stack.is_empty());
+            shrunk.validate_state().unwrap();
+            assert_eq!(shrunk.current(source).unwrap().plus_one_counters, 0.into());
             settle(&mut g);
         }
         assert_eq!(

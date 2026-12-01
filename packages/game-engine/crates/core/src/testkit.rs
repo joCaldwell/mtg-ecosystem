@@ -17,6 +17,23 @@ pub use driver::{Driver, JournalCase, assert_recoverable};
 pub use mtg_contracts::kir::{Amount, Context, EventPlayerRole, PlayerExpr, Ref, SetExpr, Verb};
 pub use mtg_contracts::*;
 
+/// Facts committed for one seat in the current turn, including facts for
+/// seats that have left the game.
+pub fn turn_history(
+    game: &Game,
+    player: usize,
+) -> impl Iterator<Item = &history_query::HistoryFact> {
+    game.state
+        .rules
+        .history
+        .records
+        .iter()
+        .filter(move |row| {
+            row.turn == game.state.rules.turn.number && usize::from(row.player.0) == player
+        })
+        .map(|row| &row.fact)
+}
+
 /// Construct a private rules witness from validated definitions and an explicit board.
 pub fn witness_scenario(catalog: Catalog, config: ScenarioConfig) -> Prepared {
     catalog.validate().expect("valid witness catalog");
@@ -173,7 +190,7 @@ pub trait GameTestkit {
     fn check_resolution_condition(
         &mut self,
         stack: &StackInstance,
-    ) -> Result<Option<InterveningCheck>, String>;
+    ) -> Result<Option<ConditionEvidence>, String>;
     fn check_stack_capacity(&mut self, additional: usize) -> Result<(), String>;
     fn collect_cast_triggers(&mut self, entry: &StackInstance) -> Result<(), String>;
     /// The single writer's actuals for `occurrences` against `before`, and
@@ -598,14 +615,14 @@ impl GameTestkit for Game {
     fn check_resolution_condition(
         &mut self,
         stack: &StackInstance,
-    ) -> Result<Option<InterveningCheck>, String> {
+    ) -> Result<Option<ConditionEvidence>, String> {
         RulesTxn::check_resolution_condition(self, stack)
     }
     fn check_stack_capacity(&mut self, additional: usize) -> Result<(), String> {
         RulesTxn::check_stack_capacity(self, additional)
     }
     fn collect_cast_triggers(&mut self, entry: &StackInstance) -> Result<(), String> {
-        RulesTxn::collect_cast_triggers(self, entry, &[])
+        RulesTxn::collect_cast_triggers(self, entry)
     }
     fn canonical_actuals(
         &self,

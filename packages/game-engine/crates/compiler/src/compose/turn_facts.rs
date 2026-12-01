@@ -1,30 +1,29 @@
-//! The complete current-turn observations measured by
-//! `TurnCastHistory::measure` (CR 500, 601.2i, 508.1, 700.4). The caller
-//! supplies the controller. Shapes measuring a different subject, window,
-//! or a finer-grained fact than the ledger records are declined.
-
+//! Lower printed temporal clauses into queries over committed occurrences.
 use super::*;
-use kir::{Cmp, TurnFact};
+use kir::{
+    Cmp, HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryEvent, HistoryField,
+    HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone,
+};
 
 pub(super) struct Check {
-    pub fact: TurnFact,
+    pub query: HistoryQuery,
     pub cmp: Cmp,
     pub value: Quantity,
 }
 
 impl Check {
-    fn compared(fact: TurnFact, comparison: &ast::Comparison) -> Option<Self> {
+    fn compared(query: HistoryQuery, comparison: &ast::Comparison) -> Option<Self> {
         let (cmp, value) = fixed_comparison(comparison)?;
         Some(Self {
-            fact,
+            query,
             cmp,
             value: value.into(),
         })
     }
 
-    fn occurred(fact: TurnFact) -> Self {
+    fn occurred(query: HistoryQuery) -> Self {
         Self {
-            fact,
+            query,
             cmp: Cmp::AtLeast,
             value: 1.into(),
         }
@@ -51,7 +50,6 @@ fn fixed_comparison(comparison: &ast::Comparison) -> Option<(Cmp, i64)> {
 }
 
 pub(super) fn lower(condition: &ast::Condition) -> Option<Check> {
-    use TurnFact::*;
     use ast::Condition::*;
     match condition {
         ast::Condition::Attacked(clause) => {
@@ -67,7 +65,20 @@ pub(super) fn lower(condition: &ast::Condition) -> Option<Check> {
             };
             (matches!(who.as_ref(), ast::PlayerRef::You(_))
                 && *during == ast::PlayerFilterDamageHistoryWindowDuringDuring::ThisTurn)
-                .then(|| Check::occurred(TurnFact::Attacked))
+                .then(|| {
+                    Check::occurred(HistoryQuery {
+                        aggregate: HistoryAggregate::Exists {},
+                        ..HistoryQuery::count(
+                            HistoryWindow::Turn,
+                            HistoryEvent::CombatDeclaration {
+                                role: HistoryCombatRole::Attacker,
+                                participant: Pred::default(),
+                                defender: None,
+                            },
+                            HistoryPlayer::Controller,
+                        )
+                    })
+                })
         }
         LifeChange(clause) => {
             let ast::ConditionLifeChange {
@@ -82,7 +93,19 @@ pub(super) fn lower(condition: &ast::Condition) -> Option<Check> {
             {
                 return None;
             }
-            Check::compared(LifeGained, comparison)
+            Check::compared(
+                HistoryQuery {
+                    aggregate: HistoryAggregate::Sum {
+                        field: HistoryField::Amount {},
+                    },
+                    ..HistoryQuery::count(
+                        HistoryWindow::Turn,
+                        HistoryEvent::Life { gain: true },
+                        HistoryPlayer::Controller,
+                    )
+                },
+                comparison,
+            )
         }
         PlayerActionHistory(clause) => {
             let ast::ConditionPlayerActionHistory {
@@ -96,24 +119,58 @@ pub(super) fn lower(condition: &ast::Condition) -> Option<Check> {
             {
                 return None;
             }
-            let fact = match action.as_ref() {
+            let event = match action.as_ref() {
                 ast::PlayerHistoryAction::Variant2(action)
                     if action.action == ast::PlayerHistoryActionVariant2Action::Draw =>
                 {
-                    CardsDrawn
+                    HistoryEvent::Draw {}
                 }
                 ast::PlayerHistoryAction::Variant0(action)
                     if action.action == ast::PlayerHistoryActionVariant0Action::CreateToken
                         && Filter::of(&action.what)?
                             == Filter::class(ast::ObjectFilterCls::Token) =>
                 {
-                    TokensCreated
+                    HistoryEvent::CreateToken {}
                 }
                 _ => return None,
             };
-            Check::compared(fact, comparison)
+            Check::compared(
+                HistoryQuery::count(HistoryWindow::Turn, event, HistoryPlayer::Controller),
+                comparison,
+            )
         }
         CastCount(clause) => cast(clause),
+        CombatActionHistory(clause) => Some(Check::occurred(combat_declaration(clause)?)),
+        Conditions(clause) if clause.condition == ast::ConditionConditionsCondition::AnyOf => {
+            let [CombatActionHistory(a), CombatActionHistory(b)] = clause.conditions.as_slice()
+            else {
+                return None;
+            };
+            let mut query = combat_declaration(a)?;
+            let other = combat_declaration(b)?;
+            let (
+                HistoryEvent::CombatDeclaration {
+                    role, participant, ..
+                },
+                HistoryEvent::CombatDeclaration {
+                    role: other_role,
+                    participant: other_participant,
+                    ..
+                },
+            ) = (&mut query.event, other.event)
+            else {
+                return None;
+            };
+            if query.window != other.window
+                || *role == other_role
+                || *participant != other_participant
+            {
+                return None;
+            }
+            *role = HistoryCombatRole::Either;
+            Some(Check::occurred(query))
+        }
+        DamageHistory(clause) => damage(clause),
         Not(clause) => {
             let CastCount(casts) = clause.of.as_ref() else {
                 return None;
@@ -123,7 +180,7 @@ pub(super) fn lower(condition: &ast::Condition) -> Option<Check> {
                 return None;
             }
             Some(Check {
-                fact: check.fact,
+                query: check.query,
                 cmp: Cmp::Exactly,
                 value: 0.into(),
             })
@@ -187,7 +244,6 @@ impl Filter {
 
 fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
     use ast::ObjectFilterCls::Spell;
-    use kir::TurnFact::*;
     let ast::ConditionCastCount {
         who,
         what,
@@ -195,16 +251,27 @@ fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
         during,
         from,
     } = clause;
-    let ast::AmountPlayerActionCountWho::PlayerRef(player) = who.as_ref() else {
-        return None;
+    use ast::{AmountPlayerActionCountWho as Who, ConditionCastCountDuring as During, PlayerRef};
+    let window = match during {
+        During::ThisTurn => HistoryWindow::Turn,
+        During::LastTurn => HistoryWindow::PreviousTurn,
+        During::ThisGame => return None,
     };
-    if !matches!(player.as_ref(), ast::PlayerRef::You(_))
-        || *during != ast::ConditionCastCountDuring::ThisTurn
-    {
-        return None;
-    }
+    let (player, aggregate) = match who.as_ref() {
+        Who::PlayerRef(who) if matches!(who.as_ref(), PlayerRef::You(_)) => {
+            (HistoryPlayer::Controller, HistoryAggregate::Count {})
+        }
+        Who::AllPlayersCombined => (HistoryPlayer::Any, HistoryAggregate::Count {}),
+        Who::PlayerRef(who)
+            if matches!(who.as_ref(), PlayerRef::APlayer(_))
+                && matches!(comparison.op, ast::ComparisonOp::Ge | ast::ComparisonOp::Gt) =>
+        {
+            (HistoryPlayer::Any, HistoryAggregate::MaxCountPerPlayer {})
+        }
+        _ => return None,
+    };
     let filter = Filter::of(what)?;
-    let fact = match from.as_deref() {
+    let cast = match from.as_deref() {
         Some(ast::ZoneRef {
             zone: ast::Zone::Hand,
             owner: Some(owner),
@@ -215,16 +282,24 @@ fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
             ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your
         ) && filter == Filter::class(Spell) =>
         {
-            SpellsCastFromHand
+            HistoryCast {
+                from: Some(HistoryZone::OwnHand),
+                ..HistoryCast::default()
+            }
         }
-        None if filter == Filter::class(Spell) => SpellsCast,
+        None if filter == Filter::class(Spell) => HistoryCast::default(),
         None if filter
             == (Filter {
                 non_types: Some(vec!["creature".into()]),
                 ..Filter::class(Spell)
             }) =>
         {
-            NoncreatureSpellsCast
+            HistoryCast {
+                spell: Pred(vec![kir::Atom::NotType {
+                    kind: CardKind::Creature,
+                }]),
+                ..HistoryCast::default()
+            }
         }
         None if filter
             == (Filter {
@@ -235,17 +310,30 @@ fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
                 ..Filter::class(Spell)
             }) =>
         {
-            InstantOrSorcerySpellsCast
+            HistoryCast {
+                spell: Pred(vec![kir::Atom::AnyType {
+                    kinds: vec![CardKind::Instant, CardKind::Sorcery],
+                }]),
+                ..HistoryCast::default()
+            }
         }
         _ => return None,
     };
-    Check::compared(fact, comparison)
+    if cast.from == Some(HistoryZone::OwnHand) && player != HistoryPlayer::Controller {
+        return None;
+    }
+    Check::compared(
+        HistoryQuery {
+            aggregate,
+            ..HistoryQuery::casts(window, player, cast)
+        },
+        comparison,
+    )
 }
 
 fn zone_change(clause: &ast::ConditionZoneChangeHistory) -> Option<Check> {
     use ast::ConditionZoneChangeHistoryEvent::*;
     use ast::Zone::{Battlefield, Graveyard};
-    use kir::TurnFact::*;
     let ast::ConditionZoneChangeHistory {
         event,
         subject,
@@ -278,50 +366,245 @@ fn zone_change(clause: &ast::ConditionZoneChangeHistory) -> Option<Check> {
         None => None,
         _ => return None,
     };
-    let fact = match (event, destination) {
-        (Enters, Some(Battlefield)) if from.is_none() => match filter {
-            f if you && f == Filter::kind("artifact") => ArtifactsEnteredUnderYourControl,
-            f if you && f == Filter::kind("creature") => CreaturesEnteredUnderYourControl,
-            f if f == Filter::kind("creature")
-                && matches!(controller_at_move.as_deref(), Some(ast::PlayerRef::AnOpponent(_)))
-                // A count across opponents proves only the existential clause.
-                && cmp == (Cmp::AtLeast, 1) =>
-            {
-                CreaturesEnteredUnderOpponentsControl
-            }
-            f if you
-                && f == (Filter {
-                    non_types: Some(vec!["land".into()]),
-                    ..Filter::class(ast::ObjectFilterCls::Permanent)
-                }) =>
-            {
-                NonlandPermanentsEnteredUnderYourControl
-            }
-            _ => return None,
-        },
-        (Dies, Some(Graveyard)) if from_battlefield && filter == Filter::kind("creature") => {
-            // The ledger records whether a creature died, not how many.
-            match cmp {
-                (Cmp::AtLeast, 1) if you => CreatureDiedUnderYourControl,
-                (Cmp::AtLeast, 1) | (Cmp::Exactly, 0) if controller_at_move.is_none() => {
-                    CreatureDied
+    let kind = |kind| Pred(vec![kir::Atom::Type { kind }]);
+    let (from, to, object, player) = match (event, destination) {
+        (Enters, Some(Battlefield)) if from.is_none() => {
+            let (object, player) = match filter {
+                f if you && f == Filter::kind("artifact") => {
+                    (kind(CardKind::Artifact), HistoryPlayer::Controller)
+                }
+                f if you && f == Filter::kind("creature") => {
+                    (kind(CardKind::Creature), HistoryPlayer::Controller)
+                }
+                f if f == Filter::kind("creature")
+                    && matches!(
+                        controller_at_move.as_deref(),
+                        Some(ast::PlayerRef::AnOpponent(_))
+                    )
+                    && cmp == (Cmp::AtLeast, 1) =>
+                {
+                    (kind(CardKind::Creature), HistoryPlayer::Opponents)
+                }
+                f if you
+                    && f == (Filter {
+                        non_types: Some(vec!["land".into()]),
+                        ..Filter::class(ast::ObjectFilterCls::Permanent)
+                    }) =>
+                {
+                    (
+                        Pred(vec![kir::Atom::NotType {
+                            kind: CardKind::Land,
+                        }]),
+                        HistoryPlayer::Controller,
+                    )
                 }
                 _ => return None,
-            }
+            };
+            (HistoryZone::Any, HistoryZone::Battlefield, object, player)
+        }
+        (Dies, Some(Graveyard)) if from_battlefield && filter == Filter::kind("creature") => {
+            let player = if you {
+                HistoryPlayer::Controller
+            } else if controller_at_move.is_none() {
+                HistoryPlayer::Any
+            } else {
+                return None;
+            };
+            (
+                HistoryZone::Battlefield,
+                HistoryZone::Graveyard,
+                kind(CardKind::Creature),
+                player,
+            )
         }
         (LeavesBattlefield, None)
             if from_battlefield
                 && you
-                && cmp == (Cmp::AtLeast, 1)
                 && filter == Filter::class(ast::ObjectFilterCls::Permanent) =>
         {
-            PermanentLeftUnderYourControl
+            (
+                HistoryZone::Battlefield,
+                HistoryZone::Any,
+                Pred::default(),
+                HistoryPlayer::Controller,
+            )
         }
         _ => return None,
     };
     Some(Check {
-        fact,
+        query: HistoryQuery::count(
+            HistoryWindow::Turn,
+            HistoryEvent::Move { from, to, object },
+            player,
+        ),
         cmp: cmp.0,
         value: cmp.1.into(),
     })
+}
+
+fn combat_declaration(clause: &ast::ConditionCombatActionHistory) -> Option<HistoryQuery> {
+    use ast::{
+        ConditionCombatActionHistoryAction as Action, ConditionCombatActionHistoryDuring as During,
+    };
+    if !matches!(clause.what.as_ref(), ast::ObjectRef::This(object) if object.noun != "spell") {
+        return None;
+    }
+    let role = match clause.action {
+        Action::Attacked => HistoryCombatRole::Attacker,
+        Action::Blocked => HistoryCombatRole::Blocker,
+        Action::WasBlocked => return None,
+    };
+    let window = match clause.during.as_ref() {
+        During::ThisTurn => HistoryWindow::Turn,
+        During::ThisCombat => HistoryWindow::Combat,
+        During::LastTurnOf(_) => return None,
+    };
+    Some(HistoryQuery {
+        window,
+        player: HistoryPlayer::Any,
+        event: HistoryEvent::CombatDeclaration {
+            role,
+            participant: Pred(vec![kir::Atom::Is {
+                object: kir::Ref::Source,
+            }]),
+            defender: None,
+        },
+        aggregate: HistoryAggregate::Exists {},
+    })
+}
+
+fn damage(clause: &ast::ConditionDamageHistory) -> Option<Check> {
+    use ast::{ConditionDamageHistoryDuring as During, ConditionDamageHistoryQuantity as Field};
+    let ast::ConditionDamageHistory {
+        source,
+        to,
+        damage,
+        quantity,
+        comparison,
+        excess: None,
+        during,
+    } = clause
+    else {
+        return None;
+    };
+    let Some(ast::DamageHistoryPredicateSourceTo::PlayerRef(player)) = to.as_deref() else {
+        return None;
+    };
+    let player = match player.as_ref() {
+        ast::PlayerRef::You(_) => HistoryPlayer::Controller,
+        ast::PlayerRef::AnOpponent(_) => HistoryPlayer::Opponents,
+        ast::PlayerRef::APlayer(_) => HistoryPlayer::Any,
+        _ => return None,
+    };
+    let source = match source.as_deref() {
+        None => Pred::default(),
+        Some(ast::ObjectRef::This(_)) => Pred(vec![kir::Atom::Is {
+            object: kir::Ref::Source,
+        }]),
+        Some(ast::ObjectRef::Filter(source))
+            if !source.up_to.unwrap_or(false)
+                && source.group_constraints.is_none()
+                && source.random.is_none()
+                && matches!(source.count.as_ref(), ast::Amount::Fixed(value) if value.value == 1)
+                && source.filter.cls.is_none() =>
+        {
+            crate::operands::lower_event_filter(&source.filter).ok()?
+        }
+        _ => return None,
+    };
+    let combat = match damage {
+        Some(ast::PlayerFilterDamageHistoryDamage::Combat) => true,
+        None => false,
+        _ => return None,
+    };
+    let window = match during {
+        During::ThisTurn => HistoryWindow::Turn,
+        During::ThisCombat => HistoryWindow::Combat,
+        During::LastTurn => HistoryWindow::PreviousTurn,
+        During::ObjectLifetime => return None,
+    };
+    let aggregate = match quantity {
+        Field::Total => HistoryAggregate::Sum {
+            field: HistoryField::Amount {},
+        },
+        Field::PositiveEvent if fixed_comparison(comparison)? == (Cmp::AtLeast, 1) => {
+            HistoryAggregate::Exists {}
+        }
+        Field::PositiveEvent => return None,
+    };
+    let query = HistoryQuery {
+        window,
+        player,
+        event: HistoryEvent::Damage { source, combat },
+        aggregate,
+    };
+    query.check().ok()?;
+    Check::compared(query, comparison)
+}
+
+pub(super) fn spell_cast(clause: &ast::Condition, window: HistoryWindow) -> Option<Check> {
+    use ast::{Condition as C, ConditionManaSpentToCastMana as Mana, PhaseName};
+    let this_spell =
+        |what: &ast::ObjectRef| matches!(what, ast::ObjectRef::This(this) if this.noun == "spell");
+    match clause {
+        C::WasCast(cast) => {
+            let ast::ConditionWasCast {
+                what,
+                by: Some(by),
+                from: None,
+                not_from: None,
+                when: Some(when),
+            } = cast.as_ref()
+            else {
+                return None;
+            };
+            if !this_spell(what)
+                || !matches!(by.as_ref(), ast::PlayerRef::You(_))
+                || !matches!(when.whose.as_ref(), ast::PlayerRef::You(_))
+            {
+                return None;
+            }
+            let phase = match when.phase {
+                PhaseName::Main => kir::HistoryPhase::Main,
+                PhaseName::PrecombatMain => kir::HistoryPhase::PrecombatMain,
+                PhaseName::PostcombatMain => kir::HistoryPhase::PostcombatMain,
+                PhaseName::Combat => kir::HistoryPhase::Combat,
+                _ => return None,
+            };
+            Some(Check::occurred(HistoryQuery::casts(
+                window,
+                HistoryPlayer::Controller,
+                HistoryCast {
+                    phase: Some(phase),
+                    own_turn: true,
+                    ..HistoryCast::default()
+                },
+            )))
+        }
+        C::ManaSpentToCast(mana)
+            if window == HistoryWindow::CommittedCast
+                && this_spell(&mana.what)
+                && mana.source.is_none() =>
+        {
+            let color = match mana.mana {
+                Mana::White => Color::W,
+                Mana::Blue => Color::U,
+                Mana::Black => Color::B,
+                Mana::Red => Color::R,
+                Mana::Green => Color::G,
+                Mana::Colorless => Color::C,
+                _ => return None,
+            };
+            Check::compared(
+                HistoryQuery {
+                    aggregate: HistoryAggregate::Sum {
+                        field: HistoryField::ManaSpent { color },
+                    },
+                    ..HistoryQuery::casts(window, HistoryPlayer::Any, HistoryCast::default())
+                },
+                &mana.comparison,
+            )
+        }
+        _ => None,
+    }
 }

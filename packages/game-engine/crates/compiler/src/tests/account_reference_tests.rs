@@ -22,7 +22,6 @@ fn kernel_event_players_belong_to_the_trigger_that_supplies_them() {
             TriggerCondition::on(EventPattern::Cast {
                 caster: PlayerExpr::EachOpponent,
                 spell: Pred::default(),
-                nth: None,
                 targets_source: false,
                 target: Pred::default(),
             }),
@@ -32,7 +31,6 @@ fn kernel_event_players_belong_to_the_trigger_that_supplies_them() {
             "draws",
             TriggerCondition::on(EventPattern::Draws {
                 player: PlayerExpr::EachOpponent,
-                nth: None,
             }),
         ),
     ] {

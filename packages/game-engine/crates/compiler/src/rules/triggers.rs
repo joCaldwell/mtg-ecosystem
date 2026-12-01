@@ -45,7 +45,6 @@ pub(crate) fn cast_trigger(cast: &ast::TriggerCast) -> Result<EventPattern, Fail
     Ok(EventPattern::Cast {
         caster,
         spell: lower_type_predicate(&what, Some(ast::ObjectFilterCls::Spell), true, 0)?,
-        nth: None,
         targets_source: false,
         target: Pred::default(),
     })
@@ -166,7 +165,7 @@ pub(crate) fn triggered_effects(
     {
         program.instructions.push(instruction);
     } else if *condition.pattern() == EventPattern::self_enters()
-        && intervening == Some(&kir::Intervening::SourceCastByController)
+        && matches!(intervening, Some(kir::Intervening::History { query, .. }) if **query == kir::HistoryQuery::own_cast())
         && let [
             ast::Sentence {
                 bindings,

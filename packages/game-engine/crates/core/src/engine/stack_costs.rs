@@ -1,5 +1,5 @@
 use super::*;
-use crate::query::{self, ObjectFacts, Tri};
+use history_query::{HistoryFact, HistoryId};
 use mtg_contracts::kir::{ActivationCondition, Cond as KirCond};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,187 +34,40 @@ fn is_zero_use(n: &u32) -> bool {
     *n == 0
 }
 
-/// CR 602.1b, 602.5, 605.3a: the counts an "Activate only if" condition
-/// read as the activation began, one per
-/// [`ActivationCondition::leaves`] entry in printed order. The
-/// activation keeps them as evidence; the condition is never read again.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ActivationConditionCheck {
-    pub counts: Vec<u32>,
-}
-
 impl RulesTxn {
-    /// The one eligibility measurement shared by "is this activation
-    /// offered" and "may this activation begin" for stack and mana
-    /// abilities. An unaudited condition never holds.
+    /// CR 602.1b, 602.5, 605.3a: the one eligibility measurement shared by
+    /// "is this activation offered" and "may this activation begin" for
+    /// stack and mana abilities. The activation keeps what the condition
+    /// read as evidence; the condition is never read again. An unaudited
+    /// condition never holds.
+    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
     pub(super) fn activation_condition_check(
         &self,
         player: PlayerId,
         source: ObjectId,
         condition: &KirCond,
-    ) -> Result<ActivationConditionCheck, String> {
-        let form = ActivationCondition::of(condition).map_err(|e| e.to_string())?;
-        let counts = form
-            .leaves()
-            .into_iter()
-            .map(|leaf| self.activation_leaf_count(player, source, leaf))
-            .collect::<Result<Vec<_>, _>>()?;
-        if !form.passes(&counts) {
+    ) -> Result<ConditionEvidence, String> {
+        ActivationCondition::of(condition).map_err(|e| e.to_string())?;
+        let ctx = CondCtx::Activation {
+            player,
+            source: Some(source),
+        };
+        let evidence = self.condition_evidence(&ctx, condition)?;
+        if !evidence.passed {
             return Err("activation condition is not met".into());
         }
-        Ok(ActivationConditionCheck { counts })
-    }
-
-    fn activation_leaf_count(
-        &self,
-        player: PlayerId,
-        source: ObjectId,
-        leaf: &ActivationCondition,
-    ) -> Result<u32, String> {
-        use ActivationCondition as C;
-        let objects = self.state.rules.objects.values();
-        fn objects_iter(txn: &RulesTxn) -> impl Iterator<Item = &Object> {
-            txn.state.rules.objects.values()
-        }
-        fn saturate(value: &Quantity) -> u32 {
-            value
-                .to_u32()
-                .unwrap_or(if value.is_negative() { 0 } else { u32::MAX })
-        }
-        let count = match leaf {
-            // CR 109.5, 613: phased-in permanents with their derived facts.
-            C::Controlled { filter, .. } => objects
-                .filter(|o| {
-                    query::matches_battlefield_pred(&self.object_facts(o), player, filter)
-                        == Tri::Yes
-                })
-                .count(),
-            // CR 404.1, 111.8: cards the player owns in their graveyard.
-            C::GraveyardCards { filter, .. } => objects
-                .filter(|o| {
-                    let facts = self.object_facts(o);
-                    o.zone == (Zone::Graveyard { owner: player })
-                        && !facts.is_token()
-                        && query::matches_pred(&facts, player, filter) == Tri::Yes
-                })
-                .count(),
-            C::HandCards { .. } => objects
-                .filter(|o| o.zone == (Zone::Hand { owner: player }))
-                .count(),
-            // CR 506.4, 208.1: the source's own current facts.
-            C::Source { filter } => usize::from(
-                query::matches_pred(&self.object_facts(self.current(source)?), player, filter)
-                    == Tri::Yes,
-            ),
-            // CR 500: the activator's turn facts. A clamped amount compares
-            // exactly: `ActivationCondition::of` admits only thresholds
-            // within `u32` and "at least" for the clamped measures.
-            C::TurnHistory { fact, .. } => {
-                let observed = triggers::TurnCastHistory::measure(
-                    &self.state.rules.cast_history,
-                    player,
-                    *fact,
-                )?;
-                return Ok(saturate(&observed));
-            }
-            C::BoardCountComparison(comparison) => {
-                let counts = self.battlefield_counts(&comparison.filter);
-                let own = counts[player.0 as usize];
-                usize::from(
-                    self.opponents(player)
-                        .into_iter()
-                        .any(|p| counts[p.0 as usize] > own),
-                )
-            }
-            // CR 102.2-102.3: one opponent's own permanents.
-            C::OpponentControls { filter, .. } => self
-                .opponents(player)
-                .into_iter()
-                .map(|p| {
-                    objects_iter(self)
-                        .filter(|o| {
-                            let facts = self.object_facts(o);
-                            facts.controller() == p
-                                && query::matches_battlefield_pred(&facts, player, filter)
-                                    == Tri::Yes
-                        })
-                        .count()
-                })
-                .max()
-                .unwrap_or(0),
-            // CR 201.2, 707.2: copiable names of the matching permanents.
-            // CR 201.2a: objects with no name (face-down, CR 708.2a) share
-            // no name with anything.
-            C::SharedName { filter, .. } => {
-                let mut names: BTreeMap<String, usize> = BTreeMap::new();
-                for o in objects_iter(self) {
-                    if query::matches_battlefield_pred(&self.object_facts(o), player, filter)
-                        == Tri::Yes
-                    {
-                        let name = &self.copiable_definition(o.id)?.name;
-                        if !name.is_empty() {
-                            *names.entry(name.clone()).or_default() += 1;
-                        }
-                    }
-                }
-                names.into_values().max().unwrap_or(0)
-            }
-            // CR 205.2a, 404: every card type of the player's graveyard cards.
-            C::GraveyardCardTypes { .. } => {
-                let mut types = [false; CardKind::CARD_TYPES.len()];
-                for o in objects_iter(self) {
-                    let facts = self.object_facts(o);
-                    if o.zone != (Zone::Graveyard { owner: player }) || facts.is_token() {
-                        continue;
-                    }
-                    let c = facts.derived().ok_or("graveyard card characteristics")?;
-                    for kind in std::iter::once(c.kind).chain(c.additional_types.iter().copied()) {
-                        types[kind.card_type_index()] = true;
-                    }
-                }
-                types.iter().filter(|t| **t).count()
-            }
-            // CR 208.1, 107.1b: negative powers count as themselves.
-            C::TotalPower { filter, .. } => {
-                let mut total = Quantity::zero();
-                for o in objects_iter(self) {
-                    let facts = self.object_facts(o);
-                    if query::matches_battlefield_pred(&facts, player, filter) == Tri::Yes {
-                        let power = facts.derived().and_then(|c| c.power.clone());
-                        total.add(&power.unwrap_or_else(Quantity::zero));
-                    }
-                }
-                return Ok(saturate(&total.max(Quantity::zero())));
-            }
-            // CR 400.7: this incarnation's own battlefield entry.
-            C::SourceEnteredThisTurn => {
-                let current = self.current(source)?;
-                usize::from(
-                    current.present_on_battlefield()
-                        && current.battlefield_entry_turn == Some(self.state.rules.turn.number),
-                )
-            }
-            // CR 103.4: the life total against the configured starting one.
-            C::LifeAboveStarting { .. } => {
-                let mut above = self.state.rules.players[player.0 as usize].life.clone();
-                above.subtract(&self.prepared.config.initial_life(player));
-                return Ok(saturate(&above.max(Quantity::zero())));
-            }
-            C::All(_) | C::Any(_) => return Err("activation condition leaf invariant".into()),
-        };
-        u32::try_from(count).map_err(|_| "activation condition count limit".into())
+        Ok(evidence)
     }
 
     /// Snapshot validation: an activation of an ability with a condition
-    /// carries the counts it read, and those counts satisfy the condition
-    /// within what the game could contain. Any other ability carries none.
+    /// carries passing evidence the condition could have read; any other
+    /// ability carries none.
     pub(super) fn validate_activation_condition_check(
         &self,
         player: PlayerId,
+        source: ObjectId,
         condition: Option<&KirCond>,
-        check: Option<&ActivationConditionCheck>,
+        check: Option<&ConditionEvidence>,
     ) -> Result<(), String> {
         let invalid = || "snapshot activation condition evidence invariant".to_string();
         let (condition, check) = match (condition, check) {
@@ -222,48 +75,19 @@ impl RulesTxn {
             (Some(condition), Some(check)) => (condition, check),
             _ => return Err(invalid()),
         };
-        let form = ActivationCondition::of(condition).map_err(|_| invalid())?;
-        let leaves = form.leaves();
-        let owned = self
-            .state
-            .rules
-            .cards
-            .values()
-            .filter(|c| c.owner == player)
-            .count();
-        let objects = self.state.rules.objects.len();
-        let bounded = leaves.len() == check.counts.len()
-            && leaves.iter().zip(&check.counts).all(|(leaf, &count)| {
-                use ActivationCondition as C;
-                let bound = match leaf {
-                    C::Controlled { .. } | C::OpponentControls { .. } | C::SharedName { .. } => {
-                        objects
-                    }
-                    C::Source { .. } | C::BoardCountComparison(_) | C::SourceEnteredThisTurn => 1,
-                    C::GraveyardCardTypes { .. } => CardKind::CARD_TYPES.len(),
-                    // CR 500.2: an activation still on the stack began this
-                    // turn, and each turn fact only grows during a turn.
-                    C::TurnHistory { fact, .. } => {
-                        match triggers::TurnCastHistory::measure(
-                            &self.state.rules.cast_history,
-                            player,
-                            *fact,
-                        ) {
-                            Ok(now) => now.to_u32().map_or(usize::MAX, |n| n as usize),
-                            Err(_) => return false,
-                        }
-                    }
-                    // Life can since have fallen; any amount was possible.
-                    C::LifeAboveStarting { .. } | C::TotalPower { .. } => usize::MAX,
-                    C::GraveyardCards { .. } | C::HandCards { .. } | C::All(_) | C::Any(_) => owned,
-                };
-                count as usize <= bound
-            });
-        if bounded && form.passes(&check.counts) {
-            Ok(())
-        } else {
-            Err(invalid())
+        ActivationCondition::of(condition).map_err(|_| invalid())?;
+        let ctx = CondCtx::Activation {
+            player,
+            source: Some(source),
+        };
+        if !check.passed
+            || self
+                .validate_condition_evidence(&ctx, condition, check)
+                .is_err()
+        {
+            return Err(invalid());
         }
+        Ok(())
     }
 
     /// The condition of printed stack ability `ability` of `source`'s
@@ -384,7 +208,7 @@ impl RulesTxn {
         // The activated face, fixed as the ability was put on the stack.
         let entry = self.entry(stack_id)?;
         let face = entry.source_face;
-        let from_graveyard = matches!(entry.cast_from, Zone::Graveyard { .. });
+        let from = entry.cast_from;
         if let Some(limit) = self.activation_limit(source, face, ability)?
             && self.current(source).is_ok()
         {
@@ -402,10 +226,12 @@ impl RulesTxn {
         }
         // CR 602.2b: count completed activations, even if a cost moved the
         // card out of the graveyard. The announcement pins the original zone.
-        if from_graveyard {
-            let count = &mut self.rules_mut().cast_history[player.0 as usize].graveyard_activations;
-            *count = count.checked_add(1).ok_or("turn history count limit")?;
-        }
+        let record = self.history_record(
+            HistoryId::Activation(stack_id),
+            player,
+            HistoryFact::Activated { from },
+        );
+        self.rules_mut().history.push(record);
         self.record_event(Event::AbilityActivated {
             stack_id,
             source,

@@ -22,6 +22,7 @@ mod evasion;
 mod evasion_rules;
 mod face_down;
 mod grammar_batch_two;
+mod history_operand;
 mod impulse_draw;
 mod keywords;
 mod library;

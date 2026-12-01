@@ -372,37 +372,28 @@ fn trigger(
     let Some((nth, per_player)) = occurrence else {
         return Ok(ability);
     };
-    let TriggerCondition::Event { pattern, .. } = &mut ability.condition;
-    // "your Nth" and "their Nth" count the event player's own events; only
-    // "the Nth spell of a turn" (each player, no per-player count) counts
-    // every player's. "An opponent's Nth" without a per-player count is
-    // not a printed form.
-    let ordinal = |player: &PlayerExpr, cast: bool| -> Result<kir::TurnOrdinal, Failure> {
-        let any_player = match player {
-            _ if per_player => false,
-            PlayerExpr::EachPlayer if cast => true,
-            p if p.is_you() => false,
-            _ => return Err(reject("player")),
-        };
-        Ok(kir::TurnOrdinal { nth, any_player })
-    };
-    match pattern {
-        EventPattern::Cast {
-            caster, nth: slot, ..
-        } => *slot = Some(ordinal(caster, true)?),
-        EventPattern::Draws { player, nth: slot }
-        | EventPattern::GainsLife { player, nth: slot } => *slot = Some(ordinal(player, false)?),
-        // CR 702.29a: the turn's cycles, any card ("another" excludes none).
-        EventPattern::Discards {
-            player,
-            nth: slot,
-            cycled: true,
-            card,
-        } if !card.reads_characteristics() && !card.is_ref(kir::Ref::Source) => {
-            *slot = Some(ordinal(player, false)?)
-        }
+    let TriggerCondition::Event {
+        pattern, match_if, ..
+    } = &mut ability.condition;
+    let cast = matches!(pattern, EventPattern::Cast { .. });
+    let player = match pattern {
+        EventPattern::Cast { caster, .. } => caster,
+        EventPattern::Draws { player }
+        | EventPattern::GainsLife { player }
+        | EventPattern::Discards { player, .. } => player,
         other => return Err(reject(other.reporting_key())),
-    }
+    };
+    // "The Nth spell of a turn" includes every caster. Per-player
+    // wording names the event player, even when a different seat observes.
+    let selection = match player {
+        _ if per_player => kir::HistoryPlayer::EventPlayer,
+        PlayerExpr::EachPlayer if cast => kir::HistoryPlayer::Any,
+        p if p.is_you() => kir::HistoryPlayer::EventPlayer,
+        _ => return Err(reject("player")),
+    };
+    let query = kir::HistoryQuery::event_prefix(pattern, selection)
+        .ok_or_else(|| reject(pattern.reporting_key()))?;
+    *match_if = Some(query.compare(kir::Cmp::Exactly, i64::from(nth).into()));
     Ok(ability)
 }
 
@@ -426,6 +417,7 @@ fn trigger_event(
     let mut condition = TriggerCondition::Event {
         pattern,
         intervening_if: None,
+        match_if: None,
         once_each_turn: false,
         your_turn: false,
     };
@@ -487,6 +479,7 @@ fn trigger_event(
         )
     })?;
     Ok(TriggeredAbility {
+        chapter: None,
         modal: None,
         functioning_zone,
         condition,

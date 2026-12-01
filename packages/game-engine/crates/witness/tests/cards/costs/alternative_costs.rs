@@ -145,7 +145,7 @@ fn mulldrifter_evoke_replaces_its_cost_and_sacrifices_it_on_entry() {
                     ..
                 } if source.card == drifter.unwrap().card => Some((
                     matches!(stage, InterveningStage::Match { .. }),
-                    check.passed(),
+                    check.passed,
                 )),
                 _ => None,
             })
@@ -159,6 +159,150 @@ fn mulldrifter_evoke_replaces_its_cost_and_sacrifices_it_on_entry() {
             }
         );
     }
+}
+
+/// The entry-cast slot of each trigger, pending or on the stack.
+type EntryCasts = for<'a> fn(&'a mut Game) -> Vec<&'a mut Option<mtg_core::EntryCast>>;
+
+/// CR 603.4, 601.2, 702.74a: of two entry triggers, only the evoke check
+/// names the completed spell it read. A snapshot whose cast is beyond the
+/// stack ids issued, names a spell other than the one that moved or a
+/// caster outside the game, drops the paid evoke cost the recorded check
+/// read, drops the cast or gives one to the draw trigger is rejected.
+fn rejects_forged_entry_casts(g: &Game, slots: EntryCasts) {
+    g.validate_state().unwrap();
+    let mut probe = g.fork();
+    let casts: Vec<_> = slots(&mut probe).into_iter().map(|c| *c).collect();
+    let evoke = casts.iter().position(Option::is_some).unwrap();
+    let draw = casts.iter().position(Option::is_none).unwrap();
+    let cast = casts[evoke].unwrap();
+    assert!(cast.alternative_cost_paid);
+    let successor = ObjectId {
+        incarnation: cast.spell.incarnation + 1,
+        ..cast.spell
+    };
+    let next = mtg_core::EntryCast {
+        stack_id: StackId(g.state.rules.next_stack_id),
+        ..cast
+    };
+    let moved = mtg_core::EntryCast {
+        spell: successor,
+        ..cast
+    };
+    let seatless = mtg_core::EntryCast {
+        caster: PlayerId(9),
+        ..cast
+    };
+    let wrong_caster = mtg_core::EntryCast {
+        caster: g
+            .state
+            .rules
+            .original_seating
+            .iter()
+            .copied()
+            .find(|&player| player != cast.caster)
+            .unwrap(),
+        ..cast
+    };
+    let unpaid = mtg_core::EntryCast {
+        alternative_cost_paid: false,
+        ..cast
+    };
+    for (slot, forged) in [
+        (evoke, Some(next)),
+        (evoke, Some(moved)),
+        (evoke, Some(seatless)),
+        (evoke, Some(wrong_caster)),
+        (evoke, Some(unpaid)),
+        (evoke, None),
+        (draw, Some(cast)),
+    ] {
+        let mut f = g.fork();
+        *slots(&mut f)[slot] = forged;
+        assert!(f.validate_state().is_err(), "{slot} {forged:?}");
+    }
+}
+
+/// Mulldrifter evoked: its sacrifice trigger keeps the cast its condition
+/// read while pending and on the stack, and a restore re-derives the
+/// condition from that cast (CR 603.4).
+#[test]
+fn mulldrifter_evoke_check_keeps_its_entry_cast_across_restore() {
+    let mut fixture =
+        board(&[(MULLDRIFTER, Some(Tiers::EXECUTES))]).permanent_or_hand("Mulldrifter", 0, 0, true);
+    for _ in 0..3 {
+        fixture = fixture.permanent_or_hand("Island", 0, 0, false);
+    }
+    let mut g = Game::with_trace(
+        fixture.libraries("Island", 4).prepare(),
+        TraceMode::Detailed,
+    );
+    Driver::cast(&mut g, CardId(0));
+    let d = expect(&mut g, 0, Reason::AdditionalCosts);
+    assert!(evoke_candidate(&d), "{d:?}");
+    g.respond(
+        d.player,
+        d.id,
+        Answer::Pick {
+            picks: vec![vec![0]],
+        },
+    )
+    .unwrap();
+    Driver::request(&mut g, u64::MAX);
+    Driver::pay(&mut g, &[1, 2, 3]);
+    let order = loop {
+        let d = Driver::request(&mut g, u64::MAX);
+        if d.reason == Reason::OrderTriggers {
+            break d;
+        }
+        assert_eq!(d.reason, Reason::Priority, "{d:?}");
+        let pass = d
+            .pick_one(&Candidate::Action {
+                action: Action::Pass,
+            })
+            .unwrap();
+        g.respond(d.player, d.id, pass).unwrap();
+    };
+    rejects_forged_entry_casts(&g, |g| {
+        g.state
+            .rules
+            .pending_triggers
+            .iter_mut()
+            .map(|t| &mut t.entry_cast)
+            .collect()
+    });
+    // CR 603.4: the draw trigger has no condition, so it carries no
+    // evidence either.
+    let mut f = g.fork();
+    let pending = &mut f.state.rules.pending_triggers;
+    let evidence = pending.iter().find_map(|t| t.match_condition.clone());
+    let draw = pending
+        .iter_mut()
+        .find(|t| t.match_condition.is_none())
+        .unwrap();
+    draw.match_condition = evidence;
+    assert!(f.validate_state().is_err());
+    let n = u32::try_from(order.candidates.len()).unwrap();
+    g.respond(
+        order.player,
+        order.id,
+        Answer::Order {
+            order: (0..n).collect(),
+        },
+    )
+    .unwrap();
+    expect(&mut g, 0, Reason::Priority);
+    rejects_forged_entry_casts(&g, |g| {
+        g.state
+            .rules
+            .stack
+            .iter_mut()
+            .filter_map(|e| match &mut e.kind {
+                StackKind::Triggered { entry_cast, .. } => Some(entry_cast),
+                _ => None,
+            })
+            .collect()
+    });
 }
 
 /// Shriekmaw: "When this creature enters, destroy target nonartifact,

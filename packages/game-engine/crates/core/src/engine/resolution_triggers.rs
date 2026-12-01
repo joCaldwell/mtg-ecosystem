@@ -508,7 +508,7 @@ impl RulesTxn {
             controller,
             Some(source_facts),
             None,
-            None,
+            (None, None),
             (occurrence.clone(), witness.clone(), binding),
         )?;
         self.rules_mut()

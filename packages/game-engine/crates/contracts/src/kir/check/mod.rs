@@ -613,7 +613,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::NotToken
                 | Atom::Keyword { .. }
                 | Atom::NotKeyword { .. }
-                | Atom::ControllerTookSourceCombatDamage {}
+                | Atom::History { .. }
                 | Atom::Counters { .. } => {}
                 Atom::AnyType { kinds } => {
                     if kinds.is_empty() {
@@ -805,7 +805,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             Amount::BlockersOf { object, .. } => self
                 .expect(object, &[RefKind::Object], "blocked object")
                 .map(drop),
-            Amount::OpponentsAttacked {} => Ok(()),
+            Amount::History { query } => self.history_query(query, false),
             Amount::Times { of, .. } | Amount::Half { of, .. } => self.amount(of),
             Amount::Sum { terms } => terms.iter().try_for_each(|term| self.amount(term)),
             Amount::Difference {
@@ -815,9 +815,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.amount(minuend)?;
                 self.amount(subtrahend)
             }
-            Amount::Devotion { player, .. }
-            | Amount::LifeOf { player }
-            | Amount::OtherCastsManaValue { caster: player } => self.player(player),
+            Amount::Devotion { player, .. } | Amount::LifeOf { player } => self.player(player),
             // CR 102.2-102.3, 608.2h: the live players of a relative set as
             // the verb reads it.
             Amount::CountPlayers { players, such_that } => {
@@ -826,22 +824,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                     Some(test) => self.player_test(test),
                     None => Ok(()),
                 }
-            }
-            Amount::CommandZoneCasts { .. } => kind("command-zone cast count outside its static"),
-            Amount::TurnCasts {
-                player,
-                through_event,
-            } => {
-                if *through_event
-                    && !self.scan
-                    && !self
-                        .env
-                        .event
-                        .is_some_and(|event| matches!(event.pattern(), EventPattern::Cast { .. }))
-                {
-                    return scope("cast history through an event requires a cast event");
-                }
-                self.player(player)
             }
             // CR 604.3: characteristic-defining values have no kernel reader.
             Amount::Distinct { .. } => kind("characteristic-defining amount outside its static"),
@@ -972,7 +954,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             return Ok(());
         }
         match amount {
-            Amount::Fixed { .. } => Ok(()),
+            Amount::Fixed { .. } | Amount::History { .. } => Ok(()),
             Amount::Var {
                 of: Ref::AnnouncedX,
             } => Ok(()),
@@ -995,6 +977,40 @@ impl<'a, 'e> Walk<'a, 'e> {
         Ok(())
     }
 
+    fn history_query(&self, query: &HistoryQuery, candidate: bool) -> Result<(), KirError> {
+        query.check()?;
+        if self.scan {
+            return Ok(());
+        }
+        if query.player == HistoryPlayer::CandidateController && !candidate
+            || query.player == HistoryPlayer::EventPlayer
+                && !(query.window == HistoryWindow::EventPrefix
+                    && self
+                        .env
+                        .event
+                        .is_some_and(|event| matches!(event.pattern(), EventPattern::Cast { .. })))
+        {
+            return scope("history player role outside its context");
+        }
+        match query.window {
+            HistoryWindow::EventPrefix
+                if !self
+                    .env
+                    .event
+                    .is_some_and(|event| matches!(event.pattern(), EventPattern::Cast { .. })) =>
+            {
+                scope("history prefix requires a cast event")
+            }
+            HistoryWindow::CommittedCast if self.env.context != Context::Spell => {
+                scope("committed cast history requires a spell invocation")
+            }
+            HistoryWindow::CastInProgress | HistoryWindow::Game => {
+                scope("history window outside resolution")
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn condition(&mut self, condition: &Cond) -> Result<(), KirError> {
         match condition {
             Cond::Compare { left, right, .. } => {
@@ -1006,12 +1022,6 @@ impl<'a, 'e> Walk<'a, 'e> {
             } => self.set(set),
             Cond::Exists { set } => self.control_set(set),
             Cond::ActivePlayer { .. } => unaudited("active-player condition outside statics"),
-            Cond::CostPaid { identity } => {
-                if identity.is_empty() {
-                    return kind("empty cost identity");
-                }
-                Ok(())
-            }
             Cond::Not { condition } => self.condition(condition),
             Cond::All { conditions } => conditions.iter().try_for_each(|c| self.condition(c)),
             Cond::Satisfies {
@@ -1038,20 +1048,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
-            Cond::TurnHistory {
-                fact:
-                    super::TurnFact::SpellsCastFromGraveyard
-                    | super::TurnFact::AbilitiesActivatedFromGraveyard,
-                value,
-                ..
-            } if !value.is_negative() => Ok(()),
             // CR 603.4: only an intervening "if" reads these, through
             // [`Intervening`]; no resolving control node does.
-            Cond::Satisfies { .. }
-            | Cond::CastBy { .. }
-            | Cond::TurnHistory { .. }
-            | Cond::AnyPlayer { .. }
-            | Cond::Measured { .. } => unaudited("intervening condition in a resolving node"),
+            Cond::Satisfies { .. } | Cond::AnyPlayer { .. } | Cond::Measured { .. } => {
+                unaudited("intervening condition in a resolving node")
+            }
         }
     }
 
@@ -2014,7 +2015,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 object: Ref::Source,
                 ..
             }
-            | Amount::OpponentsAttacked {} => Ok(()),
+            | Amount::History { .. } => Ok(()),
             // CR 102.3, 608.2h: the controller's live opponents.
             Amount::CountPlayers {
                 players: PlayerExpr::EachOpponent,
@@ -2204,11 +2205,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// instruction continuation.
     fn audit_copy_count(&self, amount: &Amount) -> Result<(), KirError> {
         match amount {
-            Amount::TurnCasts { player, .. }
-                if player.is_you() || matches!(player, PlayerExpr::EachPlayer) =>
-            {
-                Ok(())
-            }
+            Amount::History { .. } => Ok(()),
             Amount::Difference {
                 minuend,
                 subtrahend,
@@ -2315,7 +2312,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         .try_for_each(|alternative| Self::audit_set_filter(zone, alternative, read_x, bound))?;
                 }
                 Atom::Blocking | Atom::CommanderOf { .. } | Atom::SharesCreatureTypeWith { .. } | Atom::OwnedBy { .. } | Atom::IsNot { .. } | Atom::Is { .. }
-                | Atom::ControllerTookSourceCombatDamage {}
+                | Atom::History { .. }
                 | Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => {
                     return unaudited("set filter atom");
                 }

@@ -70,9 +70,13 @@ pub(super) fn chapters(
     Ok(numbers
         .into_iter()
         .map(|number| TriggeredAbility {
+            chapter: Some(number as u32),
             functioning_zone: FunctioningZone::Battlefield,
-            condition: TriggerCondition::on(EventPattern::SagaChapter {
-                number: number as u32,
+            condition: TriggerCondition::on(EventPattern::CounterThreshold {
+                object: kir::Pred::source(),
+                counter: kir::CounterKind::Lore,
+                threshold: number as u32,
+                increasing: true,
             }),
             program: program.clone(),
             modal: None,

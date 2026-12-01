@@ -19,6 +19,7 @@ fn admitted_match() -> Prepared {
 fn old_deep_owned_fork(game: &Game) -> Game {
     Game {
         committed: RulesTxn {
+            sampled_history_origin: None,
             opening_library_sizes: game.opening_library_sizes,
             prepared: Arc::new(Prepared {
                 match_source: game.prepared.match_source.clone(),

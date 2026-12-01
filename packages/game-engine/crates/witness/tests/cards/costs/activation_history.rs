@@ -5,6 +5,7 @@
 //! read stay with the activation and survive a snapshot round trip.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use mtg_core::HistoryFact;
 use mtg_core::ManaAbilityIdentity;
 
 macro_rules! record {
@@ -29,10 +30,32 @@ const XEREX: &str = record!("2e150f97-5688-4559-94b8-86c33fda28a0");
 const TROVE: &str = record!("d604c75e-9d81-49de-80bc-08f4ef3ee975");
 const STALLION: &str = record!("0dc6a90e-c517-445e-9a93-29b3119fb4dc");
 
+/// The values an activation condition read, in order (CR 602.5).
+fn read_values(c: &ConditionEvidence) -> Vec<u32> {
+    c.observed
+        .iter()
+        .filter_map(|o| match o {
+            Observed::Value(v) => v.to_u32(),
+            Observed::Absent | Observed::Members(_) => None,
+        })
+        .collect()
+}
+
+/// Passing evidence that read `counts`.
+fn read_counts(counts: Vec<u32>) -> ConditionEvidence {
+    ConditionEvidence {
+        passed: true,
+        observed: counts
+            .into_iter()
+            .map(|n| Observed::Value(i64::from(n).into()))
+            .collect(),
+    }
+}
+
 /// The top stack entry's recorded activation-time counts.
 fn evidence(g: &Game) -> Option<Vec<u32>> {
     match &g.state.rules.stack.last()?.kind {
-        StackKind::Activated { condition, .. } => condition.as_ref().map(|c| c.counts.clone()),
+        StackKind::Activated { condition, .. } => condition.as_ref().map(read_values),
         _ => None,
     }
 }
@@ -44,7 +67,7 @@ fn forge(g: &Game, counts: Vec<u32>) -> Game {
     else {
         panic!("expected an activated stack entry")
     };
-    *condition = Some(stack_costs::ActivationConditionCheck { counts });
+    *condition = Some(read_counts(counts));
     f
 }
 
@@ -90,8 +113,24 @@ fn idol_of_oblivion_draws_after_its_controller_creates_a_token() {
     assert!(!actions(&mut g).contains(&activate(idol, 0)));
     assert!(!may(&g, 0, idol, 0));
     cast_and_resolve(&mut g, 1, None, &[2, 3]);
-    assert_eq!(g.state.rules.cast_history[0].tokens_created, 2);
-    assert_eq!(g.state.rules.cast_history[1].tokens_created, 0);
+    assert_eq!(
+        u32::try_from(
+            turn_history(&g, 0)
+                .filter(|fact| matches!(fact, HistoryFact::CreatedToken {}))
+                .count()
+        )
+        .unwrap(),
+        2
+    );
+    assert_eq!(
+        u32::try_from(
+            turn_history(&g, 1)
+                .filter(|fact| matches!(fact, HistoryFact::CreatedToken {}))
+                .count()
+        )
+        .unwrap(),
+        0
+    );
     let hand = hand_size(&g, 0);
     assert!(actions(&mut g).contains(&activate(idol, 0)));
     Driver::action(&mut g, activate(idol, 0));
@@ -502,14 +541,14 @@ fn failed_murder(
 
 /// The ledger rows the held mana receipts of the current payment frame
 /// would revert.
-fn held_turn_history(g: &Game) -> Vec<mtg_core::SeatDelta> {
+fn held_turn_history(g: &Game) -> Vec<mtg_core::HistoryRecord> {
     let (Frame::Mana { cast } | Frame::Payment { cast }) = &g.state.rules.frame else {
         panic!("expected a mana window")
     };
     cast.mana_activations
         .iter()
         .filter_map(|r| r.permanent.as_ref())
-        .flat_map(|p| p.ledger.seats.clone())
+        .flat_map(|p| p.ledger.records.clone())
         .collect()
 }
 
@@ -545,7 +584,16 @@ fn reversed_treasure_sacrifice_clears_only_its_own_departure() {
             let target = Driver::object(&g, 10);
             cast_and_resolve(&mut g, 8, Some(target), &[9]);
         }
-        assert_eq!(g.state.rules.cast_history[0].permanent_left, earlier);
+        assert_eq!(
+            turn_history(&g, 0).any(|fact| matches!(
+                fact,
+                HistoryFact::Moved {
+                    from: Some(Zone::Battlefield),
+                    ..
+                }
+            )),
+            earlier
+        );
         let treasure = g
             .state
             .rules
@@ -555,16 +603,31 @@ fn reversed_treasure_sacrifice_clears_only_its_own_departure() {
             .unwrap()
             .id;
         failed_murder(&mut g, murder, theirs, treasure, |g| {
-            assert!(g.state.rules.cast_history[0].permanent_left);
+            assert!(turn_history(g, 0).any(|fact| matches!(
+                fact,
+                HistoryFact::Moved {
+                    from: Some(Zone::Battlefield),
+                    ..
+                }
+            )));
             let undo = held_turn_history(g);
-            assert_eq!(undo.len(), usize::from(!earlier));
+            assert_eq!(undo.len(), 1);
             checked(g);
             // A receipt claiming a fact the turn no longer records.
             let mut f = g.fork();
-            f.state.rules.cast_history[0].permanent_left = false;
-            assert_eq!(f.validate_state().is_err(), !earlier);
+            f.state.rules.history.records.retain(|row| **row != undo[0]);
+            assert!(f.validate_state().is_err());
         });
-        assert_eq!(g.state.rules.cast_history[0].permanent_left, earlier);
+        assert_eq!(
+            turn_history(&g, 0).any(|fact| matches!(
+                fact,
+                HistoryFact::Moved {
+                    from: Some(Zone::Battlefield),
+                    ..
+                }
+            )),
+            earlier
+        );
         assert_eq!(g.current(treasure).map(|o| o.zone), Ok(Zone::Battlefield));
         checked(&g);
         // The kept earlier departure and the reversal replay, restore and
@@ -627,15 +690,18 @@ fn reversed_mana_sacrifice_does_not_enable_morbid() {
             .attack_ready = true;
         assert_eq!(may(&g, 0, priest, 0), earlier);
         failed_murder(&mut g, murder, theirs, treasure, |g| {
-            assert!(g.state.rules.cast_history[0].creature_died);
+            assert!(turn_history(g, 0).any(|fact| matches!(fact, HistoryFact::Moved { to: Some(Zone::Graveyard { .. }), appearance, .. } if appearance.characteristics.has_type(CardKind::Creature))));
             let undo = held_turn_history(g);
             assert_eq!(undo.len(), 1);
-            assert!(undo[0].creature_died && undo[0].seat == PlayerId(0));
+            assert!(matches!(&undo[0].fact,
+                HistoryFact::Moved { to: Some(Zone::Graveyard { .. }), appearance, .. }
+                    if appearance.characteristics.has_type(CardKind::Creature)));
+            assert_eq!(undo[0].player, PlayerId(0));
         });
         // The Treasure's death is undone; the Bears' death, recorded for
         // its controller, is independent and kept.
-        assert!(!g.state.rules.cast_history[0].creature_died);
-        assert_eq!(g.state.rules.cast_history[1].creature_died, earlier);
+        assert!(!turn_history(&g, 0).any(|fact| matches!(fact, HistoryFact::Moved { to: Some(Zone::Graveyard { .. }), appearance, .. } if appearance.characteristics.has_type(CardKind::Creature))));
+        assert_eq!(turn_history(&g, 1).any(|fact| matches!(fact, HistoryFact::Moved { to: Some(Zone::Graveyard { .. }), appearance, .. } if appearance.characteristics.has_type(CardKind::Creature))), earlier);
         assert_eq!(g.current(treasure).map(|o| o.zone), Ok(Zone::Battlefield));
         assert_eq!(may(&g, 0, priest, 0), earlier);
     }
@@ -787,7 +853,7 @@ fn reverse_with_row(
         objects
     };
     let before = others(g);
-    let history = g.state.rules.cast_history.clone();
+    let history = g.state.rules.history.clone();
     let next_trigger = g.state.rules.next_trigger_id;
     failed_murder(g, murder, target, source, |g| {
         let now = &g.state.rules.objects[&source.card];
@@ -796,7 +862,7 @@ fn reverse_with_row(
         assert!(g.state.rules.pending_triggers.is_empty());
     });
     assert_eq!(others(g), before);
-    assert_eq!(g.state.rules.cast_history, history);
+    assert_eq!(g.state.rules.history, history);
     assert!(g.state.rules.pending_triggers.is_empty());
     assert_eq!(g.state.rules.next_trigger_id, next_trigger);
 }

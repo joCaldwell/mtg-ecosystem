@@ -744,6 +744,7 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
                 phase.phase,
                 ast::PhaseName::Combat
                     | ast::PhaseName::DrawStep
+                    | ast::PhaseName::EndOfCombat
                     | ast::PhaseName::EndStep
                     | ast::PhaseName::PostcombatMain
                     | ast::PhaseName::PrecombatMain
@@ -957,16 +958,19 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
         C::Attacked(_)
             | C::CardsInHand(_)
             | C::CastCount(_)
+            | C::CombatActionHistory(_)
             | C::Compare(_)
             | C::Conditions(_)
             | C::Control(_)
             | C::ControlCount(_)
             | C::ControlsSubset(_)
             | C::Count(_)
+            | C::DamageHistory(_)
             | C::IsFilter(_)
             | C::Kicked(_)
             | C::LifeChange(_)
             | C::LifeTotal(_)
+            | C::ManaSpentToCast(_)
             | C::Not(_)
             | C::NotYourTurn(_)
             | C::OpponentCount(_)
@@ -974,6 +978,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::PlayerActionHistory(_)
             | C::Remains(_)
             | C::Status(_)
+            | C::WasCast(_)
             | C::YouDo(_)
             | C::YouDont(_)
             | C::YourTurn(_)
@@ -1166,7 +1171,7 @@ fn relation(field: &str, word: &str) -> Relation {
         ("control" | "owner", "that-player") => Relation::ThatPlayer,
         // Words of these fields that name no player of the block: this
         // turn, the next turn, any or every player's, a damage recipient.
-        ("during", "this-turn" | "this-game")
+        ("during", "this-combat" | "this-turn" | "this-game" | "last-turn")
         | ("owner", "all-opponents" | "all-players" | "any" | "each-player")
         | ("to", "any" | "any-target" | "each" | "object" | "player" | "your")
         | ("turn", "next")

@@ -213,7 +213,7 @@ impl RulesTxn {
             | Atom::SourceChosenCreatureType {}
             | Atom::CommanderOf { .. }
             | Atom::SharesCreatureTypeWith { .. }
-            | Atom::ControllerTookSourceCombatDamage {} => false,
+            | Atom::History { .. } => false,
         })
     }
 

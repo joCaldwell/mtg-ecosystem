@@ -117,6 +117,9 @@ pub const ALLOWED: [(&str, &str); 5] = [
 ];
 
 pub mod choices;
+mod condition;
+use condition::{CondCtx, TriggerRead, TriggerStage};
+pub use condition::{ConditionEvidence, Observed};
 pub mod graveyard_targets;
 pub use choices::*;
 pub(in crate::engine) mod ability_layers;
@@ -150,6 +153,7 @@ pub use triggers::{
 };
 pub use triggers::{PendingTrigger, TriggerPlacement};
 pub mod history;
+pub mod history_query;
 pub use history::History;
 pub mod recovery;
 pub use recovery::SnapshotVerifier;
@@ -185,7 +189,7 @@ pub mod trace;
 pub use actuals::{
     Actual, ActualJournal, ActualRef, CostOf, CounterChange, CounterHolder, DrawStatus, EventId,
     Facet, FacetKind, GroupId, LedgerDelta, LifeChange, Lineage, MoveKind, Origin, ReplacementKey,
-    Root, SeatDelta, StepRef, ZoneAction,
+    Root, StepRef, ZoneAction,
 };
 pub use events::*;
 pub use trace::*;

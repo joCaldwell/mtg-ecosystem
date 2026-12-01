@@ -2538,13 +2538,24 @@ pub(crate) fn signed_fixed(value: &ast::SignedAmount) -> Result<Quantity, Failur
 
 pub(crate) fn lower_other_casts_mana_value(
     sum: &ast::AmountCastManaValueSum,
-    context: Context,
+    _context: Context,
 ) -> Result<Amount, Failure> {
     match (&*sum.who, &*sum.excluding) {
         (ast::PlayerRef::You(_), ast::ObjectRef::This(this)) if this.noun == "spell" => {
-            Ok(kir::Amount::OtherCastsManaValue {
-                caster: PlayerExpr::you(context),
-            })
+            Ok(kir::HistoryQuery {
+                window: kir::HistoryWindow::Turn,
+                player: kir::HistoryPlayer::Controller,
+                event: kir::HistoryEvent::Cast {
+                    filter: kir::HistoryCast {
+                        exclude_invocation: true,
+                        ..kir::HistoryCast::default()
+                    },
+                },
+                aggregate: kir::HistoryAggregate::Sum {
+                    field: kir::HistoryField::ManaValue {},
+                },
+            }
+            .amount())
         }
         _ => Err(operand("amount", "cast_mana_value_sum:scope")),
     }

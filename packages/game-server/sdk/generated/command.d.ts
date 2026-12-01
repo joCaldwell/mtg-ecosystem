@@ -111,6 +111,12 @@ export type ManaSpendEffect =
  */
 export type Atom =
   | {
+      atom: "history";
+      cmp: Cmp;
+      query: HistoryQuery;
+      value: ExactQuantity;
+    }
+  | {
       atom: "type";
       kind: CardKind;
     }
@@ -159,9 +165,6 @@ export type Atom =
   | {
       atom: "controlled_by";
       player: PlayerExpr;
-    }
-  | {
-      atom: "controller_took_source_combat_damage";
     }
   | {
       atom: "owned_by";
@@ -234,6 +237,117 @@ export type Atom =
       alternatives: Pred[];
       atom: "any_of";
     };
+/**
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "Cmp".
+ */
+export type Cmp = "at_least" | "at_most" | "exactly";
+/**
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "HistoryAggregate".
+ */
+export type HistoryAggregate =
+  | {
+      aggregate: "exists";
+    }
+  | {
+      aggregate: "count";
+    }
+  | {
+      aggregate: "sum";
+      field: HistoryField;
+    }
+  | {
+      aggregate: "distinct_defenders";
+    }
+  | {
+      aggregate: "max_count_per_player";
+    };
+/**
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "HistoryField".
+ */
+export type HistoryField =
+  | {
+      field: "amount";
+    }
+  | {
+      field: "mana_value";
+    }
+  | {
+      color: Color;
+      field: "mana_spent";
+    };
+/**
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "HistoryEvent".
+ */
+export type HistoryEvent =
+  | {
+      event: "cast";
+      filter: HistoryCast;
+    }
+  | {
+      event: "activate";
+      from: HistoryZone;
+    }
+  | {
+      event: "move";
+      from: HistoryZone;
+      object: Pred;
+      to: HistoryZone;
+    }
+  | {
+      defender?: HistoryPlayer | null;
+      event: "combat_declaration";
+      participant: Pred;
+      role: HistoryCombatRole;
+    }
+  | {
+      combat: boolean;
+      event: "damage";
+      source: Pred;
+    }
+  | {
+      event: "life";
+      gain: boolean;
+    }
+  | {
+      event: "draw";
+    }
+  | {
+      cycled: boolean;
+      event: "discard";
+    }
+  | {
+      event: "create_token";
+    };
+/**
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "HistoryZone".
+ */
+export type HistoryZone = "any" | "battlefield" | "hand" | "own_hand" | "graveyard" | "exile" | "command";
+/**
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "HistoryPhase".
+ */
+export type HistoryPhase = "beginning" | "main" | "precombat_main" | "combat" | "postcombat_main" | "ending";
+/**
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "HistoryPlayer".
+ */
+export type HistoryPlayer = "any" | "controller" | "opponents" | "event_player" | "candidate_controller";
+/**
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "HistoryCombatRole".
+ */
+export type HistoryCombatRole = "attacker" | "blocker" | "either";
+/**
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "HistoryWindow".
+ */
+export type HistoryWindow =
+  "turn" | "previous_turn" | "combat" | "event_prefix" | "cast_in_progress" | "committed_cast" | "game";
 /**
  * This interface was referenced by `CommandEnvelope`'s JSON-Schema
  * via the `definition` "CardKind".
@@ -494,14 +608,13 @@ export type KeywordAbility =
   | "flanking";
 /**
  * This interface was referenced by `CommandEnvelope`'s JSON-Schema
- * via the `definition` "Cmp".
- */
-export type Cmp = "at_least" | "at_most" | "exactly";
-/**
- * This interface was referenced by `CommandEnvelope`'s JSON-Schema
  * via the `definition` "Amount".
  */
 export type Amount =
+  | {
+      amount: "history";
+      query: HistoryQuery;
+    }
   | {
       amount: "fixed";
       value: ExactQuantity;
@@ -557,25 +670,6 @@ export type Amount =
       amount: "blockers_of";
       beyond: number;
       object: Ref;
-    }
-  | {
-      amount: "opponents_attacked";
-    }
-  | {
-      amount: "other_casts_mana_value";
-      caster: PlayerExpr;
-    }
-  | {
-      amount: "command_zone_casts";
-      player: PlayerExpr;
-    }
-  | {
-      amount: "turn_casts";
-      player: PlayerExpr;
-      /**
-       * Read the history through the triggering cast (CR 603.2).
-       */
-      through_event?: boolean;
     }
   | {
       amount: "sum";
@@ -727,6 +821,31 @@ export interface RestrictedMana {
 export interface ManaUnitRule {
   on_spend?: ManaSpendEffect | null;
   permit: ManaSpendPermit[];
+}
+/**
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "HistoryQuery".
+ */
+export interface HistoryQuery {
+  aggregate: HistoryAggregate;
+  event: HistoryEvent;
+  /**
+   * The occurrence's actor, or its recipient for damage (CR 120.2a).
+   */
+  player: HistoryPlayer;
+  window: HistoryWindow;
+}
+/**
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "HistoryCast".
+ */
+export interface HistoryCast {
+  exclude_invocation?: boolean;
+  from?: HistoryZone | null;
+  own_turn?: boolean;
+  paid_cost?: string | null;
+  phase?: HistoryPhase | null;
+  spell?: Pred;
 }
 /**
  * CR 608.2h: one player's own measure compared with a number read for the
