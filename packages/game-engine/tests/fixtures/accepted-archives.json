@@ -1,23 +1,28 @@
 [
   {
     "cut": "r7",
-    "manifest_file": "archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json",
-    "manifest_sha256": "1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42",
-    "file_sha256": "3f6d390f0b8164efa2b8c651801f81c399e899bfbec97ab4952b8281ac87691b",
-    "parser_revision": "4b74fedcc08cbc1ff74d491353d65b3dbd952ad9",
-    "parser_source_sha256": "4cc23aa934fb5bd7d99a3ee9f4b5980b7d9762956e42d9db2de13b96524efd90",
+    "manifest_file": "archive-manifest-r7-candidate-e68e2fbd28a4d561db792ff6802e5903fb0fbdd88eb34a5c5867021a1a417309.json",
+    "manifest_sha256": "e68e2fbd28a4d561db792ff6802e5903fb0fbdd88eb34a5c5867021a1a417309",
+    "file_sha256": "580af5aa2d28174b216d4efd5456784332df07d2eea0346bb1fd01e516e44583",
+    "parser_revision": "ce543fe906830456d63ae274f246def5600eb895",
+    "parser_source_sha256": "864baf4684636abddd1b4a743048eecd10449f3572b76f89e4e873336591021d",
     "corpus_sha256": "f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738",
     "r6": {
-      "file_bytes": 422853199,
+      "file_bytes": 422864453,
       "max_line_bytes": 94318,
       "input_records": 38721,
       "canonical_records_sha256": "2acb9b7730fb81a944a393dd99303d86617a2a62b22fe77a3fda1c833cf93582",
       "printed_schema_sha256": "372726596d541248b2b2caf0bfe2797b8b98ab19d513ec4a251044e0585dcf35",
-      "printed_vocabulary_sha256": "b6e23112217e523e273629d2ac8cf4dd481873c342c1c3421b756c56559c943c",
+      "printed_vocabulary_sha256": "9cb5c98e08b292d267afa16e657a2f5f58aa4ca9af7ff31d05c31ab78b379d3e",
       "printed_generator_sha256": "d3d6583e1d32a4083faab5117b037c7c14a953d90d0714ecf69c6611b04feada",
-      "printed_records_sha256": "b7b654f1211a9c7a78aa4b55dfa2da90a7ffceab02c943f35a7d0144310352be",
+      "printed_records_sha256": "bda4f3ff73a2eb6c9db5f4f17ed7a686d017b66fb6a10c9573113d7c502e6d13",
       "name_catalog_sha256": "101b11ae52b305afab73cca17cd884552f03ad76cbce0c23e54a15195087b193",
       "name_catalog_names": 40046
+    },
+    "baseline": {
+      "cut": "r7",
+      "manifestSha256": "1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42",
+      "fileSha256": "3f6d390f0b8164efa2b8c651801f81c399e899bfbec97ab4952b8281ac87691b"
     },
     "record_sha256": [
       "00221eb0603b43ddacb5a0621d6c6c33bebcc873661ff8720604670201f03dde",
@@ -671,6 +676,7 @@
       "8909f02a3a93c4dac3ee1d7e091451abe0e6920b4b762a3ddb95f15ffeff47b5",
       "891537f2b18dfc7043c2031768373eee502210666be863f365c735cf212366a0",
       "89756be0fdf298b8d897bb03ab89a6a50dc20788c34496ab5c4891d7374811f6",
+      "898942c4c3093e164c9519288a3bb3994d95fd7aaebe7d5401328c7761962dc5",
       "8997909deecdf3aa6e348ee4e38b865d259ad833cc870d8a73cc027eb41fc877",
       "89ec734859c157aa783e6e61e1fb8eea37147ac529cd5e1636e143111d21dce6",
       "8a17cdb2d3ddffaec844b54d6a2af15514ebaba403deb33d595523b6a5259046",
@@ -1251,11 +1257,6 @@
       "ffae4365101937b44dd06059b65459c58a7cb30a060ab0f30157ab8525becae9",
       "ffde4079fbc3860610539fce3f09f4e95856e893ca09e8c2fd4671ba34af68dc",
       "ffe79fb9be354008f50908d8a97526160001d591e10b9f4755862fad06ca2b7f"
-    ],
-    "baseline": {
-      "cut": "r6",
-      "manifestSha256": "1732e894984e0574d8ae100411c9f01fc22aca12baaa46cd64bc43d7fab7b4af",
-      "fileSha256": "3b9202f51ab3fc1e4250fbc42b7b5d8630f85b0604ec7dc75da8abf96f1a65fb"
-    }
+    ]
   }
 ]
