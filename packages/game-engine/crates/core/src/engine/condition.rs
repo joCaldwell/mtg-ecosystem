@@ -28,11 +28,11 @@
 //! the instance's [`EntryCast`], never trusted from the evidence.
 use super::*;
 use crate::query::{self, ObjectFacts, Tri};
+use mtg_contracts::CardKind as Kind;
 use mtg_contracts::kir::{
     Amount, Atom, Cmp, Cond, DistinctCharacteristic, Measure, PlayerExpr, Pred, Ref, SetExpr, Stat,
     ZoneExpr,
 };
-use mtg_contracts::CardKind as Kind;
 
 /// One value a condition read: an operand, a boolean leaf (0 or 1), or the
 /// members of a player domain in seat order.
@@ -74,9 +74,13 @@ pub(super) struct TriggerRead<'a> {
 
 /// The site a condition is read at, with the bindings that site supplies.
 pub(super) enum CondCtx<'a> {
-    Static { source: &'a Object },
+    Static {
+        source: &'a Object,
+    },
     Trigger(TriggerRead<'a>),
-    Resolution { task: &'a kir::Task },
+    Resolution {
+        task: &'a kir::Task,
+    },
     /// An activation (CR 602.5) or a mana replacement read with the
     /// activation's state (CR 605.3a, 614.15). `source` is `None` when the
     /// condition can't name the source.
@@ -124,7 +128,11 @@ struct Walk<'t, 'c, 'r> {
 
 impl RulesTxn {
     /// Whether `cond` holds at `ctx`. An absent read never holds.
-    pub(super) fn evaluate_condition(&self, ctx: &CondCtx<'_>, cond: &Cond) -> Result<bool, String> {
+    pub(super) fn evaluate_condition(
+        &self,
+        ctx: &CondCtx<'_>,
+        cond: &Cond,
+    ) -> Result<bool, String> {
         Ok(self.walk(ctx, Mode::Live(None)).holds(cond)? == Some(true))
     }
 
@@ -135,7 +143,10 @@ impl RulesTxn {
         cond: &Cond,
     ) -> Result<ConditionEvidence, String> {
         let mut observed = Vec::new();
-        let passed = self.walk(ctx, Mode::Live(Some(&mut observed))).holds(cond)? == Some(true);
+        let passed = self
+            .walk(ctx, Mode::Live(Some(&mut observed)))
+            .holds(cond)?
+            == Some(true);
         Ok(ConditionEvidence { passed, observed })
     }
 
@@ -191,7 +202,10 @@ impl Walk<'_, '_, '_> {
                 players,
                 condition,
             } => {
-                if matches!(self.ctx, CondCtx::Static { .. } | CondCtx::Resolution { .. }) {
+                if matches!(
+                    self.ctx,
+                    CondCtx::Static { .. } | CondCtx::Resolution { .. }
+                ) {
                     return Err("player domain has no reader at this site".into());
                 }
                 let members = self.members(players)?;
@@ -400,7 +414,9 @@ impl Walk<'_, '_, '_> {
                     .rules
                     .cards
                     .iter()
-                    .filter(|(id, card)| card.owner == owner && !txn.state.rules.tokens.contains_key(id))
+                    .filter(|(id, card)| {
+                        card.owner == owner && !txn.state.rules.tokens.contains_key(id)
+                    })
                     .count()
                     .min(txn.prepared.config.owned_limit());
                 at_most(Quantity::from(owned as i64))
@@ -475,7 +491,13 @@ impl Walk<'_, '_, '_> {
                 let player = self.one_player(player)?;
                 Some(txn.state.rules.active == Some(player))
             }
-            (CondCtx::Trigger(read), Cond::CastBy { object: Ref::Source, caster }) => {
+            (
+                CondCtx::Trigger(read),
+                Cond::CastBy {
+                    object: Ref::Source,
+                    caster,
+                },
+            ) => {
                 let caster = self.one_player(caster)?;
                 Some(read.entry_cast.is_some_and(|cast| cast.caster == caster))
             }
@@ -483,7 +505,10 @@ impl Walk<'_, '_, '_> {
             (CondCtx::Trigger(read), Cond::CostPaid { identity })
                 if identity == mtg_contracts::EVOKE_COST =>
             {
-                Some(read.entry_cast.is_some_and(|cast| cast.alternative_cost_paid))
+                Some(
+                    read.entry_cast
+                        .is_some_and(|cast| cast.alternative_cost_paid),
+                )
             }
             (CondCtx::Resolution { .. }, Cond::CostPaid { identity }) => Some(
                 txn.entry(txn.kernel_root()?.stack_id)?
@@ -494,33 +519,39 @@ impl Walk<'_, '_, '_> {
             // CR 506.4, 110.5: the source's own facts. At a trigger's match
             // its current facts; as it resolves, current facts or the facts
             // it last had on the battlefield (CR 608.2h).
-            (CondCtx::Trigger(read), Cond::Satisfies { object: Ref::Source, filter }) => {
-                match txn.current(read.source) {
-                    Ok(o) if o.zone == Zone::Battlefield => Some(
-                        query::matches_pred(&txn.object_facts(o), read.controller, filter)
-                            == Tri::Yes,
-                    ),
-                    _ if read.stage == TriggerStage::Resolution
-                        && read.last_known.object == read.source
-                        && read.last_known.zone == Zone::Battlefield =>
-                    {
-                        let facts = triggers::Frozen {
-                            facts: read.last_known,
-                            token: txn.state.rules.tokens.contains_key(&read.source.card),
-                            live: false,
-                        };
-                        Some(query::matches_pred(&facts, read.controller, filter) == Tri::Yes)
-                    }
-                    _ => None,
+            (
+                CondCtx::Trigger(read),
+                Cond::Satisfies {
+                    object: Ref::Source,
+                    filter,
+                },
+            ) => match txn.current(read.source) {
+                Ok(o) if o.zone == Zone::Battlefield => Some(
+                    query::matches_pred(&txn.object_facts(o), read.controller, filter) == Tri::Yes,
+                ),
+                _ if read.stage == TriggerStage::Resolution
+                    && read.last_known.object == read.source
+                    && read.last_known.zone == Zone::Battlefield =>
+                {
+                    let facts = triggers::Frozen {
+                        facts: read.last_known,
+                        token: txn.state.rules.tokens.contains_key(&read.source.card),
+                        live: false,
+                    };
+                    Some(query::matches_pred(&facts, read.controller, filter) == Tri::Yes)
                 }
-            }
+                _ => None,
+            },
             // CR 506.4, 208.1: the source's own current facts.
             (
                 CondCtx::Activation {
                     player,
                     source: Some(source),
                 },
-                Cond::Satisfies { object: Ref::Source, filter },
+                Cond::Satisfies {
+                    object: Ref::Source,
+                    filter,
+                },
             ) => Some(
                 query::matches_pred(&txn.object_facts(txn.current(*source)?), *player, filter)
                     == Tri::Yes,
@@ -534,7 +565,11 @@ impl Walk<'_, '_, '_> {
                     object: Ref::Target { slot },
                     filter,
                 },
-            ) if filter.0.as_slice() == [Atom::Type { kind: Kind::Creature }] => {
+            ) if filter.0.as_slice()
+                == [Atom::Type {
+                    kind: Kind::Creature,
+                }] =>
+            {
                 let frame = txn.kernel_root()?;
                 let entry = txn.entry(frame.stack_id)?;
                 Some(
@@ -690,11 +725,10 @@ impl Walk<'_, '_, '_> {
             Amount::Fixed { value } => value.clone(),
             Amount::Count { set } => quantity(self.current_count(set)?)?,
             // CR 119.1: a player's life total.
-            Amount::LifeOf { player } => {
-                txn.state.rules.players[self.one_player(player)?.0 as usize]
-                    .life
-                    .clone()
-            }
+            Amount::LifeOf { player } => txn.state.rules.players
+                [self.one_player(player)?.0 as usize]
+                .life
+                .clone(),
             // CR 208.1: total power of the matching permanents.
             Amount::Total {
                 set:
@@ -796,7 +830,9 @@ impl Walk<'_, '_, '_> {
                             .rules
                             .objects
                             .values()
-                            .filter(|o| txn.object_facts(o).controller() == p && matching(o, filter))
+                            .filter(|o| {
+                                txn.object_facts(o).controller() == p && matching(o, filter)
+                            })
                             .count()
                     })
                     .max()

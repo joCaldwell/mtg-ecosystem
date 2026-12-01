@@ -78,7 +78,11 @@ impl RulesTxn {
             player,
             source: None,
         };
-        if !check.passed || self.validate_condition_evidence(&ctx, condition, check).is_err() {
+        if !check.passed
+            || self
+                .validate_condition_evidence(&ctx, condition, check)
+                .is_err()
+        {
             return Err(invalid());
         }
         Ok(())

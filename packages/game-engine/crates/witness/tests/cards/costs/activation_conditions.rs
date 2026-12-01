@@ -371,7 +371,10 @@ fn forge_frame(g: &Game, counts: &[u32]) -> (Game, usize) {
         }
     }
     let mut frame = serde_json::to_value(&g.state.rules.frame).unwrap();
-    let n = walk(&mut frame, &serde_json::json!({ "counts": counts }));
+    let n = walk(
+        &mut frame,
+        &serde_json::to_value(read_counts(counts.to_vec())).unwrap(),
+    );
     let mut f = g.fork();
     f.state.rules.frame = serde_json::from_value(frame).unwrap();
     (f, n)

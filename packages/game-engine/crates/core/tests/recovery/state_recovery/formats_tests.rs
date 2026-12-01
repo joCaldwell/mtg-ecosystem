@@ -33,7 +33,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "a26c1965761cfe6da472ed98e5dc9dcb6ba99c596f5caa00c97707449556ae96",
+    "44133bd89ef93858e828ea812a07d27bfd0b12ba34fa25a80f7ea1cbd49a3358",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2063,6 +2063,20 @@ fn trigger_event_binding_shape() -> String {
     let handles = row["source_handles"].clone();
     assert_eq!(handles.as_array().unwrap().len(), 4);
     row["binding"]["object_handles"] = handles;
+    // A cast-entry intervening condition carries its match evidence and the
+    // completed spell it read (CR 603.4, 601.2).
+    row["match_condition"] = serde_json::to_value(ConditionEvidence {
+        passed: true,
+        observed: vec![Observed::Value(1.into())],
+    })
+    .unwrap();
+    row["entry_cast"] = serde_json::to_value(mtg_core::EntryCast {
+        stack_id: StackId(1),
+        spell: object,
+        caster: PlayerId(0),
+        alternative_cost_paid: true,
+    })
+    .unwrap();
     serde_json::to_string(&sample).unwrap()
 }
 

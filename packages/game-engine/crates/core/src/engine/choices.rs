@@ -229,7 +229,8 @@ impl RulesTxn {
         else {
             return Ok(None);
         };
-        let check = self.check_trigger_condition(&condition, &instance, TriggerStage::Resolution)?;
+        let check =
+            self.check_trigger_condition(&condition, &instance, TriggerStage::Resolution)?;
         self.record_event(Event::TriggerConditionChecked {
             source: stack.source_id()?,
             controller: stack.controller,

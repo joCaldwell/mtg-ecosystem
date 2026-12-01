@@ -393,7 +393,11 @@ impl RulesTxn {
         Ok(objects)
     }
 
-    pub(in crate::engine) fn control_objects(&self, task: &Task, set: &SetExpr) -> Result<Vec<ObjectId>, String> {
+    pub(in crate::engine) fn control_objects(
+        &self,
+        task: &Task,
+        set: &SetExpr,
+    ) -> Result<Vec<ObjectId>, String> {
         let frame = self.kernel_root()?;
         let entry = self.entry(frame.stack_id)?;
         Ok(match set {
@@ -538,7 +542,11 @@ impl RulesTxn {
         }
     }
 
-    pub(in crate::engine) fn control_amount(&self, task: &Task, amount: &Amount) -> Result<Quantity, String> {
+    pub(in crate::engine) fn control_amount(
+        &self,
+        task: &Task,
+        amount: &Amount,
+    ) -> Result<Quantity, String> {
         match amount {
             Amount::Count { set } => {
                 Ok(Quantity::from(self.control_objects(task, set)?.len() as i64))
