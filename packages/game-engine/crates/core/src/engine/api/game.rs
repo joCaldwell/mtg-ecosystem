@@ -232,7 +232,6 @@ impl RulesTxn {
                 commanders: CommanderLedger::new(),
                 commander_returns: BTreeSet::new(),
                 monarch: None,
-                control_effects: vec![],
                 pending_concessions: vec![],
                 priority: PlayerId(0),
                 passes: vec![],

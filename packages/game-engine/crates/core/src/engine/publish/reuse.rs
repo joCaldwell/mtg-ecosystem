@@ -171,7 +171,6 @@ impl Published {
             commander_returns,
             linked_exile: _,
             linked_returns: _,
-            control_effects,
             timestamps,
             // A queued concession and an accepted input suppress the decision
             // token only; the departure itself changes players and objects.
@@ -211,7 +210,6 @@ impl Published {
             && *combat == was.combat
             && *combat_declared == was.combat_declared
             && *combat_defenders == was.combat_defenders
-            && *control_effects == was.control_effects
             && *commanders == was.commanders
             && *commander_returns == was.commander_returns
             && *match_state == was.match_state

@@ -330,7 +330,6 @@ testkit_fields! {
 pub struct ControlBefore {
     pub objects: Vec<ObjectBefore>,
     pub attachments: Vec<AttachmentBefore>,
-    pub(super) effects: Vec<ControlEffect>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) resolved_grants: Vec<ResolvedEffect>,
     pub live_players: Vec<PlayerId>,
@@ -949,8 +948,9 @@ impl RulesTxn {
             .values()
             .filter(|object| object.zone == Zone::Battlefield)
             .collect::<Vec<_>>();
-        if self.state.rules.control_effects.is_empty()
-            && resolved_grants.is_empty()
+        if !self.any_static_change(None, |c| {
+            matches!(c, mtg_contracts::kir::Change::Controller { .. })
+        }) && resolved_grants.is_empty()
             && objects
                 .iter()
                 .all(|object| self.is_live(object.default_controller))
@@ -971,7 +971,6 @@ impl RulesTxn {
                     timestamp: object.attachment_timestamp,
                 })
                 .collect(),
-            effects: self.state.rules.control_effects.clone(),
             resolved_grants,
             live_players: self.live_players(),
             next_timestamp: self.state.rules.timestamps.next(),

@@ -875,6 +875,9 @@ impl RulesTxn {
                 .min()
                 .expect("checked static changes");
             let member = match first {
+                // Layer 2 is derived by `derived_controllers`; KIR admits a
+                // control change only as a static's sole change.
+                Layer::Control => return Err("layer-2 static change read by layer".into()),
                 // CR 613.8: layer 4 orders its effects by dependency.
                 Layer::Type => {
                     if type_layer.is_none() {

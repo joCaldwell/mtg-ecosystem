@@ -48,7 +48,6 @@ impl RulesTxn {
             || !self.state.rules.combat_defenders.is_empty()
             || !self.state.rules.damage_choices.is_empty()
             || !self.state.rules.commander_returns.is_empty()
-            || !self.state.rules.control_effects.is_empty()
             || self.state.rules.cleanup_repeat
             || self.state.rules.simultaneous_losses
             || !self.state.rules.losing_players.is_empty()

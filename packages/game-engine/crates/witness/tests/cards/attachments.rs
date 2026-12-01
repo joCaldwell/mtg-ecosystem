@@ -421,16 +421,7 @@ fn equip_rechecks_control_and_keeps_its_previous_host() {
     let r = Driver::request(&mut g, u64::MAX);
     g.respond(r.player, r.id, r.targets(vec![next])).unwrap();
     mtg_witness::equipped::pay_to_priority(&mut g, u64::MAX, vec![]);
-    for (id, host) in [first, next].into_iter().enumerate() {
-        let timestamp = g.state.rules.timestamps.test_allocate();
-        g.state.rules.control_effects.push(ControlEffect {
-            id: u32::try_from(id).unwrap(),
-            timestamp,
-            object: host,
-            controller: PlayerId(1),
-            source: ControlSource::Persistent,
-        });
-    }
+    let grants = [first, next].map(|host| g.force_control_grant(host, PlayerId(1)));
     g.reconcile_controllers().unwrap();
     mtg_witness::equipped::pay_and_resolve(&mut g, u64::MAX, vec![]);
     assert_eq!(
@@ -439,6 +430,14 @@ fn equip_rechecks_control_and_keeps_its_previous_host() {
     );
     assert_eq!(g.current(boots).unwrap().attachment_timestamp, timestamp);
     assert_eq!(g.current(first).unwrap().controller, PlayerId(1));
+    // The forged grants have no program behind them; without them the
+    // Boots stay on their previous host.
+    g.state.rules.effects.retain(|e| !grants.contains(&e.id));
+    g.reconcile_controllers().unwrap();
+    assert_eq!(
+        g.current(boots).unwrap().attached_to,
+        Some(AttachmentHost::Object(first))
+    );
     g.validate_state().unwrap();
 }
 

@@ -379,16 +379,19 @@ fn a_sacrificed_trigger_source_still_counters_the_cast_spell() {
 /// - Grave Peril and Flame-Kin War Scout pass the account (the sacrificed
 ///   source is not "that creature"), but destroy and damage on the event's
 ///   object stop at their own lowering codes, which are not this rule's.
-/// - Olivia's "it gains haste" means "that creature", the entered creature,
-///   but the account binds it to the discarded card, the move's own result.
-///   That mis-binding predates this rule and only rejects (`ref:moved`); a
-///   fix that binds it correctly is not a regression of this pin.
+/// - Olivia's "it gains haste" names "that creature", the entered creature,
+///   which the same sentence mentions first; the card stops at its "discard
+///   a card" offer instead.
 #[test]
 fn actions_after_a_disjoint_move_outside_this_rule_stay_located() {
     for (raw, path, reason) in [
         (GRAVE_PERIL, "operand", "operand:target:ref_that"),
         (FLAME_KIN_WAR_SCOUT, "compose.control", "payment_sacrifice"),
-        (OLIVIA_MOBILIZED_FOR_WAR, "account", "account:ref:moved"),
+        (
+            OLIVIA_MOBILIZED_FOR_WAR,
+            "effects.steps",
+            "verb:discard:qualified",
+        ),
     ] {
         match mtg_witness::compile_pinned(raw) {
             mtg_compiler::CompileResult::Unsupported { path: p, reason: r } => {

@@ -439,7 +439,7 @@ Where to extend each kind of thing:
 | A reference or antecedent | `contracts/src/kir/refs.rs`; `compiler/src/compose/block_account.rs` (the one authority), `references.rs` (its per-block table), `rules/verbs/referent.rs` (lowering), `resolution.rs` |
 | A control node or choice | `contracts/src/kir/nodes.rs`; `core/src/engine/kir/control.rs`, `frame.rs` |
 | A trigger event | `contracts/src/kir/events.rs`; `compiler/src/compose/events.rs`, `rules/triggers.rs`; matching in `core/src/engine/triggers.rs`, publication in `actuals.rs`, proposed events in `api/event_vocabulary.rs` |
-| A static or continuous effect | `contracts/src/kir/statics.rs`; `compiler/src/rules/statics.rs`; `core/src/engine/effects.rs`, `ability_layers.rs` |
+| A static or continuous effect | `contracts/src/kir/statics.rs`; `compiler/src/rules/statics.rs`; `core/src/engine/effects.rs`, `ability_layers.rs`, `layers/` (the CR 613.8 sorter; layers 2 and 4) |
 | A cost term | `compiler/src/compose/costs.rs`, `costs/`; `core/src/engine/costs.rs`, `casting.rs`, `payments.rs`, `stack_costs.rs` |
 | A replacement or entry rule | `core/src/engine/replacement.rs`, `battlefield_entry.rs` |
 | A tier or surface row | `contracts/src/kir/tiers.rs`, `tiers/executes.rs` (transitional) |
