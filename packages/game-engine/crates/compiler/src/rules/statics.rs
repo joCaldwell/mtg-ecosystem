@@ -1886,13 +1886,18 @@ fn modify(
                     supertypes: None,
                 } = &*m.change
                     && let [item] = items.as_slice()
-                    && item.family == ast::SubtypeFamily::Creature
                     && item.operation == ast::TypeChangeCardTypesOperation::Add
                     && let ast::TypeChangeSubtypesItemTypes::Array(subtypes) = &*item.types
                 {
+                    // CR 205.1b, 305.6: "in addition to its other [land]
+                    // types" adds subtypes of one family.
                     changes.push(Change::Subtypes {
                         op: kir::SubtypeOp::Add,
-                        family: kir::SubtypeFamily::Creature,
+                        family: match item.family {
+                            ast::SubtypeFamily::Creature => kir::SubtypeFamily::Creature,
+                            ast::SubtypeFamily::Land => kir::SubtypeFamily::Land,
+                            _ => return Err(gap("modifier:type-operands")),
+                        },
                         subtypes: subtypes.clone(),
                     });
                     continue;
