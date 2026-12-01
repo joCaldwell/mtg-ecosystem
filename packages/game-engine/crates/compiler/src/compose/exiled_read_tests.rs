@@ -244,3 +244,43 @@ fn frozen_reads_outside_the_guards_stay_located() {
         assert_eq!(code_at(raw, index).as_deref(), Some(code), "{raw:.80}");
     }
 }
+
+/// Only verbs and payments that move no object may sit between the exile
+/// and the read: a sacrifice or discard payment (CR 701.21a, 701.9a) moves
+/// one even when the paid-for effect does not.
+#[test]
+fn a_payment_that_moves_an_object_ends_the_exiled_read() {
+    let gain = Node::Do(Verb::GainLife {
+        player: kir::PlayerExpr::you(kir::Context::Activated),
+        amount: kir::Amount::fixed(1),
+    });
+    let pays = |payment| Node::IfPays {
+        payer: kir::PlayerExpr::you(kir::Context::Activated),
+        payment,
+        required: false,
+        node: Box::new(gain.clone()),
+    };
+    let life = pays(kir::Payment::Life {
+        amount: kir::Amount::fixed(2),
+    });
+    let sacrifice = pays(kir::Payment::Sacrifice {
+        count: 1,
+        filter: Pred(vec![Atom::Type {
+            kind: CardKind::Creature,
+        }]),
+    });
+    let discard = pays(kir::Payment::Discard {
+        count: 1,
+        filter: Pred(vec![]),
+    });
+    assert!(super::control::keeps_objects(&Node::Seq(vec![
+        gain.clone(),
+        life
+    ])));
+    for moves in [sacrifice, discard] {
+        assert!(!super::control::keeps_objects(&Node::Seq(vec![
+            gain.clone(),
+            moves
+        ])));
+    }
+}

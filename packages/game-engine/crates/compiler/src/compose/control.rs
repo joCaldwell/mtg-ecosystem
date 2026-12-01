@@ -717,7 +717,14 @@ impl Site<'_> {
         }
         let at = format!("{path}/what");
         let slot = self.resolution.target_slot_at(self.index, &at)?;
-        if slot.is_none() && self.resolution.step_objects_at(self.index, &at)?.is_none() {
+        // A mention bound to a step's result must name an exile step's: the
+        // result of a reveal or choice is not what a later exile moved.
+        if slot.is_none()
+            && !self
+                .resolution
+                .step_objects_at(self.index, &at)?
+                .is_some_and(|step| self.exiles_at(step))
+        {
             return Ok(None);
         }
         let Some(last) = nodes.iter().rposition(|node| !keeps_objects(node)) else {
@@ -758,6 +765,23 @@ impl Site<'_> {
         u32::try_from(last)
             .map(Some)
             .map_err(|_| invalid("compose.control", "step index overflow"))
+    }
+
+    /// Whether the printed instruction at `step` exiles what it names.
+    fn exiles_at(&self, step: &str) -> bool {
+        let mut exiles = false;
+        self.typed.visit_nodes(|at, node| {
+            if at == step
+                && let ast::AbilityNode::Effect(effect) = node
+            {
+                exiles |= match effect {
+                    ast::Effect::Exile(_) => true,
+                    ast::Effect::MoveZone(effect) => effect.to.zone == ast::Zone::Exile,
+                    _ => false,
+                };
+            }
+        });
+        exiles
     }
 
     /// The printed conditions only a resolving instruction reads, at any
@@ -1313,12 +1337,13 @@ pub(super) fn apply(
     Ok(())
 }
 
-/// Whether `node` moves no object between zones: every verb it performs
-/// changes only players, counters, status, mana or permissions.
-fn keeps_objects(node: &Node) -> bool {
-    let mut keeps = true;
-    kir::visit_verbs(node, &mut |verb| {
-        keeps &= matches!(
+/// Whether `node` moves no object between zones: it is built only from
+/// verbs that change players, counters, status, mana or permissions, and
+/// payments of mana or life. A sacrifice or discard payment (CR 701.21,
+/// 701.9), a subject choice, and any shape not listed here may move one.
+pub(super) fn keeps_objects(node: &Node) -> bool {
+    match node {
+        Node::Do(verb) => matches!(
             verb,
             kir::Verb::GainLife { .. }
                 | kir::Verb::LoseLife { .. }
@@ -1330,9 +1355,23 @@ fn keeps_objects(node: &Node) -> bool {
                 | kir::Verb::AddMana { .. }
                 | kir::Verb::GrantPlay { .. }
                 | kir::Verb::SetDesignation { .. }
-        );
-    });
-    keeps
+        ),
+        Node::Seq(nodes) => nodes.iter().all(keeps_objects),
+        Node::If {
+            then, otherwise, ..
+        } => keeps_objects(then) && otherwise.as_deref().is_none_or(keeps_objects),
+        Node::Optional { node, .. } => keeps_objects(node),
+        Node::UnlessPays { payment, node, .. } | Node::IfPays { payment, node, .. } => {
+            matches!(
+                payment,
+                kir::Payment::Generic { .. }
+                    | kir::Payment::Life { .. }
+                    | kir::Payment::Mana { .. }
+                    | kir::Payment::HybridMana { .. }
+            ) && keeps_objects(node)
+        }
+        _ => false,
+    }
 }
 
 /// CR 400.7j: an earlier step moved announced target `slot` to its owner's
