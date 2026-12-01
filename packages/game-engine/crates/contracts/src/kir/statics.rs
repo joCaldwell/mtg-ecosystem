@@ -934,9 +934,21 @@ fn scope_valid(scope: &Scope, d: &crate::Definition, layer: Layer) -> bool {
         }),
     };
     bound
-        && scope
-            .filter()
-            .is_none_or(|p| predicate_in_layer(p, layer) && choice_predicate_linked(p, d))
+        && scope.filter().is_none_or(|p| {
+            (predicate_in_layer(p, layer) || layer == Layer::Type && layer4_scope(p))
+                && choice_predicate_linked(p, d)
+        })
+}
+
+/// CR 613.6, 613.8: a static whose first layer is 4 may read card types in
+/// its scope. The layer-4 resolver re-tests every static's recipients after
+/// each other effect applies and orders by dependency; the set fixed there
+/// is the one its later layers use.
+fn layer4_scope(filter: &Pred) -> bool {
+    filter.0.iter().all(|atom| {
+        matches!(atom, Atom::Type { .. } | Atom::NotType { .. })
+            || predicate_in_layer(&Pred(vec![atom.clone()]), Layer::Type)
+    })
 }
 
 fn choice_predicate_linked(pred: &Pred, definition: &crate::Definition) -> bool {
@@ -1354,6 +1366,11 @@ impl crate::StaticAbility {
                 {
                     return invalid("continuous-scope");
                 }
+                // CR 613.6: an effect that makes its recipients creatures in
+                // layer 4 sets their base P/T in 7b.
+                let animates = changes.iter().any(|c| {
+                    matches!(c, Change::AddTypes { kinds } if kinds.contains(&CardKind::Creature))
+                });
                 for change in changes {
                     let supported = match change {
                         // CR 608.2h, 613.4c: an additive change is fixed or
@@ -1370,7 +1387,7 @@ impl crate::StaticAbility {
                             power: Some(power),
                             toughness: Some(toughness),
                         } => {
-                            creature_scope(affects, kind)
+                            (creature_scope(affects, kind) || animates)
                                 && power.as_fixed().is_some()
                                 && toughness.as_fixed().is_some()
                         }
@@ -1467,18 +1484,30 @@ impl crate::StaticAbility {
                                 && subtypes.iter().all(|s| is_creature_subtype(s))
                                 && changes.iter().filter(|c| c.layer() == Layer::Type).count() == 1
                         }
-                        // CR 205.1b: adding land subtypes has no admitted
-                        // consumer yet.
+                        // CR 205.1b, 205.3d, 305.6: "in addition to its other
+                        // land types" on lands; a basic land type brings its
+                        // intrinsic mana ability.
                         Change::Subtypes {
                             op: SubtypeOp::Add,
                             family: SubtypeFamily::Land,
-                            ..
-                        } => false,
+                            subtypes,
+                        } => {
+                            !replaces
+                                && distinct(subtypes)
+                                && !subtypes.is_empty()
+                                && subtypes.iter().all(|s| is_land_subtype(s))
+                                && filter_requires(affects, CardKind::Land)
+                        }
+                        // CR 205.1b: a static adds card types; it makes
+                        // creatures only of lands, which keep every other
+                        // type and gain no creature type (CR 205.3d).
                         Change::AddTypes { kinds } => {
                             !replaces
                                 && !kinds.is_empty()
-                                && kinds.iter().all(|k| {
-                                    matches!(k, CardKind::Artifact | CardKind::Enchantment)
+                                && kinds.iter().all(|k| match k {
+                                    CardKind::Artifact | CardKind::Enchantment => true,
+                                    CardKind::Creature => filter_requires(affects, CardKind::Land),
+                                    _ => false,
                                 })
                         }
                         // CR 205.3d, 205.3m: every creature type counts only

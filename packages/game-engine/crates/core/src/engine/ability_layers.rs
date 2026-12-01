@@ -170,6 +170,19 @@ fn apply_type_change(
                 }
             }
         }
+        // CR 205.1b, 205.3d, 305.6: a land gains land types in addition to
+        // its others and keeps its abilities (unlike CR 305.7).
+        Change::Subtypes {
+            op: SubtypeOp::Add,
+            family: SubtypeFamily::Land,
+            subtypes,
+        } if facts.has_type(CardKind::Land) => {
+            for subtype in subtypes {
+                if !facts.subtypes.contains(subtype) {
+                    facts.subtypes.push(subtype.clone());
+                }
+            }
+        }
         // CR 205.3d: a noncreature recipient keeps no creature types.
         Change::AllCreatureTypes if facts.has_type(CardKind::Creature) => {
             facts.all_creature_types = true
