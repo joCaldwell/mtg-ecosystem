@@ -80,6 +80,14 @@ def build(args):
     require(not git('status', '--porcelain', '--untracked-files=all', '--', *PARSER_SOURCES),
             'commit the parser first: the registered producer revision must reproduce this cut')
     revision = git('rev-parse', 'HEAD')
+    checks = subprocess.run(
+        ['sh', 'scripts/engine-env.sh', 'node', '--test', 'packages/oracle-parser/test/printed-capture.test.ts'],
+        cwd=ROOT, capture_output=True, text=True, check=False)
+    require(checks.returncode == 0,
+            f'printed producer tests failed:\n{checks.stdout}{checks.stderr}'.rstrip())
+    require(revision == git('rev-parse', 'HEAD')
+            and not git('status', '--porcelain', '--untracked-files=all', '--', *PARSER_SOURCES),
+            'parser sources changed during printed producer tests')
     output.parent.mkdir(parents=True, exist_ok=True)
     done = subprocess.run(
         ['sh', 'scripts/engine-env.sh', 'node', 'scripts/archive-parser.ts',

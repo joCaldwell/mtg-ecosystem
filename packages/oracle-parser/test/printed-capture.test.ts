@@ -1,16 +1,40 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { buildCardNameCatalog, parseOracleText, parseOracleTextWithPrintedEvidence } from "../src/index.ts";
 import { lex } from "../src/lexer.ts";
 import { Cursor } from "../src/parser/cursor.ts";
 import { finalizeCharacteristicDefinitions } from "../src/parser/characteristic-origin.ts";
-import { locateNodes } from "../src/printed/nodes.ts";
+import { extent, locateNodes } from "../src/printed/nodes.ts";
 import { PrintedCapture } from "../src/printed/capture.ts";
-import { quoteChecks } from "./support/printed-quotes.ts";
+import { nodesAtPaths, quoteChecks } from "./support/printed-quotes.ts";
 import type { ByteRange, PrintedBlock, PrintedFace, PrintedFact, TokenRun } from "../src/printed/schema.ts";
 
 type ReadBlock = Extract<PrintedBlock, { status: "read" }>;
 type ReadFace = Extract<PrintedFace, { status: "read" }>;
+
+function archivedFace(file: string) {
+  type ArchiveRow = {
+    source: { oracle_text: string; name: string; layout: string; type_line: string };
+    printed: { faces: [ReadFace] };
+    faces: [{ result: Extract<ReturnType<typeof parseOracleTextWithPrintedEvidence>["result"], { ok: true }> }];
+  };
+  const { source, printed, faces }: ArchiveRow = JSON.parse(readFileSync(new URL("./fixtures/" + file, import.meta.url), "utf8"));
+  const replay = parseOracleTextWithPrintedEvidence(source.oracle_text, source.name, { layout: source.layout, typeLine: source.type_line });
+  assert.equal(replay.printed.status, "read");
+  assert.equal(replay.result.ok, true, source.name);
+  return { archived: printed.faces[0], archivedResult: faces[0].result, replay: replay.printed, result: replay.result };
+}
+
+function fieldValue(root: unknown, pointer: string): unknown {
+  let value = root;
+  for (const part of pointer.split("/").slice(1)) {
+    const key = part.replaceAll("~1", "/").replaceAll("~0", "~");
+    assert.ok(value && typeof value === "object" && Object.hasOwn(value, key), pointer);
+    value = (value as Record<string, unknown>)[key];
+  }
+  return value;
+}
 
 function read(text: string, name: string, typeLine: string): ReadFace {
   const report = parseOracleTextWithPrintedEvidence(text, name, { typeLine });
@@ -74,7 +98,7 @@ const step = "/effects/0/steps/0";
  * and out-of-order runs cannot hide behind it. `tokenCounts[line]` is the
  * lexed token count of each face line.
  */
-function hullViolations(block: Extract<PrintedBlock, { status: "read" }>, tokenCounts: readonly number[]) {
+function hullErrors(block: Extract<PrintedBlock, { status: "read" }>, tokenCounts: readonly number[]) {
   const paths = new Set(block.nodes.map(node => node.path));
   const tokens = new Map<string, Set<string>>();
   const add = (path: string, runs: readonly TokenRun[]) => {
@@ -94,28 +118,38 @@ function hullViolations(block: Extract<PrintedBlock, { status: "read" }>, tokenC
     if (node.basis === "recorded" || node.basis === "hull")
       for (const token of tokens.get(node.path)!) own.add(token);
   }
-  let violations = 0;
+  const errors: string[] = [];
   for (const node of block.nodes) {
     if (node.basis !== "hull") continue;
     const span = tokens.get(node.path)!;
     const children = childExtents.get(node.path) ?? new Set<string>();
     const clauses = node.clauses ?? [];
-    const valid = clauses.every(([line, start, end], index) => {
-      if (line < block.lines[0] || line >= block.lines[1] || start < 0 || end <= start || end > (tokenCounts[line] ?? 0))
-        return false;
+    let reason: string | undefined;
+    for (const [index, [line, start, end]] of clauses.entries()) {
       const previous = clauses[index - 1];
-      if (previous && (previous[0] > line || previous[0] === line && previous[2] >= start)) return false;
-      for (let i = start; i < end; i++) {
-        const token = line + ":" + i;
-        if (!span.has(token) || children.has(token)) return false;
+      if (line < block.lines[0] || line >= block.lines[1] || start < 0 || end > (tokenCounts[line] ?? 0))
+        reason = "clauses: token run out of bounds";
+      else if (end <= start) reason = "clauses: empty token run";
+      else if (previous) {
+        const [beforeLine, beforeStart, beforeEnd] = previous;
+        if (beforeLine === line && beforeStart === start && beforeEnd === end) reason = "clauses: duplicate token run";
+        else if (beforeLine > line || beforeLine === line && (beforeStart > start || beforeStart === start && beforeEnd > end))
+          reason = "clauses: token runs out of order";
+        else if (beforeLine === line && beforeEnd > start) reason = "clauses: overlapping token runs";
+        else if (beforeLine === line && beforeEnd === start) reason = "clauses: mergeable adjacent token runs";
       }
-      return true;
-    });
-    const expected = new Set(children);
-    for (const [line, start, end] of clauses) for (let i = start; i < end; i++) expected.add(line + ":" + i);
-    if (!valid || span.size !== expected.size || [...span].some(token => !expected.has(token))) violations++;
+      if (reason) break;
+    }
+    const claimed = clauses.flatMap(([line, start, end]) =>
+      reason ? [] : Array.from({ length: end - start }, (_, offset) => `${line}:${start + offset}`));
+    if (!reason && claimed.some(token => !span.has(token))) reason = "hull clause run outside the hull span";
+    if (!reason && claimed.some(token => children.has(token))) reason = "hull clause run overlaps a child extent";
+    const expected = new Set([...children, ...claimed]);
+    if (!reason && (!span.size || span.size !== expected.size || [...span].some(token => !expected.has(token))))
+      reason = "hull differs from child extents and attributed clauses";
+    if (reason) errors.push(reason);
   }
-  return violations;
+  return errors;
 }
 
 test("the strict hull check rejects clause runs that overlap, duplicate or reorder", () => {
@@ -127,17 +161,147 @@ test("the strict hull check rejects clause runs that overlap, duplicate or reord
       { path: "/f/anyOf/1", basis: "recorded", span: [[0, 7, 8]] },
     ] });
   const counts = [20];
-  assert.equal(hullViolations(hull([[0, 6, 7]]), counts), 0);
+  assert.equal(hullErrors(hull([[0, 6, 7]]), counts).length, 0);
   // Each union equals the hull span; only the strict checks reject them.
-  assert.equal(hullViolations(hull([[0, 5, 8]]), counts), 1, "overlaps both children");
-  assert.equal(hullViolations(hull([[0, 6, 7], [0, 6, 7]]), counts), 1, "duplicate run");
+  assert.equal(hullErrors(hull([[0, 5, 8]]), counts).length, 1, "overlaps both children");
+  assert.equal(hullErrors(hull([[0, 6, 7], [0, 6, 7]]), counts).length, 1, "duplicate run");
   const wide = (clauses: TokenRun[]) => hull(clauses, [[0, 3, 8]]);
-  assert.equal(hullViolations(wide([[0, 3, 4], [0, 6, 7]]), counts), 1, "missing token 4");
-  assert.equal(hullViolations(wide([[0, 3, 5], [0, 6, 7]]), counts), 0);
-  assert.equal(hullViolations(wide([[0, 6, 7], [0, 3, 5]]), counts), 1, "out of order");
-  assert.equal(hullViolations(wide([[0, 3, 4], [0, 4, 5], [0, 6, 7]]), counts), 1, "adjacent, not maximal");
-  assert.equal(hullViolations(hull([[0, 6, 7], [0, 9, 10]]), counts), 1, "outside the hull span");
-  assert.equal(hullViolations(hull([[0, 6, 7]]), [6]), 1, "past the line's tokens");
+  assert.equal(hullErrors(wide([[0, 3, 4], [0, 6, 7]]), counts).length, 1, "missing token 4");
+  assert.equal(hullErrors(wide([[0, 3, 5], [0, 6, 7]]), counts).length, 0);
+  assert.equal(hullErrors(wide([[0, 6, 7], [0, 3, 5]]), counts).length, 1, "out of order");
+  assert.equal(hullErrors(wide([[0, 3, 4], [0, 4, 5], [0, 6, 7]]), counts).length, 1, "adjacent, not maximal");
+  assert.equal(hullErrors(hull([[0, 6, 7], [0, 9, 10]]), counts).length, 1, "outside the hull span");
+  assert.equal(hullErrors(hull([[0, 6, 7]]), [6]).length, 1, "past the line's tokens");
+  assert.equal(hullErrors(hull([[0, 6, 6], [0, 6, 7]]), counts).length, 1, "empty run");
+  assert.equal(hullErrors(wide([[0, 3, 5], [0, 4, 5], [0, 6, 7]]), counts).length, 1, "overlapping runs");
+  // Preserve the former verifier's complete four-token mutation matrix.
+  const exact = (clauses: TokenRun[], span: TokenRun[] = [[0, 0, 4]]): ReadBlock => ({
+    status: "read", lines: [0, 1], n: [0, 0], facts: [], nodes: [
+      { path: "", basis: "hull", span, clauses },
+      { path: "/effects/0", basis: "recorded", span: [[0, 1, 3]] },
+    ],
+  });
+  const valid: TokenRun[] = [[0, 0, 1], [0, 3, 4]];
+  assert.deepEqual(hullErrors(exact(valid), [4]), []);
+  const mutations: [TokenRun[], string][] = [
+    [[[0, 0, 2], [0, 3, 4]], "hull clause run overlaps a child extent"],
+    [[[0, 0, 1], [0, 0, 1], [0, 3, 4]], "clauses: duplicate token run"],
+    [[[0, 3, 4], [0, 0, 1]], "clauses: token runs out of order"],
+    [[[0, 0, 2], [0, 1, 2]], "clauses: overlapping token runs"],
+    [[[0, 0, 1], [0, 1, 2]], "clauses: mergeable adjacent token runs"],
+    [[[0, 0, 1], [0, 3, 5]], "clauses: token run out of bounds"],
+    [[[0, 0, 0], [0, 3, 4]], "clauses: empty token run"],
+    [[[0, 0, 1]], "hull differs from child extents and attributed clauses"],
+  ];
+  for (const [clauses, reason] of mutations) assert.deepEqual(hullErrors(exact(clauses), [4]), [reason]);
+  assert.deepEqual(hullErrors(exact(valid, [[0, 0, 3]]), [4]), ["hull clause run outside the hull span"]);
+
+
+});
+
+function nodeInventoryErrors(found: ReadBlock, face: ReadFace, ast: unknown): string[] {
+  const values = nodesAtPaths(ast);
+  const nodes = new Map(found.nodes.map(node => [node.path, node]));
+  const errors: string[] = [];
+  if (nodes.size !== found.nodes.length || values.size !== nodes.size || [...nodes.keys()].some(path => !values.has(path)))
+    errors.push("node inventory differs from AST");
+
+  const children = new Map<string, TokenRun[]>();
+  const overlaps = ([a, start, end]: TokenRun, [b, from, to]: TokenRun) => a === b && from < end && start < to;
+  for (const node of found.nodes) {
+    if (node.path === "") continue;
+    let parent = node.path.slice(0, node.path.lastIndexOf("/"));
+    while (parent && !nodes.has(parent)) parent = parent.slice(0, parent.lastIndexOf("/"));
+    const own = extent(node);
+    const siblings = children.get(parent) ?? [];
+    if (own.some(run => siblings.some(sibling => overlaps(run, sibling)))) errors.push("overlapping siblings at " + parent);
+    children.set(parent, [...siblings, ...own]);
+  }
+
+  const counts = face.lines.map(line => line.status === "lexed" ? line.tokens.length : 0);
+  errors.push(...hullErrors(found, counts));
+  for (const node of found.nodes) {
+    const { path } = node;
+    const inner = children.get(path) ?? [];
+    if (node.basis === "recorded") {
+      const runs = extent(node);
+      if (!runs.length || inner.some(([l, from, end]) => !runs.some(([line, start, to]) => line === l && start <= from && end <= to)))
+        errors.push("recorded span does not contain children at " + path);
+      if (node.folds?.some(fold => node.span.some(run => overlaps(run, fold)))) errors.push("recorded fold overlaps at " + path);
+    } else if (node.basis !== "hull" && inner.length) {
+      errors.push("unspanned parent contains spanned children at " + path);
+    }
+    if (node.basis === "alias") {
+      const target = nodes.get(node.of);
+      const parent = path.slice(0, path.lastIndexOf("/"));
+      if (/\/\d+$/.test(path) && /\/\d+$/.test(node.of) && parent === node.of.slice(0, node.of.lastIndexOf("/")))
+        errors.push("alias duplicates an occurrence in the same list at " + path);
+      if (!target || target.basis === "alias" || target.basis === "unlocated" ||
+          JSON.stringify(values.get(path)) !== JSON.stringify(values.get(node.of)))
+        errors.push("alias does not resolve to an equal node at " + path);
+    }
+    if (node.basis === "implicit") {
+      const value = values.get(path);
+      const valid = {
+        "default-zone": value?.zone === "battlefield" || value?.zone === "library",
+        "imperative-controller": value?.player === "you",
+        "implied-singular-target": value?.amount === "fixed" && value.value === 1,
+      }[node.reason];
+      if (!valid) errors.push("implicit default disagrees at " + path);
+    }
+  }
+  return errors;
+}
+
+test("printed node inventory matches the producer AST and its extents", () => {
+  const junk = "Flying\nWhen this creature dies, return another target artifact card from your graveyard to your hand.";
+  const { printed: face, result } = parseOracleTextWithPrintedEvidence(junk, "Junk Diver", { typeLine: "Artifact Creature — Bird" });
+  assert.equal(face.status, "read");
+  assert.equal(result.ok, true);
+  const flying = block(face);
+  const returnBlock = block(face, 1);
+  assert.deepEqual(nodeInventoryErrors(flying, face, result.abilities[0]), []);
+  assert.deepEqual(nodeInventoryErrors(returnBlock, face, result.abilities[1]), []);
+
+  const repeated = structuredClone(flying);
+  const repeatedAst = structuredClone(result.abilities[0]);
+  assert.equal(repeatedAst.kind, "keywords");
+  repeatedAst.keywords.push(structuredClone(repeatedAst.keywords[0]));
+  repeated.nodes.push({ basis: "alias", path: "/keywords/1", of: "/keywords/0" });
+  assert.deepEqual(span(flying, "/keywords/0"), [0, 0, 1]);
+  assert.ok(nodeInventoryErrors(repeated, face, repeatedAst)
+    .includes("alias duplicates an occurrence in the same list at /keywords/1"));
+  const missing = structuredClone(repeated);
+  missing.nodes.pop();
+  assert.ok(nodeInventoryErrors(missing, face, repeatedAst).includes("node inventory differs from AST"));
+  const malformed = structuredClone(returnBlock);
+  const root = malformed.nodes[0];
+  assert.equal(root.basis, "recorded");
+  root.span = [[1, 0, 2]];
+  assert.ok(nodeInventoryErrors(malformed, face, result.abilities[1]).includes("recorded span does not contain children at "));
+  const implicit = structuredClone(returnBlock);
+  const count = implicit.nodes.find(node => node.basis === "implicit" && node.reason === "implied-singular-target");
+  assert.ok(count?.basis === "implicit");
+  count.reason = "default-zone";
+  assert.ok(nodeInventoryErrors(implicit, face, result.abilities[1]).includes("implicit default disagrees at " + count.path));
+
+  const text = "{T}: Add {C}.\n{T}: Add one mana of any color. Spend this mana only to cast a legendary spell, and that spell can't be countered.";
+  const halfling = parseOracleTextWithPrintedEvidence(text, "Delighted Halfling", { typeLine: "Creature — Halfling Citizen" });
+  assert.equal(halfling.printed.status, "read");
+  assert.equal(halfling.result.ok, true);
+  const ability = halfling.result.abilities[1];
+  const mana = block(halfling.printed, 1);
+  assert.deepEqual(nodeInventoryErrors(mana, halfling.printed, ability), []);
+  const extra = structuredClone(ability);
+  const riders = fieldValue(extra, step + "/riders");
+  assert.ok(Array.isArray(riders));
+  riders.push(structuredClone(riders[0]));
+  assert.ok(nodeInventoryErrors(mana, halfling.printed, extra).includes("node inventory differs from AST"));
+  const different = structuredClone(ability);
+  const riderFilter = fieldValue(different, step + "/riders/0/spentOn/0/filter");
+  assert.ok(riderFilter && typeof riderFilter === "object" && "supertypes" in riderFilter);
+  riderFilter.supertypes = ["snow"];
+  assert.ok(nodeInventoryErrors(mana, halfling.printed, different).some(error => error.startsWith("alias does not resolve")));
 });
 
 test("failed cursor branches and manual seeks discard marks, including sliced children", () => {
@@ -308,6 +472,132 @@ test("R5:8135 and :37759 keep mana production, restriction and rider spans disjo
   assert.ok(noRider.nodes.some(node => node.path === restrictionPath && node.basis === "recorded"));
 });
 
+function assertFactLink(ability: unknown, evidence: PrintedFact, field: string, value: unknown): void {
+  assert.equal(evidence.field, field, "printed field");
+  assert.deepEqual(fieldValue(ability, field), value, field);
+}
+
+test("printed facts retain their exact spelling and links", () => {
+  const source = "When this creature enters, you may destroy up to three target noncreature permanents. For each permanent put into a graveyard this way, its controller creates a 3/3 green Elephant creature token.";
+  const { printed, result } = parseOracleTextWithPrintedEvidence(source, "Terastodon", { typeLine: "Creature — Elephant" });
+  assert.equal(printed.status, "read");
+  assert.equal(result.ok, true);
+  const ast = result.abilities[0];
+  const found = block(printed);
+  const countField = step + "/what/count/value";
+  const quantity = fact(found, "quantity", f => f.field === countField);
+  const assertCount = (ability: unknown, number: typeof quantity) => {
+    assert.equal(spelling(printed, source, number.tok), "three");
+    assert.equal(number.form, "word");
+    assert.equal(number.value, 3, "printed quantity");
+    assertFactLink(ability, number, countField, 3);
+  };
+  assertCount(ast, quantity);
+  assert.throws(() => assertCount(ast, { ...quantity, value: 2 }), /printed quantity/);
+  assert.throws(() => assertCount(ast, { ...quantity, field: step + "/what" }), /printed field/);
+  const twoAst = structuredClone(ast);
+  const count = fieldValue(twoAst, step + "/what/count");
+  assert.ok(count && typeof count === "object" && "value" in count);
+  count.value = 2;
+  assert.throws(() => assertCount(twoAst, quantity), /count\/value/);
+
+  const may = fact(found, "optional", f => f.form === "may");
+  assertFactLink(ast, may, step + "/optional", true);
+  const limit = fact(found, "optional", f => f.form === "up-to");
+  assert.equal(spelling(printed, source, limit.tok), "up to");
+  assertFactLink(ast, limit, step + "/what/upTo", true);
+  const polarity = fact(found, "polarity", f => f.form === "non-prefix");
+  assert.equal(spelling(printed, source, polarity.tok), "noncreature");
+  assertFactLink(ast, polarity, step + "/what/filter/nonTypes", ["creature"]);
+  const inverse = structuredClone(ast);
+  const filter = fieldValue(inverse, step + "/what/filter");
+  assert.ok(filter && typeof filter === "object" && "nonTypes" in filter);
+  Object.assign(filter, { types: filter.nonTypes });
+  Reflect.deleteProperty(filter, "nonTypes");
+  assert.throws(() => assertFactLink(inverse, polarity, step + "/what/filter/nonTypes", ["creature"]), /nonTypes/);
+  assertFactLink(ast, fact(found, "mention", f => f.form === "this-way"), "/effects/1/steps/0/each/filter/relation/scope", "this-way");
+
+  const boseiju = "Boseiju enters tapped.\n{T}, Pay 2 life: Add {C}. If that mana is spent on an instant or sorcery spell, that spell can't be countered.";
+  const land = parseOracleTextWithPrintedEvidence(boseiju, "Boseiju, Who Shelters All", { typeLine: "Legendary Land" });
+  assert.equal(land.printed.status, "read");
+  assert.equal(land.result.ok, true);
+  const lifeField = "/costs/1/amount/value";
+  const life = fact(block(land.printed, 1), "quantity", f => f.field === lifeField);
+  assert.equal(life.form, "digits");
+  assert.equal(spelling(land.printed, boseiju, life.tok), "2");
+  assertFactLink(land.result.abilities[1], life, lifeField, 2);
+  const lifeThree = structuredClone(land.result.abilities[1]);
+  const amount = fieldValue(lifeThree, "/costs/1/amount");
+  assert.ok(amount && typeof amount === "object" && "value" in amount);
+  amount.value = 3;
+  assert.throws(() => assertFactLink(lifeThree, life, lifeField, 2), /costs\/1\/amount\/value/);
+
+  const halfling = "{T}: Add {C}.\n{T}: Add one mana of any color. Spend this mana only to cast a legendary spell, and that spell can't be countered.";
+  const mana = parseOracleTextWithPrintedEvidence(halfling, "Delighted Halfling", { typeLine: "Creature — Halfling Citizen" });
+  assert.equal(mana.printed.status, "read");
+  assert.equal(mana.result.ok, true);
+  const restriction = block(mana.printed, 1);
+  assertFactLink(mana.result.abilities[1], fact(restriction, "polarity", f => f.form === "only"), step + "/restriction/restriction", "only");
+  const counter = fact(restriction, "polarity", f => f.form === "can't");
+  const counterPath = step + "/riders/0/effects/0/steps/0";
+  assertFactLink(mana.result.abilities[1], counter, counterPath + "/effect", "cant");
+  const cleared = structuredClone(mana.result.abilities[1]);
+  const stepValue = fieldValue(cleared, counterPath);
+  assert.ok(stepValue && typeof stepValue === "object" && "effect" in stepValue);
+  stepValue.effect = "counter";
+  assert.throws(() => assertFactLink(cleared, counter, counterPath + "/effect", "cant"), /riders/);
+
+  const junk = "Flying\nWhen this creature dies, return another target artifact card from your graveyard to your hand.";
+  const diver = parseOracleTextWithPrintedEvidence(junk, "Junk Diver", { typeLine: "Artifact Creature — Bird" });
+  assert.equal(diver.printed.status, "read");
+  assert.equal(diver.result.ok, true);
+  const returnAbility = diver.result.abilities[1];
+  const returnBlock = block(diver.printed, 1);
+  assertFactLink(returnAbility, fact(returnBlock, "exception", f => f.form === "another"), step + "/what/filter/other", true);
+  const diverFace = diver.printed;
+  const target = fact(returnBlock, "target");
+  const link = step + "/what/selectionId";
+  const assertSelection = (ability: unknown, selected: typeof target) => {
+    assert.deepEqual(originalRange(diverFace, selected.tok), [47, 53]);
+    assert.equal(selected.selectionId, "line:1:7", "physical selection");
+    assert.equal(selected.scope, "", "selection scope");
+    assert.equal(selected.targetIndex, 0, "selection index");
+    assertFactLink(ability, selected, link, "line:1:7");
+  };
+  assertSelection(returnAbility, target);
+  const wrong = structuredClone(returnAbility);
+  const what = fieldValue(wrong, step + "/what");
+  assert.ok(what && typeof what === "object" && "selectionId" in what);
+  what.selectionId = "line:1:6";
+  assert.throws(() => assertSelection(wrong, { ...target, selectionId: "line:1:6" }), /physical selection/);
+  assert.throws(() => assertSelection(returnAbility, { ...target, scope: step }), /selection scope/);
+  assert.throws(() => assertSelection(returnAbility, { ...target, targetIndex: 1 }), /selection index/);
+});
+
+test("printed lexical facts retain form, span and value even in a failed block", () => {
+  const text = "Say an x 3 three up to may have may rather than other than another except this way that many the chosen the rest their target's nonland none, without.";
+  const face = read(text, "Test", "Sorcery");
+  const found = face.blocks[0];
+  assert.equal(found.status, "failed");
+  assert.deepEqual(found.facts.filter(f => f.fact === "quantity").map(f => [spelling(face, text, f.tok), f.form, f.value]), [
+    ["an", "article", 1], ["x", "x", null], ["3", "digits", 3], ["three", "word", 3],
+  ]);
+  type FormKind = "optional" | "exception" | "mention" | "introducer" | "polarity";
+  const forms = (kind: FormKind) => found.facts
+    .filter((f): f is Extract<PrintedFact, { fact: FormKind }> => f.fact === kind)
+    .map(f => [spelling(face, text, f.tok), f.form]);
+  assert.deepEqual(forms("optional"), [["up to", "up-to"], ["may", "may-have"], ["may", "may"]]);
+  assert.deepEqual(forms("exception"), [["rather than", "rather-than"], ["other than", "other-than"], ["another", "another"], ["except", "except"]]);
+  assert.deepEqual(forms("mention").filter(([, form]) => ["this-way", "that-many", "the-chosen", "the-rest", "their", "target"].includes(form)), [
+    ["this way", "this-way"], ["that many", "that-many"], ["the chosen", "the-chosen"], ["the rest", "the-rest"], ["their", "their"], ["target's", "target"],
+  ]);
+  const possessive = found.facts.find(f => f.fact === "mention" && f.form === "target");
+  assert.ok(possessive?.fact === "mention" && possessive.possessive);
+  assert.deepEqual(forms("introducer").filter(([, form]) => form === "numeral" || form === "up-to"), [["3", "numeral"], ["three", "numeral"], ["up to", "up-to"]]);
+  assert.deepEqual(forms("polarity"), [["nonland", "non-prefix"], ["without", "without"]]);
+  assert.deepEqual(found.facts.filter(f => f.fact === "punct").map(f => [spelling(face, text, f.tok), f.role]), [[",", "comma"], [".", "sentence-end"]]);
+});
+
 test("target introductions exclude a trigger mention and a removed reminder", () => {
   const text = "Whenever this creature becomes the target of a spell, destroy target creature. (Choose any target.)";
   const face = read(text, "Test", "Creature");
@@ -323,8 +613,10 @@ test("target introductions exclude a trigger mention and a removed reminder", ()
 
 test("R5:516 station suffix retains physical locations and cites the removed threshold", () => {
   const text = "When this Spacecraft enters, create a 2/2 colorless Robot artifact creature token.\nStation (Tap another creature you control: Put charge counters equal to its power on this Spacecraft. Station only as a sorcery. It's an artifact creature at 9+.)\n9+ | Flying, first strike";
-  const face = read(text, "Wedgelight Rammer", "Artifact — Spacecraft");
+  const { printed: face, result } = parseOracleTextWithPrintedEvidence(text, "Wedgelight Rammer", { typeLine: "Artifact — Spacecraft" });
+  assert.equal(face.status, "read");
   assertLocated(face);
+  assert.equal(result.ok, true);
   const band = block(face, 2);
   const location = span(band, "/effect/abilities/0/keywords/0");
   assert.deepEqual(location, [2, 3, 4]);
@@ -332,7 +624,23 @@ test("R5:516 station suffix retains physical locations and cites the removed thr
   const citation = fact(band, "reminder-citation");
   assert.equal(citation.field, "/effect/creature/basePT");
   assert.equal(citation.reminderIndex, 0);
-  assert.equal(Buffer.from(text).toString("utf8", ...citation.o), "It's an artifact creature at 9+.");
+  const assertCitation = (ability: unknown, cited: typeof citation) => {
+    assert.equal(cited.reminderIndex, 0, "reminder index");
+    const removed = face.removedReminders[cited.reminderIndex].o;
+    assert.ok(removed[0] <= cited.o[0] && cited.o[1] <= removed[1], "outside removed reminder");
+    assert.equal(Buffer.from(text).toString("utf8", ...cited.o), "It's an artifact creature at 9+.");
+    assertFactLink(ability, cited, "/effect/creature/basePT", "printed-box");
+    assert.equal(fieldValue(ability, "/effect/static"), "station-band");
+    assert.equal(fieldValue(ability, "/effect/threshold"), 9, "station threshold");
+  };
+  assertCitation(result.abilities[2], citation);
+  assert.throws(() => assertCitation(result.abilities[2], { ...citation, reminderIndex: 1 }), /reminder index/);
+  assert.throws(() => assertCitation(result.abilities[2], { ...citation, o: [0, citation.o[1]] }), /outside removed reminder/);
+  const lower = structuredClone(result.abilities[2]);
+  const effect = fieldValue(lower, "/effect");
+  assert.ok(effect && typeof effect === "object" && "threshold" in effect);
+  effect.threshold = 8;
+  assert.throws(() => assertCitation(lower, citation), /station threshold/);
   assert.equal(read(text.replace("at 9+", "at 8+"), "Wedgelight Rammer", "Artifact — Spacecraft").blocks[2].status, "failed");
 });
 
@@ -363,6 +671,57 @@ test("target numbering separates quoted abilities and continues across modal opt
   assert.deepEqual(modal.facts.filter(fact => fact.fact === "target").map(target => [target.targetIndex, target.selectionId]),
     [[0, "line:1:2"], [1, "line:2:2"]]);
   assert.deepEqual(span(modal, step), [0, 0, 3]);
+});
+
+test("target numbering rejects swapped physical indices in Saheeli’s modal spell", () => {
+  const text = "Choose one or both —\n• Create a token that's a copy of target artifact.\n• Create a token that's a copy of target creature, except it's an artifact in addition to its other types.";
+  const { printed, result } = parseOracleTextWithPrintedEvidence(text, "Saheeli's Artistry", { typeLine: "Sorcery" });
+  assert.equal(printed.status, "read");
+  assert.equal(result.ok, true);
+  const ability = result.abilities[0];
+  const targets = block(printed).facts.filter(f => f.fact === "target");
+  assert.equal(targets.length, 2);
+  const check = (facts: typeof targets) => {
+    assert.deepEqual(facts.map(f => [f.tok[0], f.targetIndex]), [[1, 0], [2, 1]], "physical target order");
+    for (const target of facts) {
+      assert.ok(target.field);
+      assert.equal(fieldValue(ability, target.field), target.selectionId);
+      assert.equal(target.scope, "");
+      assert.equal(spelling(printed, text, target.tok), "target");
+    }
+  };
+  check(targets);
+  assert.throws(() => check(targets.map(f => ({ ...f, targetIndex: 1 - f.targetIndex }))), /physical target order/);
+});
+
+test("frozen Retraction Helix rejects swapped target linkage", () => {
+  const { archived, archivedResult, replay, result } = archivedFace("retraction-helix-swapped-targets.jsonl");
+  const outer = step + "/what";
+  const innerScope = step + "/abilities/0/ability";
+  const inner = innerScope + step + "/what";
+  const targets = (face: ReadFace) => block(face).facts.filter(fact => fact.fact === "target");
+  const expected = [
+    { fact: "target", at: outer, tok: [0, 5, 6], targetIndex: 0, scope: "", selectionId: "line:0:5", field: outer + "/selectionId" },
+    { fact: "target", at: inner, tok: [0, 12, 13], targetIndex: 0, scope: innerScope, selectionId: "line:0:12", field: inner + "/selectionId" },
+  ];
+  assert.deepEqual(targets(replay), expected);
+  for (const target of targets(replay)) {
+    assert.ok(target.field);
+    assert.equal(fieldValue(result.abilities[0], target.field), target.selectionId);
+  }
+  assert.deepEqual(targets(archived).map(({ at, tok, scope, field, selectionId }) => [at, tok, scope, field, selectionId]), [
+    [outer, [0, 5, 6], innerScope, inner + "/selectionId", "line:0:5"],
+    [inner, [0, 12, 13], "", outer + "/selectionId", "line:0:12"],
+  ]);
+  for (const [i, target] of targets(archived).entries()) {
+    // The bad field does point to an AST value that agrees with the bad fact.
+    // Its owner, scope and physical introduction are what make it invalid.
+    assert.ok(target.field);
+    assert.equal(fieldValue(archivedResult.abilities[0], target.field), target.selectionId);
+    assert.notEqual(target.field, expected[i].field);
+    assert.notEqual(target.scope, expected[i].scope);
+    assert.notEqual(fieldValue(archivedResult.abilities[0], expected[i].field), expected[i].selectionId);
+  }
 });
 
 test("printed static modifiers survive conditional sentence continuations", () => {
@@ -472,6 +831,141 @@ test("quoted rule and keyword-family terms retain evidence in the enclosing abil
   }
 });
 
+const sparaText = `When this creature enters, target creature an opponent controls can't attack or block until your next turn.
+{2}, Exile this card from your hand: Target land gains "{T}: Add {G}, {W}, or {U}" until this card is cast from exile. You may cast this card for as long as it remains exiled.`;
+
+test("frozen grants reject punctuation claimed by an outer production", () => {
+  const ertha = `When Ertha Jo enters, create a 1/1 red Mercenary creature token with "{T}: Target creature you control gets +1/+0 until end of turn. Activate only as a sorcery."
+Whenever you activate an ability that targets a creature or player, copy that ability. You may choose new targets for the copy.`;
+  const inspected = [
+    [ertha, "Ertha Jo, Frontier Mentor", "Legendary Creature — Kor Advisor", 0, 31, "/effects/0"],
+    [sparaText, "Spara's Adjudicators", "Creature — Cat Citizen", 1, 14, ""],
+  ] as const;
+  for (const [text, name, typeLine, line, index, owner] of inspected) {
+    const { printed, result } = parseOracleTextWithPrintedEvidence(text, name, { typeLine });
+    assert.equal(printed.status, "read");
+    assert.equal(result.ok, true, name);
+    const original = block(printed, line);
+    const ability = result.abilities[line];
+    const verify = quoteChecks(printed, result.lines.map(line => line.text).join("\n"));
+    assert.deepEqual(verify(original, ability), [], name);
+    const detached = structuredClone(original);
+    for (const [nodeIndex, node] of detached.nodes.entries()) {
+      if (node.basis !== "recorded" && node.basis !== "hull") continue;
+      if (line === 0) {
+        if (node.path === "/effects/0") {
+          assert.equal(node.basis, "recorded");
+          node.span = [[0, 4, 32]];
+          node.folds = [[0, 32, 39]];
+        } else if (node.path.startsWith("/effects/0/")) {
+          node.span = node.span.flatMap((run): TokenRun[] => {
+            const [line, start, end] = run;
+            if (index < start || index >= end) return [run];
+            const remaining: TokenRun[] = [];
+            if (start < index) remaining.push([line, start, index]);
+            if (index + 1 < end) remaining.push([line, index + 1, end]);
+            return remaining;
+          });
+        }
+      } else {
+        const grant = step + "/abilities/0";
+        const spans: Record<string, TokenRun> = {
+          "/costs/1": [1, 2, 14], "/effects/0": [1, 15, 31], [step]: [1, 15, 23],
+          [grant]: [1, 15, 23], [grant + "/ability"]: [1, 15, 22],
+        };
+        if (spans[node.path]) node.span = [spans[node.path]];
+        if ([grant + "/ability/costs/0", step + "/what", step + "/what/filter"].includes(node.path))
+          detached.nodes[nodeIndex] = { path: node.path, basis: "unlocated" };
+      }
+    }
+    for (const f of detached.facts) {
+      if (f.fact === "reminder-citation") continue;
+      if (f.tok[0] === line && f.tok[1] === index && f.tok[2] === index + 1) f.at = owner;
+      else if (line === 1 && f.tok[0] === 1 && [8, 9, 12].includes(f.tok[1]) && f.tok[2] === f.tok[1] + 1)
+        f.at = "/costs/1";
+    }
+    assert.ok(verify(detached, ability).some(error => !error.startsWith("fact ")), name);
+  }
+});
+
+test("frozen quote terms keep one production and reject split or unclaimed evidence", () => {
+  const text = `The "legend rule" doesn't apply.`;
+  const gallery = parseOracleTextWithPrintedEvidence(text, "Mirror Gallery", { typeLine: "Artifact" });
+  assert.equal(gallery.printed.status, "read");
+  assert.equal(gallery.result.ok, true);
+  const legend = block(gallery.printed);
+  const ast = gallery.result.abilities[0];
+  const verifyLegend = quoteChecks(gallery.printed, gallery.result.lines[0].text);
+  assert.deepEqual(verifyLegend(legend, ast), []);
+
+  const hull = structuredClone(legend);
+  const atEffect = hull.nodes.findIndex(node => node.path === "/effect");
+  assert.ok(atEffect >= 0);
+  hull.nodes[atEffect] = { path: "/effect", basis: "hull", span: [[0, 0, 8]], clauses: [[0, 0, 8]] };
+  assert.deepEqual(verifyLegend(hull, ast), []);
+  const split = structuredClone(legend);
+  split.nodes[atEffect] = { path: "/effect", basis: "recorded", span: [[0, 0, 4], [0, 5, 8]], folds: [[0, 4, 5]] };
+  assert.ok(verifyLegend(split, ast).some(error => error.includes("split quoted term")));
+  assert.ok(verifyLegend(legend, { ...ast, effect: { static: "cast-limit" } })
+    .some(error => error.startsWith("unowned quote pair")));
+
+  const claimed = structuredClone(legend);
+  claimed.nodes.push({ path: "/effect/ability", basis: "recorded", span: [[0, 2, 4]] });
+  const fake = verifyLegend(claimed, { ...ast, effect: { gained: "quoted", ability: { kind: "static" } } });
+  assert.ok(fake.some(error => error.startsWith("invalid quote enclosure")));
+  for (const [from, to] of [["legend rule", "legend role"], ["apply", "exist"]]) {
+    assert.equal(Buffer.byteLength(from), Buffer.byteLength(to));
+    const replaced = text.replace(from, to);
+    assert.notEqual(replaced, text);
+    assert.deepEqual(gallery.printed.edits, []);
+    assert.ok(quoteChecks(gallery.printed, replaced)(legend, ast).some(error => error.startsWith("unowned quote pair")));
+  }
+
+  const shelkin = parseOracleTextWithPrintedEvidence('{T}: Target creature loses all "bands with other" abilities until end of turn.',
+    "Shelkin Brownie", { typeLine: "Creature — Ouphe" });
+  assert.equal(shelkin.printed.status, "read");
+  assert.equal(shelkin.result.ok, true);
+  const term = block(shelkin.printed);
+  const termAst = shelkin.result.abilities[0];
+  const verifyTerm = quoteChecks(shelkin.printed, shelkin.result.lines[0].text);
+  assert.deepEqual(verifyTerm(term, termAst), []);
+  const cross = structuredClone(term);
+  fact(cross, "exception", f => f.form === "other").tok = [0, 9, 11];
+  assert.ok(verifyTerm(cross, termAst).some(error => error.includes("quote region")));
+  const wrongOwner = structuredClone(term);
+  fact(wrongOwner, "exception", f => f.form === "other").at = "";
+  assert.ok(verifyTerm(wrongOwner, termAst).some(error => error.includes("quote region")));
+  const wrongFamily = structuredClone(termAst);
+  const keyword = fieldValue(wrongFamily, step + "/removal/abilities/0/keyword");
+  assert.ok(keyword && typeof keyword === "object" && "keyword" in keyword);
+  keyword.keyword = "landwalk";
+  assert.ok(verifyTerm(term, wrongFamily).some(error => error.startsWith("unowned quote pair")));
+
+  const spara = parseOracleTextWithPrintedEvidence(sparaText, "Spara's Adjudicators", { typeLine: "Creature — Cat Citizen" });
+  assert.equal(spara.printed.status, "read");
+  assert.equal(spara.result.ok, true);
+  const unowned = structuredClone(block(spara.printed, 1));
+  const unownedAst = structuredClone(spara.result.abilities[1]);
+  const grants = fieldValue(unownedAst, step + "/abilities");
+  assert.ok(Array.isArray(grants));
+  grants.length = 0;
+  const grant = step + "/abilities/0";
+  const spans: Record<string, TokenRun[]> = {
+    "": [[1, 0, 12], [1, 23, 44]], "/effects/0": [[1, 9, 12], [1, 23, 31]], [step]: [[1, 9, 12]],
+  };
+  unowned.nodes = unowned.nodes.filter(node => node.path !== grant && !node.path.startsWith(grant + "/"));
+  for (const node of unowned.nodes) {
+    const span = spans[node.path];
+    if (!span) continue;
+    assert.ok(node.basis === "recorded" || node.basis === "hull");
+    node.span = span;
+  }
+  unowned.facts = unowned.facts.filter(f => f.fact === "reminder-citation" || f.tok[1] < 12 || f.tok[1] >= 23);
+  const verifySpara = quoteChecks(spara.printed, spara.result.lines.map(line => line.text).join("\n"));
+  assert.deepEqual(verifySpara(block(spara.printed, 1), spara.result.abilities[1]), []);
+  assert.ok(verifySpara(unowned, unownedAst).some(error => error.startsWith("unowned quote pair")));
+});
+
 test("a coordinated grant has one enclosure, and separately printed nested grants have their own", () => {
   const radiance = 'Radiance — Until end of turn, target creature and each other creature that shares a color with it gain "This creature can\'t block."';
   const first = step + "/steps/0/abilities/0";
@@ -493,20 +987,86 @@ test("a coordinated grant has one enclosure, and separately printed nested grant
   assert.equal(movedPeriod.at.startsWith(inner), false);
 });
 
+function punctuationOrderErrors(face: ReadFace, normalized: string, found: ReadBlock): string[] {
+  const normalizedBytes = Buffer.from(normalized);
+  const errors: string[] = [];
+  for (let lineIndex = found.lines[0]; lineIndex < found.lines[1]; lineIndex++) {
+    const line = face.lines[lineIndex];
+    if (line.status !== "lexed") continue;
+    const text = normalizedBytes.toString("utf8", ...line.n);
+    const order = new Map(lex(text, line.sourceId).map(token => {
+      assert.ok(token.provenance);
+      return [line.n[0] + Buffer.byteLength(text.slice(0, token.provenance.start)), token.provenance.index];
+    }));
+    const moved = new Map<number, number>();
+    for (const fact of found.facts) {
+      if (fact.fact !== "punct" || fact.tok[0] !== lineIndex || !fact.moved) continue;
+      moved.set(fact.tok[1], (moved.get(fact.tok[1]) ?? 0) + 1);
+    }
+    for (const [physical, token] of line.tokens.entries()) {
+      const grammar = order.get(token.n[0]);
+      if (grammar !== token.grammarIndex) errors.push(`grammar index at ${lineIndex}:${physical}`);
+      if ((moved.get(physical) ?? 0) !== Number(grammar !== physical)) errors.push(`move flag at ${lineIndex}:${physical}`);
+    }
+  }
+  return errors;
+}
+
 test("quote settling preserves physical punctuation order and failed blocks keep byte diagnostics", () => {
   const text = 'Equipped creature has "{T}, Unattach Leonin Bola: Tap target creature."';
-  const face = read(text, "Leonin Bola", "Artifact — Equipment");
-  const punctuation = block(face).facts.filter(fact => fact.fact === "punct").filter(fact => fact.moved);
+  const { result, printed: face } = parseOracleTextWithPrintedEvidence(text, "Leonin Bola", { typeLine: "Artifact — Equipment" });
+  assert.equal(face.status, "read");
+  const found = block(face);
+  const normalized = result.lines[0].text;
+  const punctuation = found.facts.filter(fact => fact.fact === "punct").filter(fact => fact.moved);
   assert.deepEqual(punctuation.map(fact => spelling(face, text, fact.tok)), [".", '"']);
   const line = face.lines[0];
   assert.equal(line.status, "lexed");
   for (const fact of punctuation) assert.notEqual(line.tokens[fact.tok[1]].grammarIndex, fact.tok[1]);
+  assert.deepEqual(punctuationOrderErrors(face, normalized, found), []);
+
+  const wrongOrder = structuredClone(face);
+  const changed = wrongOrder.lines[0];
+  assert.equal(changed.status, "lexed");
+  changed.tokens[1].grammarIndex = 2;
+  assert.deepEqual(punctuationOrderErrors(wrongOrder, normalized, block(wrongOrder)), ["grammar index at 0:1"]);
+  const missing = structuredClone(found);
+  missing.facts = missing.facts.filter(fact => fact.fact !== "punct" || !fact.moved);
+  assert.deepEqual(punctuationOrderErrors(face, normalized, missing),
+    punctuation.map(fact => `move flag at 0:${fact.tok[1]}`));
+  const duplicate = structuredClone(found);
+  duplicate.facts.push(punctuation[0]);
+  assert.deepEqual(punctuationOrderErrors(face, normalized, duplicate), [`move flag at 0:${punctuation[0].tok[1]}`]);
+  const invented = structuredClone(found);
+  const still = fact(invented, "punct", f => !f.moved);
+  still.moved = true;
+  assert.deepEqual(punctuationOrderErrors(face, normalized, invented), [`move flag at 0:${still.tok[1]}`]);
 
   const failed = read("Draw a card.\n@", "Test", "Sorcery").blocks[1];
   assert.equal(failed.status, "failed");
   assert.deepEqual(failed.n, [13, 14]);
   assert.equal(failed.at, 13);
   assert.equal(failed.location, "lex-error");
+});
+
+test("frozen Kiora keeps a period before its closing quote and rejects outer ownership", () => {
+  const { archived, archivedResult, replay, result } = archivedFace("kiora-quoted-period.jsonl");
+  const inner = step + "/abilities/0/ability/effects/0";
+  const normalized = result.lines.map(line => line.text).join("\n");
+  const frozen = block(archived, 2);
+  assert.deepEqual(block(replay, 2), frozen);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.abilities[2])), archivedResult.abilities[2]);
+  assert.deepEqual(punctuationOrderErrors(replay, normalized, frozen), []);
+  const verify = quoteChecks(replay, normalized);
+  assert.deepEqual(verify(frozen, result.abilities[2]), []);
+  const f = fact(frozen, "punct", f => f.tok[0] === 2 && f.tok[1] === 23 && f.tok[2] === 24);
+  assert.equal(f.at, inner);
+  const line = replay.lines[2];
+  assert.equal(line.status, "lexed");
+  assert.equal(line.tokens[23].grammarIndex, 23);
+  assert.equal(line.tokens[24].grammarIndex, 24);
+  f.at = "/effects/0";
+  assert.ok(verify(frozen, result.abilities[2]).some(error => error.includes("quote region")));
 });
 
 

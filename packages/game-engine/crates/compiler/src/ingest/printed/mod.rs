@@ -7,7 +7,6 @@ use serde_json::Value;
 
 mod facts;
 mod nodes;
-mod quotes;
 mod text;
 mod tokens;
 pub(super) use text::{NameCatalog, NameClaims};
@@ -253,7 +252,6 @@ fn verify_face(
     if face.blocks.len() != legacy.len() {
         return Err(invalid("P6", "printed and legacy blocks differ in count"));
     }
-    let quotes = quotes::Quotes::new(&lines, &face.edits);
     let mut first = 0;
     let mut n_start = 0;
     for (index, (block, legacy)) in face.blocks.iter().zip(legacy).enumerate() {
@@ -281,17 +279,8 @@ fn verify_face(
                     .ability
                     .as_ref()
                     .ok_or_else(|| reject("P6", "missing legacy block"))?;
-                let nodes =
-                    nodes::BlockNodes::verify(ast, &block.nodes, first..end, &lines, &quotes)?;
-                facts::verify(
-                    &block.facts,
-                    &nodes,
-                    &lines,
-                    first..end,
-                    face,
-                    original,
-                    &quotes,
-                )?;
+                let nodes = nodes::BlockNodes::verify(ast, &block.nodes, first..end, &lines)?;
+                facts::verify(&block.facts, &nodes, &lines, first..end)?;
             }
             PrintedBlock::Failed(block)
                 if !legacy.ok
@@ -306,9 +295,6 @@ fn verify_face(
                     &nodes::BlockNodes::default(),
                     &lines,
                     first..end,
-                    face,
-                    original,
-                    &quotes,
                 )?;
             }
             _ => return Err(reject("P6", "block range, status or legacy parse mismatch")),
