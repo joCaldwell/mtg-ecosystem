@@ -1812,8 +1812,8 @@ export type DelayedEvent =
 /**
  * CR 603.2: an ordinary triggered ability's event, and the intervening
  * "if" it checks when the event occurs and again as it resolves (CR 603.4).
- * [`kir::check_event`] admits the pattern and [`kir::Intervening::of`] the
- * condition.
+ * [`kir::check_event`] admits the pattern and [`kir::check_cond`] at the
+ * trigger site the condition.
  *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "TriggerCondition".
@@ -3086,7 +3086,8 @@ export interface ManaAbility {
   chosen_cost?: ChosenObjectCost | null;
   /**
    * CR 602.5, 605.3a: "Activate only if"; one
-   * [`kir::ActivationCondition`] read as the activation begins.
+   * [`kir::Cond`] read as the activation begins, admitted by
+   * [`kir::check_cond`] at the activation site.
    */
   condition?: Cond | null;
   costs: PermanentActivationCosts;
@@ -3249,7 +3250,8 @@ export interface PermanentFilter {
 export interface ActivationRestriction {
   /**
    * CR 602.1b, 602.5: "Activate only if"; one
-   * [`kir::ActivationCondition`] read as the activation begins.
+   * [`kir::Cond`] read as the activation begins, admitted by
+   * [`kir::check_cond`] at the activation site.
    */
   condition?: Cond | null;
   once_each_turn?: boolean;
