@@ -59,7 +59,15 @@ pub(super) fn edited_card(
         let printed = shape.get("card_faces").map_or(shape, |faces| &faces[index]);
         let face = &edited.row["faces"][index]["result"];
         *source = decode(&printed.to_string(), "source.face")?;
+        let verified = std::mem::take(&mut result.lines);
         *result = decode(&face.to_string(), "faces.result")?;
+        // An unchanged printed line keeps its verified node starts; an
+        // edited node absent from them takes its enclosing node's start.
+        for (line, verified) in result.lines.iter_mut().zip(verified) {
+            if line.text == verified.text {
+                line.node_starts = verified.node_starts;
+            }
+        }
         abilities.push(result.abilities.get());
     }
     card.ast_sha256 = sha256(format!("[{}]", abilities.join(",")).as_bytes());

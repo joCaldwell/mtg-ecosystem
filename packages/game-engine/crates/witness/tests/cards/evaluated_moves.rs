@@ -91,8 +91,12 @@ fn observation(g: &Game, seat: u8) -> Observation {
 
 /// Pass priority until the stack is empty, recovering at the end.
 fn settle(g: &mut Game) {
+    settle_at(g, 1);
+}
+
+fn settle_at(g: &mut Game, quantum: u64) {
     for _ in 0..32 {
-        let d = Driver::request(g, 1);
+        let d = Driver::request(g, quantum);
         assert_eq!(d.reason, Reason::Priority, "{d:?}");
         if g.state.rules.stack.is_empty() {
             checked(g);
@@ -106,8 +110,12 @@ fn settle(g: &mut Game) {
 
 /// Pass priority until a non-priority decision.
 fn next_choice(g: &mut Game) -> Decision<Rules> {
+    next_choice_at(g, 1)
+}
+
+fn next_choice_at(g: &mut Game, quantum: u64) -> Decision<Rules> {
     for _ in 0..32 {
-        let d = Driver::request(g, 1);
+        let d = Driver::request(g, quantum);
         if d.reason != Reason::Priority {
             checked(g);
             return d;
@@ -725,11 +733,38 @@ fn a_returned_creature_counts_by_its_last_known_characteristics() {
     );
 }
 
-/// Landscaper Colos puts a card "on the bottom of their library": the block
-/// account declines the owner relation "their", so it rejects whole.
+/// CR 608.2c: Landscaper Colos's "on the bottom of their library" is the
+/// library of the target card's owner. With three seats, a card from the
+/// second opponent's graveyard goes to the bottom of that player's library;
+/// the other libraries keep their size.
 #[test]
-fn landscaper_colos_rejects_its_their_library_owner() {
-    crate::account_rejects(LANDSCAPER_COLOS, "account:relation:owner=their");
+fn landscaper_colos_puts_the_card_on_the_bottom_of_its_owners_library() {
+    for quantum in [1, u64::MAX] {
+        let mut board = board(&[LANDSCAPER_COLOS], 3)
+            .permanent_or_hand("Landscaper Colos", 0, 0, true)
+            .card(
+                "Grizzly Bears",
+                2,
+                2,
+                Zone::Graveyard { owner: PlayerId(2) },
+            );
+        for _ in 0..6 {
+            board = board.permanent_or_hand("Plains", 0, 0, false);
+        }
+        let mut g = Game::new(board.libraries("Island", 2).prepare());
+        Driver::cast(&mut g, CardId(0));
+        Driver::pay(&mut g, &[2, 3, 4, 5, 6, 7]);
+        let trigger = next_choice_at(&mut g, quantum);
+        assert_eq!(trigger.player, PlayerId(0));
+        let target = Driver::object(&g, 1);
+        Driver::pick_object(&mut g, target);
+        settle_at(&mut g, quantum);
+        let libraries = &g.state.rules.libraries;
+        assert_eq!(libraries[&PlayerId(2)].last(), Some(&CardId(1)));
+        assert_eq!(libraries[&PlayerId(2)].len(), 3);
+        assert_eq!(libraries[&PlayerId(0)].len(), 2);
+        assert_eq!(libraries[&PlayerId(1)].len(), 2);
+    }
 }
 
 /// CR 122.6, 614.1c, 614.12: a creature card returned from a graveyard to

@@ -188,7 +188,7 @@ fn independent_limits_still_report_the_printed_clause_that_blocks_the_card() {
         (
             DESECRATE_REALITY,
             "account",
-            "account:player:that-player:ambiguous",
+            "account:ref:evaluated",
         ),
         (
             ELDEST_REBORN,

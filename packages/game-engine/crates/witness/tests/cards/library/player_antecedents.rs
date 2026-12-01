@@ -306,7 +306,7 @@ fn players_and_objects_without_one_antecedent_still_reject() {
     crate::account_rejects_in(
         R7,
         TREACHEROUS_TERRAIN,
-        "account:player:that-player:ambiguous",
+        "account:ref:evaluated",
     );
     crate::rejects_at(R7, KAPPA_CANNONEER, "operand", "operand:cant_recipient:it");
 }
