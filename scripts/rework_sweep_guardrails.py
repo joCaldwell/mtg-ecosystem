@@ -1595,7 +1595,8 @@ def guardrails(crates):
                       'Hybrid', 'Mulligan', 'Monarch', 'Initiative', 'Regenerate', 'Regenerated',
                       'Storm', 'Amass', 'LivingWeapon', 'ForMirrodin', 'JobSelect', 'Disturb'))
     groups = {}
-    optional = {'DelayedEvent', 'ProposedEvent', 'EventOutcome', 'Facet', 'ZoneAction'}
+    # Keep retired enums in the comparison so their historical rows can fall to zero.
+    optional = {'DelayedEvent', 'ProposedEvent', 'EventOutcome', 'Facet', 'ZoneAction', 'Payment'}
     for enum in (*KIR_VARIANT_ENUMS, 'DelayedEvent', 'ProposedEvent', 'EventOutcome', 'Facet',
                  'ZoneAction', 'Reason'):
         groups[enum] = one_enum(enums, enum, optional=enum in optional)

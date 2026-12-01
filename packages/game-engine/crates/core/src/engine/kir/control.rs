@@ -10,7 +10,7 @@
 //! the players who actually drew (CR 101.4, 121.2c, 608.2e).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::{Cond, CreatureType, Domain, Payment, Resolved};
+use mtg_contracts::kir::{Cond, CreatureType, Domain, ManaRequirement, ResolutionCost, Resolved};
 mod evaluated;
 mod procedure;
 use evaluated::{StepProgress, StepResults};
@@ -721,17 +721,21 @@ impl RulesTxn {
         }
     }
 
+    fn resolution_object_cost(node: &Node) -> Option<&ChosenObjectCost<mtg_contracts::kir::Pred>> {
+        match node {
+            Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. } => match payment {
+                ResolutionCost::Object {
+                    cost: ObjectCost::Chosen(cost),
+                } => Some(cost),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     fn is_sacrifice_payment(node: &Node) -> bool {
-        matches!(
-            node,
-            Node::IfPays {
-                payment: Payment::Sacrifice { .. },
-                ..
-            } | Node::UnlessPays {
-                payment: Payment::Sacrifice { .. },
-                ..
-            }
-        )
+        Self::resolution_object_cost(node)
+            .is_some_and(|cost| cost.action == ChosenCostAction::Sacrifice)
     }
 
     fn object_payment_candidates(
@@ -739,20 +743,16 @@ impl RulesTxn {
         player: PlayerId,
         node: &Node,
     ) -> Result<Vec<ObjectId>, String> {
-        if Self::is_sacrifice_payment(node) {
-            return self.controlled_creatures(player);
+        let cost = Self::resolution_object_cost(node).ok_or("missing resolution object cost")?;
+        match cost.action {
+            ChosenCostAction::Sacrifice => return self.controlled_creatures(player),
+            ChosenCostAction::Discard => {}
+            _ => return Err("unsupported resolution object cost".into()),
         }
-        let payment = match node {
-            Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. } => payment,
-            _ => return Err("missing resolution payment".into()),
-        };
-        let Payment::Discard { filter, .. } = payment else {
-            return Err("missing discard filter".into());
-        };
         let mut eligible = Vec::new();
         for card in self.action_hand(player) {
             let facts = self.object_facts(self.current(card)?);
-            if crate::query::matches_pred(&facts, player, filter) == crate::query::Tri::Yes {
+            if crate::query::matches_pred(&facts, player, &cost.filter) == crate::query::Tri::Yes {
                 eligible.push(card);
             }
         }
@@ -918,15 +918,21 @@ impl RulesTxn {
                 Stage::Ask(AskKind::ObjectPayment { payer }),
                 Node::IfPays {
                     payer: named,
-                    payment,
+                    payment:
+                        ResolutionCost::Object {
+                            cost: ObjectCost::Chosen(_),
+                        },
                     ..
                 }
                 | Node::UnlessPays {
                     payer: named,
-                    payment,
+                    payment:
+                        ResolutionCost::Object {
+                            cost: ObjectCost::Chosen(_),
+                        },
                     ..
                 },
-            ) if matches!(payment, Payment::Sacrifice { .. } | Payment::Discard { .. }) => {
+            ) => {
                 if self.control_players(task, named)? != [*payer] {
                     return Err("kernel object payment differs from its node".into());
                 }
@@ -937,12 +943,12 @@ impl RulesTxn {
                 Stage::Ask(AskKind::PayLife { payer, amount }),
                 Node::UnlessPays {
                     payer: named,
-                    payment: Payment::Life { amount: admitted },
+                    payment: ResolutionCost::PayLife { amount: admitted },
                     ..
                 }
                 | Node::IfPays {
                     payer: named,
-                    payment: Payment::Life { amount: admitted },
+                    payment: ResolutionCost::PayLife { amount: admitted },
                     ..
                 },
             ) => {
@@ -1064,22 +1070,15 @@ impl RulesTxn {
                         {
                             return Err("ineligible kernel object payment".into());
                         }
-                        let proposed = if Self::is_sacrifice_payment(&node) {
-                            ProposedEvent::Sacrifice {
-                                object: *object,
-                                player: payer,
-                            }
-                        } else {
-                            ProposedEvent::DiscardCard {
-                                object: *object,
-                                player: payer,
-                            }
-                        };
-                        // CR 118.11–12: choosing a legal payment starts it.
-                        // Replacements of that action do not undo payment.
-                        self.commit(
-                            proposed,
-                            self.instruction_cause(self.kernel_root()?, block)?,
+                        let cost = Self::resolution_object_cost(&node)
+                            .ok_or("missing resolution object cost")?;
+                        // CR 118.11–12: a replacement of the chosen payment
+                        // action does not undo the payment.
+                        let frame = self.kernel_root()?.clone();
+                        self.settle_resolution_cost(
+                            &frame,
+                            block,
+                            activation_payment::object_cost_event(payer, *object, cost.action),
                         )?;
                         true
                     }
@@ -1150,9 +1149,11 @@ impl RulesTxn {
                         return Err("unpayable kernel life payment".into());
                     }
                     if amount > Quantity::zero() {
-                        self.commit(
-                            ProposedEvent::LoseLife { player, amount },
-                            self.instruction_cause(self.kernel_root()?, block)?,
+                        let frame = self.kernel_root()?.clone();
+                        self.settle_resolution_cost(
+                            &frame,
+                            block,
+                            activation_payment::life_cost_event(player, amount),
                         )?;
                     }
                     return self.paid(task, &node, true);
@@ -1370,11 +1371,13 @@ impl RulesTxn {
                 match payment {
                     // Keep a private discard offer even with no matching card.
                     // CR 400.2: only the payer may see the eligible hand objects.
-                    Payment::Sacrifice { .. } | Payment::Discard { .. } => {
+                    ResolutionCost::Object {
+                        cost: ObjectCost::Chosen(_),
+                    } => {
                         task.stage = Stage::Ask(AskKind::ObjectPayment { payer: player });
                         self.install_kernel(task);
                     }
-                    Payment::Life { amount } => {
+                    ResolutionCost::PayLife { amount } => {
                         let amount = self.control_amount(&task, amount)?;
                         if amount.is_negative() {
                             return Err("negative kernel life payment".into());
@@ -1390,33 +1393,22 @@ impl RulesTxn {
                             self.paid(task, &node, false)?;
                         }
                     }
-                    Payment::Mana { mana: cost } => {
-                        // CR 605.3a: the payer may activate mana abilities
-                        // here. With no usable source, only the pool can fund it.
-                        if self.can_pay_for(player, cost, payments::ManaUse::Resolution)?
+                    ResolutionCost::Mana { cost } => {
+                        // CR 605.3a, 608.2h: the instruction determines this
+                        // price before the payer can activate mana abilities.
+                        let locked = self.bind_resolution_mana(&task, cost)?;
+                        if cost.colored.is_empty()
+                            || self.can_pay_for(player, &locked, payments::ManaUse::Resolution)?
                             || self.state.rules.objects.values().any(|object| {
                                 self.validate_mana_activation(player, object.id).is_ok()
                             })
                         {
-                            self.begin_kernel_payment(task, player, cost.clone())?;
+                            self.begin_kernel_payment(task, player, locked)?;
                         } else {
                             self.paid(task, &node, false)?;
                         }
                     }
-                    Payment::HybridMana { .. } => {
-                        self.begin_kernel_payment(task, player, zero_mana_cost())?;
-                    }
-                    Payment::Generic { amount } => {
-                        let amount = self.control_amount(&task, amount)?;
-                        self.begin_kernel_payment(
-                            task,
-                            player,
-                            ManaCost {
-                                generic: amount,
-                                colored: vec![],
-                            },
-                        )?;
-                    }
+                    _ => return Err("unsupported resolution payment".into()),
                 }
             }
             Node::Do(Verb::CopySpell { .. }) => {
@@ -1497,11 +1489,11 @@ impl RulesTxn {
         })
     }
 
-    pub(in crate::engine) fn kernel_payment_terms(
+    pub(in crate::engine) fn kernel_mana_requirement(
         &self,
         resume: FrameLink,
-    ) -> Result<(PlayerId, u32, resolution_payment::ManaTerms), String> {
-        use resolution_payment::ManaTerms;
+    ) -> Result<(PlayerId, u32, std::borrow::Cow<'_, ManaRequirement>), String> {
+        use std::borrow::Cow;
         let Frame::Kernel { task } = self.saved_frame(resume)? else {
             return Err("missing kernel payment parent".into());
         };
@@ -1513,28 +1505,37 @@ impl RulesTxn {
             } => Ok((
                 self.entry(self.kernel_root()?.stack_id)?.controller,
                 block,
-                ManaTerms::Fixed(payment.clone()),
+                Cow::Owned(payment.clone().into()),
             )),
-            Node::UnlessPays { payer, payment, .. } | Node::IfPays { payer, payment, .. } => {
+            Node::UnlessPays {
+                payer,
+                payment: ResolutionCost::Mana { cost },
+                ..
+            }
+            | Node::IfPays {
+                payer,
+                payment: ResolutionCost::Mana { cost },
+                ..
+            } => {
                 let players = self.control_players(task, payer)?;
                 let [player] = players.as_slice() else {
                     return Err("invalid kernel payer".into());
                 };
-                let cost = match payment {
-                    Payment::Generic { amount } => ManaTerms::Fixed(ManaCost {
-                        generic: self.control_amount(task, amount)?,
-                        colored: vec![],
-                    }),
-                    Payment::Mana { mana: cost } => ManaTerms::Fixed(cost.clone()),
-                    Payment::HybridMana { colors } => ManaTerms::Hybrid(*colors),
-                    Payment::Life { .. } | Payment::Sacrifice { .. } | Payment::Discard { .. } => {
-                        return Err("invalid kernel mana payment".into());
-                    }
-                };
-                Ok((*player, block, cost))
+                Ok((*player, block, Cow::Borrowed(cost)))
             }
-            _ => Err("invalid kernel payment parent".into()),
+            _ => Err("invalid kernel mana payment parent".into()),
         }
+    }
+
+    pub(in crate::engine) fn bind_resolution_mana(
+        &self,
+        task: &Task,
+        requirement: &ManaRequirement,
+    ) -> Result<ManaCost, String> {
+        Ok(ManaCost {
+            generic: self.control_amount(task, &requirement.generic)?,
+            colored: requirement.colored.clone(),
+        })
     }
 
     pub(in crate::engine) fn finish_kernel_payment(

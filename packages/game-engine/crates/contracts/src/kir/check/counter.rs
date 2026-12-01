@@ -17,7 +17,7 @@ impl Walk<'_, '_> {
     pub(super) fn counter_payment(
         &self,
         payer: &PlayerExpr,
-        payment: &Payment,
+        payment: &ResolutionCost,
         node: &Node,
     ) -> bool {
         // CR 702.21a, 118.12a: "counter that spell or ability unless its
@@ -33,25 +33,22 @@ impl Walk<'_, '_> {
         {
             return self.targeting_event()
                 && match payment {
-                    Payment::Generic { amount } | Payment::Life { amount } => {
+                    ResolutionCost::PayLife { amount } => {
                         amount.as_fixed().is_some_and(|v| !v.is_negative())
                     }
-                    Payment::Mana { mana } => {
-                        !mana.generic.is_negative()
-                            && !mana.colored.is_empty()
-                            && !mana.colored.contains(&crate::Color::C)
-                    }
-                    Payment::Sacrifice { .. }
-                    | Payment::Discard { .. }
-                    | Payment::HybridMana { .. } => false,
+                    ResolutionCost::Mana { cost } => cost.fixed_cost().is_some_and(|mana| {
+                        !mana.generic.is_negative() && !mana.colored.contains(&crate::Color::C)
+                    }),
+                    _ => false,
                 };
         }
         matches!(
             (payer, payment, node),
             (PlayerExpr::ControllerOf { object },
-                Payment::Generic { amount: Amount::Fixed { value } },
+                ResolutionCost::Mana { cost },
                 Node::Do(Verb::Counter { what }))
-                if object == what && !value.is_negative()
+                if object == what && cost.colored.is_empty()
+                    && cost.fixed_cost().is_some_and(|mana| !mana.generic.is_negative())
         ) && (self.scan
             || self
                 .domain(0)

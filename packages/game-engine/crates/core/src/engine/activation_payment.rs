@@ -134,6 +134,26 @@ pub struct ActivationOrder {
 
 const ILLEGAL_ORDER: &str = "activation term cannot be paid in this order";
 
+pub(super) fn object_cost_event(
+    player: PlayerId,
+    object: ObjectId,
+    action: ChosenCostAction,
+) -> ProposedEvent {
+    match action {
+        ChosenCostAction::Discard => ProposedEvent::DiscardCard { object, player },
+        ChosenCostAction::ExileFromGraveyard => ProposedEvent::Move {
+            object,
+            destination: Zone::Exile,
+        },
+        ChosenCostAction::Sacrifice => ProposedEvent::Sacrifice { object, player },
+        ChosenCostAction::Tap => ProposedEvent::Tap { object },
+    }
+}
+
+pub(super) fn life_cost_event(player: PlayerId, amount: Quantity) -> ProposedEvent {
+    ProposedEvent::LoseLife { player, amount }
+}
+
 #[derive(Clone)]
 pub(super) struct BoundCostTerm {
     player: PlayerId,
@@ -153,20 +173,11 @@ impl BoundCostTerm {
     fn group(&self) -> EventGroup {
         let player = self.player;
         let source = self.source;
-        let object_event = |object, action| match action {
-            ChosenCostAction::Discard => ProposedEvent::DiscardCard { object, player },
-            ChosenCostAction::ExileFromGraveyard => ProposedEvent::Move {
-                object,
-                destination: Zone::Exile,
-            },
-            ChosenCostAction::Sacrifice => ProposedEvent::Sacrifice { object, player },
-            ChosenCostAction::Tap => ProposedEvent::Tap { object },
-        };
         let proposed = match &self.term {
             CostTerm::TapSource => ProposedEvent::Tap { object: source },
             CostTerm::Object {
                 cost: ObjectCost::Source { action },
-            } => object_event(source, *action),
+            } => object_cost_event(player, source, *action),
             CostTerm::Object {
                 cost: ObjectCost::Chosen(cost),
             } => {
@@ -174,14 +185,11 @@ impl BoundCostTerm {
                     occurrences: self
                         .selected
                         .iter()
-                        .map(|&o| object_event(o, cost.action))
+                        .map(|&o| object_cost_event(player, o, cost.action))
                         .collect(),
                 };
             }
-            CostTerm::PayLife { amount } => ProposedEvent::LoseLife {
-                player,
-                amount: amount.clone(),
-            },
+            CostTerm::PayLife { amount } => life_cost_event(player, amount.clone()),
             CostTerm::RemoveSourceCounters { cost } => ProposedEvent::PayCounterCost {
                 object: source,
                 cost: CounterCost::Remove {

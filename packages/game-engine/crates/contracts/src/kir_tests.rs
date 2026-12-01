@@ -513,12 +513,14 @@ fn control_checks_branches_bindings_payments_and_capabilities() {
             node: Box::new(choose),
         }),
         otherwise: Some(Box::new(Node::Seq(vec![
-            pay(Payment::Life {
+            pay(ResolutionCost::PayLife {
                 amount: Amount::fixed(1),
             }),
-            pay(Payment::Generic {
-                amount: Amount::announced_x(),
-            }),
+            pay(ResolutionCost::mana(ManaRequirement {
+                generic: Amount::announced_x(),
+                colored: vec![],
+                hybrid_mana: vec![],
+            })),
         ]))),
     };
     let env = Env {
@@ -561,7 +563,7 @@ fn control_rejects_unsupported_operands_and_children() {
         check(
             &Node::UnlessPays {
                 payer: you.clone(),
-                payment: Payment::Life {
+                payment: ResolutionCost::PayLife {
                     amount: Amount::fixed(-1)
                 },
                 node: child(),

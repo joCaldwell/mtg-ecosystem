@@ -230,15 +230,7 @@ impl TriggeredAbility {
     /// it unless you pay [cost]." The keyword line `block` prints it.
     pub fn echo(block: u32, cost: ManaCost) -> Self {
         let you = kir::PlayerExpr::you(Context::Triggered);
-        let payment = if cost.colored.is_empty() {
-            kir::Payment::Generic {
-                amount: kir::Amount::Fixed {
-                    value: cost.generic,
-                },
-            }
-        } else {
-            kir::Payment::Mana { mana: cost }
-        };
+        let payment = kir::ResolutionCost::mana(cost);
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         program.instructions.push(Instruction::Kernel {
             source_block: block,

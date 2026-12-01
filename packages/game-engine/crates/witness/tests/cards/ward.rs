@@ -8,7 +8,7 @@
 //! and journal recovery at both quanta in every trace mode.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{
-    Amount, EventPattern, Node, Payment, PlayerExpr, Pred, Ref, TargetingKind, Verb,
+    Amount, EventPattern, Node, PlayerExpr, Pred, Ref, ResolutionCost, TargetingKind, Verb,
 };
 use mtg_core::testkit::*;
 
@@ -142,7 +142,7 @@ fn cast_on(g: &mut Game, card: u32, target: u32, lands: &[u32]) {
 /// executes and rejects the whole card by name.
 #[test]
 fn ward_lowers_to_a_targeting_trigger_with_its_printed_payment() {
-    let unless = |payment: Payment| Node::UnlessPays {
+    let unless = |payment: ResolutionCost| Node::UnlessPays {
         payer: PlayerExpr::ControllerOf {
             object: Ref::EventStackObject,
         },
@@ -154,25 +154,27 @@ fn ward_lowers_to_a_targeting_trigger_with_its_printed_payment() {
     for (raw, payment) in [
         (
             TOMAKUL_HONOR_GUARD,
-            Payment::Generic {
-                amount: Amount::fixed(2),
-            },
+            ResolutionCost::mana(mtg_contracts::ManaCost {
+                generic: 2.into(),
+                colored: vec![],
+            }),
         ),
         (
             PUNK_FROGS,
-            Payment::Generic {
-                amount: Amount::fixed(3),
-            },
+            ResolutionCost::mana(mtg_contracts::ManaCost {
+                generic: 3.into(),
+                colored: vec![],
+            }),
         ),
         (
             OWLIN_SHIELDMAGE,
-            Payment::Life {
+            ResolutionCost::PayLife {
                 amount: Amount::fixed(3),
             },
         ),
         (
             DWARVEN_FORGE_CHANTER,
-            Payment::Life {
+            ResolutionCost::PayLife {
                 amount: Amount::fixed(2),
             },
         ),
