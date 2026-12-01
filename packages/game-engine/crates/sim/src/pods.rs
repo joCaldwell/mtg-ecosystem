@@ -2,7 +2,9 @@
 //! time in each phase and are summed across workers. Proof runs are outside the
 //! measured window and go through the ordinary snapshot verifier.
 use crate::events::{EventSink, drain};
-use crate::play::{DECISION_LIMIT, TURN_LIMIT, WORK_LIMIT, complete, observe, seed_for};
+use crate::play::{
+    ClaimedEnd, DECISION_LIMIT, TURN_LIMIT, WORK_LIMIT, complete, observe, seed_for, verify_end,
+};
 use crate::policy::{Policy, Strategy};
 use mtg_contracts::Catalog;
 use mtg_core::{
@@ -584,6 +586,62 @@ struct Proof {
     error: Option<String>,
 }
 
+/// Prove a sampled pod's measured end on an independent replay of the
+/// measured journal. The Detailed analytics replay stops at the last successful
+/// boundary, so a truncated run first reproduces its fault there through the
+/// shared match verifier. A truncation's typed payload must also equal the
+/// independent rerun's before the replayed digest is compared.
+fn prove_replay(
+    prepared: Prepared,
+    original: &Game,
+    rerun_fault: Option<&mtg_core::RuleFault>,
+    row: &ResultRow,
+    analytics: Option<&[analytics::SeatFacts; 4]>,
+    catalog: &Catalog,
+) -> Result<(), String> {
+    let journal = original.replay_journal();
+    let truncated = row.outcome == Outcome::ResourceTruncation;
+    let mut replay = if let Some(facts) = analytics {
+        let mut replay = analytics::verify_facts(
+            prepared,
+            &journal,
+            row.rule_steps,
+            catalog,
+            &row.pod_outcome(),
+            facts,
+        )?;
+        if truncated {
+            let detail = row
+                .detail
+                .as_deref()
+                .ok_or("truncated pod has no diagnostic")?;
+            verify_end(&mut replay, ClaimedEnd::Truncation(detail), None)
+                .ok_or("replayed resource truncation diverged")?;
+        }
+        replay
+    } else if row.outcome.terminal() {
+        Game::replay_with_trace(prepared, &journal, TraceMode::Off)?
+    } else {
+        let snapshot = original.snapshot()?;
+        SnapshotVerifier::new(prepared, TraceMode::Off).verify(&snapshot)?
+    };
+    if truncated && (replay.typed_fault().is_none() || replay.typed_fault() != rerun_fault) {
+        return Err("replayed resource fault diverged".into());
+    }
+    if replay.rule_boundary() != row.rule_steps
+        || replay.replay_journal() != journal
+        || replay.state_digest()? != original.state_digest()?
+        || (analytics.is_some() && original.trace().verification != replay.trace().verification)
+    {
+        return Err("snapshot replay diverged".into());
+    }
+    if row.outcome.terminal() {
+        let claim = row.winner.map_or(ClaimedEnd::Draw, ClaimedEnd::Finished);
+        verify_end(&mut replay, claim, None).ok_or("replay terminal outcome diverged")?;
+    }
+    Ok(())
+}
+
 fn check_sample(source: PodSource<'_>, options: &Options, measured: &mut Pod) -> Proof {
     let case = measured.row.case;
     let checked = (|| {
@@ -598,36 +656,14 @@ fn check_sample(source: PodSource<'_>, options: &Options, measured: &mut Pod) ->
         {
             return Err("independent policy rerun diverged".into());
         }
-        let replay = if let Some(facts) = &measured.analytics {
-            analytics::verify_facts(
-                prepared,
-                &journal,
-                measured.row.rule_steps,
-                source.catalog(),
-                &measured.row.pod_outcome(),
-                facts,
-            )?
-        } else if measured.row.outcome.terminal() {
-            Game::replay_with_trace(prepared, &journal, TraceMode::Off)?
-        } else {
-            let snapshot = original.snapshot()?;
-            SnapshotVerifier::new(prepared, TraceMode::Off).verify(&snapshot)?
-        };
-        if replay.rule_boundary() != measured.row.rule_steps
-            || replay.replay_journal() != journal
-            || replay.state_digest()? != state_sha256
-            || (measured.analytics.is_some()
-                && original.trace().verification != replay.trace().verification)
-        {
-            return Err("snapshot replay diverged".into());
-        }
-        if measured.row.outcome.terminal() {
-            match (replay.fork().advance(Budget::new(1)), measured.row.winner) {
-                (Advance::Finished { winner }, Some(expected)) if winner == expected => {}
-                (Advance::Draw, None) => {}
-                _ => return Err("replay terminal outcome diverged".into()),
-            }
-        }
+        prove_replay(
+            prepared,
+            &original,
+            rerun_game.typed_fault(),
+            &measured.row,
+            measured.analytics.as_deref(),
+            source.catalog(),
+        )?;
         Ok((state_sha256, mtg_contracts::digest(&journal)?))
     })();
     match checked {
@@ -827,6 +863,72 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sampled_capacity_truncation_proves_its_typed_fault_through_analytics() {
+        use crate::play::capacity_witness::{FAULT, drive, krenko_artifact, krenko_pod};
+        let (artifact, decks) = krenko_artifact();
+        let template = DynamicPodTemplate::admit(&artifact, &decks).unwrap();
+        let catalog = template.catalog().catalog();
+        let prepared = krenko_pod(&template).prepared;
+        let opening = Game::new(prepared.clone());
+        let mut sink =
+            analytics::AnalyticsSink::new(catalog, opening.config(), opening.turn().number);
+        let driven = drive(
+            catalog,
+            prepared.clone(),
+            (),
+            TraceMode::Stream,
+            Some(&mut sink),
+        );
+        let row = ResultRow {
+            case: Options::parse(&[]).unwrap().case(0),
+            starting_seat: 0,
+            admission_sha256: None,
+            outcome: Outcome::ResourceTruncation,
+            detail: Some(FAULT.into()),
+            winner: None,
+            placements: [None; 4],
+            turns: driven.game.turn().number,
+            decisions: driven.evidence.decisions,
+            rule_steps: driven.game.rule_boundary(),
+            query_calls: driven.evidence.query_calls,
+        };
+        sink.finish(&row.pod_outcome()).unwrap();
+        let fault = driven.game.typed_fault().unwrap();
+        let mut moved = serde_json::to_value(fault).unwrap();
+        moved["requested"] = 63.into();
+        let moved: mtg_core::RuleFault = serde_json::from_value(moved).unwrap();
+        let wrong_detail = ResultRow {
+            detail: Some("stack capacity exceeded".into()),
+            admission_sha256: None,
+            ..row
+        };
+        let prove = |rerun: &mtg_core::RuleFault, row: &ResultRow| {
+            prove_replay(
+                prepared.clone(),
+                &driven.game,
+                Some(rerun),
+                row,
+                Some(&sink.facts),
+                catalog,
+            )
+        };
+        std::thread::scope(|scope| {
+            let proved = scope.spawn(|| prove(fault, &row));
+            let rerun = scope.spawn(|| prove(&moved, &row));
+            let detail = scope.spawn(|| prove(fault, &wrong_detail));
+            proved.join().unwrap().unwrap();
+            assert_eq!(
+                rerun.join().unwrap().unwrap_err(),
+                "replayed resource fault diverged"
+            );
+            assert_eq!(
+                detail.join().unwrap().unwrap_err(),
+                "replayed resource truncation diverged"
+            );
+        });
+    }
 
     #[test]
     fn analytics_reject_an_unqualified_deck_before_any_pod_runs() {

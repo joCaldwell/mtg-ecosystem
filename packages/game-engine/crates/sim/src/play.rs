@@ -7,6 +7,8 @@ use mtg_core::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 #[cfg(test)]
+pub(crate) mod capacity_witness;
+#[cfg(test)]
 mod replay_reuse_tests;
 pub const DECISION_LIMIT: usize = 100_000;
 pub const TURN_LIMIT: u64 = 1_000;
@@ -371,23 +373,140 @@ fn verify_host_metrics<C>(e: &Evidence<C>) -> Result<(), String> {
     }
     Ok(())
 }
-pub fn verify(catalog: &Catalog, e: &Evidence) -> Result<(), String> {
-    verify_replay(catalog, e).map(|_| ())
+pub fn verify(catalog: &Catalog, e: &Evidence) -> Result<VerifiedMatch, String> {
+    verify_replay(catalog, e)
 }
 // Standalone verification constructs and checks its own independent replay.
-fn verify_replay(
-    catalog: &Catalog,
-    e: &Evidence,
-) -> Result<Vec<(PlayerId, mtg_core::PlayerLossReason)>, String> {
+fn verify_replay(catalog: &Catalog, e: &Evidence) -> Result<VerifiedMatch, String> {
     let p = Prepared::admit_pod(catalog.clone(), e.config.clone()).map_err(|e| format!("{e:?}"))?;
     verify_prepared(p, e)
 }
+/// How a replay standing at its recorded successful-step boundary ends.
+/// Reports name it as `outcome_verification`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutcomeClass {
+    /// A completed win or draw.
+    RulesTerminal,
+    /// A finite engine capacity stopped the game: a typed `RuleFault`, not a
+    /// rules outcome and not a host budget stop.
+    ResourceTruncation,
+    /// An untyped rules-engine fault.
+    RulesFault,
+    /// A host stop at a decision or suspension; its stated reason is unproved.
+    #[serde(rename = "nonterminal_stop_only")]
+    NonterminalStop,
+}
+/// The end a run claims, read from its retained outcome text and winner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClaimedEnd<'a> {
+    Finished(PlayerId),
+    Draw,
+    Truncation(&'a str),
+    Fault(&'a str),
+    Stop,
+}
+impl<'a> ClaimedEnd<'a> {
+    pub(crate) fn read(outcome: &'a str, winner: Option<PlayerId>) -> Option<Self> {
+        let detail = |prefix| {
+            outcome
+                .strip_prefix(prefix)
+                .filter(|d: &&str| !d.is_empty())
+        };
+        Some(match (outcome, winner) {
+            ("finished", Some(winner)) => Self::Finished(winner),
+            (_, Some(_)) => return None,
+            ("draw", None) => Self::Draw,
+            ("host_limit" | "advance_limit", None) => Self::Stop,
+            _ => {
+                if let Some(detail) = detail("resource_truncation: ") {
+                    Self::Truncation(detail)
+                } else if let Some(detail) = detail("fault: ") {
+                    Self::Fault(detail)
+                } else {
+                    detail("policy_or_query_failure: ")?;
+                    Self::Stop
+                }
+            }
+        })
+    }
+    fn faulted(self) -> bool {
+        matches!(self, Self::Truncation(_) | Self::Fault(_))
+    }
+}
+/// Reproduce and classify the claimed end of a replay that stands at its
+/// recorded successful-step boundary. Match evidence, the live journal and the
+/// sampled benchmark proof share it.
+///
+/// A failed rules attempt faults without advancing that boundary, so a claimed
+/// fault is reproduced by at most one attempt (the `SnapshotVerifier` pattern)
+/// and installed in `game`, whose digest the caller then compares. Its class
+/// comes from `Game::typed_fault()`, never from the text, and its diagnostic
+/// must match exactly. `stopped` is the bounded replay's own stop when the
+/// caller has one: only it can prove a host stop. Otherwise a completed result
+/// is probed on a fork. `None` means the replay contradicts the claim.
+pub(crate) fn verify_end(
+    game: &mut Game,
+    claim: ClaimedEnd<'_>,
+    stopped: Option<Advance>,
+) -> Option<OutcomeClass> {
+    let reached = match stopped {
+        Some(end @ (Advance::Finished { .. } | Advance::Draw | Advance::Fault(_))) => end,
+        Some(stop) if !claim.faulted() => stop,
+        _ => {
+            let mut probe = game.fork();
+            let end = probe.advance(Budget::new(1));
+            if claim.faulted() {
+                if !matches!(end, Advance::Fault(_))
+                    || probe.rule_boundary() != game.rule_boundary()
+                {
+                    return None;
+                }
+                *game = probe;
+            }
+            end
+        }
+    };
+    let typed = game.typed_fault().is_some();
+    match (claim, reached) {
+        (ClaimedEnd::Finished(claimed), Advance::Finished { winner }) if winner == claimed => {
+            Some(OutcomeClass::RulesTerminal)
+        }
+        (ClaimedEnd::Draw, Advance::Draw) => Some(OutcomeClass::RulesTerminal),
+        (ClaimedEnd::Truncation(claimed), Advance::Fault(actual)) if typed && actual == claimed => {
+            Some(OutcomeClass::ResourceTruncation)
+        }
+        (ClaimedEnd::Fault(claimed), Advance::Fault(actual)) if !typed && actual == claimed => {
+            Some(OutcomeClass::RulesFault)
+        }
+        (ClaimedEnd::Stop, Advance::AwaitingDecision(_) | Advance::Suspended { .. }) => {
+            Some(OutcomeClass::NonterminalStop)
+        }
+        _ => None,
+    }
+}
+/// A verified match: its replayed losses and end, with the typed capacity
+/// fault when that end is a resource truncation.
+pub struct VerifiedMatch {
+    pub losses: Vec<(PlayerId, mtg_core::PlayerLossReason)>,
+    pub outcome: OutcomeClass,
+    pub resource_fault: Option<mtg_core::RuleFault>,
+}
+impl VerifiedMatch {
+    /// The fixed-profile and staged-pod `match_replay_verified` report.
+    pub fn report(&self, state_sha256: &str) -> serde_json::Value {
+        serde_json::json!({
+            "status": "match_replay_verified",
+            "state_sha256": state_sha256,
+            "outcome_verification": self.outcome,
+            "resource_fault": self.resource_fault,
+        })
+    }
+}
 /// Verify the full accepted tape and all retained checkpoints against an
-/// independently admitted starting state.
-pub fn verify_prepared<C>(
-    p: Prepared,
-    e: &Evidence<C>,
-) -> Result<Vec<(PlayerId, mtg_core::PlayerLossReason)>, String> {
+/// independently admitted starting state. Evidence proves a completed result
+/// or a resource truncation; host stops and untyped faults stay unverified.
+pub fn verify_prepared<C>(p: Prepared, e: &Evidence<C>) -> Result<VerifiedMatch, String> {
     verify_host_metrics(e)?;
     let mut verifier = SnapshotVerifier::new(p.clone(), e.trace_mode);
     for checkpoint in &e.checkpoints {
@@ -406,7 +525,16 @@ pub fn verify_prepared<C>(
     {
         return Err("final match checkpoint digest mismatch".into());
     }
-    let g = Game::replay_with_trace(p, &e.journal, TraceMode::Detailed)?;
+    let mut g = Game::replay_to_boundary(p, &e.journal, e.rule_steps, TraceMode::Detailed)?;
+    let outcome = ClaimedEnd::read(&e.outcome, e.winner)
+        .and_then(|claim| verify_end(&mut g, claim, None))
+        .filter(|class| {
+            matches!(
+                class,
+                OutcomeClass::RulesTerminal | OutcomeClass::ResourceTruncation
+            )
+        })
+        .ok_or("match terminal result or reported winner mismatch")?;
     let loss_facts = losses(&g);
     let unique = loss_facts
         .iter()
@@ -435,17 +563,11 @@ pub fn verify_prepared<C>(
     {
         return Err("match replay outcome mismatch".into());
     }
-    verify_terminal_result(&g, e)?;
-    Ok(loss_facts)
-}
-fn verify_terminal_result<C>(game: &Game, e: &Evidence<C>) -> Result<(), String> {
-    let mut probe = game.fork();
-    match (e.outcome.as_str(), probe.advance(Budget::new(1)), e.winner) {
-        ("finished", Advance::Finished { winner }, Some(reported)) if winner == reported => {}
-        ("draw", Advance::Draw, None) => {}
-        _ => return Err("match terminal result or reported winner mismatch".into()),
-    }
-    Ok(())
+    Ok(VerifiedMatch {
+        losses: loss_facts,
+        outcome,
+        resource_fault: g.typed_fault().cloned(),
+    })
 }
 fn losses(game: &Game) -> Vec<(PlayerId, mtg_core::PlayerLossReason)> {
     game.trace()
@@ -651,45 +773,18 @@ pub fn replay_live_admitted<C: DeserializeOwned>(
             .rule_boundary
             .checked_sub(game.rule_boundary())
             .ok_or("live footer boundary precedes replay")?;
-        let mut actual = game.advance(Budget::new(remaining));
+        let actual = game.advance(Budget::new(remaining));
         if game.rule_boundary() != footer.rule_boundary {
             return Err("live footer boundary is unreachable".into());
         }
-        // A failed rules step may fault without advancing the successful-step
-        // boundary. Reproduce that attempt, but never cross the recorded bound.
-        if footer.outcome.starts_with("fault: ") && !matches!(actual, Advance::Fault(_)) {
-            let mut probe = game.fork();
-            let next = probe.advance(Budget::new(1));
-            if matches!(next, Advance::Fault(_)) && probe.rule_boundary() == footer.rule_boundary {
-                game = probe;
-                actual = next;
-            }
-        }
+        let verification = ClaimedEnd::read(&footer.outcome, footer.winner)
+            .and_then(|claim| verify_end(&mut game, claim, Some(actual)))
+            .ok_or("live footer outcome or winner mismatch")?;
         if game.state_digest()? != footer.state_sha256 {
             return Err("live footer state hash mismatch".into());
         }
-        let verification = match (footer.outcome.as_str(), actual, footer.winner) {
-            ("finished", Advance::Finished { winner }, Some(reported)) if winner == reported => {
-                "rules_terminal"
-            }
-            ("draw", Advance::Draw, None) => "rules_terminal",
-            (claimed, Advance::Fault(actual), None)
-                if claimed.strip_prefix("fault: ") == Some(actual.as_str()) =>
-            {
-                "rules_fault"
-            }
-            (claimed, Advance::AwaitingDecision(_) | Advance::Suspended { .. }, None)
-                if matches!(claimed, "host_limit" | "advance_limit")
-                    || claimed
-                        .strip_prefix("policy_or_query_failure: ")
-                        .is_some_and(|s| !s.is_empty()) =>
-            {
-                "nonterminal_stop_only"
-            }
-            _ => return Err("live footer outcome or winner mismatch".into()),
-        };
         Ok(
-            serde_json::json!({"status":"live_journal_footer_verified","accepted_inputs":decoded.inputs.len(),"state_sha256":footer.state_sha256,"rule_boundary":footer.rule_boundary,"outcome":footer.outcome,"winner":footer.winner,"outcome_verification":verification,"diagnostic_stop_reason_verified":verification!="nonterminal_stop_only","exact_interruption_boundary":true,"incomplete_tail_ignored":false,"policy":decoded.header.policy,"mulligans":decoded.header.mulligans}),
+            serde_json::json!({"status":"live_journal_footer_verified","accepted_inputs":decoded.inputs.len(),"state_sha256":footer.state_sha256,"rule_boundary":footer.rule_boundary,"outcome":footer.outcome,"winner":footer.winner,"outcome_verification":verification,"resource_fault":game.typed_fault(),"diagnostic_stop_reason_verified":verification!=OutcomeClass::NonterminalStop,"exact_interruption_boundary":true,"incomplete_tail_ignored":false,"policy":decoded.header.policy,"mulligans":decoded.header.mulligans}),
         )
     } else {
         let continuation = match game.advance(Budget::new(u64::MAX)) {
@@ -842,12 +937,16 @@ mod admission_and_host_tests {
         }
         assert!(finished);
         let mut retained = evidence(&game, config);
-        verify_terminal_result(&game, &retained).unwrap();
+        let end = |e: &Evidence| {
+            ClaimedEnd::read(&e.outcome, e.winner)
+                .and_then(|claim| verify_end(&mut game.fork(), claim, None))
+        };
+        assert_eq!(end(&retained), Some(OutcomeClass::RulesTerminal));
         retained.winner = Some(PlayerId(1));
-        assert!(verify_terminal_result(&game, &retained).is_err());
+        assert_eq!(end(&retained), None);
         retained.outcome = "draw".into();
         retained.winner = None;
-        assert!(verify_terminal_result(&game, &retained).is_err());
+        assert_eq!(end(&retained), None);
     }
     fn live_header(config: &MatchConfig) -> serde_json::Value {
         serde_json::json!({"kind":"header","build_id":BUILD.id,"config":config,"policy":"develop","mulligans":[0,0,0,0]})

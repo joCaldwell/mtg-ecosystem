@@ -209,13 +209,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if e.config.profile != args[1] {
                 return Err("replay profile mismatch".into());
             }
-            play::verify(profile.catalog(), &e)?;
-            println!(
-                "{}",
-                canonical(
-                    &serde_json::json!({"status":"match_replay_verified","profile":args[1],"state_sha256":e.final_state_sha256})
-                )?
-            );
+            let mut report = play::verify(profile.catalog(), &e)?.report(&e.final_state_sha256);
+            report["profile"] = args[1].clone().into();
+            println!("{}", canonical(&report)?);
         }
         Some("match-replay-live") if args.len() == 3 => {
             println!(
