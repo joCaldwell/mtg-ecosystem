@@ -20,7 +20,7 @@ mod sacrifice;
 mod tap;
 mod tokens;
 pub(crate) use mana::mana_replacement;
-pub use mana::{mana_ability_tiers, mana_rider, stack_mana_trigger};
+pub use mana::{mana_ability_tiers, mana_rider};
 
 // ---------------------------------------------------------------------------
 // Checking

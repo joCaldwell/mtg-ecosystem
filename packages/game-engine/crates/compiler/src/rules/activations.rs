@@ -19,6 +19,12 @@ pub(crate) fn is_mana_activation(ability: &ast::Ability) -> Result<bool, Failure
     let mut moves_library_card = false;
     let mut modal = false;
     let mut separate_bodies: Vec<String> = vec![];
+    let library_source = |from: Option<&ast::ZoneRef>, object: &ast::ObjectRef| {
+        from.is_some_and(|zone| zone.zone == ast::Zone::Library)
+            || matches!(object, ast::ObjectRef::LibraryCards(_))
+            || matches!(object, ast::ObjectRef::ZoneCards(cards)
+                if cards.zone == ast::ObjectRefZoneCardsZone::Library)
+    };
     ability.visit_operands(|path, node| {
         if separate_bodies.iter().any(|body| {
             path.strip_prefix(body)
@@ -38,31 +44,41 @@ pub(crate) fn is_mana_activation(ability: &ast::Ability) -> Result<bool, Failure
             | N::Player(ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_))
             | N::DamageTarget(ast::DamageTarget::AnyTarget(_))
             | N::Effect(E::DeclareTarget(_)) => targets = true,
-            N::Effect(E::AddMana(_) | E::DoubleManaPool(_) | E::LookTopMayRevealForMana(_)) => {
+            N::Effect(E::AddMana(_) | E::DoubleManaPool(_)) => {
                 adds = true;
             }
+            N::Effect(E::LookTopMayRevealForMana(_)) => {
+                adds = true;
+                moves_library_card = true;
+            }
             N::Effect(E::Modal(_)) => modal = true,
-            N::Effect(E::Draw(_) | E::Mill(_) | E::Search(_) | E::ShuffleIntoLibrary(_))
+            N::Effect(E::Draw(_) | E::Mill(_) | E::ShuffleIntoLibrary(_))
             | N::Cost(Cost::Mill(_)) => moves_library_card = true,
+            N::Effect(E::Search(search)) => {
+                moves_library_card |= search
+                    .zones
+                    .of
+                    .iter()
+                    .any(|zone| zone.zone == Zone::Library);
+            }
             N::Effect(E::MoveZone(mv)) => {
-                moves_library_card |= mv.to.zone == Zone::Library
-                    || mv
-                        .from
-                        .as_ref()
-                        .is_some_and(|zone| zone.zone == Zone::Library);
+                moves_library_card |=
+                    mv.to.zone == Zone::Library || library_source(mv.from.as_deref(), &mv.what);
             }
             N::Effect(E::Exile(exile)) => {
-                moves_library_card |= exile
-                    .from
-                    .as_ref()
-                    .is_some_and(|zone| zone.zone == Zone::Library);
+                moves_library_card |= library_source(exile.from.as_deref(), &exile.what);
             }
-            N::Cost(Cost::MoveZone(mv)) => moves_library_card |= mv.to.zone == Zone::Library,
+            N::Effect(E::ReturnToHand(ret)) => {
+                moves_library_card |= library_source(ret.from.as_deref(), &ret.what);
+            }
+            N::Cost(Cost::MoveZone(mv)) => {
+                moves_library_card |= mv.to.zone == Zone::Library || library_source(None, &mv.what);
+            }
             N::Cost(Cost::Exile(exile)) => {
-                moves_library_card |= exile
-                    .from
-                    .as_ref()
-                    .is_some_and(|zone| zone.zone == Zone::Library);
+                moves_library_card |= library_source(exile.from.as_deref(), &exile.what);
+            }
+            N::Cost(Cost::Return(ret)) => {
+                moves_library_card |= library_source(ret.from.as_deref(), &ret.what);
             }
             _ => {}
         }

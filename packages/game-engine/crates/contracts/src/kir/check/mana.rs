@@ -42,7 +42,7 @@ pub fn mana_rider(node: &Node) -> Result<(), KirError> {
 
 /// CR 605.1b, 605.4a: these occurrences happen independently of
 /// activating or resolving a mana ability or adding mana.
-pub fn stack_mana_trigger(pattern: &EventPattern) -> bool {
+fn stack_mana_trigger(pattern: &EventPattern) -> bool {
     pattern.alternatives().all(|event| {
         matches!(
             event,
