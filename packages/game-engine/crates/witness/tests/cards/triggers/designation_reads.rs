@@ -179,6 +179,36 @@ fn the_next_player_takes_the_designation_when_the_active_monarch_leaves() {
     assert_recoverable((&g).into());
 }
 
+/// CR 725.4: when an opponent monarch concedes on seat 0's turn, the active
+/// player becomes the monarch with no combat and no resolving effect, and
+/// Dawnglade Regent's static read follows the new holder.
+#[test]
+fn regent_reads_the_monarch_a_concession_hands_to_the_active_player() {
+    let mut setup = board_with(compiled(&[DAWNGLADE_REGENT, THORN], false), TurnStep::Untap)
+        .seats(3)
+        .permanent_or_hand("Dawnglade Regent", 0, 0, false)
+        .permanent_or_hand("Thorn of the Black Rose", 1, 1, true);
+    for _ in 0..4 {
+        setup = setup.permanent_or_hand("Swamp", 1, 1, false);
+    }
+    let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
+    let regent = Driver::object(&g, 0);
+    drive(&mut g, &[], at(1, TurnStep::PrecombatMain));
+    Driver::cast(&mut g, CardId(1));
+    Driver::pay(&mut g, &[2, 3, 4, 5]);
+    settle(&mut g);
+    assert_eq!(g.state.rules.monarch, Some(PlayerId(1)));
+
+    drive(&mut g, &[], at(0, TurnStep::PrecombatMain));
+    assert!(!hexproof(&g, regent));
+    g.concede(PlayerId(1)).unwrap();
+    drive(&mut g, &[], |g| g.state.rules.monarch != Some(PlayerId(1)));
+    settle(&mut g);
+    assert_eq!(g.state.rules.monarch, Some(PlayerId(0)));
+    assert!(hexproof(&g, regent));
+    assert_recoverable((&g).into());
+}
+
 /// `condition` wrapped in `Not` wherever it appears in `definition`'s
 /// triggered abilities: a private negated read of the same card.
 fn negated(mut definition: Definition, condition: &kir::Cond) -> Definition {
