@@ -159,12 +159,11 @@ def import_pin(name, source, *, link=False):
 def compile_names(manifest, *, include_archive=True):
     """Select the locked files named by a registered Rust manifest."""
     data = json.loads(manifest.read_bytes())
-    r6 = data.get('r6', {})
     return [
         *([data['archive']['file']] if include_archive else []),
         Path(data['oracle']['path']).name,
         Path(data['paperEvidence']['path']).name,
-        *(Path(r6[key]).name for key in ('rulesPath', 'legacyArchive') if key in r6),
+        Path(data['r6']['rulesPath']).name,
     ]
 
 

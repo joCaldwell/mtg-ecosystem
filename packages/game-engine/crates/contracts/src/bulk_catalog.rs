@@ -292,7 +292,7 @@ impl BulkManifest {
             return Err("bulk version, rules or producer mismatch".into());
         }
         if !accepted_archives()?.iter().any(|archive| {
-            archive.file_sha256.as_deref() == Some(self.archive_sha256.as_str())
+            archive.file_sha256 == self.archive_sha256
                 && archive.manifest_sha256 == self.archive_manifest_sha256
                 && archive.parser_revision == self.parser_revision
                 && archive.parser_source_sha256 == self.parser_source_sha256

@@ -3505,7 +3505,7 @@ mod tests {
             .map(|Decline(reason)| reason)
     }
 
-    /// The pinned account of the record's card (taken from the frozen R5
+    /// The pinned account of the record's card (taken from the frozen
     /// resolution when the binder retired; every account since has matched).
     fn pinned(raw: &str) -> Value {
         let accounts: Value = serde_json::from_str(include_str!(

@@ -300,7 +300,7 @@ fn null_array_elements_name_their_array() {
 
 /// CR 115.3, 608.2b: a counted occurrence lowers each step once per member,
 /// in slot order, so every member reads the same actions. A repeated step on
-/// the same occurrence rebinds the same slots (Windborne Charge, frozen R5
+/// the same occurrence rebinds the same slots (Windborne Charge, frozen
 /// source), and a non-spell damage group rejects by name.
 #[test]
 fn counted_target_groups_lower_one_leaf_per_member_and_step() {

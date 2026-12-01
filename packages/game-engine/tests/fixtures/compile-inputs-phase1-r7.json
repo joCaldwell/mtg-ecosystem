@@ -30,7 +30,6 @@
   },
   "r6": {
     "archiveManifest": "archive-manifest-r7-candidate-0afa21ef4e5f422c8594140c27e7c87e4c0680a3301594a47ac285e9c5f90322.json",
-    "legacyArchive": "../../../../generated/inputs/oracle-ast-grammar-batch2-candidate.v3.jsonl",
     "rulesPath": "../../../../generated/inputs/ComprehensiveRules-20260925.txt",
     "printed": {
       "schemaVersion": 1,

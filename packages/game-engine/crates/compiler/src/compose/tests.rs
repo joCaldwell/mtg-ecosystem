@@ -45,8 +45,8 @@ pub(super) fn edit_source<'a>(
 /// Read the seed through the exact input route, then edit the same card input
 /// the verifier normally hands to composition.
 fn edited_card(archive: &AcceptedArchive, edited: &EditedSource) -> Result<CardSource, Failure> {
-    let verified = ArchiveEvidence::verify_fixture(archive, &edited.original)?.unwrap();
-    let mut card = ingest::read_card(verified.card_input())?;
+    let verified = ingest::verify_current_fixture(archive, &edited.original)?;
+    let mut card = ingest::read_card(&verified)?;
     let shape = &edited.row["source"];
     card.source = decode(&shape.to_string(), "source")?;
     card.record.source = serde_json::value::to_raw_value(shape).unwrap();
@@ -70,7 +70,7 @@ fn lower<'a>(
     fixture: impl Into<Fixture<'a>>,
 ) -> Result<Definition, Failure> {
     match fixture.into() {
-        Fixture::Exact(raw) => crate::catalog::lower_frozen_fixture(archive, raw),
+        Fixture::Exact(raw) => crate::catalog::lower_archive_fixture(archive, raw),
         Fixture::Edited(edited) => compose_card(archive, edited_card(archive, edited)?, None),
     }
 }
@@ -86,8 +86,8 @@ pub(super) fn compile<'a>(header: &str, fixture: impl Into<Fixture<'a>>) -> Comp
 fn blockers<'a>(archive: &AcceptedArchive, fixture: impl Into<Fixture<'a>>) -> Blockers {
     match fixture.into() {
         Fixture::Exact(raw) => {
-            let verified = ArchiveEvidence::verify_fixture(archive, raw).unwrap();
-            super::blockers(archive, CardInput::frozen_fixture(raw, verified.as_ref()))
+            let verified = ingest::verify_current_fixture(archive, raw).unwrap();
+            super::blockers(archive, &verified)
         }
         Fixture::Edited(edited) => {
             let (mut found, failure) =
@@ -119,7 +119,7 @@ fn frozen_temporal_operands_carry_their_exact_window_and_fields() {
         .find(|row| row.manifest_file == MANIFEST)
         .unwrap();
     let condition = |raw: &str, pointer: &str| {
-        ArchiveEvidence::verify_fixture(archive, raw).unwrap();
+        ingest::verify_current_fixture(archive, raw).unwrap();
         let row: serde_json::Value = serde_json::from_str(raw).unwrap();
         ast::Condition::deserialize(row.pointer(pointer).unwrap()).unwrap()
     };

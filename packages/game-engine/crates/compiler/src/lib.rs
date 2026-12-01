@@ -83,7 +83,7 @@ pub fn compile(manifest: &str, record: &str) -> CompileResult {
             .map_err(|e| invalid("manifest", e))
             .and_then(|archive| {
                 let verified = ingest::verify_current_fixture(archive, record)?;
-                compose::lower(archive, verified.card_input())
+                compose::lower(archive, &verified)
             }),
     )
 }

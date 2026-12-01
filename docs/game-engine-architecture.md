@@ -321,13 +321,12 @@ consumer verifies the exact producer, manifest pin and payload proofs on load.
 ### Archive cuts
 
 The compiler's single-record entry and the whole-archive compile, bulk and
-coverage tools accept only the registered R7 cut. R5 and R6 are frozen: `catalog
-verify` and `extract` still check their pins. The live witnesses and catalogs
-lower rows extracted from the current cut into `tests/fixtures/cards/`. Full archives stay outside
-Git in the [input store](game-engine-development.md#storage-and-cleanup).
-`accepted-archives.json` and `provenance.json` pin exact bytes, and exact
-registered headers choose the reader. The target state is one pinned source
-parsed by the current parser ([foundation plan](game-engine-rework.md#archive-cuts-and-certification)).
+coverage tools accept only the newest registered R7 header. Catalog
+verification and extraction also accept earlier registered R7 headers
+with the compiled printed decoder. Full archives stay outside Git in the
+[input store](game-engine-development.md#storage-and-cleanup).
+`accepted-archives.json` pins exact headers, archives and record bytes.
+`provenance.json` locates the checked-in witness rows.
 
 ```sh
 npm run engine:dev -- build -p mtg-sim
@@ -354,7 +353,7 @@ python3 -B scripts/archive-cut.py report "$PREVIOUS_ARCHIVE" "oracle-ast-${CUT}.
 Registration re-runs D0 against the build receipt and runs `catalog extract`
 and `verify --promotion` (the full printed verifier over every row). It then
 adds the new lock entry, input-store copy, registry row, header, compile inputs
-and witness fixtures under `phase1-r7/HEADER/`. The lock's capture date comes
+and witness fixtures under `phase1-r7/<header-sha256>/<oracle-id>.json`. The lock's capture date comes
 from the producer commit. Already registered names, archives and headers are
 refused. The newest registered R7 row is the current cut.
 
@@ -368,7 +367,7 @@ blocker concepts from the checkouts that admit the respective cuts.
 **Transitional** TS↔Rust certification, to become lighter with the archive-cut
 follow-up. Intake accepts a registered schema-5 cut only when its printed
 schema, vocabulary and generator pins name the compiled decoder; the verifier
-(`compiler/src/ingest/r6.rs`, `ingest/printed/`) applies P1–P10 to R6 and R7 rows
+(`compiler/src/ingest/schema5.rs`, `ingest/printed/`) applies P1–P10 to registered R7 rows
 before card assessment. Every matched quote pair needs an owning production.
 The [parser contract](oracle_parser.md#ast-archive) owns the wire format. Run
 the frozen verifier with `MTG_PRINTED_VERIFIER_ROWS` set to the pinned R7
@@ -385,7 +384,8 @@ whole-archive compile; `identity --inputs FROZEN_MANIFEST` verifies cached
 inputs. Only the manifest's pinned content (`tests/fixtures/compile-inputs-*.json`;
 the newest R7 manifest is current) affects output bytes. The wrapper materializes
 the required pins for registered fixture manifests. Fresh generation fails
-when the checkout's parser differs from the pin. Output is the bulk files
+when the checkout's parser differs from the pin. The archive writer resolves
+its own D0 baseline from the input lock. Output is the bulk files
 byte-identical to `build-ir`, plus `outcomes.jsonl` and `compile-manifest.json`,
 published by one atomic no-replace rename.
 

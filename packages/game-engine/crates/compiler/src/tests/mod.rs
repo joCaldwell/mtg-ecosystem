@@ -43,13 +43,6 @@ fn single_record_compile_requires_the_current_cut() {
     }
 
     for manifest in [
-        fixtures::MANIFEST,
-        fixture!(
-            "archive-manifest-r6-candidate-6a4226a5e7c5ed8d0044770ac4ededc8c2e5586217b80e53b454dd4a9f952b37.json"
-        ),
-        fixture!(
-            "archive-manifest-r6-candidate-1732e894984e0574d8ae100411c9f01fc22aca12baaa46cd64bc43d7fab7b4af.json"
-        ),
         // Superseded headers of the current cut.
         fixture!(
             "archive-manifest-r7-candidate-0afa21ef4e5f422c8594140c27e7c87e4c0680a3301594a47ac285e9c5f90322.json"
