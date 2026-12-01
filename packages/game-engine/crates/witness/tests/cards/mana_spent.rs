@@ -212,6 +212,45 @@ fn path_of_ancestry_scries_only_for_a_creature_spell_sharing_a_commander_type() 
     }
 }
 
+/// CR 702.26b and 903.3e: the same matching spell sees the commander in
+/// hand and library and while phased in. Phasing is a private fixture action.
+#[test]
+fn path_of_ancestry_ignores_a_phased_out_commander() {
+    for (zone, phase_out) in [
+        (Zone::Hand { owner: P0 }, false),
+        (Zone::Library { owner: P0 }, false),
+        (Zone::Battlefield, false),
+        (Zone::Battlefield, true),
+    ] {
+        let prepared = board()
+            .card("Ezuri, Renegade Leader", 0, 0, zone)
+            .commander(CardId(0))
+            .permanent_or_hand("Path of Ancestry", 0, 0, false)
+            .permanent_or_hand("Llanowar Elves", 0, 0, true)
+            .libraries("Forest", 4)
+            .prepare();
+        let mut game = Game::new(prepared);
+        if phase_out {
+            let commander = Driver::object(&game, 0);
+            game.phase_out_permanents(phasing::PhaseSelection::Target(commander))
+                .unwrap();
+        }
+        let path = Driver::object(&game, 1);
+        tap(&mut game, 1, 1, Color::G);
+        Driver::cast(&mut game, CardId(2));
+        spend_all(&mut game, 1, BTreeMap::new());
+        assert_eq!(
+            triggers_from(&game, path),
+            usize::from(!phase_out),
+            "{zone:?}, phased out: {phase_out}"
+        );
+        game.validate_state().unwrap();
+        if !phase_out {
+            assert_recoverable((&game).into());
+        }
+    }
+}
+
 /// Lapis Orb of Dragonkind: "{T}: Add {U}. When you spend this mana to cast
 /// a Dragon creature spell, scry 2." No commander is compared.
 #[test]

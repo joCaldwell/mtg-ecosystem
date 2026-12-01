@@ -19,6 +19,18 @@ pub(in crate::engine::kir::control) struct PlayProgress {
     pub(super) casting: bool,
 }
 
+impl Task {
+    pub(in crate::engine) fn has_play_choice(&self) -> bool {
+        matches!(self.stage, Stage::Step(StepProgress::Plays { .. }))
+    }
+
+    fn remove_departed_casts(&mut self, lost_stack: &[StackId]) {
+        if let Stage::Step(StepProgress::Plays { play }) = &mut self.stage {
+            play.cast.retain(|id| !lost_stack.contains(id));
+        }
+    }
+}
+
 impl RulesTxn {
     pub(super) fn begin_plays(&mut self, mut task: Task, what: &SetExpr) -> Result<(), String> {
         // CR 601.3e, 709.3a, 715.3a: "a spell with [quality] from [zone]"
@@ -241,17 +253,44 @@ impl RulesTxn {
             return Err("invalid resolution cast owner".into());
         };
         let mut task = *task;
+        let used_single_cast = cast.is_some() && !self.play_operands(&task)?.2;
         let Stage::Step(StepProgress::Plays { play }) = &mut task.stage else {
             return Err("resolution cast owner is not casting".into());
         };
         if !play.casting {
             return Err("resolution cast owner is not casting".into());
         }
+        if used_single_cast {
+            // This permission has been used even if the spell later leaves
+            // the game and its link to this resolution is removed.
+            play.remaining.clear();
+        }
         play.casting = false;
         play.cast.extend(cast);
         self.rules_mut().pending = None;
         self.install_kernel(task);
         Ok(())
+    }
+
+    /// CR 800.4a, 608.2g: removed spells no longer sit above the resolving
+    /// invocation. Reconcile both its stack links and the suspended play step.
+    pub(in crate::engine) fn remove_departed_resolution_casts(&mut self, lost_stack: &[StackId]) {
+        if lost_stack.is_empty() {
+            return;
+        }
+        let rules = self.rules_mut();
+        for entry in rules.stack.iter_mut().chain(rules.detached.values_mut()) {
+            entry.cast_children.retain(|id| !lost_stack.contains(id));
+        }
+        for frame in rules
+            .frames
+            .iter_mut()
+            .chain(std::iter::once(&mut rules.frame))
+        {
+            if let Frame::Kernel { task } = frame {
+                task.remove_departed_casts(lost_stack);
+            }
+        }
     }
 
     /// A suspended play step: its chooser controls the resolving owner, every

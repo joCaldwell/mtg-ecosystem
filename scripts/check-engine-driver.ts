@@ -200,6 +200,8 @@ const SHAPE = ["--locked", "--workspace", "--features", "mtg-core/testkit"];
 const format: CheckPhase = { label: "format", command: "cargo", args: ["fmt", "--all", "--", "--check"] };
 const productionCheck: CheckPhase = { label: "production-check", command: "cargo", args: ["check", "--locked", "-p", "mtg-server", "-p", "mtg-sim"] };
 const archiveAgreement: CheckPhase = { label: "archive-parser", command: "node", args: ["--test", "packages/oracle-parser/test/engine-archive-agreement.test.ts"] };
+// The parser's tests run under Node type stripping, which never type-checks, so tsc runs here.
+const parserTypecheck: CheckPhase = { label: "parser-typecheck", command: "node", args: ["node_modules/typescript/bin/tsc", "-p", "packages/oracle-parser", "--noEmit"] };
 
 export const testThreads = `--test-threads=${Math.min(os.availableParallelism(), 16)}`;
 
@@ -210,24 +212,24 @@ export const engineCheckPlans = {
       { label: "rust-check", command: "cargo", args: ["check", ...SHAPE, "--all-targets"] },
       productionCheck],
     coverage: "Live structure/documentation/generated-AST guards and cache admission, Rust formatting, all-target workspace compilation (testkit shape), production host/simulator compilation.",
-    omitted: "Clippy; all tests; parser archive agreement; verifier harness self-tests (run check:engine:gate).",
+    omitted: "Clippy; all tests; parser typecheck and archive agreement; verifier harness self-tests (run check:engine:gate).",
   },
   gate: {
     needsCargo: true,
-    phases: [cachePreflight, ...liveGuards, archiveAgreement, format,
+    phases: [cachePreflight, ...liveGuards, parserTypecheck, archiveAgreement, format,
       { label: "clippy", command: "cargo", args: ["clippy", ...SHAPE, "--all-targets", "--", "-D", "warnings"] },
       productionCheck,
       { label: "workspace-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads] },
       { label: "doc-tests", command: "cargo", args: ["test", ...SHAPE, "--doc", "--", testThreads] },
       ...harnessSelfTests],
-    coverage: "Everything in check:engine plus parser archive agreement, Clippy with warnings denied, every workspace unit, doc and integration test, and all verifier harness self-tests.",
+    coverage: "Everything in check:engine plus the parser typecheck and archive agreement, Clippy with warnings denied, every workspace unit, doc and integration test, and all verifier harness self-tests.",
     omitted: "Opt-in host witnesses that need external services; whole-archive coverage; release builds; deck benches (engine:decks).",
   },
   tooling: {
     needsCargo: false,
     phases: [...harnessSelfTests, ...liveGuards],
     coverage: "Verifier harness self-tests and live structure/documentation guards; no Cargo, cache admission or lock.",
-    omitted: "Rust formatting, compilation, Clippy and tests; parser archive agreement.",
+    omitted: "Rust formatting, compilation, Clippy and tests; parser typecheck and archive agreement.",
   },
 } satisfies Record<string, { needsCargo: boolean; phases: CheckPhase[]; coverage: string; omitted: string }>;
 export type CheckMode = keyof typeof engineCheckPlans;

@@ -361,6 +361,66 @@ fn lane4_characteristics_end_when_the_exact_source_leaves() {
 }
 
 #[test]
+fn a_self_pump_takes_effect_when_its_source_later_becomes_a_creature() {
+    use mtg_contracts::kir::{Change, Layer, Until};
+
+    // CR 208.3a: an unanimated artifact keeps its own temporary P/T effect.
+    let mut artifact = lowered(DARKSTEEL_BRUTE);
+    artifact.name = "Private Pumping Artifact".into();
+    let mut pump = artifact.activated[0].clone();
+    pump.program.instructions = vec![Instruction::act(
+        Verb::ModifyUntil {
+            what: SetExpr::One {
+                object: Ref::Source,
+            },
+            layer: Layer::PowerToughnessModify,
+            change: Change::PowerToughness {
+                power: Amount::fixed(1),
+                toughness: Amount::fixed(1),
+            },
+            until: Until::EndOfTurn,
+        },
+        0,
+    )];
+    artifact.activated.push(pump);
+    artifact.source_labels = None;
+    artifact.capabilities = artifact.requirements();
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    catalog.definitions.push(artifact);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let b = Board::new(catalog, "self-pump-before-animation").step(TurnStep::PrecombatMain);
+    let mut g = with(
+        b,
+        &[
+            ("Private Pumping Artifact", 0, false),
+            ("Forest", 0, false),
+            ("Forest", 0, false),
+            ("Forest", 0, false),
+            ("Forest", 0, false),
+            ("Forest", 0, false),
+            ("Forest", 0, false),
+        ],
+    );
+    let source = object(&g, 0);
+    for (ability, mana, power) in [(1, [1, 2, 3], None), (0, [4, 5, 6], Some(3.into()))] {
+        Driver::action(
+            &mut g,
+            Action::ActivateAbility {
+                object: source,
+                ability,
+            },
+        );
+        Driver::pay(&mut g, &mana);
+        settle(&mut g, &[]);
+        assert_eq!(g.characteristics(source).unwrap().power, power);
+    }
+    next_turn(&mut g);
+    assert_eq!(g.characteristics(source).unwrap().power, None);
+}
+
+#[test]
 fn lane4_land_allowance_preserves_main_phase_limits_and_expires() {
     let mut g = with(
         board(&[EXPLORE]).seats(2),

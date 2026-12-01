@@ -437,6 +437,67 @@ fn a_cascade_spell_cast_from_another_players_library_cascades_for_its_caster() {
     assert_eq!(library(&g, P1), opponent_library);
 }
 
+/// CR 800.4a and 608.2g: the opponent's Bolt leaves the game as the
+/// opponent concedes, and Etali continues to offer the caster's own card.
+#[test]
+fn resolution_cast_continues_when_the_selected_cards_owner_leaves() {
+    enum Departure {
+        AfterSelection,
+        DuringAnnouncement,
+        AfterPayment,
+    }
+    for when in [
+        Departure::AfterSelection,
+        Departure::DuringAnnouncement,
+        Departure::AfterPayment,
+    ] {
+        let mut g = Game::new(
+            board()
+                .seats(3)
+                .step(TurnStep::BeginningCombat)
+                .permanent_or_hand("Etali, Primal Storm", 0, 0, false)
+                .library_card("Grizzly Bears", 0)
+                .library_card("Lightning Bolt", 1)
+                .libraries("Island", 2)
+                .prepare(),
+        );
+        let etali = Driver::object(&g, 0);
+        loop {
+            let d = Driver::request(&mut g, 1);
+            match d.reason {
+                Reason::Attackers => {
+                    g.respond(d.player, d.id, d.attack(vec![(etali, PlayerId(2))]))
+                        .unwrap();
+                    break;
+                }
+                Reason::Priority => Driver::pass(&mut g),
+                reason => panic!("unexpected decision {reason:?}"),
+            }
+        }
+        let d = offer(&mut g, &[1, 2]);
+        pick(&mut g, &d, 2);
+        if !matches!(when, Departure::AfterSelection) {
+            let d = next_choice(&mut g);
+            assert!(matches!(d.reason, Reason::Targets { .. }));
+            if matches!(when, Departure::AfterPayment) {
+                let answer = d.entity_targets(vec![TargetEntity::Player {
+                    player: PlayerId(2),
+                }]);
+                g.respond(d.player, d.id, answer).unwrap();
+                free(&mut g);
+                offer(&mut g, &[1]);
+            }
+        }
+        g.concede(P1).unwrap();
+        let d = offer(&mut g, &[1]);
+        assert!(g.object_id(CardId(2)).is_none());
+        pick(&mut g, &d, 1);
+        free(&mut g);
+        settle(&mut g);
+        assert_eq!(zone(&g, 1), Zone::Battlefield);
+    }
+}
+
 /// Card 0 Daring Discovery in hand, 1 Mountain, 2-5 Swamp, 6 the
 /// opponent's Grizzly Bears, then `top` from card 7 above two Islands in
 /// each library. The spell is cast targeting the Bears.
