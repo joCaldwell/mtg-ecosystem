@@ -387,14 +387,13 @@ impl Carriers {
     }
 }
 
-/// CR 118.12: an "if you do / don't" sentence prints the outcome its AST
-/// condition reads: "If [a player] do/does," or "... don't/doesn't/do not/
-/// does not,".
+/// CR 118.12: an "if [player] does / doesn't / can't" sentence prints the
+/// outcome its AST condition reads: "If [a player] do/does," "... don't/
+/// doesn't/do not/does not," or "... can't/cannot,".
 fn outcome_printed(text: &str, condition: Option<&ast::Condition>) -> Result<(), Failure> {
-    let wanted = match condition {
-        Some(ast::Condition::YouDo(_)) => false,
-        Some(ast::Condition::YouDont(_)) => true,
-        _ => return Ok(()),
+    use ast::PlayerFilterPrecedingAction as O;
+    let Some((_, outcome)) = condition.and_then(super::control::decision_read) else {
+        return Ok(());
     };
     let clause = text
         .trim_start()
@@ -407,9 +406,11 @@ fn outcome_printed(text: &str, condition: Option<&ast::Condition>) -> Result<(),
             .any(|n| c.ends_with(n))
     };
     let positive = |c: &str| c.ends_with(" do") || c.ends_with(" does");
-    match clause {
-        Some(c) if wanted && negative(c) => Ok(()),
-        Some(c) if !wanted && positive(c) => Ok(()),
+    let unable = |c: &str| c.ends_with(" can't") || c.ends_with(" cannot");
+    match (clause, outcome) {
+        (Some(c), O::Performed) if positive(c) => Ok(()),
+        (Some(c), O::NotPerformed) if negative(c) => Ok(()),
+        (Some(c), O::Unable) if unable(c) => Ok(()),
         _ => Err(disagrees()),
     }
 }
@@ -779,6 +780,10 @@ mod tests {
     fn a_paid_outcome_prints_its_polarity() {
         let you_do = ast::Condition::YouDo(Box::new(ast::ConditionYouDo {}));
         let you_dont = ast::Condition::YouDont(Box::new(ast::ConditionYouDont {}));
+        let they_cant = ast::Condition::PrecedingAction(Box::new(ast::ConditionPrecedingAction {
+            who: Box::new(ast::PlayerRef::They(Box::new(ast::PlayerRefThey {}))),
+            outcome: ast::PlayerFilterPrecedingAction::Unable,
+        }));
         for (text, sentence, ok) in [
             ("if you do, you gain 1 life.", &you_do, true),
             ("if the player does, draw a card.", &you_do, true),
@@ -790,6 +795,9 @@ mod tests {
             ),
             ("if that player doesn't, draw.", &you_do, false),
             ("if the player does not, draw.", &you_dont, true),
+            ("if they can't, you draw a card.", &they_cant, true),
+            ("if that player cannot, draw.", &they_cant, true),
+            ("if they don't, you draw a card.", &they_cant, false),
         ] {
             assert_eq!(outcome_printed(text, Some(sentence)).is_ok(), ok, "{text}");
         }

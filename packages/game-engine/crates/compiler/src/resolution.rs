@@ -519,6 +519,22 @@ impl Resolution {
                 ResolvedRef::Controller(c) if Some(c.role) == kind.controller() => {
                     Some(kir::PlayerExpr::you(context))
                 }
+                // CR 115.1, 608.2c: a target player, or a later "that
+                // player" the account resolved to one.
+                ResolvedRef::Target(t)
+                    if matches!(
+                        nodes.player(path),
+                        Some(
+                            ast::PlayerRef::TargetPlayer(_)
+                                | ast::PlayerRef::TargetOpponent(_)
+                                | ast::PlayerRef::ThatPlayer(_)
+                                | ast::PlayerRef::ThePlayer(_)
+                                | ast::PlayerRef::They(_)
+                        )
+                    ) =>
+                {
+                    u32::try_from(t.slot).ok().map(kir::PlayerExpr::target)
+                }
                 ResolvedRef::EventPlayer(e) if kind == BlockKind::Triggered => {
                     kernel_event_player(&e.role)
                         .filter(|(_, trigger)| trigger_tag(ability) == Some(*trigger))

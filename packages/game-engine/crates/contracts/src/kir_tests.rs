@@ -2577,3 +2577,55 @@ fn resolving_object_reads_admit_permanent_and_graveyard_card_facts() {
         );
     }
 }
+
+/// CR 608.2d, 118.12a: another player decides an optional instruction or a
+/// required sacrifice only as one player. A target decider must be the
+/// program's only target (CR 608.2b: otherwise an illegal one could leave
+/// a live question with no legal chooser); a group never decides, and
+/// another player's hidden hand is not offered as a payment.
+#[test]
+fn another_player_decides_only_as_one_player() {
+    let opponent = [TargetSpec::new(0, "line:0:0", TargetDomain::OpponentPlayer)];
+    let two = [
+        TargetSpec::new(0, "line:0:0", TargetDomain::OpponentPlayer),
+        TargetSpec::new(1, "line:0:1", TargetDomain::OpponentPlayer),
+    ];
+    let optional = |chooser: PlayerExpr| Node::Optional {
+        node: Box::new(gain(chooser.clone(), Amount::fixed(1))),
+        chooser,
+    };
+    let pays = |payer: PlayerExpr, payment: ResolutionCost, required: bool| Node::IfPays {
+        payer,
+        payment,
+        required,
+        node: Box::new(Node::Seq(vec![])),
+    };
+    let sacrifice = pays(
+        PlayerExpr::target(0),
+        ResolutionCost::chosen(crate::ChosenCostAction::Sacrifice, 1, Pred::creatures()),
+        true,
+    );
+    let discard = |payer| {
+        pays(
+            payer,
+            ResolutionCost::chosen(
+                crate::ChosenCostAction::Discard,
+                1,
+                Pred(vec![Atom::Type {
+                    kind: CardKind::Artifact,
+                }]),
+            ),
+            false,
+        )
+    };
+    let unaudited = |node: &Node, targets: &[TargetSpec]| {
+        matches!(check(node, &spell(targets)), Err(KirError::Unaudited(_)))
+    };
+    check(&optional(PlayerExpr::target(0)), &spell(&opponent)).unwrap();
+    check(&sacrifice, &spell(&opponent)).unwrap();
+    assert!(unaudited(&optional(PlayerExpr::target(0)), &two));
+    assert!(unaudited(&sacrifice, &two));
+    assert!(unaudited(&optional(PlayerExpr::EachOpponent), &opponent));
+    check(&discard(PlayerExpr::you(Context::Spell)), &spell(&opponent)).unwrap();
+    assert!(unaudited(&discard(PlayerExpr::target(0)), &opponent));
+}
