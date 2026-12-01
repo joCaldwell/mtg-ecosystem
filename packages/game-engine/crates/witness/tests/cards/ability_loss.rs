@@ -50,6 +50,7 @@ const ENSOUL_ARTIFACT: &str = record!("02628058-c9d8-4265-afd1-3fb697ec89f7");
 const MIGHTSTONES_ANIMATION: &str = record!("de68a69a-0c4e-43b9-821d-2fe2269b5e48");
 const LIVING_LANDS: &str = record!("8f0179fe-6d7d-49cc-ab06-d3b402c6fc8d");
 const YAVIMAYA: &str = record!("8dd5f5af-d2d8-4356-8617-8381081b930c");
+const TURN_TO_FROG: &str = record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67");
 
 const ALL: &[&str] = &[
     KENRITHS_TRANSFORMATION,
@@ -83,6 +84,7 @@ const ALL: &[&str] = &[
     MIGHTSTONES_ANIMATION,
     LIVING_LANDS,
     YAVIMAYA,
+    TURN_TO_FROG,
 ];
 
 fn lowered(raw: &str) -> Definition {
@@ -96,6 +98,10 @@ fn lowered(raw: &str) -> Definition {
 }
 
 fn unstarted(cards: &[(&str, u8, Zone)]) -> Game {
+    unstarted_with(cards, |_| {})
+}
+
+fn unstarted_with(cards: &[(&str, u8, Zone)], edit: impl FnOnce(&mut Catalog)) -> Game {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for raw in ALL {
         let d = lowered(raw);
@@ -110,6 +116,7 @@ fn unstarted(cards: &[(&str, u8, Zone)]) -> Game {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    edit(&mut catalog);
     catalog.validate().unwrap();
     let mut board = Board::new(catalog, "ability-loss-witness")
         .step(TurnStep::PrecombatMain)
@@ -655,6 +662,131 @@ fn toxicrene_replaces_land_mana() {
         );
     }
     checked(&g);
+}
+
+/// Toxicrene carrying `donor`'s static abilities in place of its own, so a
+/// creature that Turn to Frog can target is the static's source.
+fn grafted(donor: &str, cards: &[(&str, u8, Zone)]) -> Game {
+    let statics = lowered(donor).static_abilities;
+    let toxicrene = lowered(TOXICRENE).oracle_id;
+    let mut g = unstarted_with(cards, |catalog| {
+        let d = catalog
+            .definitions
+            .iter_mut()
+            .find(|d| d.oracle_id == toxicrene)
+            .unwrap();
+        d.static_abilities = statics;
+        d.capabilities = d.requirements();
+    });
+    Driver::request(&mut g, u64::MAX);
+    g
+}
+
+/// CR 613.6, 613.8a: Turn to Frog on Toxicrene removes the ability that
+/// would remove the lands' abilities, so it applies first and the lands
+/// keep their own mana abilities.
+#[test]
+fn toxicrene_that_loses_its_abilities_leaves_land_mana() {
+    let mut g = game(&[
+        ("Toxicrene", 0, B),
+        ("Forest", 0, B),
+        ("Turn to Frog", 0, H),
+        ("Island", 0, B),
+        ("Island", 0, B),
+    ]);
+    let (toxicrene, forest) = (object(&g, 0), object(&g, 1));
+    assert_eq!(g.mana_abilities(forest).unwrap().len(), 5);
+    Driver::cast(&mut g, CardId(2));
+    let r = Driver::request(&mut g, u64::MAX);
+    let answer = r.entity_targets(vec![TargetEntity::Object { object: toxicrene }]);
+    g.respond(r.player, r.id, answer).unwrap();
+    // Each Island taps for any color under Toxicrene.
+    for island in [3, 4] {
+        let r = Driver::request(&mut g, u64::MAX);
+        let action = Action::ActivateMana {
+            object: object(&g, island),
+        };
+        let source = r.index(&Candidate::Action { action }).unwrap();
+        g.respond(
+            r.player,
+            r.id,
+            Answer::Pay {
+                pay: PayAnswer::Activate { source },
+            },
+        )
+        .unwrap();
+        let r = Driver::request(&mut g, u64::MAX);
+        let blue = r.pick_one(&Candidate::Color { color: Color::U }).unwrap();
+        g.respond(r.player, r.id, blue).unwrap();
+    }
+    mtg_witness::equipped::pay_to_priority(&mut g, u64::MAX, vec![]);
+    settle(&mut g, &[]);
+    assert_eq!(g.mana_abilities(forest).unwrap(), vec![Color::G]);
+    assert_eq!(pt(&g, toxicrene), (q(1), q(1)));
+}
+
+/// CR 613.6: a static that starts in layer 4 keeps applying all of its
+/// parts, 7b included, while a resolved effect removes its source's
+/// abilities, in this and every later derivation.
+#[test]
+fn a_layer_4_static_outlasts_a_resolved_removal_on_its_source() {
+    let mut g = grafted(
+        LIVING_LANDS,
+        &[
+            ("Toxicrene", 0, B),
+            ("Forest", 0, B),
+            ("Turn to Frog", 0, H),
+            ("Island", 0, B),
+            ("Island", 0, B),
+        ],
+    );
+    let (source, forest) = (object(&g, 0), object(&g, 1));
+    let animated = |g: &Game| {
+        g.characteristics(forest)
+            .unwrap()
+            .has_type(CardKind::Creature)
+            && pt(g, forest) == (q(1), q(1))
+    };
+    assert!(animated(&g));
+    cast_on(&mut g, 2, &[source], &[3, 4]);
+    assert!(animated(&g));
+    assert!(animated(&restored(&g)));
+}
+
+/// CR 613.8a: a static that starts in layer 6 (Humility's shape) applies
+/// neither part once a resolved effect removes its source's abilities;
+/// a lord's anthem on such a source stops too.
+#[test]
+fn a_layer_6_static_ends_with_a_resolved_removal_on_its_source() {
+    let mut g = grafted(
+        HUMILITY,
+        &[
+            ("Toxicrene", 0, B),
+            ("Keiga, the Tide Star", 1, B),
+            ("Turn to Frog", 0, H),
+            ("Island", 0, B),
+            ("Island", 0, B),
+        ],
+    );
+    let (source, keiga) = (object(&g, 0), object(&g, 1));
+    assert_eq!(pt(&g, keiga), (q(1), q(1)));
+    assert!(keywords(&g, keiga).is_empty());
+    cast_on(&mut g, 2, &[source], &[3, 4]);
+    assert_eq!(pt(&g, keiga), (q(5), q(5)));
+    assert!(keywords(&g, keiga).contains(&KeywordAbility::Flying));
+
+    let mut g = game(&[
+        ("Lord of Atlantis", 0, B),
+        ("Kiora's Follower", 0, B),
+        ("Turn to Frog", 0, H),
+        ("Island", 0, B),
+        ("Island", 0, B),
+    ]);
+    let (lord, follower) = (object(&g, 0), object(&g, 1));
+    assert_eq!(pt(&g, follower), (q(3), q(3)));
+    cast_on(&mut g, 2, &[lord], &[3, 4]);
+    assert_eq!(pt(&g, follower), (q(2), q(2)));
+    assert!(keywords(&g, follower).is_empty());
 }
 
 /// Darksteel Mutation keeps the indestructible it grants and removes the

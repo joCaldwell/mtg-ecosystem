@@ -55,6 +55,7 @@ const THRESHER_LIZARD: &str = record!("46a69558-fad1-4a04-9bb6-8f971bbbb038");
 
 mod durations;
 mod record;
+mod static_control;
 
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);

@@ -399,9 +399,6 @@ pub enum Event {
     PlayerDeparted {
         player: PlayerId,
     },
-    ControlEffectEnded {
-        effect_id: u32,
-    },
     ControlChanged {
         object: ObjectId,
         previous: PlayerId,

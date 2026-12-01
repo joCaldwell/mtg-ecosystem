@@ -324,14 +324,7 @@ fn cleanup_sba_exception_grants_priority_then_repeats_cleanup_and_clears_damage(
 fn control_change_and_reentry_reset_readiness_even_before_untap_processing() {
     let mut g = game();
     let a = object(&g, 0);
-    let control_time_0 = g.state.rules.timestamps.test_allocate();
-    g.state.rules.control_effects.push(ControlEffect {
-        id: 0,
-        timestamp: control_time_0,
-        object: a,
-        controller: PlayerId(1),
-        source: ControlSource::Persistent,
-    });
+    g.force_control_grant(a, PlayerId(1));
     g.state
         .rules
         .objects
@@ -470,7 +463,6 @@ fn nonactive_priority_mana_and_cast_completion_retain_priority_through_stabiliza
 #[test]
 fn simultaneous_losers_remove_all_owned_objects_before_control_restoration() {
     let mut g = game();
-    let owned = object(&g, 3);
     let survivor = object(&g, 0);
     g.state
         .rules
@@ -478,24 +470,8 @@ fn simultaneous_losers_remove_all_owned_objects_before_control_restoration() {
         .get_mut(&CardId(0))
         .unwrap()
         .controller = PlayerId(1);
-    let control_time_0 = g.state.rules.timestamps.test_allocate();
-    let control_time_1 = g.state.rules.timestamps.test_allocate();
-    g.state.rules.control_effects = vec![
-        ControlEffect {
-            id: 0,
-            timestamp: control_time_0,
-            object: survivor,
-            controller: PlayerId(1),
-            source: ControlSource::Static { object: owned },
-        },
-        ControlEffect {
-            id: 1,
-            timestamp: control_time_1,
-            object: survivor,
-            controller: PlayerId(2),
-            source: ControlSource::Persistent,
-        },
-    ];
+    g.force_control_grant(survivor, PlayerId(1));
+    g.force_control_grant(survivor, PlayerId(2));
     g.state.rules.players[1].life = Quantity::zero();
     g.state.rules.players[2].life = Quantity::zero();
     g.stabilize().unwrap();
@@ -525,7 +501,7 @@ fn simultaneous_losers_remove_all_owned_objects_before_control_restoration() {
         .trace().records.iter()
         .position(|record| matches!(
             &record.record,
-            EvidenceRecord::Event { event } if matches!(event.as_ref(), Event::ControlEffectEnded { .. })
+            EvidenceRecord::Event { event } if matches!(event.as_ref(), Event::ControlChanged { .. })
         ))
         .unwrap();
     assert!(last_removed < first_control);

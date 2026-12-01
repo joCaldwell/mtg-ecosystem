@@ -60,7 +60,6 @@ struct FlatStateReference {
     commanders: CommanderLedger,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     commander_returns: BTreeSet<ObjectId>,
-    control_effects: Vec<ControlEffect>,
     #[serde(
         default = "initial_timestamp",
         skip_serializing_if = "is_initial_timestamp"

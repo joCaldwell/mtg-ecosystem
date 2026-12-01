@@ -551,7 +551,33 @@ pub(crate) fn lower_static(
         S::PaymentRestriction(_) => return Err(gap("payment-restriction")),
         S::VariableConstraints(_) => return Err(gap("variable-constraints")),
         S::PlayerAbilities(_) => return Err(gap("player-abilities")),
-        S::Control(_) => return Err(gap("control")),
+        // CR 303.4, 613.1b: "You control enchanted …" is the Aura's
+        // layer-2 effect; "you" is the Aura's controller.
+        S::Control(x) => {
+            if !matches!(&*x.who, ast::PlayerRef::You(_)) {
+                return Err(gap("control:who"));
+            }
+            let affects = scope(&x.what, false)?;
+            if !matches!(
+                affects,
+                Scope::Attachment {
+                    kind: kir::AttachmentKind::Enchanted,
+                    ..
+                }
+            ) {
+                return Err(gap("control:what"));
+            }
+            ability(
+                Battlefield,
+                StaticEffect::Continuous {
+                    affects,
+                    changes: vec![Change::Controller {
+                        player: PlayerExpr::static_controller(),
+                    }],
+                    condition: None,
+                },
+            )
+        }
         S::LinkedCreatureCharacteristics(_) => {
             return Err(gap("linked-creature-characteristics:last-exiled"));
         }

@@ -1,5 +1,7 @@
-//! Layer 2 control from kernel control grants. Pinned CR 109.5, 110.2,
-//! 302.6, 506.4, 611.3, 613.1b/7a/7e/8a-c and 800.4a-c.
+//! Publishing layer-2 control: ending control grants and "as long as"
+//! durations, caching the derived controllers (`layers::control`) and
+//! exiling what a departed player would control. Pinned CR 109.5, 110.2,
+//! 302.6, 506.4, 611.2b, 611.3 and 800.4a-c.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
@@ -15,98 +17,39 @@ impl RulesTxn {
             && self.is_live(self.state.rules.cards[&object.card].owner)
     }
 
-    fn supported_control_grant(&self, effect: &ControlEffect) -> bool {
-        self.is_live(effect.controller)
-            && match effect.source {
-                ControlSource::Persistent => true,
-                ControlSource::Static { object } => self.control_battlefield(object),
-            }
-    }
-
-    /// CR 800.4a: all frozen losing owners' objects are absent from the virtual
-    /// battlefield even during the existing sequential physical removal wave.
-    fn control_battlefield(&self, object: ObjectId) -> bool {
-        self.current(object).is_ok_and(|o| {
-            o.present_on_battlefield() && self.is_live(self.state.rules.cards[&object.card].owner)
-        })
-    }
-
-    /// Derive the complete post-mutation view before changing any cached value.
-    pub(crate) fn derived_controllers(&self) -> Result<BTreeMap<ObjectId, PlayerId>, String> {
-        let mut grants = BTreeMap::new();
-        for effect in &self.state.rules.effects {
-            if let Some((targets, controller)) = effect.kind.control_change()
-                && self.is_live(controller)
-            {
-                for object in targets {
-                    // CR 611.2c, 613.7b, 613.8: fixed recipients and an
-                    // unconditional assignment in timestamp order.
-                    grants.insert(*object, ((effect.timestamp, u8::MAX), controller));
-                }
-            }
-        }
-        for effect in self
-            .state
-            .rules
-            .control_effects
-            .iter()
-            .filter(|effect| self.supported_control_grant(effect))
-        {
-            let order = match effect.source {
-                ControlSource::Persistent => (effect.timestamp, u8::MAX),
-                ControlSource::Static { object } => {
-                    let source = self.current(object)?;
-                    let time = source
-                        .keyword_timestamp
-                        .ok_or("missing control source timestamp")?;
-                    (time.max(effect.timestamp), source.keyword_rank)
-                }
-            };
-            let grant = grants
-                .entry(effect.object)
-                .or_insert((order, effect.controller));
-            if order > grant.0 {
-                *grant = (order, effect.controller);
-            } else if order == grant.0 && effect.controller != grant.1 {
-                return Err(
-                    "simultaneous control grants require timestamp order (CR 613.7m)".into(),
-                );
-            }
-        }
-        let mut controllers = BTreeMap::new();
-        for object in self.state.rules.objects.values() {
-            if self.control_battlefield(object.id) {
-                controllers.insert(
-                    object.id,
-                    grants
-                        .get(&object.id)
-                        .map_or(object.default_controller, |grant| grant.1),
-                );
-            }
-        }
-        // A static grant whose exact source needs control-related exile would
-        // require removing that grant and reevaluating. Preserve the explicit
-        // boundary rather than publish an ID-ordered or stale interpretation.
-        if self.state.rules.control_effects.iter().any(|effect| {
-            self.supported_control_grant(effect)
-                && controllers.contains_key(&effect.object)
-                && matches!(effect.source, ControlSource::Static { object }
-                    if controllers.get(&object).is_some_and(|controller| !self.is_live(*controller)))
-        }) {
-            return Err("unsupported dependent synthetic control-source exile".into());
-        }
-        Ok(controllers)
-    }
-
     /// Only layer-2 consequences: no stabilization, trigger placement, priority
     /// change or continuation replacement. The caller owns the atomic boundary.
     pub(crate) fn reconcile_controllers(&mut self) -> Result<(), String> {
         // CR 611.2b, 800.4c: a wave follows any duration that ended or
         // started, and each further wave begins only after control changed
         // or a permanent was exiled, either of which can end an "as long
-        // as" duration. Every effect starts and ends at most once, so this
-        // reaches a fixed point.
+        // as" duration. Every "as long as" effect starts and ends at most
+        // once and every permanent is exiled at most once; layer 2 is a
+        // function of the rest of the state, so a wave that does neither
+        // is followed by one that changes nothing. A pass past that bound
+        // is an engine fault, never a rules outcome.
+        let durations = self
+            .state
+            .rules
+            .effects
+            .iter()
+            .chain(&self.state.rules.pending_effects)
+            .filter(|e| matches!(e.duration.until, mtg_contracts::kir::Until::AsLongAs { .. }))
+            .count();
+        let permanents = self
+            .state
+            .rules
+            .objects
+            .values()
+            .filter(|o| o.zone == Zone::Battlefield)
+            .count();
+        let bound = 2 * (durations + permanents) + 2;
+        let mut passes = 0;
         loop {
+            passes += 1;
+            if passes > bound {
+                return Err("control reconciliation bound (CR 800.4a)".into());
+            }
             let ended = self.end_durations()?;
             if !self.reconcile_control_wave()? && !ended {
                 break;
@@ -214,15 +157,6 @@ impl RulesTxn {
     }
 
     pub(crate) fn validate_control_state(&self) -> Result<(), String> {
-        if self
-            .state
-            .rules
-            .control_effects
-            .iter()
-            .any(|effect| !self.state.rules.timestamps.contains(effect.timestamp))
-        {
-            return Err("snapshot control grant timestamp invariant".into());
-        }
         for (object, controller) in self.derived_controllers()? {
             if !self.is_live(controller) || self.current(object)?.controller != controller {
                 return Err("snapshot cached controller invariant".into());

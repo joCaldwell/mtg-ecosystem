@@ -422,14 +422,7 @@ fn physical_commander_history_ignores_control_zone_life_and_noncombat_changes() 
         .move_object(left.successor, Zone::Battlefield)
         .unwrap()
         .successor;
-    let control_time_0 = g.state.rules.timestamps.test_allocate();
-    g.state.rules.control_effects.push(ControlEffect {
-        id: 0,
-        timestamp: control_time_0,
-        object: returned,
-        controller: PlayerId(3),
-        source: ControlSource::Persistent,
-    });
+    let grant = g.force_control_grant(returned, PlayerId(3));
     g.state
         .rules
         .objects
@@ -464,7 +457,7 @@ fn physical_commander_history_ignores_control_zone_life_and_noncombat_changes() 
         Quantity::from(10)
     );
     assert_eq!(g.state.rules.players[2].life, Quantity::from(89));
-    g.state.rules.control_effects.clear();
+    g.state.rules.effects.retain(|e| e.id != grant);
     g.state
         .rules
         .objects
