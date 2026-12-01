@@ -828,7 +828,7 @@ impl RulesTxn {
         }))
     }
 
-    // Rows of a visible, face-up object that no viewer's handles enter, in the
+    // Rows of a visible object that no viewer's handles enter, in the
     // projection's evaluation order. Rules-only: publication changes player
     // knowledge between viewers, never an input of these derivations.
     fn object_core(
@@ -839,23 +839,10 @@ impl RulesTxn {
         let static_sources = index.map(|index| index.static_sources.as_slice());
         Ok(ObjectCore {
             faces: self.visible_faces(object)?,
+            // CR 613.1f: abilities can belong to any battlefield permanent.
+            // The layer query uses face-down copiable values where applicable.
             keywords: if object.zone == Zone::Battlefield {
-                let keywords = self.current_keywords_with_sources(object.id, static_sources)?;
-                if self.target_is_creature(object.id) {
-                    keywords
-                } else {
-                    keywords
-                        .into_iter()
-                        .filter(|keyword| {
-                            matches!(
-                                keyword,
-                                KeywordAbility::Hexproof
-                                    | KeywordAbility::Indestructible
-                                    | KeywordAbility::Shroud
-                            )
-                        })
-                        .collect()
-                }
+                self.current_keywords_with_sources(object.id, static_sources)?
             } else {
                 vec![]
             },

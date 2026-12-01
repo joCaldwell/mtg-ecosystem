@@ -2529,12 +2529,7 @@ impl RulesTxn {
                             && !x.is_negative()
                             && power.with_x(x) == modifier.power
                             && toughness.with_x(x) == modifier.toughness
-                            && self.valid_continuous_capture(e, what, targets)
-                            // CR 208.3a: an exact source need only be a permanent.
-                            && (*what == mtg_contracts::kir::SetExpr::source()
-                                || targets.iter().all(|object| {
-                                    self.object_creature_possible(*object).unwrap_or(false)
-                                }))
+                            && self.valid_modify_capture(e, what, targets)
                     }
                     (
                         kernel!(InstallReplacement { rule: mtg_contracts::kir::ReplacementRule::Damage { prevention }, until: Until::EndOfTurn } @ source_block),
@@ -2639,19 +2634,6 @@ impl RulesTxn {
                     }
 
                     (
-                        kernel!(ModifyUntil { what: source_object!(), change: mtg_contracts::kir::Change::PowerToughness { power: fixed!(power), toughness: fixed!(toughness) }, until: mtg_contracts::kir::Until::EndOfTurn, .. } @ source_block),
-                        ResolvedEffectKind::ModifyPowerToughness {
-                            target,
-                            power: p,
-                            toughness: t,
-                        },
-                    ) => {
-                        *target == e.origin.source
-                            && power == p
-                            && toughness == t
-                            && *source_block == e.origin.source_block
-                    }
-                    (
                         kernel!(ModifyUntil {
                             what,
                             change: Change::AddKeywords { keywords },
@@ -2668,20 +2650,16 @@ impl RulesTxn {
                         keywords == grants
                             && supported_temporary_keywords(grants)
                             && *source_block == e.origin.source_block
-                            && e.target_handles.len() == 4
-                            && self.state.rules.cards.contains_key(&target.card)
                             && match what {
                                 SetExpr::One {
                                     object: Ref::Source,
-                                } => {
-                                    e.origin.activated_ability.is_some()
-                                        && *target == e.origin.source
-                                }
+                                } => e.origin.activated_ability.is_some(),
                                 SetExpr::One {
                                     object: Ref::Target { .. } | Ref::AttachedTo,
-                                } => self.object_creature_possible(*target)?,
+                                } => true,
                                 _ => false,
                             }
+                            && self.valid_modify_capture(e, what, std::slice::from_ref(target))
                     }
 
                     (
@@ -2708,7 +2686,7 @@ impl RulesTxn {
                     }
 
                     (
-                        kernel!(ModifyUntil { what: target_object!(_) | event_object!() | SetExpr::One { object: Ref::AttachedTo }, change: mtg_contracts::kir::Change::PowerToughness { power: fixed!(power), toughness: fixed!(toughness) }, until: mtg_contracts::kir::Until::EndOfTurn, .. } @ source_block),
+                        kernel!(ModifyUntil { what: what @ SetExpr::One { .. }, change: mtg_contracts::kir::Change::PowerToughness { power: fixed!(power), toughness: fixed!(toughness) }, until: mtg_contracts::kir::Until::EndOfTurn, .. } @ source_block),
                         ResolvedEffectKind::ModifyPowerToughness {
                             target,
                             power: p,
@@ -2718,9 +2696,7 @@ impl RulesTxn {
                         power == p
                             && toughness == t
                             && *source_block == e.origin.source_block
-                            && e.target_handles.len() == 4
-                            && self.state.rules.cards.contains_key(&target.card)
-                            && self.object_creature_possible(*target)?
+                            && self.valid_modify_capture(e, what, std::slice::from_ref(target))
                     }
 
                     _ => false,
@@ -2757,9 +2733,33 @@ impl RulesTxn {
         self.valid_set_effect_targets(effect, targets, |printed| {
             matches!(
                 printed.kind,
-                CardKind::Creature | CardKind::Artifact | CardKind::Enchantment | CardKind::Land
+                CardKind::Creature
+                    | CardKind::Artifact
+                    | CardKind::Enchantment
+                    | CardKind::Land
+                    | CardKind::Planeswalker
             )
         })
+    }
+
+    fn valid_modify_capture(
+        &self,
+        effect: &ResolvedEffect,
+        what: &SetExpr,
+        targets: &[ObjectId],
+    ) -> bool {
+        self.valid_continuous_capture(effect, what, targets)
+            // CR 608.2b, 611.2c: the checker admits creature targets and
+            // matching creature sets for these modifications. The source,
+            // the event object and the last-known host can be noncreatures
+            // at capture (CR 208.3a, 608.2h, 704.5m). Replay proves the
+            // exact recipient and its legality at resolution.
+            && (!matches!(
+                what,
+                SetExpr::One { object: Ref::Target { .. } } | SetExpr::Matching { .. }
+            ) || targets.iter().all(|object| {
+                self.object_creature_possible(*object).unwrap_or(false)
+            }))
     }
 
     fn valid_continuous_capture(
