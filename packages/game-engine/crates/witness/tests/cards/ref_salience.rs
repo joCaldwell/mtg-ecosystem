@@ -5,7 +5,10 @@
 //! object. Each witness pins the picked referent in the lowered KIR from
 //! pinned Oracle text. Destructive Revelry also resolves: "that permanent's
 //! controller" reads the destroyed permanent's last-known controller (CR
-//! 608.2h), replayed in all trace modes at quanta 1 and u64::MAX.
+//! 608.2h), replayed in all trace modes at quanta 1 and u64::MAX. So does
+//! Llanowar Empath: a keyword action prints no noun for the cards it looks
+//! at (CR 207.2a, 701.22a), so after "scry 2, then reveal the top card",
+//! "it" is the revealed card.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_core::testkit::*;
 use serde_json::{Value, json};
@@ -25,6 +28,9 @@ const DESTRUCTIVE_REVELRY: &str = r7!("7165fade-ea96-4026-bc80-620729b8f70c");
 /// "Counter target spell. Look at the top four cards of your library, then
 /// put them back in any order."
 const DISCOMBOBULATE: &str = r7!("b58d7a20-4bcd-4c33-8cda-955362525f48");
+/// "When this creature enters, scry 2, then reveal the top card of your
+/// library. If it's a creature card, put it into your hand."
+const LLANOWAR_EMPATH: &str = r7!("0f71416c-e244-48b4-acbe-2a8ef540db0f");
 
 fn lowered(raw: &str) -> mtg_contracts::Definition {
     let result = mtg_witness::compile_pinned(raw);
@@ -144,5 +150,81 @@ fn revelry_damages_the_destroyed_permanents_last_controller() {
         assert_eq!(life(&g), expected);
         g.validate_state().unwrap();
         assert_recoverable((&g).into());
+    }
+}
+
+/// CR 608.2c, 701.22a: Llanowar Empath's trigger scries 2 (keeping both
+/// cards on top), reveals the top card and puts it into its owner's hand
+/// only if it is a creature card. A Grizzly Bears on top goes to the hand;
+/// an Island stays on top of the library.
+#[test]
+fn empath_puts_the_revealed_creature_card_into_its_hand() {
+    for quantum in [1, u64::MAX] {
+        for (top, to_hand) in [("Grizzly Bears", true), ("Island", false)] {
+            let mut catalog = FixtureCatalog::Witness.get().clone();
+            catalog.definitions.push(lowered(LLANOWAR_EMPATH));
+            catalog
+                .definitions
+                .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+            let mut board = Board::new(catalog, "ref-salience")
+                .step(TurnStep::PrecombatMain)
+                .seats(2)
+                .seed([7; 32])
+                .permanent_or_hand("Llanowar Empath", 0, 0, true);
+            for _ in 0..4 {
+                board = board.permanent_or_hand("Forest", 0, 0, false);
+            }
+            // Cards 5 and 6 are the top two of P0's library.
+            let mut g = Game::new(
+                board
+                    .library_card(top, 0)
+                    .library_card(top, 0)
+                    .libraries("Island", 5)
+                    .prepare(),
+            );
+            Driver::cast(&mut g, CardId(0));
+            Driver::pay(&mut g, &[1, 2, 3, 4]);
+            let mut partitions = 0;
+            for _ in 0..32 {
+                let d = Driver::request(&mut g, quantum);
+                match &d.reason {
+                    Reason::Priority if g.state.rules.stack.is_empty() => break,
+                    Reason::Priority => Driver::pass(&mut g),
+                    Reason::LibraryPartition { .. } => {
+                        partitions += 1;
+                        let keep = Answer::Pick {
+                            picks: vec![vec![]],
+                        };
+                        g.respond(d.player, d.id, keep).unwrap();
+                    }
+                    Reason::OrderLibraryTop | Reason::OrderTriggers => {
+                        let order = (0..u32::try_from(d.candidates.len()).unwrap()).collect();
+                        g.respond(d.player, d.id, Answer::Order { order }).unwrap();
+                    }
+                    reason => panic!("unexpected decision {reason:?}"),
+                }
+            }
+            assert!(g.state.rules.stack.is_empty());
+            assert!(partitions > 0, "{top}: the scry asked nothing");
+            assert_eq!(g.zone(Driver::object(&g, 0)), Some(Zone::Battlefield));
+            let zones: Vec<_> = [5, 6]
+                .iter()
+                .map(|&card| g.zone(Driver::object(&g, card)))
+                .collect();
+            let hand = Some(Zone::Hand { owner: PlayerId(0) });
+            let library = Some(Zone::Library { owner: PlayerId(0) });
+            assert_eq!(
+                zones.iter().filter(|z| **z == hand).count(),
+                usize::from(to_hand),
+                "{top}: {zones:?}"
+            );
+            assert_eq!(
+                zones.iter().filter(|z| **z == library).count(),
+                2 - usize::from(to_hand),
+                "{top}: {zones:?}"
+            );
+            g.validate_state().unwrap();
+            assert_recoverable((&g).into());
+        }
     }
 }
