@@ -1,15 +1,11 @@
 //! Face-down spells and permanents: morph and megamorph (CR 702.37, 708,
-//! 116.2b). Witnesses are exact Archive R5 records.
+//! 116.2b). Witnesses are exact Archive current-cut records.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_core::testkit::*;
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -22,7 +18,7 @@ const BATTLEGROWTH: &str = record!("650bf82e-7f83-470c-bf4a-34281bfe9341");
 const SPHERE: &str = record!("09c96077-3804-4f12-a613-5bebc5e0413f");
 
 fn lower(raw: &str) -> Definition {
-    match mtg_witness::compile(mtg_witness::R5_MANIFEST, raw) {
+    match mtg_witness::compile_pinned(raw) {
         mtg_compiler::CompileResult::Lowered { definition } => *definition,
         outcome => panic!("morph witness did not lower: {outcome:?}"),
     }

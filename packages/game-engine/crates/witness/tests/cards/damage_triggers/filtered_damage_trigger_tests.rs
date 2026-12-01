@@ -5,13 +5,13 @@ use super::*;
 use mtg_contracts::kir::EventPattern;
 fn catalog() -> Catalog {
     let mut c = FixtureCatalog::Witness.get().clone();
-    let manifest = include_str!("../../../../../tests/fixtures/archive-manifest-phase1-r5.json");
+    let manifest = mtg_witness::CURRENT_MANIFEST;
     for raw in [
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/ba5055ce-6809-47a4-bee6-fb97a5b60f8a.json"
+            "../../../../../tests/fixtures/cards/ba5055ce-6809-47a4-bee6-fb97a5b60f8a.json"
         ),
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/4caa8e68-e599-416f-b839-3d009569ff29.json"
+            "../../../../../tests/fixtures/cards/4caa8e68-e599-416f-b839-3d009569ff29.json"
         ),
     ] {
         let mtg_compiler::CompileResult::Lowered { definition } =

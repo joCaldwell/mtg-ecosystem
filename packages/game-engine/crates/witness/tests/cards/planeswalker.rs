@@ -5,7 +5,7 @@ use mtg_core::testkit::*;
 
 pub(super) const JACE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../tests/fixtures/phase1-r5/cc2b6e58-2d6f-495e-95f3-9496105c4cba.json"
+    "/../../tests/fixtures/cards/cc2b6e58-2d6f-495e-95f3-9496105c4cba.json"
 ));
 
 fn view(g: &Game, player: u8) -> PermittedView {
@@ -188,7 +188,7 @@ fn planeswalker_legend_choice_keeps_one_copy() {
 fn planeswalker_is_a_player_or_planeswalker_damage_target() {
     let spike = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/fixtures/phase1-r5/2837888c-bfa8-4955-9334-0605ad409f7e.json"
+        "/../../tests/fixtures/cards/2837888c-bfa8-4955-9334-0605ad409f7e.json"
     ));
     let mut g = game(
         &[JACE, spike],
@@ -223,7 +223,7 @@ fn planeswalker_is_a_player_or_planeswalker_damage_target() {
 fn planeswalker_damage_preserves_the_printed_creature_and_color_filter() {
     let fry = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/fixtures/phase1-r5/3a747893-a514-4689-8486-ecccf654fecb.json"
+        "/../../tests/fixtures/cards/3a747893-a514-4689-8486-ecccf654fecb.json"
     ));
     let mut g = game(
         &[JACE, fry],
@@ -262,11 +262,11 @@ fn planeswalker_damage_preserves_the_printed_creature_and_color_filter() {
 
 const NIGHTSTALKER: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../tests/fixtures/phase1-r5/10733767-1c97-4e2e-b02b-54bf346f6583.json"
+    "/../../tests/fixtures/cards/10733767-1c97-4e2e-b02b-54bf346f6583.json"
 ));
 const RESCUE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../tests/fixtures/phase1-r5/f0ae687a-7222-4521-a514-ba10373fed7e.json"
+    "/../../tests/fixtures/cards/f0ae687a-7222-4521-a514-ba10373fed7e.json"
 ));
 
 fn attack_planeswalker(g: &mut Game, card: u32) {
@@ -496,7 +496,7 @@ fn planeswalker_loyalty_use_is_public_and_resets_on_reentry() {
 fn planeswalker_loyalty_is_proliferated_once() {
     let plan = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/fixtures/phase1-r5/2fc6de19-9d04-422b-90bc-eee2f9f8c84c.json"
+        "/../../tests/fixtures/cards/2fc6de19-9d04-422b-90bc-eee2f9f8c84c.json"
     ));
     let mut g = game(
         &[JACE, plan],
@@ -529,7 +529,7 @@ fn planeswalker_loyalty_is_proliferated_once() {
 fn planeswalker_defender_does_not_trigger_dethrone() {
     let cutthroat = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/fixtures/phase1-r5/9a133991-8a7a-4bfd-b0ae-d76433450c03.json"
+        "/../../tests/fixtures/cards/9a133991-8a7a-4bfd-b0ae-d76433450c03.json"
     ));
     let mut g = game(
         &[JACE, cutthroat],

@@ -2,7 +2,7 @@
 //! {G} or one mana of the chosen color" (CR 105.1, 106.1a, 607.2d,
 //! 614.12): the entry choice offers only the colors the land does not
 //! exclude, and the mana ability offers its printed color plus the linked
-//! chosen one. Witnessed from frozen R7-2 source; every decision replays in
+//! chosen one. Witnessed from pinned Oracle text; every decision replays in
 //! all trace modes at quanta 1 and u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{EntryChoiceSpec, StaticEffect, Tiers, definition_tiers};
@@ -11,12 +11,7 @@ use mtg_core::testkit::*;
 
 macro_rules! r7 {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r7/",
-            "27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 

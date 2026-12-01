@@ -468,12 +468,14 @@ mod tests {
     #[test]
     fn a_child_target_cannot_borrow_the_enclosing_slot() {
         let outer = ability(
-            include_str!("../../../../tests/fixtures/phase1-r5/lightning-bolt.json"),
+            include_str!(
+                "../../../../tests/fixtures/cards/4457ed35-7c10-48c8-9776-456485fdf070.json"
+            ),
             "spell",
         );
         let child = ability(
             include_str!(
-                "../../../../tests/fixtures/phase1-r5/1817acd5-5ed0-47b8-8e56-4715a488867e.json"
+                "../../../../tests/fixtures/cards/1817acd5-5ed0-47b8-8e56-4715a488867e.json"
             ),
             "triggered",
         );
@@ -531,7 +533,7 @@ mod tests {
     fn a_zone_owner_can_follow_the_announced_player() {
         let spell = ability(
             include_str!(
-                "../../../../tests/fixtures/phase1-r5/281ea9b6-055a-4274-90b3-c74311a6f863.json"
+                "../../../../tests/fixtures/cards/281ea9b6-055a-4274-90b3-c74311a6f863.json"
             ),
             "spell",
         );
@@ -569,7 +571,7 @@ mod tests {
     fn a_movement_result_requires_an_earlier_step_in_the_same_sequence() {
         let mut spell = ability(
             include_str!(
-                "../../../../tests/fixtures/phase1-r5/19ea326f-45ff-4bc0-a957-7d3f22dd8c6f.json"
+                "../../../../tests/fixtures/cards/19ea326f-45ff-4bc0-a957-7d3f22dd8c6f.json"
             ),
             "spell",
         );

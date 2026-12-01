@@ -226,7 +226,7 @@ mod tests {
     use serde_json::Value;
 
     fn fixture(raw: &str) -> (BlockResolution, Value) {
-        let manifest = include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json");
+        let manifest = crate::tests::CURRENT;
         let (compiled, trace) =
             crate::reference_trace::traced_record(|| crate::compile_frozen_witness(manifest, raw));
         assert!(matches!(compiled, crate::CompileResult::Lowered { .. }));
@@ -239,7 +239,7 @@ mod tests {
     #[test]
     fn a_search_link_names_the_nearest_found_selection() {
         let raw = include_str!(
-            "../../../../tests/fixtures/phase1-r5/4f2adfd0-c8ab-4bcc-ae55-cb0e798aec7f.json"
+            "../../../../tests/fixtures/cards/4f2adfd0-c8ab-4bcc-ae55-cb0e798aec7f.json"
         ); // Time of Need
         let (mut block, mut ability) = fixture(raw);
         let mut result = ResolvedRefStepResult {
@@ -275,7 +275,7 @@ mod tests {
     #[test]
     fn a_reveal_remainder_requires_a_typed_selection_from_its_prefix() {
         let raw = include_str!(
-            "../../../../tests/fixtures/phase1-r5/a89ebf63-63c9-42cd-98b4-ec852cd9b0a8.json"
+            "../../../../tests/fixtures/cards/a89ebf63-63c9-42cd-98b4-ec852cd9b0a8.json"
         ); // Grisly Salvage
         let (block, mut ability) = fixture(raw);
         let result = ResolvedRefStepResult {
@@ -301,7 +301,7 @@ mod tests {
     #[test]
     fn a_member_remainder_requires_the_earlier_sibling_pool() {
         let raw = include_str!(
-            "../../../../tests/fixtures/phase1-r5/f6bd2902-7f8b-419e-bbc7-bcab0c1b7e01.json"
+            "../../../../tests/fixtures/cards/f6bd2902-7f8b-419e-bbc7-bcab0c1b7e01.json"
         ); // Impulse
         let (block, mut ability) = fixture(raw);
         let result = ResolvedRefStepResult {

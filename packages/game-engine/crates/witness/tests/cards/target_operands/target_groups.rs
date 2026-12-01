@@ -1,5 +1,5 @@
 //! Counted target occurrences and "target player or planeswalker" from
-//! exact frozen R5 source. One printed occurrence announces exactly N, or up
+//! exact current-cut source. One printed occurrence announces exactly N, or up
 //! to N, distinct objects in one pick; battlefield removal of the group is one
 //! simultaneous event; a member that left before resolution is skipped and
 //! the spell is countered only when every member is illegal.
@@ -11,7 +11,7 @@ macro_rules! frozen {
     ($id:literal) => {
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/phase1-r5/",
+            "/../../tests/fixtures/cards/",
             $id,
             ".json"
         ))

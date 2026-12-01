@@ -1,4 +1,4 @@
-//! Alternative-cost and graveyard keywords from exact frozen R5 source on
+//! Alternative-cost and graveyard keywords from exact current-cut source on
 //! private boards: evoke (CR 702.74a, 118.9, 601.2b/f-h), unearth (CR
 //! 702.84a, 603.7, 614.1a), retired Encore (CR 702.141a), retrace (CR
 //! 702.81a, 601.2h), dash (CR 702.109a) and escape (CR 702.138a). Every choice is checked for state validity and
@@ -10,7 +10,7 @@ use super::*;
 macro_rules! record {
     ($id:literal) => {
         include_str!(concat!(
-            "../../../../../tests/fixtures/phase1-r5/",
+            "../../../../../tests/fixtures/cards/",
             $id,
             ".json"
         ))
@@ -647,7 +647,7 @@ fn evoke_combines_with_locked_keyword_payments() {
         (false, false, true, "Darksteel Relic"),
     ] {
         let mtg_compiler::CompileResult::Lowered { mut definition } =
-            mtg_witness::compile(mtg_witness::R5_MANIFEST, MULLDRIFTER)
+            mtg_witness::compile_pinned(MULLDRIFTER)
         else {
             panic!("invalid archived Mulldrifter");
         };
@@ -1144,7 +1144,7 @@ fn dash_does_not_return_a_phased_out_permanent() {
 
 #[test]
 fn retired_encore_rejects_at_the_printed_block() {
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, IMPULSIVE_PILFERER);
+    let result = mtg_witness::compile_pinned(IMPULSIVE_PILFERER);
     assert!(
         matches!(&result, mtg_compiler::CompileResult::Unsupported { path, reason }
             if path.contains(".lines[") && reason == "keyword:encore"),

@@ -7,11 +7,7 @@ use mtg_core::testkit::*;
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -32,7 +28,7 @@ const HEROES_BANE: &str = record!("bccd722a-b610-4017-93bd-313f08448f5e");
 fn board(cards: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for raw in cards {
-        let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+        let result = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("frozen antecedent witness failed: {result:?}");
         };
@@ -85,12 +81,9 @@ fn drive(game: &mut Game, mut targets: impl FnMut(&Decision<Rules>) -> Answer) {
 /// both of its current stats if it is still a legal target on resolution.
 #[test]
 fn predators_rapport_reads_both_current_stats_of_its_declared_target() {
-    let manifest = include_str!(
-        "../../../../tests/fixtures/archive-manifest-r7-candidate-0afa21ef4e5f422c8594140c27e7c87e4c0680a3301594a47ac285e9c5f90322.json"
-    );
-    let raw = include_str!(
-        "../../../../tests/fixtures/phase1-r7/7121b877-d262-4627-acd8-a159f8a779b1.json"
-    );
+    let manifest = mtg_witness::CURRENT_MANIFEST;
+    let raw =
+        include_str!("../../../../tests/fixtures/cards/7121b877-d262-4627-acd8-a159f8a779b1.json");
     let result = mtg_witness::compile(manifest, raw);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
         panic!("frozen Predator's Rapport witness failed: {result:?}");
@@ -250,8 +243,7 @@ fn bounteous_kirin_gains_the_arcane_spells_mana_value_with_x() {
 /// slots (CR 608.2f, 603.2c), not two per-target events.
 #[test]
 fn jet_puts_counters_on_each_of_several_targets_as_one_placement() {
-    let mtg_compiler::CompileResult::Lowered { definition } =
-        mtg_witness::compile(mtg_witness::R5_MANIFEST, JET)
+    let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(JET)
     else {
         panic!("Jet, Freedom Fighter did not lower");
     };

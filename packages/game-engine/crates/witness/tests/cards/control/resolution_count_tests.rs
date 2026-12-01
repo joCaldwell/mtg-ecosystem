@@ -1,4 +1,4 @@
-//! Resolution-time counts from exact frozen R5 source on private boards:
+//! Resolution-time counts from exact current-cut source on private boards:
 //! "where X is [a number]" and "+N/+N for each [filter]" are read as the
 //! printed instruction is performed (CR 107.3, 608.2h), after the earlier
 //! instructions of the same spell and after anything that resolved in
@@ -12,7 +12,7 @@ use mtg_contracts::kir::{Change, Verb};
 macro_rules! record {
     ($id:literal) => {
         include_str!(concat!(
-            "../../../../../tests/fixtures/phase1-r5/",
+            "../../../../../tests/fixtures/cards/",
             $id,
             ".json"
         ))
@@ -30,7 +30,7 @@ const SANGUIMANCY: &str = record!("f0a85525-b174-41d9-8871-870af29d3480");
 const P0: PlayerId = PlayerId(0);
 
 fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+    let result = mtg_witness::compile_pinned(raw);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
         panic!("frozen resolution-count witness failed: {result:?}");
     };

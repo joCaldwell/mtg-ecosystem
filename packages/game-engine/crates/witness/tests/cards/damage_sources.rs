@@ -1,6 +1,6 @@
 //! The damage source is an object operand (CR 120.1, 608.2b, 608.2h): the
 //! source itself, an announced target, or the permanent a pronoun names.
-//! Each witness pins the lowered source from frozen R7-2 source. Rabid Bite
+//! Each witness pins the lowered source from pinned Oracle text. Rabid Bite
 //! also resolves: its two object targets announce independently with their
 //! own filters (CR 115.3, 601.2c), the source deals damage equal to its
 //! power as the spell resolves, and a source that left before resolution
@@ -13,12 +13,7 @@ use serde_json::{Value, json};
 
 macro_rules! r7 {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r7/",
-            "27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 

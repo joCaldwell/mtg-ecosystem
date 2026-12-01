@@ -1,4 +1,4 @@
-//! Frozen R5 witnesses for cycle and filtered discard events (CR 603.10,
+//! current-cut witnesses for cycle and filtered discard events (CR 603.10,
 //! 701.9a, 702.29a, 702.29d).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;

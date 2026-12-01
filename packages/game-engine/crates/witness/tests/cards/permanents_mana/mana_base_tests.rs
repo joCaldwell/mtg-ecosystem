@@ -8,42 +8,19 @@ use super::*;
 use mtg_contracts::{ManaLandController, ManaProduction};
 use mtg_core::ManaAbilityIdentity;
 
-const MANIFEST: &str =
-    include_str!("../../../../../tests/fixtures/archive-manifest-phase1-r5.json");
+const MANIFEST: &str = mtg_witness::CURRENT_MANIFEST;
 const SOURCES: [&str; 11] = [
-    include_str!(
-        "../../../../../tests/fixtures/phase1-r5/14d2979d-5728-42d7-a027-0eb1f754655d.json"
-    ),
-    include_str!(
-        "../../../../../tests/fixtures/phase1-r5/40b36bc6-c185-4bda-99e7-0118953c2c97.json"
-    ),
-    include_str!(
-        "../../../../../tests/fixtures/phase1-r5/27b047e3-0d41-45e2-98e9-9391d7923a1e.json"
-    ),
-    include_str!(
-        "../../../../../tests/fixtures/phase1-r5/67f43ac6-2a58-4b53-b5d7-0330e2a252e2.json"
-    ),
-    include_str!(
-        "../../../../../tests/fixtures/phase1-r5/9a02a9a7-39d9-4763-85d3-747a0540b60b.json"
-    ),
-    include_str!(
-        "../../../../../tests/fixtures/phase1-r5/2fda4fe7-8b0c-489c-a000-6d358e614e34.json"
-    ),
-    include_str!(
-        "../../../../../tests/fixtures/phase1-r5/d0ee5bdc-2b69-4b73-9a20-ffcc18783b29.json"
-    ),
-    include_str!(
-        "../../../../../tests/fixtures/phase1-r5/1b3d7fce-e9fe-4176-9d9a-472415826cdd.json"
-    ),
-    include_str!(
-        "../../../../../tests/fixtures/phase1-r5/7190debf-708b-4f41-9714-0d0a5bd5a74e.json"
-    ),
-    include_str!(
-        "../../../../../tests/fixtures/phase1-r5/2cc8c24f-cca8-462c-a5ad-1f8662e69a8a.json"
-    ),
-    include_str!(
-        "../../../../../tests/fixtures/phase1-r5/0895c9b7-ae7d-4bb3-af17-3b75deb50a25.json"
-    ),
+    include_str!("../../../../../tests/fixtures/cards/14d2979d-5728-42d7-a027-0eb1f754655d.json"),
+    include_str!("../../../../../tests/fixtures/cards/40b36bc6-c185-4bda-99e7-0118953c2c97.json"),
+    include_str!("../../../../../tests/fixtures/cards/27b047e3-0d41-45e2-98e9-9391d7923a1e.json"),
+    include_str!("../../../../../tests/fixtures/cards/67f43ac6-2a58-4b53-b5d7-0330e2a252e2.json"),
+    include_str!("../../../../../tests/fixtures/cards/9a02a9a7-39d9-4763-85d3-747a0540b60b.json"),
+    include_str!("../../../../../tests/fixtures/cards/2fda4fe7-8b0c-489c-a000-6d358e614e34.json"),
+    include_str!("../../../../../tests/fixtures/cards/d0ee5bdc-2b69-4b73-9a20-ffcc18783b29.json"),
+    include_str!("../../../../../tests/fixtures/cards/1b3d7fce-e9fe-4176-9d9a-472415826cdd.json"),
+    include_str!("../../../../../tests/fixtures/cards/7190debf-708b-4f41-9714-0d0a5bd5a74e.json"),
+    include_str!("../../../../../tests/fixtures/cards/2cc8c24f-cca8-462c-a5ad-1f8662e69a8a.json"),
+    include_str!("../../../../../tests/fixtures/cards/0895c9b7-ae7d-4bb3-af17-3b75deb50a25.json"),
 ];
 const LIFE: i64 = 20;
 
@@ -752,7 +729,7 @@ fn unrelated_concession_keeps_the_mana_ability_choice() {
 fn combination_output_is_one_choice_of_a_complete_bundle() {
     let mut catalog = catalog();
     let raw = include_str!(
-        "../../../../../tests/fixtures/phase1-r5/d98b4250-3492-4864-9c4c-42db09b3ccd4.json"
+        "../../../../../tests/fixtures/cards/d98b4250-3492-4864-9c4c-42db09b3ccd4.json"
     );
     let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile(MANIFEST, raw)
     else {
@@ -836,7 +813,7 @@ fn unsupported_named_mana_riders_and_restrictions_reject() {
     macro_rules! record {
         ($id:literal) => {
             include_str!(concat!(
-                "../../../../../tests/fixtures/phase1-r5/",
+                "../../../../../tests/fixtures/cards/",
                 $id,
                 ".json"
             ))
@@ -866,7 +843,7 @@ fn unsupported_named_mana_riders_and_restrictions_reject() {
 #[test]
 fn castle_garenbrig_restricts_its_six_mana_to_creature_spells_and_abilities() {
     let raw = include_str!(
-        "../../../../../tests/fixtures/phase1-r5/de75e5dd-8a52-406c-b55c-96d686885500.json"
+        "../../../../../tests/fixtures/cards/de75e5dd-8a52-406c-b55c-96d686885500.json"
     );
     let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile(MANIFEST, raw)
     else {
@@ -901,7 +878,7 @@ fn castle_garenbrig_restricts_its_six_mana_to_creature_spells_and_abilities() {
 fn hawker_catalog() -> Catalog {
     let mut catalog = catalog();
     let raw = include_str!(
-        "../../../../../tests/fixtures/phase1-r5/215fd0b4-5817-4335-a0ed-1694e44bde41.json"
+        "../../../../../tests/fixtures/cards/215fd0b4-5817-4335-a0ed-1694e44bde41.json"
     );
     let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile(MANIFEST, raw)
     else {
@@ -1102,7 +1079,7 @@ fn activation_only_mana_keeps_a_payable_activation_in_the_environment_mask() {
 
     let mut catalog = hawker_catalog();
     let raw = include_str!(
-        "../../../../../tests/fixtures/phase1-r5/bd55bcc4-f0c5-4c09-8b3b-2e25e9fbd9ee.json"
+        "../../../../../tests/fixtures/cards/bd55bcc4-f0c5-4c09-8b3b-2e25e9fbd9ee.json"
     );
     let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile(MANIFEST, raw)
     else {

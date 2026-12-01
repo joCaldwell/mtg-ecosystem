@@ -1,4 +1,4 @@
-//! Frozen R5 witnesses for temporary combat prohibitions, printed fixed-color
+//! current-cut witnesses for temporary combat prohibitions, printed fixed-color
 //! protection and static keyword grants. CR 508.1c, 509.1b, 514.2, 611.2a/c,
 //! 611.3a, 613.1f, 613.11, 702.3b, 702.11b, 702.12b, 702.16a/b/g/h.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
@@ -7,11 +7,7 @@ use mtg_core::testkit::*;
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -54,7 +50,7 @@ const SKILLED_ANIMATOR: &str = record!("6e51a0b2-e07f-4c9d-b055-dd1dcd2e29d4");
 const GRIM_CAPTAINS_LOCKER: &str = record!("29931e18-9dac-46fe-b9a4-72d838d79882");
 
 fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+    let result = mtg_witness::compile_pinned(raw);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
         panic!("frozen witness failed: {result:?}");
     };
@@ -194,15 +190,12 @@ fn resolved_continuous_operations_lower_and_ability_removal_rejects() {
     ] {
         assert_eq!(definition_tiers(&lowered(raw)).unwrap(), Tiers::EXECUTES);
     }
-    let result = mtg_witness::compile(
-        mtg_witness::R5_MANIFEST,
-        record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67"),
-    );
+    let result = mtg_witness::compile_pinned(record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67"));
     assert!(
         matches!(result, mtg_compiler::CompileResult::Unsupported { reason, .. }
         if reason.contains("lose-abilities"))
     );
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, HARMLESS_OFFERING);
+    let result = mtg_witness::compile_pinned(HARMLESS_OFFERING);
     assert!(
         matches!(result, mtg_compiler::CompileResult::Unsupported { reason, .. }
         if reason.contains("mixed creature/player target domains"))
@@ -233,7 +226,7 @@ fn lane4_exact_fixed_and_announced_base_setters_and_quoted_boundary() {
         "account:vocabulary:effect=lose-abilities",
     );
     crate::rejects_at(
-        mtg_witness::R5_MANIFEST,
+        mtg_witness::CURRENT_MANIFEST,
         GRIM_CAPTAINS_LOCKER,
         "operand",
         "operand:granted_ability:quoted",
@@ -1116,13 +1109,11 @@ fn creature_subtype_addition_waits_for_animation() {
 /// have trample." and "... this creature gets +2/+2 and creatures you
 /// control have vigilance."
 const THUNDERFOOT_BALOTH: &str = include_str!(concat!(
-    "../../../../tests/fixtures/phase1-r7/",
-    "27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/",
+    "../../../../tests/fixtures/cards/",
     "f55334d9-1ec2-4667-bf28-5a0384d6f053.json"
 ));
 const ANGELIC_FIELD_MARSHAL: &str = include_str!(concat!(
-    "../../../../tests/fixtures/phase1-r7/",
-    "27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/",
+    "../../../../tests/fixtures/cards/",
     "502575f4-7c56-44bc-a77f-ae28d66c8e1f.json"
 ));
 

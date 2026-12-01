@@ -1,7 +1,7 @@
 //! Casting cards while an instruction resolves (CR 608.2g, 601.2a-i), without
 //! paying their mana costs (CR 118.9, 107.3b), and the "if that spell would
 //! be put into your graveyard, exile it instead" rider on such a cast
-//! (CR 614.1a), from frozen R7-2 source. Every finished resolution replays in
+//! (CR 614.1a), from pinned Oracle text. Every finished resolution replays in
 //! all trace modes at quanta 1 and u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{Tiers, definition_tiers};
@@ -9,12 +9,7 @@ use mtg_core::testkit::*;
 
 macro_rules! r7 {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r7/",
-            "27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -26,7 +21,7 @@ const MIND_SPRING: &str = r7!("3428287b-cfd5-45bc-b5f9-1e3f5a425a68");
 const DILUVIAN_PRIMORDIAL: &str = r7!("f21ce158-2925-4658-ab7b-b73718d31965");
 const IMPULSIVITY: &str = r7!("02b6900b-219f-4832-8f93-6ef27ee76c0c");
 const ASSAULT_BATTERY: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/fcdeb83f-531c-4087-9254-7f19eb065f00.json");
+    include_str!("../../../../tests/fixtures/cards/fcdeb83f-531c-4087-9254-7f19eb065f00.json");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -52,7 +47,7 @@ fn board() -> Board {
         );
         catalog.definitions.push(*definition);
     }
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, ASSAULT_BATTERY);
+    let result = mtg_witness::compile_pinned(ASSAULT_BATTERY);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
         panic!("split witness failed to lower: {result:?}");
     };

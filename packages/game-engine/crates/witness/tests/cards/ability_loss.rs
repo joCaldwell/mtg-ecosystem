@@ -1,4 +1,4 @@
-//! Frozen R5 witnesses for static ability loss and type replacement.
+//! current-cut witnesses for static ability loss and type replacement.
 //! CR 113.10, 205.1a-b, 205.3d, 205.4b, 305.6-7, 604.3a, 613.1d, 613.1f,
 //! 613.4a, 613.6, 613.7, 613.8, 614.12, 700.5.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
@@ -9,7 +9,7 @@ macro_rules! record {
     ($id:literal) => {
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/phase1-r5/",
+            "/../../tests/fixtures/cards/",
             $id,
             ".json"
         ))
@@ -75,7 +75,7 @@ const ALL: &[&str] = &[
 ];
 
 fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+    let result = mtg_witness::compile_pinned(raw);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
         panic!("frozen witness failed: {result:?}");
     };
@@ -280,7 +280,7 @@ fn ability_loss_and_type_replacement_lower_exactly() {
         (LITHOFORM_BLIGHT, "static:modifier:type-operands"),
         (TURN_TO_FROG, "lose-abilities"),
     ] {
-        let result = format!("{:?}", mtg_witness::compile(mtg_witness::R5_MANIFEST, raw));
+        let result = format!("{:?}", mtg_witness::compile_pinned(raw));
         assert!(
             result.contains("Unsupported") && result.contains(reason),
             "{result}"

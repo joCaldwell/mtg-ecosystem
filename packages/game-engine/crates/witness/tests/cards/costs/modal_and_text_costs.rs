@@ -3,14 +3,12 @@
 use super::*;
 use mtg_sim::policy::{Policy, Strategy};
 
-const R7: &str = include_str!(
-    "../../../../../tests/fixtures/archive-manifest-r7-candidate-0afa21ef4e5f422c8594140c27e7c87e4c0680a3301594a47ac285e9c5f90322.json"
-);
+const R7: &str = mtg_witness::CURRENT_MANIFEST;
 
 macro_rules! r7 {
     ($id:literal) => {
         include_str!(concat!(
-            "../../../../../tests/fixtures/phase1-r7/",
+            "../../../../../tests/fixtures/cards/",
             $id,
             ".json"
         ))

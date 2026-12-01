@@ -1,4 +1,4 @@
-//! Fixed-count modal instants and sorceries from exact frozen R5 source on
+//! Fixed-count modal instants and sorceries from exact current-cut source on
 //! private boards. Modes are announced first, only selections whose targets
 //! can be chosen are offered, and the chosen modes run in printed order.
 //! Every choice is checked for state validity and an exact snapshot round
@@ -11,7 +11,7 @@ use mtg_contracts::kir::{Tiers, definition_tiers};
 macro_rules! record {
     ($id:literal) => {
         include_str!(concat!(
-            "../../../../../tests/fixtures/phase1-r5/",
+            "../../../../../tests/fixtures/cards/",
             $id,
             ".json"
         ))
@@ -30,7 +30,7 @@ const CLEANSING_NOVA: &str = record!("aff34f28-f707-4458-8af3-1bd5b13a6b10");
 fn board(cards: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for raw in cards {
-        let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+        let result = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("frozen modal witness failed: {result:?}");
         };
@@ -536,7 +536,7 @@ fn march_of_the_drowned_requires_the_full_target_group() {
     const PIRATE: &str = record!("343ecf2f-0bbc-4840-8fb3-f5f61b26e76f");
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for raw in [MARCH, PIRATE] {
-        let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+        let result = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("frozen group witness failed: {result:?}");
         };

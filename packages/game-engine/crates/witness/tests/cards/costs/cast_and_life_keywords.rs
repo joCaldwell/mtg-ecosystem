@@ -5,8 +5,7 @@ use super::*;
 macro_rules! r7 {
     ($id:literal) => {
         include_str!(concat!(
-            "../../../../../tests/fixtures/phase1-r7/",
-            "27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/",
+            "../../../../../tests/fixtures/cards/",
             $id,
             ".json"
         ))
@@ -28,9 +27,8 @@ const BEGGAR: &str = r7!("74c9cc13-c03f-4322-82af-b7bce1f2a0d8");
 const COMBER: &str = r7!("8845ba0d-c2f4-49e4-b06e-54a06a8297e0");
 const LANTERN: &str = r7!("67a025eb-6e65-435c-becb-b51085175292");
 const INFANTRY: &str = r7!("389bcb9f-4e66-4704-9968-a1c1574ec2c8");
-const MURDER: &str = include_str!(
-    "../../../../../tests/fixtures/phase1-r5/938b4e2c-88d9-4637-bc00-e228920c9a78.json"
-);
+const MURDER: &str =
+    include_str!("../../../../../tests/fixtures/cards/938b4e2c-88d9-4637-bc00-e228920c9a78.json");
 
 fn fixture(rows: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
