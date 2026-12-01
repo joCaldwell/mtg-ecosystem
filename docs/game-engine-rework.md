@@ -129,7 +129,7 @@ per keyword, not a new system.
   3. Boundaries: what is covered, and why each rejection is a real boundary.
   4. Fit: what it replaces (in which PR) or keeps (and why), and what it shares
      with other lanes. "Nothing" is a valid answer.
-  5. Contracts: card-data cuts, public SDK or observation (needs Josh), privacy,
+  5. Contracts: card-data cuts, public SDK or observation changes, privacy,
      replay and recovery. "None" if internal.
   6. Order and risks: PR order and what uses each PR, the hardest real cases,
      and open questions marked blocking or deferred to a named PR.
@@ -195,9 +195,10 @@ Keep executable Card IR schema 1 for compatible changes, with exact build,
 catalog and capability fencing; change shapes in place and re-pin rather than
 bumping format versions, and version an incompatible format explicitly.
 Preserve or version the embedded abilities JSON and its verified provenance
-hash; regenerate affected schemas and SDK validators. Public game SDK cuts need
-Josh's approval (he approved removing the seven mechanic-named decision reason
-tags and the closed mana-spend restrictions on 2026-11-28). Reject mismatched
+hash; regenerate affected schemas and SDK validators. Game SDK and observation
+changes need no approval from Josh (2026-11-30): change them in place, list the
+names added and removed in the PR, and update every in-repo consumer (game,
+game-ui, RL) in the same PR. Reject mismatched
 recovery, search and simulation artifacts. Keep private bindings and random
 receipts off public observations. Deck spec v3, MCP, shared URLs, tokens and
 user data keep their existing contracts.
