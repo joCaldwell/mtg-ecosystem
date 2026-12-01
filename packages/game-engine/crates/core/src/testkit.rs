@@ -453,7 +453,6 @@ pub trait GameTestkit {
     fn stack_mana_value(&self, entry: &StackInstance) -> Result<Quantity, String>;
     fn start_work(&self, query: Query) -> Result<Work, QueryRejection>;
     fn step(&mut self) -> Result<(), String>;
-    fn target_is_creature(&self, object: ObjectId) -> bool;
     fn targetable_by(&self, object: ObjectId, controller: PlayerId) -> bool;
 
     fn targeting_characteristics<'a>(
@@ -505,12 +504,6 @@ pub trait GameTestkit {
     ) -> Result<(), String>;
     fn validate_resolving(&self, frame: &Resolving) -> Result<(), String>;
     fn validate_state(&self) -> Result<(), String>;
-    fn validate_tap_life_sacrifice_source(
-        &self,
-        player: PlayerId,
-        source: ObjectId,
-        life: &Quantity,
-    ) -> Result<(), String>;
     fn validate_tokens_state(&self) -> Result<(), String>;
     fn validate_trigger_entry(&self, entry: &StackInstance) -> Result<Option<TriggerId>, String>;
     fn validate_trigger_state(&self) -> Result<(), String>;
@@ -1140,9 +1133,6 @@ impl GameTestkit for Game {
     fn step(&mut self) -> Result<(), String> {
         Ok(RulesTxn::step(self)?)
     }
-    fn target_is_creature(&self, object: ObjectId) -> bool {
-        RulesTxn::target_is_creature(self, object)
-    }
     fn targetable_by(&self, object: ObjectId, controller: PlayerId) -> bool {
         RulesTxn::targetable_by(self, object, controller).unwrap()
     }
@@ -1252,14 +1242,6 @@ impl GameTestkit for Game {
     }
     fn validate_state(&self) -> Result<(), String> {
         Ok(RulesTxn::validate_state(self)?)
-    }
-    fn validate_tap_life_sacrifice_source(
-        &self,
-        player: PlayerId,
-        source: ObjectId,
-        life: &Quantity,
-    ) -> Result<(), String> {
-        RulesTxn::validate_tap_life_sacrifice_source(self, player, source, life)
     }
     fn validate_tokens_state(&self) -> Result<(), String> {
         RulesTxn::validate_tokens_state(self)

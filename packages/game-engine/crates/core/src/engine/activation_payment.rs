@@ -352,6 +352,11 @@ impl ActivationPayment {
                         &mut fork.rules_mut().history,
                         txn.state.rules.history.clone(),
                     );
+                    // Evidence bytes vary with the order of otherwise equal
+                    // occurrences. The fork already checked the capacity,
+                    // so that trace accounting is not a payment outcome.
+                    fork.rules_mut().retained_auxiliary_charge =
+                        txn.state.rules.retained_auxiliary_charge;
                     let outcome = OrderOutcome {
                         state: fork.state.rules,
                         history,

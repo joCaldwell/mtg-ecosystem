@@ -4,9 +4,9 @@
 //! targets (CR 605.1a, 605.3b). Its production and costs are typed
 //! [`ManaAbility`](crate::ManaAbility) fields; the rest of its printed effect
 //! is a list of checked riders performed after the mana is added.
-//! A printed any-color ability may use the shared chosen-object cost for
-//! its tap symbol and a written tap of one untapped creature its activator
-//! controls (CR 302.6, 605.3a).
+//! A tap symbol can accompany a chosen-object cost. Written taps work
+//! with any-color production, and sacrifices work with fixed production
+//! (CR 302.6, 605.3a, 701.21).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use crate::{ManaAbility, ManaProduction, ManaReplacementCondition};

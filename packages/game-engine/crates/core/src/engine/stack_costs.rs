@@ -292,26 +292,6 @@ impl RulesTxn {
                 .get(&source.card)
                 .is_some_and(|c| c.owner == player)
     }
-    // CR 118.3/119.4/602.2: payer is the current controller, and paying
-    // exactly all remaining life is legal. Zero is payable at any life total.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-    pub(crate) fn validate_tap_life_sacrifice_source(
-        &self,
-        player: PlayerId,
-        source: ObjectId,
-        life: &Quantity,
-    ) -> Result<(), String> {
-        let object = self.current(source)?;
-        if !object.present_on_battlefield()
-            || object.controller != player
-            || !self.is_live(player)
-            || object.tapped
-            || !self.state.rules.players[player.0 as usize].can_pay_life(life)
-        {
-            return Err("unpayable source tap, life and sacrifice cost".into());
-        }
-        Ok(())
-    }
     /// CR 602.2b, 601.2c: the announcement stage for an activation's first
     /// target domain.
     pub(super) fn activation_target_frame(domain: &TargetDomain, cast: Casting) -> Frame {
