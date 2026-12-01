@@ -401,16 +401,16 @@ fn mogg_bombers_deals_damage_after_it_leaves() {
 }
 
 /// Neighbours that keep their located rejection: a read shared by two
-/// instructions (Disciple of Bolas's "X" outlives one step's result), an
-/// "it" the account resolves to the destroyed target as the damage source
-/// (Orim's Thunder: the spell is the source),
-/// and an additional cost of two terms, which records no single object
+/// instructions (Disciple of Bolas's "X" outlives one step's result), a
+/// target announced only when kicked (Orim's Thunder, whose "it" is the
+/// spell and whose "that permanent's mana value" reads the destroyed
+/// target), and an additional cost of two terms, which records no single object
 /// (Ruthless Disposal).
 #[test]
 fn other_moved_object_reads_stay_located() {
     for (raw, reason) in [
         (DISCIPLE_OF_BOLAS, "operand:bindings:linked_result_lifetime"),
-        (ORIMS_THUNDER, "operand:object:pronoun:moved_target"),
+        (ORIMS_THUNDER, "cell:target:cost_conditional_announcement"),
         (RUTHLESS_DISPOSAL, "kind:additional-cost:terms"),
     ] {
         assert_eq!(rejection(raw), reason);
