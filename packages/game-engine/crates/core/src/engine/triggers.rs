@@ -2405,6 +2405,24 @@ impl RulesTxn {
         let source_face = source_facts.as_ref().map_or(CardFace::Front, |fact| {
             face_after(fact.object.face, fact.transforms)
         });
+        if let TriggerEventWitness::SpellCast { cast } = &witness
+            && let Some(announcement) = &cast.announcement
+        {
+            let digest = mtg_contracts::digest(announcement)?;
+            let receipt = self
+                .rules_mut()
+                .history
+                .cast_mut(cast.stack_id)
+                .ok_or("missing cast for a frozen announcement")?;
+            if receipt
+                .announcement_sha256
+                .as_ref()
+                .is_some_and(|stored| stored != &digest)
+            {
+                return Err("inconsistent frozen cast announcement".into());
+            }
+            receipt.announcement_sha256 = Some(digest);
+        }
         self.rules_mut().pending_triggers.push(PendingTrigger {
             source_face,
             death_controller,
@@ -2473,6 +2491,52 @@ impl RulesTxn {
     pub(super) fn apnap_players(&self) -> Vec<PlayerId> {
         self.apnap_seats().filter(|p| self.is_live(*p)).collect()
     }
+
+    pub(super) fn frozen_cast_id(witness: &TriggerEventWitness) -> Option<StackId> {
+        match witness {
+            TriggerEventWitness::SpellCast { cast } if cast.announcement.is_some() => {
+                Some(cast.stack_id)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn has_frozen_cast(&self, cast: StackId) -> bool {
+        let rules = &self.state.rules;
+        rules
+            .pending_triggers
+            .iter()
+            .any(|trigger| Self::frozen_cast_id(&trigger.witness) == Some(cast))
+            || rules
+                .stack
+                .iter()
+                .chain(rules.detached.values())
+                .any(|entry| entry.kind.frozen_cast() == Some(cast))
+    }
+
+    pub(super) fn retire_frozen_cast(&mut self, cast: StackId) {
+        if !self.has_frozen_cast(cast)
+            && let Some(receipt) = self.rules_mut().history.cast_mut(cast)
+        {
+            receipt.announcement_sha256 = None;
+        }
+    }
+
+    fn remove_departed_pending_triggers(&mut self) {
+        let live = self.live_players();
+        let mut frozen_casts = Vec::new();
+        self.rules_mut().pending_triggers.retain(|trigger| {
+            if live.contains(&trigger.controller) {
+                return true;
+            }
+            frozen_casts.extend(Self::frozen_cast_id(&trigger.witness));
+            false
+        });
+        for cast in frozen_casts {
+            self.retire_frozen_cast(cast);
+        }
+    }
+
     pub(crate) fn begin_trigger_placement(
         &mut self,
         resume: Frame,
@@ -2482,10 +2546,7 @@ impl RulesTxn {
         if self.state.rules.pending_triggers.is_empty() {
             return Ok(false);
         }
-        let live = self.live_players();
-        self.rules_mut()
-            .pending_triggers
-            .retain(|t| live.contains(&t.controller));
+        self.remove_departed_pending_triggers();
         if self.state.rules.pending_triggers.is_empty() {
             return Ok(false);
         }
@@ -2581,6 +2642,9 @@ impl RulesTxn {
                         trigger.match_condition.as_ref(),
                     )?;
                     if !self.is_live(trigger.controller) {
+                        if let Some(cast) = Self::frozen_cast_id(&trigger.witness) {
+                            self.retire_frozen_cast(cast);
+                        }
                         self.rules_mut().frame = Frame::TriggerOrder { placement };
                         return Ok(());
                     }
@@ -2790,10 +2854,7 @@ impl RulesTxn {
         Ok(())
     }
     pub(super) fn revalidate_trigger_departure(&mut self) -> Result<(), String> {
-        let live = self.live_players();
-        self.rules_mut()
-            .pending_triggers
-            .retain(|t| live.contains(&t.controller));
+        self.remove_departed_pending_triggers();
         let revalidate = |mut placement: TriggerPlacement, game: &RulesTxn| {
             placement.remaining.retain(|p| game.is_live(*p));
             placement.order.retain(|id| {
@@ -4182,7 +4243,11 @@ impl RulesTxn {
         if top.id != stack_id {
             return Err("rejected placement is not the top trigger".into());
         }
+        let frozen_cast = top.kind.frozen_cast();
         self.rules_mut().stack.pop();
+        if let Some(cast) = frozen_cast {
+            self.retire_frozen_cast(cast);
+        }
         self.record_event(Event::TriggeredAbilityNotPlaced {
             trigger_id,
             stack_id,

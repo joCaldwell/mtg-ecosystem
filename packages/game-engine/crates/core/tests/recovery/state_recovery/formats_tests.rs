@@ -29,11 +29,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "1e4840b330fb0d932089f6cb4d16f521cb71b884f9375c90940b1c8c7e96e4e5",
+    "e9c2dadffe2b34978c7d20432f898971711131596ff935a055915e0a1afc0d21",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "36967098b2e9545397fb530579ab8b00b8805b5acc38afd7cc37784e544b8e99",
+    "37201cade105f59c17cbbe2da41a9b4875a4e256138d847731d392243e95a5df",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1863,6 +1863,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             object_choice_shape(),
             loyalty_activation(),
             sacrificed_mana_receipt(),
+            face_down_copy_token_shape(),
         ])
         .collect::<Vec<_>>();
     for raw in &samples {
@@ -1876,6 +1877,26 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         SNAPSHOT_PIN,
         &shape_digest(&samples),
     );
+}
+
+/// CR 707.2, 708.2: the retained recipe records the original appearance.
+fn face_down_copy_token_shape() -> String {
+    use mtg_core::testkit::tokens::{TokenIdentity, TokenTemplate};
+    let game = suspended_copy_targets();
+    let original = game.state.rules.stack[0].source.unwrap();
+    let mut value: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    value["state"]["tokens"] = serde_json::json!({
+        "100000": TokenIdentity {
+            source: original,
+            spec: TokenTemplate::SpellCopy {
+                original,
+                stack_id: StackId(42),
+                original_face_down: true,
+            },
+            definition: FixtureCatalog::Base.get().definitions[0].clone(),
+        }
+    });
+    canonical(&value).unwrap()
 }
 
 /// CR 707.10c: a saved retargeting decision keeps the choices already made

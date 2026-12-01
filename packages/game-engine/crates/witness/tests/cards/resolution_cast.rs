@@ -253,17 +253,14 @@ fn synthetic_permission_cast_records_only_the_completed_cast() {
     permission.oracle_id = "b65cd20e-3ed5-4be4-9b77-f7c539d00862".into();
     let program = permission.spell.as_mut().unwrap();
     program.targets = vec![TargetSpec::new(0, "0", TargetDomain::OwnGraveyardCard)];
-    program.instructions = vec![
-        Instruction::Kernel {
-            source_block: 0,
-            node: Node::Do(Verb::Move {
+    program.instructions = vec![Instruction::Kernel {
+        source_block: 0,
+        node: Node::Seq(vec![
+            Node::Do(Verb::Move {
                 what: SetExpr::target(0),
                 to: Destination::Exile,
             }),
-        },
-        Instruction::Kernel {
-            source_block: 0,
-            node: Node::Do(Verb::Play {
+            Node::Do(Verb::Play {
                 what: SetExpr::LiveResult {
                     step: 0,
                     zone: ResultZone::Exile,
@@ -274,8 +271,10 @@ fn synthetic_permission_cast_records_only_the_completed_cast() {
                 any_number: false,
                 graveyard_exile: false,
             }),
-        },
-    ];
+        ]),
+    }];
+    permission.source_labels = None;
+    permission.capabilities = permission.requirements();
     assert_eq!(definition_tiers(&permission).unwrap(), Tiers::EXECUTES);
     catalog.definitions.push(permission);
     catalog

@@ -456,6 +456,180 @@ fn alternative_payment_condition_neighbour_rejects_at_its_own_boundary() {
 const DUALCASTER: &str = r7!("8eb7c0a5-6190-40de-b473-2d1daa3bbe28");
 const CHAIN: &str = r7!("ea14c26b-bf2f-48b4-b879-6e63069ded1f");
 const TWINCAST: &str = r7!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
+
+#[test]
+fn copy_exceptions_and_forced_fanout_keep_located_rejections() {
+    // CR 707.9, 707.10d–e: changed copiable values and prescribed changes
+    // to targets have different rules from choosing optional new targets.
+    for raw in [
+        r7!("50c53ae0-51ba-4046-ac74-87c65e688032"), // Fork
+        r7!("2e5163bd-9b8a-4d1e-9ba9-8666c7348dfd"), // Radiate
+        r7!("9f7d5e1c-bf5b-4ab9-bd6e-2627b4d22b36"), // Zada, Hedron Grinder
+    ] {
+        match mtg_witness::compile_pinned(raw) {
+            mtg_compiler::CompileResult::Unsupported { path, reason } => {
+                assert!(!path.is_empty());
+                assert!(!reason.is_empty());
+            }
+            result => panic!("expected a located copy-family rejection: {result:?}"),
+        }
+    }
+}
+
+#[test]
+fn checked_spell_copy_rejects_an_ability_target() {
+    // CR 707.10: ability copies retain their original source. The checked
+    // spell-copy action has no ability-producing path.
+    let mut catalog = fixture_catalog(&[TWINCAST]);
+    let spell = catalog
+        .definitions
+        .iter_mut()
+        .find(|def| def.name == "Twincast")
+        .unwrap();
+    spell.spell.as_mut().unwrap().targets[0].domain = TargetDomain::stack_abilities();
+    let rejected = definition_tiers(spell).unwrap_err().to_string();
+    assert!(rejected.contains("copy"), "{rejected}");
+}
+
+#[test]
+fn departed_cast_restore_checks_the_exact_frozen_announcement() {
+    // CR 707.10: a cast trigger reads the original choices after the spell
+    // is countered. An attacker who rewrites the snapshot hash still can't
+    // substitute the witness's ordered target handles or mode.
+    let mut catalog = fixture_catalog(&[RETURN_TO_DUST, GRAPE, COUNTER]);
+    let storm = catalog
+        .definitions
+        .iter()
+        .find(|def| def.name == "Grapeshot")
+        .unwrap()
+        .triggered
+        .clone();
+    let spell = catalog
+        .definitions
+        .iter_mut()
+        .find(|def| def.name == "Return to Dust")
+        .unwrap();
+    spell.name = "Synthetic Cast Observer".into();
+    spell.oracle_id = "53f314dc-a8fd-47dd-8658-e3d5e18715ce".into();
+    spell.source_labels = None;
+    spell.triggered = storm;
+    let Instruction::Kernel {
+        node: mtg_contracts::kir::Node::Do(mtg_contracts::kir::Verb::CopySpell { count, .. }),
+        ..
+    } = &mut spell.triggered[0].program.instructions[0]
+    else {
+        panic!("Grapeshot expansion contains spell copy");
+    };
+    *count = mtg_contracts::kir::Amount::fixed(1);
+    spell.capabilities = spell.requirements();
+    assert_eq!(definition_tiers(spell).unwrap(), Tiers::EXECUTES);
+    let mut game = game(
+        board_with_catalog(&[], catalog)
+            .seats(2)
+            .permanent_or_hand("Synthetic Cast Observer", 0, 0, true)
+            .permanent_or_hand("Counterspell", 0, 0, true)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Sol Ring", 1, 1, false)
+            .permanent_or_hand("Sol Ring", 1, 1, false)
+            .permanent_or_hand("Sol Ring", 1, 1, false),
+    );
+    Driver::cast(&mut game, CardId(0));
+    let decision = Driver::request(&mut game, 1);
+    let picks = [8, 9].map(|card| {
+        decision
+            .index(&Candidate::Object {
+                object: Driver::object(&game, card),
+            })
+            .unwrap()
+    });
+    game.respond(
+        decision.player,
+        decision.id,
+        Answer::Pick {
+            picks: picks.into_iter().map(|index| vec![index]).collect(),
+        },
+    )
+    .unwrap();
+    Driver::pay(&mut game, &[2, 3, 4, 5]);
+    assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+    let original = game.state.rules.stack.first().unwrap().id;
+    Driver::cast(&mut game, CardId(1));
+    let decision = Driver::request(&mut game, 1);
+    answer_candidate(&mut game, &decision, Candidate::Stack { stack: original });
+    Driver::pay(&mut game, &[6, 7]);
+    for _ in 0..game.live_players().len() {
+        Driver::pass(&mut game);
+    }
+    assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+    assert!(
+        game.state
+            .rules
+            .stack
+            .iter()
+            .all(|entry| entry.id != original)
+    );
+    checked(&game);
+
+    let raw = game.snapshot().unwrap();
+    for change in ["retarget", "reorder", "mode", "receipt"] {
+        let mut forgery: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        if change == "receipt" {
+            let receipt = forgery["state"]["history"]["records"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|row| row["id"]["cast"] == serde_json::json!(original))
+                .unwrap();
+            assert!(
+                receipt["fact"]["cast"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("announcement_sha256")
+                    .is_some()
+            );
+        } else {
+            let announcement =
+                &mut forgery["state"]["stack"][0]["kind"]["witness"]["cast"]["announcement"];
+            assert!(
+                announcement.is_object(),
+                "the only entry has a frozen announcement"
+            );
+            match change {
+                "retarget" => {
+                    announcement["targets"][0]["object"] =
+                        serde_json::json!(Driver::object(&game, 10))
+                }
+                "reorder" => announcement["targets"].as_array_mut().unwrap().swap(0, 1),
+                "mode" => announcement["mode_mask"] = 1.into(),
+                _ => unreachable!(),
+            }
+        }
+        let mut forgery: Snapshot = serde_json::from_value(forgery).unwrap();
+        forgery.state_sha256 = mtg_contracts::digest(&forgery.state).unwrap();
+        let forgery = mtg_contracts::canonical(&forgery).unwrap();
+        assert!(
+            Game::read_snapshot(game.prepared.as_ref().clone(), &forgery).is_err(),
+            "accepted {change}"
+        );
+    }
+
+    let decision = pass_until(&mut game, Reason::ResolveEntityChoice);
+    game.respond(
+        decision.player,
+        decision.id,
+        Answer::Pick {
+            picks: vec![vec![0], vec![1]],
+        },
+    )
+    .unwrap();
+    settle(&mut game);
+    assert!(!game.snapshot().unwrap().contains("announcement_sha256"));
+}
 const RETURN_TO_DUST: &str = r7!("3029df1d-d02a-4fed-8ab4-000a2096f823");
 
 fn answer_candidate(game: &mut Game, decision: &Decision<Rules>, candidate: Candidate<Rules>) {
@@ -659,6 +833,202 @@ fn return_to_dust_announces_two_distinct_targets_outside_the_main_phase() {
     settle(&mut game);
     assert_eq!(game.state.rules.objects[&CardId(8)].zone, Zone::Exile);
     assert_eq!(game.state.rules.objects[&CardId(9)].zone, Zone::Exile);
+}
+
+#[test]
+fn copying_a_spell_preserves_opponent_targets_without_copying_mana_spent() {
+    use mtg_contracts::kir::{Cmp, HistoryAggregate, HistoryField, HistoryQuery, Node};
+    // The frozen Desecrate Reality has further zone/permission semantics.
+    // Exercise its opponent-relative slots and actual colorless-spent read
+    // with a checked synthetic two-slot spell (CR 601.2c, 707.10).
+    let mut catalog = fixture_catalog(&[RETURN_TO_DUST, TWINCAST]);
+    let spell = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Return to Dust")
+        .unwrap();
+    spell.name = "Synthetic Colorless Spent".into();
+    spell.oracle_id = "c234b1f4-0fac-4d70-a6ad-c2dd3be9fb34".into();
+    spell.source_labels = None;
+    spell.characteristics.mana_cost = ManaCost {
+        generic: 3.into(),
+        colored: vec![],
+    };
+    let program = spell.spell.as_mut().unwrap();
+    for slot in &mut program.targets {
+        slot.filter.as_mut().unwrap().opponent = true;
+    }
+    let Instruction::Kernel {
+        node: Node::If { condition, .. },
+        ..
+    } = &mut program.instructions[1]
+    else {
+        panic!("second target is conditional");
+    };
+    *condition = HistoryQuery {
+        aggregate: HistoryAggregate::Sum {
+            field: HistoryField::ManaSpent {
+                color: mtg_contracts::Color::C,
+            },
+        },
+        ..HistoryQuery::own_cast()
+    }
+    .compare(Cmp::AtLeast, 3.into());
+    spell.capabilities = spell.requirements();
+    assert_eq!(definition_tiers(spell).unwrap(), Tiers::EXECUTES);
+
+    for should_pay_colorless in [false, true] {
+        let mut game = game(
+            board_with_catalog(&[], catalog.clone())
+                .seats(2)
+                .step(TurnStep::PrecombatMain)
+                .permanent_or_hand("Synthetic Colorless Spent", 0, 0, true)
+                .permanent_or_hand("Twincast", 0, 0, true)
+                .permanent_or_hand("Sol Ring", 0, 0, false)
+                .permanent_or_hand(
+                    if should_pay_colorless {
+                        "Sol Ring"
+                    } else {
+                        "Plains"
+                    },
+                    0,
+                    0,
+                    false,
+                )
+                .permanent_or_hand("Island", 0, 0, false)
+                .permanent_or_hand("Island", 0, 0, false)
+                .permanent_or_hand("Sol Ring", 1, 1, false)
+                .permanent_or_hand("Sol Ring", 1, 1, false)
+                .permanent_or_hand("Sol Ring", 1, 1, false),
+        );
+        Driver::cast(&mut game, CardId(0));
+        let decision = Driver::request(&mut game, 1);
+        let candidate = |card| Candidate::Object {
+            object: Driver::object(&game, card),
+        };
+        assert!(decision.index(&candidate(2)).is_none());
+        let a = decision.index(&candidate(6)).unwrap();
+        let b = decision.index(&candidate(7)).unwrap();
+        game.respond(
+            decision.player,
+            decision.id,
+            Answer::Pick {
+                picks: vec![vec![a], vec![b]],
+            },
+        )
+        .unwrap();
+        Driver::pay(&mut game, &[2, 3]);
+        let original = game.state.rules.stack.last().unwrap().id;
+
+        Driver::cast(&mut game, CardId(1));
+        let decision = Driver::request(&mut game, 1);
+        answer_candidate(&mut game, &decision, Candidate::Stack { stack: original });
+        Driver::pay(&mut game, &[4, 5]);
+        let decision = pass_until(&mut game, Reason::ResolveEntityChoice);
+        let candidate = |card| Candidate::Object {
+            object: Driver::object(&game, card),
+        };
+        assert!(decision.index(&candidate(2)).is_none());
+        let c = decision.index(&candidate(8)).unwrap();
+        let b = decision.index(&candidate(7)).unwrap();
+        game.respond(
+            decision.player,
+            decision.id,
+            Answer::Pick {
+                picks: vec![vec![c], vec![b]],
+            },
+        )
+        .unwrap();
+        assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+        for _ in 0..game.live_players().len() {
+            Driver::pass(&mut game);
+        }
+        assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+        assert_eq!(game.state.rules.stack.last().unwrap().id, original);
+        assert_eq!(game.state.rules.objects[&CardId(8)].zone, Zone::Exile);
+        assert_eq!(game.state.rules.objects[&CardId(7)].zone, Zone::Battlefield);
+        settle(&mut game);
+        assert_eq!(game.state.rules.objects[&CardId(6)].zone, Zone::Exile);
+        assert_eq!(
+            game.state.rules.objects[&CardId(7)].zone,
+            if should_pay_colorless {
+                Zone::Exile
+            } else {
+                Zone::Battlefield
+            }
+        );
+    }
+}
+
+#[test]
+fn a_copied_spell_can_keep_a_departed_target() {
+    // CR 707.10c, 608.2b: Twincast may leave the old target intact after
+    // Unsummon moves it. The copy then has no legal target on resolution.
+    let mut game = game(
+        fixture(&[TWINCAST, BOLT])
+            .seats(2)
+            .permanent_or_hand("Lightning Bolt", 0, 0, true)
+            .permanent_or_hand("Unsummon", 0, 0, true)
+            .permanent_or_hand("Twincast", 0, 0, true)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false),
+    );
+    let old = Driver::object(&game, 3);
+    Driver::cast(&mut game, CardId(0));
+    let decision = Driver::request(&mut game, 1);
+    let entity = TargetEntity::Object { object: old };
+    game.respond(
+        decision.player,
+        decision.id,
+        decision.entity_targets(vec![entity]),
+    )
+    .unwrap();
+    Driver::pay(&mut game, &[4]);
+    let original = game.state.rules.stack.last().unwrap().id;
+
+    Driver::cast(&mut game, CardId(1));
+    Driver::pick_object(&mut game, old);
+    Driver::pay(&mut game, &[5]);
+    for _ in 0..game.live_players().len() {
+        Driver::pass(&mut game);
+    }
+    assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+    assert_eq!(game.zone(old), None);
+
+    Driver::cast(&mut game, CardId(2));
+    let decision = Driver::request(&mut game, 1);
+    answer_candidate(&mut game, &decision, Candidate::Stack { stack: original });
+    Driver::pay(&mut game, &[6, 7]);
+    let decision = pass_until(&mut game, Reason::ResolveEntityChoice);
+    assert!(decision.index(&Candidate::Object { object: old }).is_none());
+    assert!(
+        decision
+            .shape
+            .check(&Answer::Pick {
+                picks: vec![vec![u32::MAX]]
+            })
+            .is_err()
+    );
+    game.respond(
+        decision.player,
+        decision.id,
+        Answer::Pick {
+            picks: vec![vec![]],
+        },
+    )
+    .unwrap();
+    assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+    assert_eq!(
+        game.state.rules.stack.last().unwrap().entity_targets,
+        [entity]
+    );
+    checked(&game);
+    assert_recoverable((&game).into());
+    settle(&mut game);
+    assert_eq!((life(&game, 0), life(&game, 1)), (40.into(), 40.into()));
 }
 
 fn cast_synthetic_permanent_copier(game: &mut Game, original: StackId) -> ObjectId {

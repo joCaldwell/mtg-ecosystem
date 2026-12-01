@@ -27,6 +27,13 @@ pub enum StackKind {
     },
 }
 impl StackKind {
+    pub(super) fn frozen_cast(&self) -> Option<StackId> {
+        match self {
+            Self::Triggered { witness, .. } => RulesTxn::frozen_cast_id(witness),
+            _ => None,
+        }
+    }
+
     pub(super) fn target_class(&self) -> mtg_contracts::StackTargetClass {
         use mtg_contracts::StackTargetClass;
         match self {

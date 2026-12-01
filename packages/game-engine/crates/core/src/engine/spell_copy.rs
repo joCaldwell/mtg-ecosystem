@@ -200,6 +200,12 @@ impl RulesTxn {
         if !needed || announcement.x != cast.x {
             return Ok(false);
         }
+        let Some(receipt) = self.state.rules.history.cast(cast.stack_id) else {
+            return Ok(false);
+        };
+        if receipt.announcement_sha256.as_ref() != Some(&mtg_contracts::digest(announcement)?) {
+            return Ok(false);
+        }
         if let Some(live) = self
             .state
             .rules
@@ -210,9 +216,6 @@ impl RulesTxn {
             return Ok(live.source == Some(cast.spell.object)
                 && self.freeze_spell_announcement(live)? == *announcement);
         }
-        let Some(receipt) = self.state.rules.history.cast(cast.stack_id) else {
-            return Ok(false);
-        };
         let definition = self.fact_definition(
             cast.spell.object,
             cast.spell.transforms,
@@ -399,6 +402,18 @@ impl RulesTxn {
         }))
     }
 
+    pub(super) fn copy_operand_present(
+        &self,
+        frame: &Resolving,
+        what: Ref,
+    ) -> Result<bool, String> {
+        let operand = self.stack_operand(frame, what)?;
+        Ok(operand.event_cast.is_some()
+            || self
+                .live_stack_operand(&operand, self.entry(frame.stack_id)?.controller)
+                .is_some())
+    }
+
     fn spell_copier(
         &self,
         frame: &Resolving,
@@ -423,9 +438,21 @@ impl RulesTxn {
             self.validate_procedure_owner(frame)?;
         }
         let Some(copy) = self.copy_plan(frame)? else {
-            // CR 800.4a: the existing choice can be withdrawn when its
-            // chooser leaves before it is answered.
-            return if !self.is_live(progress.copier) {
+            // CR 800.4a: a concession can remove the chooser or the stack
+            // operand while the choice is suspended.
+            let (node, _) = self.resolving_node(frame)?;
+            let Some(Verb::CopySpell {
+                what,
+                copier,
+                may_retarget: true,
+                ..
+            }) = node.verb()
+            else {
+                return Err("missing spell copy instruction".into());
+            };
+            return if self.spell_copier(frame, copier)? == Some(progress.copier)
+                && (!self.is_live(progress.copier) || !self.copy_operand_present(frame, *what)?)
+            {
                 Ok(())
             } else {
                 Err("missing spell copy plan".into())
@@ -783,7 +810,7 @@ impl RulesTxn {
                 stack_targets: vec![],
                 announced_stack_targets: vec![],
                 kind: StackKind::Spell,
-                source_face: face,
+                source_face: CardFace::Front,
                 source_transforms: 0,
                 player_targets: vec![],
                 id,

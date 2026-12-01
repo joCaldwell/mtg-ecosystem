@@ -640,7 +640,7 @@ impl RulesTxn {
                                     && object.face_down != *original_face_down
                             })
                             || self.state.rules.history.records.iter().any(|row| {
-                                matches!(&row.fact, HistoryFact::Cast { cast }
+                                matches!(&row.fact, history_query::HistoryFact::Cast { cast }
                                     if cast.spell.object == Some(*original)
                                         && cast.spell.face_down != *original_face_down)
                             })

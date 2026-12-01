@@ -106,6 +106,9 @@ pub struct HistoryCastFacts {
     pub mana_value: Quantity,
     pub spent: BTreeMap<Color, Quantity>,
     pub paid_costs: Vec<String>,
+    /// The canonical announcement owned by a pending or resolving cast trigger.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub announcement_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spend_triggers: Vec<SpendTriggerUnits>,
 }
@@ -153,6 +156,18 @@ impl HistoryLedger {
                 }
                 _ => None,
             })
+    }
+
+    pub(super) fn cast_mut(&mut self, id: StackId) -> Option<&mut HistoryCastFacts> {
+        let row = self
+            .records
+            .iter_mut()
+            .rev()
+            .find(|row| row.id == HistoryId::Cast(id))?;
+        match &mut row.fact {
+            HistoryFact::Cast { cast } => Some(cast),
+            _ => None,
+        }
     }
 
     /// The committed cast identified by this exact battlefield entry.
@@ -291,6 +306,7 @@ impl RulesTxn {
                         && cast.spell.controller == record.player
                         && rules.original_seating.contains(&record.player)
                         && valid_player(cast.active)
+                        && (cast.announcement_sha256.is_none() || self.has_frozen_cast(*id))
                         && !cast.mana_value.is_negative()
                         && cast.spent.values().all(|value| !value.is_negative())
                         && {
@@ -500,6 +516,7 @@ impl RulesTxn {
             } else {
                 vec![]
             },
+            announcement_sha256: None,
             spend_triggers: vec![],
         })
     }

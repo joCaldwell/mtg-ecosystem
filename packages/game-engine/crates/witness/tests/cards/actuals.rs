@@ -645,6 +645,7 @@ fn resolving_permanent_spell_copy_enters_as_a_token_without_creation() {
             spec: tokens::TokenTemplate::SpellCopy {
                 original: spell.source.unwrap(),
                 stack_id: spell.id,
+                original_face_down: false,
             },
             definition: bears,
         },

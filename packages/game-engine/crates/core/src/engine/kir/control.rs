@@ -1490,6 +1490,12 @@ impl RulesTxn {
                 what: SetExpr::LiveResult { .. },
                 ..
             }) => false,
+            Node::Do(Verb::CopySpell { what, copier, .. }) => {
+                self.control_players(task, copier)?
+                    .into_iter()
+                    .any(|player| self.is_live(player))
+                    && self.copy_operand_present(self.kernel_root()?, *what)?
+            }
             Node::Do(verb) if verb.is_evaluated() => self.evaluated_performable(task, verb)?,
             // Composition admits optional bodies of the verbs above only
             // (`compose::control::decided`); nested control decides its own

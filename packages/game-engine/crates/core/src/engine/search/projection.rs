@@ -137,6 +137,7 @@ impl SampledWorldProjection {
                         mana_value: mana_value.clone(),
                         spent: spent.clone(),
                         paid_costs: paid_costs.clone(),
+                        announcement_sha256: None,
                         // Empty stack admission excludes pending spend triggers.
                         spend_triggers: vec![],
                     }),
