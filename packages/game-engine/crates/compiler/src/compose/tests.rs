@@ -4355,3 +4355,89 @@ fn resolving_conditions_lower_through_the_shared_lowerer() {
         }
     );
 }
+
+#[test]
+fn designation_reads_admit_one_holder_test_and_reject_each_and_unread_designations() {
+    // CR 725.3: "if you're the monarch" on Throne Warden's trigger, Dawnglade
+    // Regent's static and Court of Embereth's resolution, each edited in its
+    // player and designation. "each ..." would need a per-player read, and
+    // only the monarch has a holder the engine reads.
+    const WARDEN: &str =
+        include_str!("../../../../tests/fixtures/cards/b50c1dd3-0495-427f-b5a9-9ac44a4554d1.json");
+    const REGENT: &str =
+        include_str!("../../../../tests/fixtures/cards/bb1c6266-5e25-4a5b-b15a-faeda3ce04dc.json");
+    const EMBERETH: &str =
+        include_str!("../../../../tests/fixtures/cards/87a82441-9dfb-49bd-8b9e-eaab2c552843.json");
+    let warden = |field: &str, value: serde_json::Value| {
+        changed(WARDEN, |row| {
+            row["faces"][0]["result"]["abilities"][0]["condition"][field] = value;
+        })
+    };
+    let read = |who| {
+        lower_current(&warden("who", who))
+            .map(|definition| definition.triggered[0].condition.intervening_if().cloned())
+            .unwrap()
+    };
+    let holder = |players| {
+        Some(kir::Cond::Designated {
+            designation: kir::PlayerDesignation::Monarch,
+            players,
+        })
+    };
+    assert!(matches!(
+        read(json!({"player": "you"})),
+        Some(kir::Cond::Designated { designation: kir::PlayerDesignation::Monarch, ref players })
+            if players.is_you()
+    ));
+    assert_eq!(
+        read(json!({"player": "an-opponent"})),
+        holder(kir::PlayerExpr::EachOpponent)
+    );
+    assert_eq!(
+        read(json!({"player": "a-player"})),
+        holder(kir::PlayerExpr::EachPlayer)
+    );
+    let code = |raw: &EditedSource| match compile(CURRENT, raw) {
+        CompileResult::Unsupported { path, reason } => {
+            crate::coverage::reason_code(&path, &reason, None)
+        }
+        other => panic!("{other:?}"),
+    };
+    let edit = |raw, condition: &[&str], field: &str, value: &str| {
+        changed(raw, |row| {
+            let mut node = &mut row["faces"][0]["result"]["abilities"];
+            for key in condition {
+                node = match key.parse::<usize>() {
+                    Ok(index) => &mut node[index],
+                    Err(_) => &mut node[*key],
+                };
+            }
+            node[field] = match field {
+                "who" => json!({"player": value}),
+                _ => json!(value),
+            };
+        })
+    };
+    // The trigger site names every intervening-if rejection with one code.
+    const INTERVENING: &str = "abilities.condition:unsupported_complete_intervening_if_condition";
+    for (raw, condition, each, initiative) in [
+        (WARDEN, &["0", "condition"][..], INTERVENING, INTERVENING),
+        (
+            REGENT,
+            &["1", "effect", "condition"],
+            "static:conditional:designation:each",
+            "static:conditional:designation:initiative",
+        ),
+        (
+            EMBERETH,
+            &["1", "effects", "1", "condition"],
+            "compose.control:condition_designation_each",
+            "compose.control:condition_designation_initiative",
+        ),
+    ] {
+        for who in ["each-opponent", "each-player"] {
+            assert_eq!(code(&edit(raw, condition, "who", who)), each, "{who}");
+        }
+        assert_eq!(code(&edit(raw, condition, "designation", "initiative")), initiative);
+    }
+}

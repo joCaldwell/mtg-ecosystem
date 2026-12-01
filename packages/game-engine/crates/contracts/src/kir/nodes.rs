@@ -35,6 +35,13 @@ pub enum Cond {
         players: PlayerExpr,
         condition: Box<Cond>,
     },
+    /// CR 725.3, 702.131c, 702.195b: some player in `players` holds
+    /// `designation`. A membership test over the holder set, which may be
+    /// empty (CR 725.1); the reader never sees it absent.
+    Designated {
+        designation: PlayerDesignation,
+        players: PlayerExpr,
+    },
     /// CR 602.5: a measurement only an activation condition reads, compared
     /// with a fixed number ([`super::check_cond`]).
     Measured {

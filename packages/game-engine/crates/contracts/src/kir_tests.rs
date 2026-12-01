@@ -2301,6 +2301,69 @@ fn counts_of_all_counter_kinds_are_rejected_in_cost_changes_and_static_condition
     }
 }
 
+/// CR 725.3, 725.1: a monarch read admits "you" and the existential
+/// domains at the static, trigger and resolution sites, negated or not. An
+/// event player is read only at a trigger and never negated, since that
+/// player may have left the game (CR 800.4a). Activation, entry and a
+/// duration have no reader.
+#[test]
+fn designation_reads_admit_their_players_per_site() {
+    struct Scope;
+    impl ResolutionScope for Scope {
+        fn amount(&self, _: &Amount) -> Result<(), KirError> {
+            Ok(())
+        }
+        fn set(&self, _: &SetExpr) -> Result<(), KirError> {
+            Ok(())
+        }
+        fn object(&self, _: &Ref, _: &Pred) -> Result<(), KirError> {
+            Ok(())
+        }
+    }
+    let held = |players: PlayerExpr| Cond::Designated {
+        designation: PlayerDesignation::Monarch,
+        players,
+    };
+    let not = |cond: Cond| Cond::Not {
+        condition: Box::new(cond),
+    };
+    let upkeep = EventPattern::your_upkeep();
+    let trigger = CondSite::Trigger { pattern: &upkeep };
+    let resolution = CondSite::Resolution { scope: &Scope };
+    let refused = Err(KirError::Unaudited("condition:designation".into()));
+    for site in [CondSite::Static, trigger, resolution] {
+        for players in [PlayerExpr::EachOpponent, PlayerExpr::EachPlayer] {
+            assert_eq!(check_cond(site, &held(players.clone())), Ok(()));
+            assert_eq!(check_cond(site, &not(held(players))), Ok(()));
+        }
+    }
+    let you = PlayerExpr::you(Context::Triggered);
+    for (site, you) in [
+        (CondSite::Static, PlayerExpr::static_controller()),
+        (trigger, you.clone()),
+        (resolution, PlayerExpr::you(Context::Spell)),
+    ] {
+        assert_eq!(check_cond(site, &held(you.clone())), Ok(()));
+        assert_eq!(check_cond(site, &not(held(you))), Ok(()));
+    }
+    let event = PlayerExpr::event(EventPlayerRole::ActivePlayer);
+    assert_eq!(check_cond(trigger, &held(event.clone())), Ok(()));
+    assert_eq!(
+        check_cond(trigger, &not(held(event.clone()))),
+        Err(KirError::Unaudited("condition:negated_absent".into()))
+    );
+    assert_eq!(check_cond(CondSite::Static, &held(event.clone())), refused);
+    assert_eq!(check_cond(resolution, &held(event)), refused);
+    for site in [
+        CondSite::Activation { source: true },
+        CondSite::Entry,
+        CondSite::Duration,
+    ] {
+        assert_eq!(check_cond(site, &held(you.clone())), refused);
+        assert_eq!(check_cond(site, &held(PlayerExpr::EachPlayer)), refused);
+    }
+}
+
 /// CR 608.2c: the resolution site admits through its scope and rejects the
 /// leaves it has no reader for.
 #[test]

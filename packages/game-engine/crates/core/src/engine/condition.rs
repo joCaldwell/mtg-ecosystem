@@ -254,7 +254,10 @@ impl Walk<'_, '_, '_> {
             } => self
                 .value(&Bound::of_measure(measure), |walk| walk.measured(measure))?
                 .map(|observed| compare(&observed, *cmp, value)),
-            Cond::Exists { .. } | Cond::Satisfies { .. } | Cond::ActivePlayer { .. } => self
+            Cond::Exists { .. }
+            | Cond::Satisfies { .. }
+            | Cond::ActivePlayer { .. }
+            | Cond::Designated { .. } => self
                 .value(&Bound::Flag, |walk| Ok(walk.read_leaf(cond)?.map(flag)))?
                 .map(|value| value != Quantity::zero()),
         })
@@ -495,6 +498,31 @@ impl Walk<'_, '_, '_> {
                     .active
                     .is_some_and(|active| txn.static_player(player, source.controller, active)),
             ),
+            // CR 725.3: whether a player in `players` holds the designation
+            // now; with no holder, nobody does (CR 725.1).
+            (
+                CondCtx::Static { source },
+                Cond::Designated {
+                    designation,
+                    players,
+                },
+            ) => Some(
+                txn.designation_holder(*designation)
+                    .is_some_and(|holder| txn.static_player(players, source.controller, holder)),
+            ),
+            (
+                CondCtx::Trigger(_) | CondCtx::Resolution { .. },
+                Cond::Designated {
+                    designation,
+                    players,
+                },
+            ) => {
+                let players = self.read_players(players)?;
+                Some(
+                    txn.designation_holder(*designation)
+                        .is_some_and(|holder| players.contains(&holder)),
+                )
+            }
             (_, Cond::ActivePlayer { player }) => {
                 let player = self.one_player(player)?;
                 Some(txn.state.rules.active == Some(player))

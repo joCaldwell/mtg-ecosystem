@@ -22,6 +22,7 @@ macro_rules! record {
 mod annihilator_mentor;
 mod combat_keywords;
 mod departed_objects;
+mod designation_reads;
 mod discard_events;
 mod event_alternatives;
 mod intervening_history;
