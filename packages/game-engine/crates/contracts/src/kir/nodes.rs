@@ -52,12 +52,38 @@ pub enum Cond {
         cmp: Cmp,
         value: Quantity,
     },
+    /// CR 118.12: "If [a player] does, doesn't or can't" after an earlier
+    /// sibling decision step (an [`Node::Optional`], [`Node::IfPays`] or
+    /// [`Node::UnlessPays`] of the same sequence) reads that step's
+    /// recorded decision, regardless of what events actually occurred.
+    Decision {
+        step: u32,
+        is: StepDecision,
+    },
     Not {
         condition: Box<Cond>,
     },
     All {
         conditions: Vec<Cond>,
     },
+}
+
+/// CR 118.3, 118.12: the decision a resolving optional action or cost
+/// recorded. "Does" is `Accepted`; "doesn't" is anything else (for a
+/// mandatory cost, the player could not start it); "can't" is `Unable`.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum StepDecision {
+    /// The player chose to take the action or pay the cost and could start
+    /// it (CR 118.12), whatever replacement then changed (CR 118.11).
+    Accepted,
+    /// The player could and chose not to.
+    Declined,
+    /// The player could not start it: no choice was offered (CR 118.3,
+    /// 608.2d), or the player had left the game (CR 800.4a).
+    Unable,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
