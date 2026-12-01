@@ -2862,8 +2862,8 @@ impl RulesTxn {
                 SetExpr::One {
                     object: Ref::Target { .. } | Ref::EventObject { .. } | Ref::AttachedTo,
                 } => targets.len() == 1,
-                // CR 115.3, 608.2b: the announced group's distinct members
-                // still legal at resolution, in slot order.
+                // CR 115.3, 608.2b: distinct members of the announced group,
+                // at most one per slot.
                 SetExpr::Targets { slots } => {
                     targets.len() <= slots.len()
                         && targets
