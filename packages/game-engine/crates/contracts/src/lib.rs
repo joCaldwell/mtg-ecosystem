@@ -945,37 +945,6 @@ impl Instruction {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SacrificeFilter {
-    /// A union of card types; empty means any type.
-    pub types: Vec<CardKind>,
-    pub subtypes: Vec<String>,
-    /// CR 105.2, 202.2: the listed color (at most one) is one of the
-    /// permanent's colors.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub colors: Vec<Color>,
-    /// CR 111.1: whether the permanent must (or must not) be a token.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub token: Option<bool>,
-}
-impl SacrificeFilter {
-    pub fn matches(&self, characteristics: &Characteristics) -> bool {
-        (self.types.is_empty()
-            || self
-                .types
-                .iter()
-                .any(|kind| characteristics.has_type(*kind)))
-            && self
-                .subtypes
-                .iter()
-                .all(|subtype| characteristics.has_subtype(subtype))
-            && self
-                .colors
-                .iter()
-                .all(|color| characteristics.colors.contains(color))
-    }
-}
 /// Fixed-turn effects expire in the atomic cleanup action (CR 514.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

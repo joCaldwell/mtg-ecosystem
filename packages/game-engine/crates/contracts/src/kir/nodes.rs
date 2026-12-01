@@ -138,7 +138,7 @@ impl From<ManaCost> for ManaRequirement {
     }
 }
 
-pub type ResolutionCost = CostTerm<ManaRequirement, Amount, Pred>;
+pub type ResolutionCost = CostTerm<ManaRequirement, Amount>;
 
 impl ResolutionCost {
     pub fn mana(cost: impl Into<ManaRequirement>) -> Self {

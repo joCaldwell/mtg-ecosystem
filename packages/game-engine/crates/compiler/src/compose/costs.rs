@@ -19,7 +19,7 @@ fn duplicate() -> Failure {
 /// conjunction, so a multi-type conjunction is rejected rather than widened.
 struct SacrificeOther {
     count: u32,
-    filter: SacrificeFilter,
+    filter: Pred,
     another: bool,
 }
 
@@ -117,7 +117,7 @@ fn sacrifice_filter(what: &ast::ObjectRef) -> Result<SacrificeOther, Failure> {
 }
 
 /// The quality a sacrificed permanent must have.
-fn sacrifice_quality(filter: &ast::ObjectFilter) -> Result<SacrificeFilter, Failure> {
+fn sacrifice_quality(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
     use ast::ObjectFilterCls::{Permanent, Token};
     let unsupported_filter = || unsupported("cost", "unsupported complete sacrifice filter");
     let kind = |name: &str| -> Result<CardKind, Failure> {
@@ -142,18 +142,14 @@ fn sacrifice_quality(filter: &ast::ObjectFilter) -> Result<SacrificeFilter, Fail
     {
         return Err(unsupported_filter());
     }
-    let mut result = SacrificeFilter {
-        // CR 110.1: "a permanent" is any permanent its controller controls;
-        // CR 111.1: "a token" is a token permanent.
-        token: match (filter.cls, filter.non_token) {
-            (None | Some(Permanent), None) => None,
-            (Some(Token), None) => Some(true),
-            (None | Some(Permanent), Some(true)) => Some(false),
-            _ => return Err(unsupported_filter()),
-        },
-        ..SacrificeFilter::default()
+    // CR 110.1, 111.1: a token is a permanent, with a token identity.
+    let token = match (filter.cls, filter.non_token) {
+        (None | Some(Permanent), None) => None,
+        (Some(Token), None) => Some(Atom::Token),
+        (None | Some(Permanent), Some(true)) => Some(Atom::NotToken),
+        _ => return Err(unsupported_filter()),
     };
-    result.types = match (strings(&filter.types), &filter.all_of) {
+    let types = match (strings(&filter.types), &filter.all_of) {
         ([], None) if filter.types.is_none() => vec![],
         ([only], None) => vec![kind(only)?],
         ([], Some(all_of)) if filter.types.is_none() => {
@@ -172,53 +168,69 @@ fn sacrifice_quality(filter: &ast::ObjectFilter) -> Result<SacrificeFilter, Fail
         }
         _ => return Err(unsupported_filter()),
     };
+    let mut atoms = match types.as_slice() {
+        [] => vec![],
+        [kind] => vec![Atom::Type { kind: *kind }],
+        _ => vec![Atom::AnyType { kinds: types }],
+    };
     if filter.subtypes.is_some() {
         let [subtype] = strings(&filter.subtypes) else {
             return Err(unsupported_filter());
         };
-        if subtype.is_empty() || !subtype.chars().all(|c| c.is_ascii_alphabetic() || c == '-') {
+        if matches!(atoms.as_slice(), [Atom::AnyType { .. }])
+            || subtype.is_empty()
+            || !subtype.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
+        {
             return Err(unsupported_filter());
         }
-        result.subtypes = vec![subtype.clone()];
+        atoms.push(Atom::Subtype {
+            subtype: subtype.clone(),
+        });
     }
     // CR 105.2: "a black creature" has that color.
     if let Some(colors) = &filter.colors {
-        for color in colors {
-            let color = crate::operands::color(color);
-            if result.colors.contains(&color) {
-                return Err(unsupported_filter());
-            }
-            result.colors.push(color);
-        }
-        // No printed sacrifice cost conjoins colors.
-        if result.colors.len() != 1 {
+        let [color] = colors.as_slice() else {
             return Err(unsupported_filter());
-        }
+        };
+        atoms.push(Atom::Color {
+            color: crate::operands::color(color),
+        });
     }
-    // A subtype is a conjunction with at most the one type it narrows.
-    if !result.subtypes.is_empty() && result.types.len() > 1 {
-        return Err(unsupported_filter());
-    }
-    Ok(result)
+    atoms.extend(token);
+    Ok(Pred(atoms))
 }
 
 /// CR 602.1a: an activated ability is printed "[cost]: [effect]", its cost a
 /// comma-separated list. Each AST term must be the printed term at the same
 /// position: `{T}` for tapping, the same mana symbols for mana, and a
-/// "Sacrifice" phrase for a sacrifice. Reference binding does not cover tap
-/// and mana terms, so this keeps a changed cost from lowering.
-pub(super) fn printed(costs: &[ast::Cost], line: &str) -> Result<(), Failure> {
+/// "Sacrifice" phrase for a sacrifice. Chosen terms must instead occupy
+/// their full recorded P6 span in the pinned source.
+pub(super) fn printed(costs: &[ast::Cost], line: &SourceLine) -> Result<(), Failure> {
     let mismatch = || unsupported("compose.cost", "printed cost differs from the AST");
-    let (text, _) = line.split_once(": ").ok_or_else(mismatch)?;
+    let (text, _) = line.text.split_once(": ").ok_or_else(mismatch)?;
+    let end = text.len();
+    if costs.is_empty() {
+        return Err(mismatch());
+    }
     // An ability word and its dash precede the cost (CR 207.2c).
     let text = text
         .rsplit_once(" \u{2014} ")
         .map_or(text, |(_, rest)| rest);
-    let terms: Vec<&str> = text.split(", ").collect();
-    if terms.len() != costs.len() {
-        return Err(mismatch());
-    }
-    for (term, cost) in terms.into_iter().zip(costs) {
+    let mut start = end - text.len();
+    for (index, cost) in costs.iter().enumerate() {
+        let chosen = matches!(cost, ast::Cost::Discard(_) | ast::Cost::TapObjects(_))
+            || matches!(cost, ast::Cost::Exile(exile) if !matches!(*exile.what, ast::ObjectRef::This(_)));
+        let rest = line.text.get(start..end).ok_or_else(mismatch)?;
+        let term_end = if chosen {
+            let span = line.recorded_costs.get(&index).ok_or_else(mismatch)?;
+            if span.start != start || span.end <= span.start || span.end > end {
+                return Err(mismatch());
+            }
+            span.end
+        } else {
+            start + rest.find(", ").unwrap_or(rest.len())
+        };
+        let term = line.text.get(start..term_end).ok_or_else(mismatch)?;
         let same = match cost {
             ast::Cost::TapSelf(_) => term == "{T}",
             ast::Cost::Mana(mana) => {
@@ -234,12 +246,23 @@ pub(super) fn printed(costs: &[ast::Cost], line: &str) -> Result<(), Failure> {
                 exile.from.as_deref().is_some_and(your_graveyard)
                     && term == "Exile this card from your graveyard"
             }
-            ast::Cost::Discard(_) | ast::Cost::TapObjects(_) | ast::Cost::Exile(_) => {
-                chosen::matches_printed(&chosen::lower(cost)?, term)
-            }
+            ast::Cost::Discard(_) | ast::Cost::TapObjects(_) | ast::Cost::Exile(_) => chosen,
             other => return Err(unread(other)),
         };
         if !same {
+            return Err(mismatch());
+        }
+        if index + 1 == costs.len() {
+            if term_end != end {
+                return Err(mismatch());
+            }
+        } else if line
+            .text
+            .get(term_end..end)
+            .is_some_and(|rest| rest.starts_with(", "))
+        {
+            start = term_end + 2;
+        } else {
             return Err(mismatch());
         }
     }

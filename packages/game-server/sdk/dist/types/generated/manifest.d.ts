@@ -54,7 +54,7 @@ export type ObjectCost =
        */
       another: boolean;
       count: number;
-      filter: SacrificeFilter;
+      filter: Pred;
       /**
        * CR 702.122a: if set, choose any positive number with this total power.
        */
@@ -70,337 +70,6 @@ export type ObjectCost =
  * via the `definition` "ChosenCostAction".
  */
 export type ChosenCostAction = "discard" | "exile_from_graveyard" | "sacrifice" | "tap";
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "CardKind".
- */
-export type CardKind = "land" | "creature" | "instant" | "sorcery" | "enchantment" | "artifact" | "planeswalker";
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "CounterKind".
- */
-export type CounterKind =
-  | {
-      counter: "plus_one_plus_one";
-    }
-  | {
-      counter: "loyalty";
-    }
-  | {
-      counter: "minus_one_minus_one";
-    }
-  | {
-      counter: "keyword";
-      keyword: KeywordAbility;
-    }
-  | {
-      counter: "stun";
-    }
-  | {
-      counter: "lore";
-    }
-  | {
-      counter: "named";
-      name: string;
-    };
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "KeywordAbility".
- */
-export type KeywordAbility =
-  | "flash"
-  | "hexproof"
-  | "shroud"
-  | "defender"
-  | "flying"
-  | "reach"
-  | "vigilance"
-  | "haste"
-  | "lifelink"
-  | "deathtouch"
-  | "indestructible"
-  | "trample"
-  | "first strike"
-  | "double strike"
-  | "menace"
-  | "plainswalk"
-  | "islandwalk"
-  | "swampwalk"
-  | "mountainwalk"
-  | "forestwalk"
-  | "protection_from_white"
-  | "protection_from_blue"
-  | "protection_from_black"
-  | "protection_from_red"
-  | "protection_from_green"
-  | "protection_from_each_color"
-  | "protection_from_everything"
-  | "intimidate"
-  | "shadow"
-  | "horsemanship"
-  | "fear"
-  | "skulk"
-  | "flanking";
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "SpellCostChange".
- */
-export type SpellCostChange =
-  | {
-      increase: {
-        mana: ManaCost;
-      };
-    }
-  | {
-      reduce: {
-        mana: ManaCost;
-      };
-    };
-/**
- * Conditions evaluated against the current invocation and its results.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "Cond".
- */
-export type Cond =
-  | {
-      cmp: Cmp;
-      cond: "compare";
-      left: Amount;
-      right: Amount;
-    }
-  | {
-      cond: "active_player";
-      player: PlayerExpr;
-    }
-  | {
-      cond: "exists";
-      set: SetExpr;
-    }
-  | {
-      cond: "satisfies";
-      filter: Pred;
-      object: Ref;
-    }
-  | {
-      cond: "any_player";
-      condition: Cond;
-      players: PlayerExpr;
-      var: number;
-    }
-  | {
-      cond: "designated";
-      designation: PlayerDesignation;
-      players: PlayerExpr;
-    }
-  | {
-      cmp: Cmp;
-      cond: "measured";
-      measure: Measure;
-      value: ExactQuantity;
-    }
-  | {
-      cond: "decision";
-      is: StepDecision;
-      step: number;
-    }
-  | {
-      cond: "not";
-      condition: Cond;
-    }
-  | {
-      cond: "all";
-      conditions: Cond[];
-    };
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "Cmp".
- */
-export type Cmp = "at_least" | "at_most" | "exactly";
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "Amount".
- */
-export type Amount =
-  | {
-      amount: "history";
-      query: HistoryQuery;
-    }
-  | {
-      amount: "fixed";
-      value: ExactQuantity;
-    }
-  | {
-      amount: "var";
-      of: Ref;
-    }
-  | {
-      amount: "count";
-      set: SetExpr;
-    }
-  | {
-      amount: "count_players";
-      players: PlayerExpr;
-      such_that?: PlayerTest | null;
-    }
-  | {
-      amount: "count_chosen_creature_type";
-      set: SetExpr;
-      var: number;
-    }
-  | {
-      amount: "stat_of";
-      object: Ref;
-      stat: Stat;
-    }
-  | {
-      amount: "greatest";
-      set: SetExpr;
-      stat: Stat;
-    }
-  | {
-      amount: "times";
-      factor: ExactQuantity;
-      of: Amount;
-    }
-  | {
-      amount: "devotion";
-      colors: Color[];
-      player: PlayerExpr;
-    }
-  | {
-      amount: "life_of";
-      player: PlayerExpr;
-    }
-  | {
-      amount: "counters_on";
-      counter: CounterKind | null;
-      object: Ref;
-    }
-  | {
-      amount: "blockers_of";
-      beyond: number;
-      object: Ref;
-    }
-  | {
-      amount: "sum";
-      terms: Amount[];
-    }
-  | {
-      amount: "difference";
-      minuend: Amount;
-      subtrahend: Amount;
-    }
-  | {
-      amount: "half";
-      of: Amount;
-      round_up?: boolean;
-    }
-  | {
-      amount: "total";
-      set: SetExpr;
-      stat: Stat;
-    }
-  | {
-      amount: "upkeeps_in_control";
-      object: Ref;
-      player: PlayerExpr;
-    }
-  | {
-      amount: "distinct";
-      characteristic: DistinctCharacteristic;
-      set: SetExpr;
-    };
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "HistoryAggregate".
- */
-export type HistoryAggregate =
-  | {
-      aggregate: "exists";
-    }
-  | {
-      aggregate: "count";
-    }
-  | {
-      aggregate: "sum";
-      field: HistoryField;
-    }
-  | {
-      aggregate: "distinct_defenders";
-    }
-  | {
-      aggregate: "max_count_per_player";
-    };
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "HistoryField".
- */
-export type HistoryField =
-  | {
-      field: "amount";
-    }
-  | {
-      field: "mana_value";
-    }
-  | {
-      color: Color;
-      field: "mana_spent";
-    };
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "HistoryEvent".
- */
-export type HistoryEvent =
-  | {
-      event: "cast";
-      filter: HistoryCast;
-    }
-  | {
-      event: "activate";
-      from: HistoryZone;
-    }
-  | {
-      event: "move";
-      from: HistoryZone;
-      object: Pred;
-      to: HistoryZone;
-    }
-  | {
-      defender: HistoryPlayer | null;
-      event: "combat_declaration";
-      participant: Pred;
-      role: HistoryCombatRole;
-    }
-  | {
-      combat: boolean;
-      event: "damage";
-      source: Pred;
-    }
-  | {
-      event: "life";
-      gain: boolean;
-    }
-  | {
-      event: "draw";
-    }
-  | {
-      cycled: boolean;
-      event: "discard";
-    }
-  | {
-      event: "create_token";
-    };
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "HistoryZone".
- */
-export type HistoryZone = "any" | "battlefield" | "hand" | "own_hand" | "graveyard" | "exile" | "command";
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "HistoryPhase".
- */
-export type HistoryPhase = "beginning" | "main" | "precombat_main" | "combat" | "postcombat_main" | "ending";
 /**
  * One conjunct of an object predicate. Card types, supertypes and subtypes
  * are the object's current ones (CR 205, 613.1d); colors are current colors
@@ -538,6 +207,122 @@ export type Atom =
       alternatives: Pred[];
       atom: "any_of";
     };
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "Cmp".
+ */
+export type Cmp = "at_least" | "at_most" | "exactly";
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "HistoryAggregate".
+ */
+export type HistoryAggregate =
+  | {
+      aggregate: "exists";
+    }
+  | {
+      aggregate: "count";
+    }
+  | {
+      aggregate: "sum";
+      field: HistoryField;
+    }
+  | {
+      aggregate: "distinct_defenders";
+    }
+  | {
+      aggregate: "max_count_per_player";
+    };
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "HistoryField".
+ */
+export type HistoryField =
+  | {
+      field: "amount";
+    }
+  | {
+      field: "mana_value";
+    }
+  | {
+      color: Color;
+      field: "mana_spent";
+    };
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "HistoryEvent".
+ */
+export type HistoryEvent =
+  | {
+      event: "cast";
+      filter: HistoryCast;
+    }
+  | {
+      event: "activate";
+      from: HistoryZone;
+    }
+  | {
+      event: "move";
+      from: HistoryZone;
+      object: Pred;
+      to: HistoryZone;
+    }
+  | {
+      defender: HistoryPlayer | null;
+      event: "combat_declaration";
+      participant: Pred;
+      role: HistoryCombatRole;
+    }
+  | {
+      combat: boolean;
+      event: "damage";
+      source: Pred;
+    }
+  | {
+      event: "life";
+      gain: boolean;
+    }
+  | {
+      event: "draw";
+    }
+  | {
+      cycled: boolean;
+      event: "discard";
+    }
+  | {
+      event: "create_token";
+    };
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "HistoryZone".
+ */
+export type HistoryZone = "any" | "battlefield" | "hand" | "own_hand" | "graveyard" | "exile" | "command";
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "HistoryPhase".
+ */
+export type HistoryPhase = "beginning" | "main" | "precombat_main" | "combat" | "postcombat_main" | "ending";
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "HistoryPlayer".
+ */
+export type HistoryPlayer = "any" | "controller" | "opponents" | "event_player" | "candidate_controller";
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "HistoryCombatRole".
+ */
+export type HistoryCombatRole = "attacker" | "blocker" | "either";
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "HistoryWindow".
+ */
+export type HistoryWindow =
+  "turn" | "previous_turn" | "combat" | "event_prefix" | "cast_in_progress" | "committed_cast" | "game";
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "CardKind".
+ */
+export type CardKind = "land" | "creature" | "instant" | "sorcery" | "enchantment" | "artifact" | "planeswalker";
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "PlayerExpr".
@@ -754,29 +539,137 @@ export type ZoneExpr =
  */
 export type ResultZone = "battlefield" | "exile";
 /**
- * A conjunction of atoms. The empty predicate admits every object of the
- * zone it is evaluated in.
- *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "Pred".
+ * via the `definition` "KeywordAbility".
  */
-export type Pred = Atom[];
+export type KeywordAbility =
+  | "flash"
+  | "hexproof"
+  | "shroud"
+  | "defender"
+  | "flying"
+  | "reach"
+  | "vigilance"
+  | "haste"
+  | "lifelink"
+  | "deathtouch"
+  | "indestructible"
+  | "trample"
+  | "first strike"
+  | "double strike"
+  | "menace"
+  | "plainswalk"
+  | "islandwalk"
+  | "swampwalk"
+  | "mountainwalk"
+  | "forestwalk"
+  | "protection_from_white"
+  | "protection_from_blue"
+  | "protection_from_black"
+  | "protection_from_red"
+  | "protection_from_green"
+  | "protection_from_each_color"
+  | "protection_from_everything"
+  | "intimidate"
+  | "shadow"
+  | "horsemanship"
+  | "fear"
+  | "skulk"
+  | "flanking";
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "HistoryPlayer".
+ * via the `definition` "Amount".
  */
-export type HistoryPlayer = "any" | "controller" | "opponents" | "event_player" | "candidate_controller";
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "HistoryCombatRole".
- */
-export type HistoryCombatRole = "attacker" | "blocker" | "either";
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "HistoryWindow".
- */
-export type HistoryWindow =
-  "turn" | "previous_turn" | "combat" | "event_prefix" | "cast_in_progress" | "committed_cast" | "game";
+export type Amount =
+  | {
+      amount: "history";
+      query: HistoryQuery;
+    }
+  | {
+      amount: "fixed";
+      value: ExactQuantity;
+    }
+  | {
+      amount: "var";
+      of: Ref;
+    }
+  | {
+      amount: "count";
+      set: SetExpr;
+    }
+  | {
+      amount: "count_players";
+      players: PlayerExpr;
+      such_that?: PlayerTest | null;
+    }
+  | {
+      amount: "count_chosen_creature_type";
+      set: SetExpr;
+      var: number;
+    }
+  | {
+      amount: "stat_of";
+      object: Ref;
+      stat: Stat;
+    }
+  | {
+      amount: "greatest";
+      set: SetExpr;
+      stat: Stat;
+    }
+  | {
+      amount: "times";
+      factor: ExactQuantity;
+      of: Amount;
+    }
+  | {
+      amount: "devotion";
+      colors: Color[];
+      player: PlayerExpr;
+    }
+  | {
+      amount: "life_of";
+      player: PlayerExpr;
+    }
+  | {
+      amount: "counters_on";
+      counter: CounterKind | null;
+      object: Ref;
+    }
+  | {
+      amount: "blockers_of";
+      beyond: number;
+      object: Ref;
+    }
+  | {
+      amount: "sum";
+      terms: Amount[];
+    }
+  | {
+      amount: "difference";
+      minuend: Amount;
+      subtrahend: Amount;
+    }
+  | {
+      amount: "half";
+      of: Amount;
+      round_up?: boolean;
+    }
+  | {
+      amount: "total";
+      set: SetExpr;
+      stat: Stat;
+    }
+  | {
+      amount: "upkeeps_in_control";
+      object: Ref;
+      player: PlayerExpr;
+    }
+  | {
+      amount: "distinct";
+      characteristic: DistinctCharacteristic;
+      set: SetExpr;
+    };
 /**
  * A number each player has of their own.
  *
@@ -797,12 +690,119 @@ export type PlayerMeasure =
  */
 export type Stat = "power" | "toughness" | "mana_value";
 /**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "CounterKind".
+ */
+export type CounterKind =
+  | {
+      counter: "plus_one_plus_one";
+    }
+  | {
+      counter: "loyalty";
+    }
+  | {
+      counter: "minus_one_minus_one";
+    }
+  | {
+      counter: "keyword";
+      keyword: KeywordAbility;
+    }
+  | {
+      counter: "stun";
+    }
+  | {
+      counter: "lore";
+    }
+  | {
+      counter: "named";
+      name: string;
+    };
+/**
  * The characteristic an [`Amount::Distinct`] counts the values of.
  *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "DistinctCharacteristic".
  */
 export type DistinctCharacteristic = "card_type" | "basic_land_type" | "color";
+/**
+ * A conjunction of atoms. The empty predicate admits every object of the
+ * zone it is evaluated in.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "Pred".
+ */
+export type Pred = Atom[];
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "SpellCostChange".
+ */
+export type SpellCostChange =
+  | {
+      increase: {
+        mana: ManaCost;
+      };
+    }
+  | {
+      reduce: {
+        mana: ManaCost;
+      };
+    };
+/**
+ * Conditions evaluated against the current invocation and its results.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "Cond".
+ */
+export type Cond =
+  | {
+      cmp: Cmp;
+      cond: "compare";
+      left: Amount;
+      right: Amount;
+    }
+  | {
+      cond: "active_player";
+      player: PlayerExpr;
+    }
+  | {
+      cond: "exists";
+      set: SetExpr;
+    }
+  | {
+      cond: "satisfies";
+      filter: Pred;
+      object: Ref;
+    }
+  | {
+      cond: "any_player";
+      condition: Cond;
+      players: PlayerExpr;
+      var: number;
+    }
+  | {
+      cond: "designated";
+      designation: PlayerDesignation;
+      players: PlayerExpr;
+    }
+  | {
+      cmp: Cmp;
+      cond: "measured";
+      measure: Measure;
+      value: ExactQuantity;
+    }
+  | {
+      cond: "decision";
+      is: StepDecision;
+      step: number;
+    }
+  | {
+      cond: "not";
+      condition: Cond;
+    }
+  | {
+      cond: "all";
+      conditions: Cond[];
+    };
 /**
  * CR 725.1: a designation belongs to a player, independently of any card.
  *
@@ -1725,7 +1725,7 @@ export type CostTerm2 =
       term: "tap_source";
     }
   | {
-      cost: ObjectCost2;
+      cost: ObjectCost;
       term: "object";
     }
   | {
@@ -1739,29 +1739,6 @@ export type CostTerm2 =
   | {
       change: ExactQuantity;
       term: "loyalty";
-    };
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "ObjectCost2".
- */
-export type ObjectCost2 =
-  | {
-      action: ChosenCostAction;
-      subject: "source";
-    }
-  | {
-      action: ChosenCostAction;
-      /**
-       * CR 109.1: "another" excludes the paying ability's source.
-       */
-      another: boolean;
-      count: number;
-      filter: Pred;
-      /**
-       * CR 702.122a: if set, choose any positive number with this total power.
-       */
-      minimum_power?: number | null;
-      subject: "chosen";
     };
 /**
  * CR 603.7: when a delayed triggered ability triggers.
@@ -2790,52 +2767,6 @@ export interface ManaCost {
 }
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "SacrificeFilter".
- */
-export interface SacrificeFilter {
-  /**
-   * CR 105.2, 202.2: the listed color (at most one) is one of the
-   * permanent's colors.
-   */
-  colors?: Color[];
-  subtypes: string[];
-  /**
-   * CR 111.1: whether the permanent must (or must not) be a token.
-   */
-  token?: boolean | null;
-  /**
-   * A union of card types; empty means any type.
-   */
-  types: CardKind[];
-}
-/**
- * CR 118.3, 122.1, 602.2b: remove exactly this many counters from the source.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "RemoveCounterCost".
- */
-export interface RemoveCounterCost {
-  amount: ExactQuantity;
-  kind: CounterKind;
-}
-/**
- * CR 601.2f, 602.2b (2026-09-25): one printed change to an ability's own
- * activation cost. `multiplier` ("for each ...") and `condition` ("if ...")
- * are read from the source as a static ability reads them, once, as the
- * total cost is determined; increases apply before reductions, and generic
- * mana is never reduced below zero (CR 118.7d).
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "ActivationCostChange".
- */
-export interface ActivationCostChange {
-  change: SpellCostChange;
-  condition?: Cond | null;
-  multiplier?: Amount | null;
-}
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "HistoryQuery".
  */
 export interface HistoryQuery {
@@ -2871,6 +2802,32 @@ export interface PlayerTest {
   cmp: Cmp;
   measure: PlayerMeasure;
   value: Amount;
+}
+/**
+ * CR 118.3, 122.1, 602.2b: remove exactly this many counters from the source.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "RemoveCounterCost".
+ */
+export interface RemoveCounterCost {
+  amount: ExactQuantity;
+  kind: CounterKind;
+}
+/**
+ * CR 601.2f, 602.2b (2026-09-25): one printed change to an ability's own
+ * activation cost. `multiplier` ("for each ...") and `condition` ("if ...")
+ * are read from the source as a static ability reads them, once, as the
+ * total cost is determined; increases apply before reductions, and generic
+ * mana is never reduced below zero (CR 118.7d).
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "ActivationCostChange".
+ */
+export interface ActivationCostChange {
+  change: SpellCostChange;
+  condition?: Cond | null;
+  multiplier?: Amount | null;
 }
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema

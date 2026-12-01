@@ -1,6 +1,6 @@
 //! Shared object predicates for the rules core and for policies that read a
 //! permitted view. The core evaluates permanent filters, board-wide sets,
-//! sacrifice filters and stack-spell filters here, so a policy asking the same
+//! chosen-cost predicates and stack-spell filters here, so a policy asking the same
 //! question cannot diverge. `matches_target_domain` states the inhabitants the
 //! core's own target legality selects; the core does not yet call it.
 //!
@@ -17,7 +17,7 @@ use crate::{PermittedView, PlayerId, PlayerStatus, VisibleObject, Zone};
 use mtg_contracts::kir::{Amount, Atom, Cmp, CounterKind, PlayerExpr, Pred, Ref, ZoneExpr};
 use mtg_contracts::{
     CardKind, Characteristics, CreaturePowerFilter, KeywordAbility, PermanentFilter, Quantity,
-    SacrificeFilter, TargetDomain,
+    TargetDomain,
 };
 use std::borrow::Cow;
 
@@ -378,19 +378,9 @@ pub fn matches_zone_pred(
     }
 }
 
-/// CR 701.21a: whether `you` may sacrifice a permanent under a finite filter.
-pub fn matches_sacrifice_filter(
-    object: &impl ObjectFacts,
-    you: PlayerId,
-    filter: &SacrificeFilter,
-) -> Tri {
-    if !present(object) || object.controller() != you {
-        return Tri::No;
-    }
-    if filter.token.is_some_and(|token| token != object.is_token()) {
-        return Tri::No;
-    }
-    known(object.derived(), |c| filter.matches(c))
+/// CR 110.1, 110.2: a phased-in permanent controlled by this player.
+pub fn is_controlled_permanent(object: &impl ObjectFacts, player: PlayerId) -> bool {
+    present(object) && object.controller() == player
 }
 
 /// Whether an object inhabits a target domain, relative to `you`. Player and

@@ -1262,6 +1262,35 @@ pub(crate) fn lower_card_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fail
     Ok(pred)
 }
 
+/// The chosen-cost action supplies the zone and controller (CR 118.1).
+/// Preserve conjunctions and alternatives from the printed qualifier.
+pub(crate) fn lower_cost_permanent_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
+    let you = PlayerExpr::you(Context::Activated);
+    if let Ok(pred) = lower_filter_for(filter, you.clone(), false) {
+        return Ok(pred);
+    }
+    let mut plain = filter.clone();
+    let all = plain.all_of.take();
+    let any = plain.any_of.take();
+    let mut pred = lower_filter_for(&plain, you, false)?;
+    if let Some(children) = all {
+        if children.is_empty() {
+            return Err(operand("filter", "all_of:empty"));
+        }
+        for child in &children {
+            pred.0.extend(lower_cost_permanent_filter(child)?.0);
+        }
+    }
+    if let Some(children) = any {
+        let alternatives = children
+            .iter()
+            .map(lower_cost_permanent_filter)
+            .collect::<Result<_, _>>()?;
+        pred.0.push(Atom::AnyOf { alternatives });
+    }
+    Ok(pred)
+}
+
 /// CR 109.5, 201.5: bind a live static predicate, including "other".
 pub(crate) fn lower_static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
     let mut plain = filter.clone();

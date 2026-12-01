@@ -3,6 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use ChosenCostAction::{Discard, ExileFromGraveyard, Sacrifice, Tap};
+use mtg_contracts::kir::{Atom, Pred};
 
 mod mana;
 
@@ -45,7 +46,7 @@ impl RulesTxn {
                     return Ok(Some(ChosenObjectCost {
                         minimum_power: None,
                         action: ExileFromGraveyard,
-                        filter: SacrificeFilter::default(),
+                        filter: Pred::default(),
                         count: escape.exile_other,
                         another: true,
                     }));
@@ -54,10 +55,9 @@ impl RulesTxn {
                     return Ok(Some(ChosenObjectCost {
                         minimum_power: None,
                         action: Discard,
-                        filter: SacrificeFilter {
-                            types: vec![CardKind::Land],
-                            ..Default::default()
-                        },
+                        filter: Pred(vec![Atom::Type {
+                            kind: CardKind::Land,
+                        }]),
                         count: 1,
                         another: false,
                     }));
@@ -170,24 +170,20 @@ impl RulesTxn {
             if matches_zone
                 && (matches!(cost.action, Tap | Sacrifice)
                     || !self.state.rules.tokens.contains_key(&object.id.card))
-                && (cost.filter == SacrificeFilter::default()
-                    || self.chosen_filter_matches(&cost.filter, object.id)?)
+                && {
+                    let facts = self.object_facts(object);
+                    if cost.action == Tap {
+                        crate::query::matches_battlefield_pred(&facts, player, &cost.filter)
+                    } else {
+                        crate::query::matches_pred(&facts, player, &cost.filter)
+                    }
+                    .is_yes()
+                }
             {
                 eligible.push(object.id);
             }
         }
         Ok(eligible)
-    }
-
-    fn chosen_filter_matches(
-        &self,
-        filter: &SacrificeFilter,
-        object: ObjectId,
-    ) -> Result<bool, String> {
-        Ok(filter
-            .token
-            .is_none_or(|token| token == self.state.rules.tokens.contains_key(&object.card))
-            && filter.matches(&self.characteristics(object)?))
     }
 
     fn crew_power(&self, object: ObjectId) -> Result<Quantity, String> {
@@ -432,6 +428,7 @@ impl RulesTxn {
     pub(super) fn record_chosen_payment(
         &mut self,
         occurrences: Vec<OccurrenceResult>,
+        mut tap_facts: Vec<ObjectBefore>,
     ) -> Result<(), String> {
         let paid = occurrences
             .into_iter()
@@ -462,11 +459,11 @@ impl RulesTxn {
                     ),
                     _ => return Err("unexpected chosen-object payment outcome"),
                 };
-                let before = event
-                    .before
-                    .objects
-                    .into_iter()
-                    .find(|o| o.object == id)
+                let before = tap_facts
+                    .iter()
+                    .position(|facts| facts.object == id)
+                    .map(|index| tap_facts.swap_remove(index))
+                    .or_else(|| event.before.objects.into_iter().find(|o| o.object == id))
                     .ok_or("missing chosen-object payment facts")?;
                 Ok(PaidObject { before, outcome })
             })
@@ -611,9 +608,18 @@ impl RulesTxn {
             return Err("snapshot chosen-object cost count or order invariant".into());
         }
         for object in chosen {
+            let facts = super::triggers::Frozen {
+                facts: &object.before,
+                token: self
+                    .state
+                    .rules
+                    .tokens
+                    .contains_key(&object.before.object.card),
+                live: true,
+            };
             if ((cost.another || reserve_source_tap && cost.action == Tap)
                 && object.before.object == entry.source_id()?)
-                || !cost.filter.matches(&object.before.characteristics)
+                || !crate::query::matches_pred(&facts, entry.controller, &cost.filter).is_yes()
             {
                 return Err("snapshot chosen-object filter invariant".into());
             }
@@ -639,6 +645,9 @@ impl RulesTxn {
             || live.is_some_and(|o| o.id.incarnation < id.incarnation)
         {
             return Err("snapshot chosen-object payment identity invariant".into());
+        }
+        if paid.before.phased_out.is_some() {
+            return Err("snapshot phased-out chosen-object payment".into());
         }
         self.validate_fact_identity(&paid.before)?;
         let valid = match (&paid.outcome, action) {
