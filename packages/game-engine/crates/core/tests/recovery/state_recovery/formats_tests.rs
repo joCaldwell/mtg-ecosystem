@@ -33,7 +33,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "76b70f37c263d7b2466a180907faf939619ea4cc75c12a755d3c41dac9df0666",
+    "6cfb896a6f6c4bfc382377f7b3cd06dd92e21e953a6fa0b4f8e54e8076138119",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1145,8 +1145,8 @@ fn suspended_cast_order() -> Game {
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
         .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Hardened Scales", 0, 0, false)
-        .permanent_or_hand("Doubling Season", 0, 0, false)
+        .permanent_or_hand("Darksteel Relic", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
         .prepare();
     let mut game = Game::new(prepared);
     let target = Driver::object(&game, 2);
