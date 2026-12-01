@@ -6,10 +6,13 @@
 //! - "if it's ..." is read only after an earlier instruction of the same
 //!   ability moved the target to a hidden zone; any other present-tense read
 //!   keeps its located rejection.
+//! - CR 608.2c: a sentence's condition is checked before its own later
+//!   instruction, so that instruction does not hide the condition's object.
 //!
 //! Every resolving board is replayed in all trace modes at quanta 1 and
 //! u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use mtg_contracts::kir::LibraryPartitionDestination;
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -30,6 +33,23 @@ const GIMLIS_FURY: &str = record!("1b550c27-14b0-45fb-b17e-fcb061dc6ad0");
 /// A Zombie creature card ("Whenever a creature dies, this creature gets
 /// +2/+2 until end of turn.").
 const GRISTLE_GRINNER: &str = record!("419f4648-2ace-4bd4-9ae4-8d456688c089");
+
+/// "Return target creature to its owner's hand. If its mana value was 3 or
+/// less, scry 1."
+const FADING_HOPE: &str = record!("64883ef2-c536-42e2-b52f-cfd1984fcdfd");
+/// "Exile target creature. If it had mana value 3 or less, surveil 2."
+const CONSUMING_ASHES: &str = record!("9ef676f0-53c5-4efe-9341-e960d00dbc69");
+/// "{T}: Put this creature and each creature it's blocking on top of their
+/// owners' libraries, then those players shuffle."
+const GOMAZOA: &str = record!("0c82ae16-f995-4ac3-adb4-a5cc93a6e6f2");
+/// "Whenever Xira attacks, put an egg counter on another target creature
+/// without an egg counter on it. When that creature dies, if it has an egg
+/// counter on it, draw a card and create a 1/1 black Insect creature token
+/// with flying."
+const XIRA: &str = record!("18d0e6e1-3824-465d-9245-21e0174f551f");
+/// "When this creature enters, return up to one other target creature to
+/// its owner's hand. If you controlled it, investigate."
+const HOTSHOT_INVESTIGATORS: &str = record!("288fcf5c-f5aa-4f62-9dd8-ba295df48f7a");
 
 const P0: PlayerId = PlayerId(0);
 
@@ -62,8 +82,17 @@ fn checked(g: &Game) {
 }
 
 /// Cast `card` at `target`, pay with `lands`, and resolve to an empty stack
-/// at `quantum`.
-fn cast_and_resolve(g: &mut Game, card: u32, target: ObjectId, lands: &[u32], quantum: u64) {
+/// at `quantum`. Every library partition (scry, surveil) keeps its cards on
+/// top in the order offered. Returns each partition's destination and size,
+/// in order.
+fn cast_and_resolve(
+    g: &mut Game,
+    card: u32,
+    target: ObjectId,
+    lands: &[u32],
+    quantum: u64,
+) -> Vec<(LibraryPartitionDestination, usize)> {
+    let mut partitions = vec![];
     Driver::cast(g, CardId(card));
     let d = Driver::request(g, u64::MAX);
     let answer = d.pick_one(&Candidate::Object { object: target }).unwrap();
@@ -74,11 +103,23 @@ fn cast_and_resolve(g: &mut Game, card: u32, target: ObjectId, lands: &[u32], qu
         match &d.reason {
             Reason::Priority if g.state.rules.stack.is_empty() => {
                 checked(g);
-                return;
+                return partitions;
             }
             Reason::Priority => {
                 let answer = mtg_witness::temporary::pass(&d);
                 g.respond(d.player, d.id, answer).unwrap();
+            }
+            Reason::LibraryPartition { destination } => {
+                assert_eq!(d.player, P0);
+                partitions.push((*destination, d.candidates.len()));
+                let keep = Answer::Pick {
+                    picks: vec![vec![]],
+                };
+                g.respond(d.player, d.id, keep).unwrap();
+            }
+            Reason::OrderLibraryTop => {
+                let order = (0..u32::try_from(d.candidates.len()).unwrap()).collect();
+                g.respond(d.player, d.id, Answer::Order { order }).unwrap();
             }
             reason => panic!("unexpected decision {reason:?}"),
         }
@@ -177,5 +218,96 @@ fn a_present_tense_read_without_a_hidden_move_stays_located() {
             );
         }
         other => panic!("expected a located rejection: {other:?}"),
+    }
+}
+
+/// CR 608.2c: a sentence's condition is checked before its own instruction
+/// runs, so the scry that follows "If its mana value was 3 or less" does
+/// not hide the returned creature from the read. Fading Hope reads the
+/// creature by its last known information once it is in its owner's hidden
+/// hand (CR 608.2h). The interaction case is an opponent's Grizzly Bears:
+/// it returns to the opponent's hand and the caster still scries.
+#[test]
+fn fading_hope_scries_after_returning_a_small_creature() {
+    for quantum in [1, u64::MAX] {
+        for (name, seat, scries) in [
+            ("Grizzly Bears", 0, true),
+            ("Grizzly Bears", 1, true),
+            ("Colossal Dreadmaw", 0, false),
+        ] {
+            let mut g = Game::new(
+                board(&[FADING_HOPE])
+                    .permanent_or_hand("Fading Hope", 0, 0, true)
+                    .permanent_or_hand(name, seat, seat, false)
+                    .permanent_or_hand("Island", 0, 0, false)
+                    .libraries("Island", 10)
+                    .prepare(),
+            );
+            let creature = Driver::object(&g, 1);
+            let partitions = cast_and_resolve(&mut g, 0, creature, &[2], quantum);
+            let owner = PlayerId(seat);
+            assert_eq!(zone(&g, 1), Some(Zone::Hand { owner }), "{name}");
+            let expected = if scries {
+                vec![(LibraryPartitionDestination::Bottom, 1)]
+            } else {
+                vec![]
+            };
+            assert_eq!(partitions, expected, "{name} seat {seat}");
+        }
+    }
+}
+
+/// Consuming Ashes exiles a creature and surveils 2 only if the creature had
+/// mana value 3 or less, read from its last known information after the
+/// exile (CR 608.2h). Grizzly Bears surveils; Colossal Dreadmaw does not.
+#[test]
+fn consuming_ashes_surveils_after_exiling_a_small_creature() {
+    for quantum in [1, u64::MAX] {
+        for (name, surveils) in [("Grizzly Bears", true), ("Colossal Dreadmaw", false)] {
+            let mut b = board(&[CONSUMING_ASHES])
+                .permanent_or_hand("Consuming Ashes", 0, 0, true)
+                .permanent_or_hand(name, 1, 1, false);
+            for _ in 0..4 {
+                b = b.permanent_or_hand("Swamp", 0, 0, false);
+            }
+            let mut g = Game::new(b.libraries("Island", 10).prepare());
+            let creature = Driver::object(&g, 1);
+            let partitions = cast_and_resolve(&mut g, 0, creature, &[2, 3, 4, 5], quantum);
+            assert_eq!(zone(&g, 1), Some(Zone::Exile), "{name}");
+            let expected = if surveils {
+                vec![(LibraryPartitionDestination::Graveyard, 2)]
+            } else {
+                vec![]
+            };
+            assert_eq!(partitions, expected, "{name}");
+        }
+    }
+}
+
+/// Negative neighbours of the order rule, each still located:
+/// - Gomazoa reads the creature it is blocking in the same instruction that
+///   puts it on top of its owner's library (CR 608.2h).
+/// - Xira's delayed trigger's "if it has an egg counter on it" names that
+///   trigger's own event object (CR 603.4, 603.7c), which the account does
+///   not model.
+/// - Hotshot Investigators' "If you controlled it" stops at the condition
+///   lowering, so a zero-target "up to one" never reaches a read.
+#[test]
+fn moved_and_delayed_reads_outside_the_order_rule_stay_located() {
+    for (raw, path, reason) in [
+        (GOMAZOA, "account", "account:ref:moved"),
+        (XIRA, "account", "account:ref:unrepresented"),
+        (
+            HOTSHOT_INVESTIGATORS,
+            "compose.control",
+            "condition:control",
+        ),
+    ] {
+        match mtg_witness::compile_pinned(raw) {
+            mtg_compiler::CompileResult::Unsupported { path: p, reason: r } => {
+                assert_eq!((p.as_str(), r.as_str()), (path, reason));
+            }
+            other => panic!("expected a located rejection: {other:?}"),
+        }
     }
 }
