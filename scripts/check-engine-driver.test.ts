@@ -26,6 +26,7 @@ test("one feature shape, a production-only dead-code check and no release build 
   ]);
   const gate = engineCheckPlans.gate.phases;
   assert.deepEqual(gate.find(phase => phase.label === "archive-parser")?.args, ["--test", "packages/oracle-parser/test/engine-archive-agreement.test.ts"]);
+  assert.deepEqual(gate.find(phase => phase.label === "parser-typecheck")?.args, ["node_modules/typescript/bin/tsc", "-p", "packages/oracle-parser", "--noEmit"]);
   for (const plan of Object.values(engineCheckPlans)) {
     assert.ok(!plan.phases.some(phase => phase.args.includes("--release") || phase.args.includes("run")));
     assert.ok(!plan.phases.some(phase => phase.args.includes("--profile")));
@@ -68,7 +69,7 @@ test("native plans admit the cache under their lock; gate and tooling retain eve
   const guards = ["structure-guard", "documentation-guard", "generated-ast-guard",
     "generated-step-visitor-guard", "generated-field-inventory-guard"];
   assert.deepEqual(labels("check"), ["cache-preflight", ...guards, "format", "rust-check", "production-check"]);
-  assert.deepEqual(labels("gate"), ["cache-preflight", ...guards, "archive-parser", "format", "clippy", "production-check", "workspace-tests", "doc-tests", ...suites.map(([label]) => label)]);
+  assert.deepEqual(labels("gate"), ["cache-preflight", ...guards, "parser-typecheck", "archive-parser", "format", "clippy", "production-check", "workspace-tests", "doc-tests", ...suites.map(([label]) => label)]);
   assert.deepEqual(labels("tooling"), [...suites.map(([label]) => label), ...guards]);
   const scripts = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
   assert.equal(scripts["check:engine"], "sh scripts/engine-env.sh node scripts/check-engine.ts");
