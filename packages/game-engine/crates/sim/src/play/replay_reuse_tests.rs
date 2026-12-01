@@ -47,7 +47,7 @@ fn verified_replay_rejects_forged_terminal_facts() {
         }
     ));
     let mut e = retained(&game, config);
-    assert_eq!(verify_replay(&catalog, &e).unwrap(), e.losses);
+    assert_eq!(verify_replay(&catalog, &e).unwrap().losses, e.losses);
     e.winner = Some(PlayerId(1));
     assert_eq!(
         verify_replay(&catalog, &e).err().unwrap(),
@@ -108,7 +108,10 @@ fn foundations_stream_delivers_every_record_through_terminal_triggers() {
         evidence.survivor_counts,
         survivor_counts(&detailed).unwrap()
     );
-    assert_eq!(verify_replay(&catalog, &evidence).unwrap(), evidence.losses);
+    assert_eq!(
+        verify_replay(&catalog, &evidence).unwrap().losses,
+        evidence.losses
+    );
     assert!(
         detailed
             .trace()
