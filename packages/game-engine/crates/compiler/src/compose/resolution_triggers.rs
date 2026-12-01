@@ -71,7 +71,6 @@ pub(crate) fn delayed(
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     direct_sentence(sentence)?;
     let body = std::slice::from_ref(sentence);
-    validate_damage_sources(body, false)?;
     append_spell_effects(
         &mut program,
         body,
@@ -241,7 +240,12 @@ pub(super) fn lower_reflexive(
     condition: &TriggerCondition,
     source_block: u32,
 ) -> Result<Instruction, Failure> {
+    let original = sentence;
     let mut sentence = sentence.clone();
+    crate::references::copied_sentences(
+        std::slice::from_ref(original),
+        std::slice::from_ref(&sentence),
+    );
     if let [ast::Effect::Damage(damage)] = sentence.steps.as_mut_slice()
         && matches!(damage.source.as_ref(), ast::ObjectRef::It(_))
     {

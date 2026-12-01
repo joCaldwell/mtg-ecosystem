@@ -50,18 +50,7 @@ pub(super) fn lower(
         ast::ObjectRef::Target(_) => Ref::Target {
             slot: bind_permanent_target(cx.program, cx.slots, source)?,
         },
-        ast::ObjectRef::It(_) if cx.context == Context::Triggered => {
-            match antecedent::resolve(cx, source) {
-                Ok(event @ Ref::EventObject { .. }) => event,
-                _ => return Err(step("damage", "unbound source")),
-            }
-        }
-        ast::ObjectRef::It(_) if cx.context == Context::Activated => {
-            #[cfg(test)]
-            antecedent::record(cx, source, &Ref::Source);
-            Ref::Source
-        }
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => antecedent::permanent(cx, source)?,
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::damage_source(cx, source)?,
         _ => return Err(step("damage", "source")),
     };
     // CR 608.2c: "they control" in a count can refer to the single
@@ -183,7 +172,7 @@ fn recipient_object(
         ast::ObjectRef::Target(_) => Ref::Target {
             slot: bind_damage_object_target(cx.program, cx.slots, object)?,
         },
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => antecedent::permanent(cx, object)?,
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, object)?,
         _ => match attached_host(cx, object, false)? {
             Some(host) => host,
             None => pilot_object(cx, object)?,
