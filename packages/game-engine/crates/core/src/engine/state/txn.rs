@@ -223,6 +223,7 @@ impl RulesTxn {
         PreEvent(RulesTxn {
             opening_library_sizes: self.opening_library_sizes,
             prepared: self.prepared.clone(),
+            sampled_history_origin: self.sampled_history_origin,
             definition_index: self.definition_index.clone(),
             state: State {
                 rules: self.state.rules.clone(),

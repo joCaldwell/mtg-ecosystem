@@ -326,6 +326,7 @@ fn counter_threshold_matches_entry_and_last_counter_removal() {
     // change. One count is crossed and the other has yet to be reached.
     for (threshold, increasing) in [(2, true), (3, true), (1, false)] {
         feeder.triggered.push(TriggeredAbility {
+            chapter: None,
             modal: None,
             functioning_zone: FunctioningZone::Battlefield,
             condition: TriggerCondition::on(EventPattern::CounterThreshold {

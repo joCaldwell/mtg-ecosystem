@@ -2,7 +2,7 @@
 //! CR 601.2b-c, 603.3d/603.4/603.10a and 608.2a-b, pinned official rules:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::{Cond, Intervening};
+use mtg_contracts::kir::{Amount, Cond, HistoryWindow, Intervening};
 #[cfg(feature = "testkit")]
 pub const SEEDS: &str = "dd3d4d96-1e88-49e1-8276-7f62c22ad91a";
 
@@ -34,8 +34,9 @@ pub(super) fn intervening(definition: &TriggeredAbility) -> Result<Option<Cond>,
 
 /// Whether `cond` reads the source's entry cast (CR 601.2, 702.74a).
 fn reads_entry_cast(cond: &Cond) -> bool {
+    let reads = |amount: &Amount| matches!(amount, Amount::History { query } if query.window == HistoryWindow::CommittedCast);
     match cond {
-        Cond::CastBy { .. } | Cond::CostPaid { .. } => true,
+        Cond::Compare { left, right, .. } => reads(left) || reads(right),
         Cond::Not { condition } | Cond::AnyPlayer { condition, .. } => reads_entry_cast(condition),
         Cond::All { conditions } => conditions.iter().any(reads_entry_cast),
         _ => false,
@@ -121,21 +122,15 @@ impl RulesTxn {
         };
         let source = &change.previous;
         let spell = self.state.rules.stack.last()?;
-        let alternative_cost_paid = self
-            .offered_alternative_cost(spell)
-            .ok()
-            .flatten()
-            .is_some_and(|cost| {
-                spell
-                    .selected_additional_costs
-                    .as_ref()
-                    .is_some_and(|selected| selected.contains(&cost.identity))
-            });
+        let facts = self.state.rules.history.cast(*stack_id)?;
+        let alternative_cost_paid = self.entry_alternative_cost_paid(*source, facts).ok()?;
         (change.from == Zone::Stack
             && change.destination == Zone::Battlefield
             && change.successor.card == source.card
             && source.incarnation.checked_add(1) == Some(change.successor.incarnation)
             && matches!(&self.state.rules.frame, Frame::Resolve { frame } if frame.stack_id == *stack_id && self.entry(frame.stack_id).is_ok_and(|entry| entry.source == Some(*source)))
+            && facts.spell.object == Some(*source)
+            && facts.spell.controller == *player
             && spell.source == Some(*source)
             && spell.id == *stack_id
             && spell.controller == *player
@@ -210,7 +205,6 @@ impl RulesTxn {
             last_known: instance
                 .source_facts
                 .ok_or("missing trigger source facts")?,
-            history: &self.state.rules.cast_history,
             witness: instance.witness,
             entry_cast: instance.entry_cast,
             stage,
@@ -313,18 +307,41 @@ impl RulesTxn {
         cast: &EntryCast,
         instance: &TriggerInstance<'_>,
     ) -> Result<(), String> {
+        let invalid =
+            || "cast-entry condition does not identify its completed movement".to_string();
+        let row = self
+            .state
+            .rules
+            .history
+            .cast(cast.stack_id)
+            .ok_or_else(invalid)?;
         if cast.stack_id.0 >= self.state.rules.next_stack_id
             || !self.state.rules.original_seating.contains(&cast.caster)
             || self.state.rules.tokens.contains_key(&cast.spell.card)
+            || row.spell.object != Some(cast.spell)
+            || row.spell.controller != cast.caster
+            || self.entry_alternative_cost_paid(cast.spell, row)? != cast.alternative_cost_paid
             || !matches!(instance.witness, TriggerEventWitness::ZoneChange { change: movement, .. }
                 if movement.from == Zone::Stack
                     && movement.destination == Zone::Battlefield
                     && movement.previous == cast.spell
                     && Some(movement.successor) == instance.source)
         {
-            return Err("cast-entry condition does not identify its completed movement".into());
+            return Err(invalid());
         }
         Ok(())
+    }
+
+    fn entry_alternative_cost_paid(
+        &self,
+        spell: ObjectId,
+        row: &history_query::HistoryCastFacts,
+    ) -> Result<bool, String> {
+        Ok(self
+            .face_definition(spell.card, spell.face)?
+            .alternative_cost
+            .as_ref()
+            .is_some_and(|cost| row.paid_costs.contains(&cost.identity)))
     }
 }
 impl RulesTxn {

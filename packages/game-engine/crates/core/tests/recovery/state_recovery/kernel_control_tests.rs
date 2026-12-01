@@ -642,6 +642,7 @@ fn one_event_player_binding_feeds_life_and_draw() {
     assert!(mtg_contracts::kir::check(&node, &env).is_ok());
     bears.source_labels = None;
     bears.triggered.push(TriggeredAbility {
+        chapter: None,
         modal: None,
         functioning_zone: FunctioningZone::Battlefield,
         condition,

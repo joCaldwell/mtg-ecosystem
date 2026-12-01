@@ -24,14 +24,15 @@
 //! and each player domain's members, in evaluation order. Restore replays the
 //! condition over that evidence. Every recorded value must lie within a bound
 //! that can only have grown since it was read, and the result must
-//! reproduce `passed`. Cast and cost leaves at a trigger are re-derived from
-//! the instance's [`EntryCast`], never trusted from the evidence.
+//! reproduce `passed`. A trigger's committed-cast operand is re-derived
+//! from its [`EntryCast`] and checked against the recorded value.
 use super::*;
 use crate::query::{self, ObjectFacts, Tri};
+use history_query::HistoryContext;
 use mtg_contracts::CardKind as Kind;
 use mtg_contracts::kir::{
-    Amount, Atom, Cmp, Cond, DistinctCharacteristic, Measure, PlayerExpr, Pred, Ref, SetExpr, Stat,
-    ZoneExpr,
+    Amount, Atom, Cmp, Cond, DistinctCharacteristic, HistoryAggregate, HistoryQuery, HistoryWindow,
+    Measure, PlayerExpr, Pred, Ref, SetExpr, Stat, ZoneExpr,
 };
 
 /// One value a condition read: an operand, a boolean leaf (0 or 1), or the
@@ -66,7 +67,6 @@ pub(super) struct TriggerRead<'a> {
     pub source: ObjectId,
     /// The source as the event left it (CR 603.10), or as it last existed.
     pub last_known: &'a ObjectBefore,
-    pub history: &'a [triggers::TurnCastHistory; 4],
     pub witness: &'a TriggerEventWitness,
     pub entry_cast: Option<EntryCast>,
     pub stage: TriggerStage,
@@ -102,7 +102,7 @@ impl CondCtx<'_> {
     }
 }
 
-fn compare(left: &Quantity, cmp: Cmp, right: &Quantity) -> bool {
+pub(super) fn compare(left: &Quantity, cmp: Cmp, right: &Quantity) -> bool {
     match cmp {
         Cmp::AtLeast => left >= right,
         Cmp::AtMost => left <= right,
@@ -228,9 +228,6 @@ impl Walk<'_, '_, '_> {
                 left.zip(right)
                     .map(|(left, right)| compare(&left, *cmp, &right))
             }
-            Cond::TurnHistory { fact, cmp, value } => self
-                .value(&Bound::History(*fact), |walk| walk.turn_history(*fact))?
-                .map(|observed| compare(&observed, *cmp, value)),
             Cond::Measured {
                 measure,
                 cmp,
@@ -238,37 +235,17 @@ impl Walk<'_, '_, '_> {
             } => self
                 .value(&Bound::of_measure(measure), |walk| walk.measured(measure))?
                 .map(|observed| compare(&observed, *cmp, value)),
-            Cond::Exists { .. }
-            | Cond::Satisfies { .. }
-            | Cond::CastBy { .. }
-            | Cond::CostPaid { .. }
-            | Cond::ActivePlayer { .. } => self.leaf(cond)?,
+            Cond::Exists { .. } | Cond::Satisfies { .. } | Cond::ActivePlayer { .. } => self
+                .value(&Bound::Flag, |walk| Ok(walk.read_leaf(cond)?.map(flag)))?
+                .map(|value| value != Quantity::zero()),
         })
-    }
-
-    /// A boolean leaf, recorded as 0 or 1. A trigger's cast and cost leaves
-    /// are re-derived from its instance, never read from the evidence.
-    fn leaf(&mut self, cond: &Cond) -> Result<Option<bool>, String> {
-        let derived = matches!(self.ctx, CondCtx::Trigger(_))
-            && matches!(cond, Cond::CastBy { .. } | Cond::CostPaid { .. });
-        if derived && let Mode::Replay(_) = self.mode {
-            let live = self.read_leaf(cond)?;
-            let recorded = self.replayed(&Bound::Flag)?;
-            if recorded != live.map(flag) {
-                return Err("cast-entry condition evidence differs from its instance".into());
-            }
-            return Ok(live);
-        }
-        Ok(self
-            .value(&Bound::Flag, |walk| Ok(walk.read_leaf(cond)?.map(flag)))?
-            .map(|value| value != Quantity::zero()))
     }
 
     /// One recorded operand: read and recorded live, or replayed within
     /// `bound`.
     fn value(
         &mut self,
-        bound: &Bound,
+        bound: &Bound<'_>,
         read: impl FnOnce(&Self) -> Result<Option<Quantity>, String>,
     ) -> Result<Option<Quantity>, String> {
         if let Mode::Replay(_) = self.mode {
@@ -281,13 +258,13 @@ impl Walk<'_, '_, '_> {
         Ok(value)
     }
 
-    fn replayed(&mut self, bound: &Bound) -> Result<Option<Quantity>, String> {
+    fn replayed(&mut self, bound: &Bound<'_>) -> Result<Option<Quantity>, String> {
         let Mode::Replay(observed) = &mut self.mode else {
             return Err("condition replay outside restore".into());
         };
         let invalid = || "condition evidence value outside its bound".to_string();
         match observed.next().ok_or_else(invalid)? {
-            Observed::Absent => Ok(None),
+            Observed::Absent if !matches!(bound, Bound::History(_)) => Ok(None),
             Observed::Value(value) => {
                 let value = value.clone();
                 if !self.within(bound, &value)? {
@@ -295,7 +272,7 @@ impl Walk<'_, '_, '_> {
                 }
                 Ok(Some(value))
             }
-            Observed::Members(_) => Err(invalid()),
+            Observed::Absent | Observed::Members(_) => Err(invalid()),
         }
     }
 
@@ -350,11 +327,12 @@ impl Walk<'_, '_, '_> {
 
 /// What a recorded value can be at restore: each bound only grows during
 /// the life of the evidence.
-enum Bound {
+enum Bound<'a> {
     /// A boolean leaf.
     Flag,
-    /// CR 500.2: a turn fact only grows during the turn the evidence is from.
-    History(mtg_contracts::kir::TurnFact),
+    /// CR 500.2: a turn or combat window cannot end while its invocation
+    /// is outstanding. An entry cast is immutable.
+    History(&'a HistoryQuery),
     /// CR 111.8, 404.1: cards a player owns, never a token; cards aren't
     /// created, so the number owned never shrinks.
     OwnedCards(PlayerExpr),
@@ -368,9 +346,10 @@ enum Bound {
     Any,
 }
 
-impl Bound {
-    fn of_amount(amount: &Amount) -> Self {
+impl<'a> Bound<'a> {
+    fn of_amount(amount: &'a Amount) -> Self {
         match amount {
+            Amount::History { query } => Self::History(query),
             Amount::Count {
                 set:
                     SetExpr::Matching {
@@ -397,16 +376,23 @@ impl Bound {
 }
 
 impl Walk<'_, '_, '_> {
-    fn within(&self, bound: &Bound, value: &Quantity) -> Result<bool, String> {
+    fn within(&self, bound: &Bound<'_>, value: &Quantity) -> Result<bool, String> {
         let txn = self.txn;
         let at_most = |limit: Quantity| !value.is_negative() && *value <= limit;
         Ok(match bound {
             Bound::Flag => *value == Quantity::zero() || *value == Quantity::from(1),
-            Bound::History(fact) => at_most(triggers::TurnCastHistory::measure(
-                &txn.state.rules.cast_history,
-                self.ctx.you(txn)?,
-                *fact,
-            )?),
+            Bound::History(query) if query.window == HistoryWindow::CommittedCast => {
+                *value == self.current_history(query)?
+            }
+            // CR 800.4a: the live defender count may shrink as players leave.
+            Bound::History(query)
+                if query.aggregate == (HistoryAggregate::DistinctDefenders {}) =>
+            {
+                at_most(Quantity::from_u64(
+                    txn.state.rules.original_seating.len() as u64
+                ))
+            }
+            Bound::History(query) => at_most(self.current_history(query)?),
             Bound::OwnedCards(of) => {
                 let owner = self.one_player(of)?;
                 let owned = txn
@@ -491,31 +477,6 @@ impl Walk<'_, '_, '_> {
                 let player = self.one_player(player)?;
                 Some(txn.state.rules.active == Some(player))
             }
-            (
-                CondCtx::Trigger(read),
-                Cond::CastBy {
-                    object: Ref::Source,
-                    caster,
-                },
-            ) => {
-                let caster = self.one_player(caster)?;
-                Some(read.entry_cast.is_some_and(|cast| cast.caster == caster))
-            }
-            // CR 702.74a: the entry's spell paid its alternative cost.
-            (CondCtx::Trigger(read), Cond::CostPaid { identity })
-                if identity == mtg_contracts::EVOKE_COST =>
-            {
-                Some(
-                    read.entry_cast
-                        .is_some_and(|cast| cast.alternative_cost_paid),
-                )
-            }
-            (CondCtx::Resolution { .. }, Cond::CostPaid { identity }) => Some(
-                txn.entry(txn.kernel_root()?.stack_id)?
-                    .selected_additional_costs
-                    .as_ref()
-                    .is_some_and(|paid| paid.contains(identity)),
-            ),
             // CR 506.4, 110.5: the source's own facts. At a trigger's match
             // its current facts; as it resolves, current facts or the facts
             // it last had on the battlefield (CR 608.2h).
@@ -594,24 +555,19 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    fn turn_history(&self, fact: mtg_contracts::kir::TurnFact) -> Result<Option<Quantity>, String> {
-        let txn = self.txn;
-        let history = match self.ctx {
-            CondCtx::Trigger(read) => read.history,
-            // CR 500: the resolving controller's graveyard history.
-            CondCtx::Resolution { .. }
-                if matches!(
-                    fact,
-                    mtg_contracts::kir::TurnFact::SpellsCastFromGraveyard
-                        | mtg_contracts::kir::TurnFact::AbilitiesActivatedFromGraveyard
-                ) =>
-            {
-                &txn.state.rules.cast_history
-            }
-            CondCtx::Activation { .. } => &txn.state.rules.cast_history,
-            _ => return Err("turn history has no reader at this site".into()),
+    fn current_history(&self, query: &HistoryQuery) -> Result<Quantity, String> {
+        let cast = match self.ctx {
+            CondCtx::Trigger(read) => read.entry_cast.map(|cast| cast.stack_id),
+            _ => None,
         };
-        triggers::TurnCastHistory::measure(history, self.ctx.you(txn)?, fact).map(Some)
+        self.txn.read_history(
+            query,
+            HistoryContext {
+                source: self.source(),
+                cast,
+                ..HistoryContext::for_controller(self.ctx.you(self.txn)?)
+            },
+        )
     }
 }
 
@@ -722,6 +678,7 @@ impl Walk<'_, '_, '_> {
                 .map_err(|_| "condition count limit".to_string())
         };
         Ok(Some(match amount {
+            Amount::History { query } => self.current_history(query)?,
             Amount::Fixed { value } => value.clone(),
             Amount::Count { set } => quantity(self.current_count(set)?)?,
             // CR 119.1: a player's life total.

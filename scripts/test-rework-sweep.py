@@ -560,6 +560,9 @@ mod tests { fn test() { let _ = Verb::Draw { amount: 2 }; } }
         world.write_text('let game = RulesTxn::with_trace(prepared, TraceMode::Off);\n'
                          'game.rules_mut().cast_history = projection.history;\n')
         self.assertEqual(guardrails(self.out)['sampled_world_shortcuts']['count'], 0)
+        world.write_text('let game = RulesTxn::with_trace(prepared, TraceMode::Off);\n'
+                         'projection.install_history(&mut self.game, &self.mapping)?;\n')
+        self.assertEqual(guardrails(self.out)['sampled_world_shortcuts']['count'], 0)
 
     def test_library_continuation_guardrail_excludes_other_commander_choices(self):
         self.write_guardrail_sources(self.out)

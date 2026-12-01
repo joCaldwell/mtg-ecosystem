@@ -437,7 +437,7 @@ fn condition_holds(
             }
             // Turn history, opponents' boards, names and life are not
             // planned from the view: the source stays out of the plan.
-            C::TurnHistory { .. }
+            C::History { .. }
             | C::BoardCountComparison(_)
             | C::OpponentControls { .. }
             | C::SharedName { .. }

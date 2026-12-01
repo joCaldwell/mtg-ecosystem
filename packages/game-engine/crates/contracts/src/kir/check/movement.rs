@@ -96,7 +96,7 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::NotColor { .. }
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
-        | Atom::ControllerTookSourceCombatDamage {}
+        | Atom::History { .. }
         | Atom::Tapped
         | Atom::Untapped
         | Atom::Attacking
@@ -126,14 +126,10 @@ fn amount_names(amount: &Amount, named: Ref) -> bool {
             minuend,
             subtrahend,
         } => amount_names(minuend, named) || amount_names(subtrahend, named),
-        Amount::Devotion { player, .. }
-        | Amount::LifeOf { player }
-        | Amount::CommandZoneCasts { player }
-        | Amount::TurnCasts { player, .. }
-        | Amount::OtherCastsManaValue { caster: player } => player_names(player, named),
+        Amount::Devotion { player, .. } | Amount::LifeOf { player } => player_names(player, named),
         Amount::UpkeepsInControl { object, player } => {
             *object == named || player_names(player, named)
         }
-        Amount::Fixed { .. } | Amount::OpponentsAttacked {} | Amount::CountPlayers { .. } => false,
+        Amount::Fixed { .. } | Amount::History { .. } | Amount::CountPlayers { .. } => false,
     }
 }

@@ -58,14 +58,18 @@ impl RulesTxn {
         alternative_cost_in_zone(definition, zone, ordinary_graveyard).filter(|cost| {
             cost.identity != mtg_contracts::SPECTACLE_COST
                 || self
-                    .state
-                    .rules
-                    .cast_history
-                    .iter()
-                    .enumerate()
-                    .any(|(seat, row)| {
-                        seat != player.0 as usize && row.life_lost > Quantity::zero()
-                    })
+                    .read_history(
+                        &mtg_contracts::kir::HistoryQuery {
+                            aggregate: mtg_contracts::kir::HistoryAggregate::Exists {},
+                            ..mtg_contracts::kir::HistoryQuery::count(
+                                mtg_contracts::kir::HistoryWindow::Turn,
+                                mtg_contracts::kir::HistoryEvent::Life { gain: false },
+                                mtg_contracts::kir::HistoryPlayer::Opponents,
+                            )
+                        },
+                        history_query::HistoryContext::for_controller(player),
+                    )
+                    .is_ok_and(|count| count > Quantity::zero())
         })
     }
 

@@ -1,4 +1,5 @@
 use super::*;
+use history_query::{HistoryFact, HistoryId};
 use mtg_contracts::kir::{ActivationCondition, Cond as KirCond};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +65,7 @@ impl RulesTxn {
     pub(super) fn validate_activation_condition_check(
         &self,
         player: PlayerId,
+        source: ObjectId,
         condition: Option<&KirCond>,
         check: Option<&ConditionEvidence>,
     ) -> Result<(), String> {
@@ -76,7 +78,7 @@ impl RulesTxn {
         ActivationCondition::of(condition).map_err(|_| invalid())?;
         let ctx = CondCtx::Activation {
             player,
-            source: None,
+            source: Some(source),
         };
         if !check.passed
             || self
@@ -206,7 +208,7 @@ impl RulesTxn {
         // The activated face, fixed as the ability was put on the stack.
         let entry = self.entry(stack_id)?;
         let face = entry.source_face;
-        let from_graveyard = matches!(entry.cast_from, Zone::Graveyard { .. });
+        let from = entry.cast_from;
         if let Some(limit) = self.activation_limit(source, face, ability)?
             && self.current(source).is_ok()
         {
@@ -224,10 +226,12 @@ impl RulesTxn {
         }
         // CR 602.2b: count completed activations, even if a cost moved the
         // card out of the graveyard. The announcement pins the original zone.
-        if from_graveyard {
-            let count = &mut self.rules_mut().cast_history[player.0 as usize].graveyard_activations;
-            *count = count.checked_add(1).ok_or("turn history count limit")?;
-        }
+        let record = self.history_record(
+            HistoryId::Activation(stack_id),
+            player,
+            HistoryFact::Activated { from },
+        );
+        self.rules_mut().history.push(record);
         self.record_event(Event::AbilityActivated {
             stack_id,
             source,

@@ -1,0 +1,864 @@
+//! Semantic history from committed occurrences, independent of the trace.
+//! CR 400.7d, 500.7, 506.1, 601.2i, 603.4, 608.2h, 903.8.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+use crate::engine::publish::stored_history::StoredRow;
+use mtg_contracts::kir::{
+    HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryEvent, HistoryField, HistoryPhase,
+    HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone, Pred, Ref,
+};
+
+/// Cast and activation IDs are allocated at announcement. Only completed
+/// announcements enter the ledger. Actual members use the settlement IDs.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryId {
+    Actual(EventId),
+    Declaration(EventId),
+    Cast(StackId),
+    Activation(StackId),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryRecord {
+    pub id: HistoryId,
+    pub turn: u64,
+    pub combat: Option<u64>,
+    pub player: PlayerId,
+    pub fact: HistoryFact,
+}
+
+/// The characteristic and identity fields available to history predicates.
+/// Event witnesses and reversible costs keep their own full before-state rows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryAppearance {
+    /// Absent for a public historical appearance with no live sampled incarnation.
+    pub object: Option<ObjectId>,
+    pub zone: Zone,
+    pub controller: PlayerId,
+    #[serde(default, skip_serializing_if = "state::is_zero_count")]
+    pub transforms: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub face_down: bool,
+    pub characteristics: Characteristics,
+}
+
+impl From<&ObjectBefore> for HistoryAppearance {
+    fn from(facts: &ObjectBefore) -> Self {
+        Self {
+            object: Some(facts.object),
+            zone: facts.zone,
+            controller: facts.controller,
+            transforms: facts.transforms,
+            face_down: facts.face_down,
+            characteristics: facts.characteristics.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "fact", rename_all = "snake_case", deny_unknown_fields)]
+pub enum HistoryFact {
+    Cast {
+        cast: Box<HistoryCastFacts>,
+    },
+    Activated {
+        from: Zone,
+    },
+    Moved {
+        from: Option<Zone>,
+        to: Option<Zone>,
+        appearance: Box<HistoryAppearance>,
+    },
+    Declared {
+        role: HistoryCombatRole,
+        participant: Box<HistoryAppearance>,
+        defender: Option<PlayerId>,
+    },
+    Damaged {
+        source: Box<HistoryAppearance>,
+        combat: bool,
+        amount: Quantity,
+    },
+    Life {
+        gain: bool,
+        amount: Quantity,
+    },
+    Drew {},
+    Discarded {
+        cycled: bool,
+    },
+    CreatedToken {},
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryCastFacts {
+    pub spell: Box<HistoryAppearance>,
+    pub from: Zone,
+    pub step: TurnStep,
+    pub active: PlayerId,
+    pub mana_value: Quantity,
+    pub spent: BTreeMap<Color, Quantity>,
+    pub paid_costs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spend_triggers: Vec<SpendTriggerUnits>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpendTriggerUnits {
+    pub end: u32,
+    pub source: ObjectId,
+    pub ability: u32,
+}
+
+impl HistoryCastFacts {
+    pub(super) fn spend_trigger(&self, unit: u32) -> Option<&SpendTriggerUnits> {
+        self.spend_triggers.iter().find(|entry| unit < entry.end)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryLedger {
+    pub records: Shared<Vec<StoredRow<HistoryRecord>>>,
+    /// Unique batch identity of the current beginning-of-combat event.
+    pub combat: Option<u64>,
+}
+
+impl HistoryLedger {
+    pub fn push(&mut self, record: HistoryRecord) {
+        self.records.push(StoredRow::new(record));
+    }
+
+    pub(super) fn rotate(&mut self, turn: u64) {
+        self.records
+            .retain(|record| record.turn >= turn.saturating_sub(1));
+        self.combat = None;
+    }
+
+    pub(super) fn cast(&self, id: StackId) -> Option<&HistoryCastFacts> {
+        self.records
+            .iter()
+            .rev()
+            .find_map(|record| match &record.fact {
+                HistoryFact::Cast { cast } if record.id == HistoryId::Cast(id) => {
+                    Some(cast.as_ref())
+                }
+                _ => None,
+            })
+    }
+
+    pub(super) fn charge(&self) -> usize {
+        self.records.iter().fold(0usize, |total, record| {
+            total.saturating_add(record.bytes().map_or(usize::MAX, <[u8]>::len))
+        })
+    }
+}
+
+pub(super) struct HistoryContext<'a> {
+    pub controller: PlayerId,
+    pub source: Option<ObjectId>,
+    pub candidate_controller: Option<PlayerId>,
+    pub event_player: Option<PlayerId>,
+    pub event: Option<&'a HistoryId>,
+    pub cast: Option<StackId>,
+    pub staged_cast: Option<&'a StackInstance>,
+}
+
+impl HistoryContext<'_> {
+    pub(super) fn for_controller(controller: PlayerId) -> Self {
+        Self {
+            controller,
+            source: None,
+            candidate_controller: None,
+            event_player: None,
+            event: None,
+            cast: None,
+            staged_cast: None,
+        }
+    }
+
+    fn player_matches(&self, selection: HistoryPlayer, player: PlayerId) -> bool {
+        match selection {
+            HistoryPlayer::Any => true,
+            HistoryPlayer::Controller => player == self.controller,
+            // CR 800.4a: a departed seat's recorded action still happened.
+            HistoryPlayer::Opponents => player != self.controller,
+            HistoryPlayer::EventPlayer => Some(player) == self.event_player,
+            HistoryPlayer::CandidateController => Some(player) == self.candidate_controller,
+        }
+    }
+}
+
+impl RulesTxn {
+    fn validate_history_appearance(
+        &self,
+        fact: &HistoryAppearance,
+        turn: u64,
+    ) -> Result<(), String> {
+        let Some(object) = fact.object else {
+            return if self
+                .sampled_history_origin
+                .is_some_and(|origin| turn <= origin)
+                && !fact.face_down
+                && fact.transforms == 0
+            {
+                Ok(())
+            } else {
+                Err("snapshot history appearance has no object identity".into())
+            };
+        };
+        self.validate_characteristic_identity(
+            object,
+            fact.transforms,
+            fact.face_down,
+            fact.zone,
+            &fact.characteristics,
+        )
+    }
+
+    pub(super) fn validate_history(&self) -> Result<(), String> {
+        let rules = &self.state.rules;
+        let history = &rules.history;
+        let turn = rules.turn.number;
+        let valid_player = |id: PlayerId| usize::from(id.0) < rules.players.len();
+        let positive = |amount: &Quantity| !amount.is_negative() && *amount != Quantity::zero();
+        let invalid = || "snapshot history occurrence invariant".to_owned();
+        if history
+            .combat
+            .is_some_and(|id| id >= rules.next_batch_id || rules.turn.step.phase() != Phase::Combat)
+        {
+            return Err(invalid());
+        }
+        let mut previous_turn = turn.saturating_sub(1);
+        let mut seen = BTreeSet::new();
+        for record in history.records.iter() {
+            if record.turn < previous_turn || record.turn > turn || !valid_player(record.player) {
+                return Err(invalid());
+            }
+            previous_turn = record.turn;
+            if record.combat.is_some_and(|id| id >= rules.next_batch_id) {
+                return Err(invalid());
+            }
+            let valid = match (&record.id, &record.fact) {
+                (HistoryId::Cast(id), HistoryFact::Cast { cast }) => {
+                    self.validate_history_appearance(&cast.spell, record.turn)?;
+                    if let Some(units) = cast.spend_triggers.last() {
+                        let mut spent_total = Quantity::zero();
+                        for value in cast.spent.values() {
+                            spent_total.add(value);
+                        }
+                        if Quantity::from_u64(u64::from(units.end)) > spent_total {
+                            return Err(
+                                "snapshot mana trigger units exceed committed payment".into()
+                            );
+                        }
+                    }
+                    id.0 < rules.next_stack_id
+                        && cast.spell.zone == Zone::Stack
+                        && cast.spell.controller == record.player
+                        && valid_player(cast.active)
+                        && !cast.mana_value.is_negative()
+                        && cast.spent.values().all(|value| !value.is_negative())
+                        && {
+                            let mut start = 0;
+                            cast.spend_triggers.iter().all(|units| {
+                                let valid = units.end > start
+                                    && self
+                                        .face_definition(units.source.card, units.source.face)
+                                        .ok()
+                                        .and_then(|face| face.triggered.get(units.ability as usize))
+                                        .is_some_and(|trigger| {
+                                            matches!(
+                                                trigger.condition.pattern(),
+                                                mtg_contracts::kir::EventPattern::ManaSpent { .. }
+                                            )
+                                        });
+                                start = units.end;
+                                valid
+                            })
+                        }
+                        && seen.insert((&record.id, 0))
+                }
+                (HistoryId::Activation(id), HistoryFact::Activated { .. }) => {
+                    id.0 < rules.next_stack_id && seen.insert((&record.id, 0))
+                }
+                (
+                    HistoryId::Declaration(id),
+                    HistoryFact::Declared {
+                        role,
+                        participant,
+                        defender,
+                    },
+                ) => {
+                    self.validate_history_appearance(participant, record.turn)?;
+                    record
+                        .combat
+                        .is_some_and(|batch| batch <= id.occurrence.batch)
+                        && id.occurrence.batch < rules.next_batch_id
+                        && participant.zone == Zone::Battlefield
+                        && participant.controller == record.player
+                        && *role != HistoryCombatRole::Either
+                        && defender.is_none_or(|player| {
+                            *role == HistoryCombatRole::Attacker && valid_player(player)
+                        })
+                        && seen.insert((&record.id, 0))
+                }
+                (HistoryId::Actual(id), fact) if id.occurrence.batch < rules.next_batch_id => {
+                    let kind = match fact {
+                        HistoryFact::Moved {
+                            from,
+                            to,
+                            appearance,
+                        } if (from == &Some(Zone::Battlefield))
+                            != (to == &Some(Zone::Battlefield))
+                            && appearance.zone == Zone::Battlefield
+                            && appearance.controller == record.player =>
+                        {
+                            self.validate_history_appearance(appearance, record.turn)?;
+                            0
+                        }
+                        HistoryFact::Damaged { source, amount, .. } if positive(amount) => {
+                            self.validate_history_appearance(source, record.turn)?;
+                            1
+                        }
+                        HistoryFact::Life { amount, .. } if positive(amount) => 2,
+                        HistoryFact::Drew {} => 3,
+                        HistoryFact::Discarded { .. } => 4,
+                        HistoryFact::CreatedToken {} => 5,
+                        _ => return Err(invalid()),
+                    };
+                    seen.insert((&record.id, kind))
+                }
+                _ => false,
+            };
+            if !valid {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_stack_cast_history(&self, entry: &StackInstance) -> Result<(), String> {
+        if !entry.kind.is_spell() {
+            return Ok(());
+        }
+        let cast = self.state.rules.history.cast(entry.id);
+        let valid = if entry.paid.is_none() || self.is_spell_copy(entry) {
+            cast.is_none()
+        } else {
+            cast.is_some_and(|cast| {
+                entry.source.is_some()
+                    && entry.source == cast.spell.object
+                    && entry.controller == cast.spell.controller
+                    && entry.cast_from == cast.from
+                    && entry
+                        .selected_additional_costs
+                        .as_deref()
+                        .unwrap_or_default()
+                        == cast.paid_costs
+                    && self
+                        .stack_mana_value(entry)
+                        .is_ok_and(|amount| amount == cast.mana_value)
+            })
+        };
+        if !valid {
+            return Err("snapshot history occurrence invariant".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn history_record(
+        &self,
+        id: HistoryId,
+        player: PlayerId,
+        fact: HistoryFact,
+    ) -> HistoryRecord {
+        HistoryRecord {
+            id,
+            turn: self.state.rules.turn.number,
+            combat: self.state.rules.history.combat,
+            player,
+            fact,
+        }
+    }
+
+    pub(super) fn record_cast_history(
+        &mut self,
+        entry: &StackInstance,
+        unrestricted: &BTreeMap<Color, Quantity>,
+        spent_units: &[RestrictedMana],
+    ) -> Result<(), String> {
+        let mut spent = unrestricted.clone();
+        let mut spend_triggers = Vec::new();
+        let mut end = 0u32;
+        for entry in spent_units {
+            spent.entry(entry.color).or_default().add(&entry.amount);
+            if let Some((ability, origin)) = entry.restriction.spend_trigger() {
+                end = end
+                    .checked_add(entry.amount.to_u32().ok_or("mana-spent unit count limit")?)
+                    .ok_or("mana-spent unit count limit")?;
+                spend_triggers.push(SpendTriggerUnits {
+                    end,
+                    source: ObjectId {
+                        card: CardId(origin.card),
+                        incarnation: origin.incarnation,
+                        face: origin.face,
+                    },
+                    ability,
+                });
+            }
+        }
+        let mut cast = self.history_cast_facts(entry, spent, true)?;
+        cast.spend_triggers = spend_triggers;
+        let record = self.history_record(
+            HistoryId::Cast(entry.id),
+            entry.controller,
+            HistoryFact::Cast {
+                cast: Box::new(cast),
+            },
+        );
+        self.rules_mut().history.push(record);
+        Ok(())
+    }
+
+    fn history_cast_facts(
+        &self,
+        entry: &StackInstance,
+        spent: BTreeMap<Color, Quantity>,
+        completed: bool,
+    ) -> Result<HistoryCastFacts, String> {
+        Ok(HistoryCastFacts {
+            spell: Box::new(HistoryAppearance::from(
+                &self.object_before(entry.source_id()?)?,
+            )),
+            from: entry.cast_from,
+            step: self.state.rules.turn.step,
+            active: self.state.rules.turn_owner,
+            mana_value: if completed {
+                self.stack_mana_value(entry)?
+            } else {
+                Quantity::zero()
+            },
+            spent,
+            paid_costs: if completed {
+                entry.selected_additional_costs.clone().unwrap_or_default()
+            } else {
+                vec![]
+            },
+            spend_triggers: vec![],
+        })
+    }
+
+    pub(super) fn read_history(
+        &self,
+        query: &HistoryQuery,
+        context: HistoryContext<'_>,
+    ) -> Result<Quantity, String> {
+        let rules = &self.state.rules;
+        if query.window == HistoryWindow::Game {
+            if !query.command_zone_casts() {
+                return Err("history game aggregate has no retained summary".into());
+            }
+            // CR 903.8: the game summary and the tax use the same keyed facts.
+            return Ok(rules.commanders.casts_from_command(context.controller));
+        }
+
+        let staged;
+        let (records, turn, combat) = match query.window {
+            HistoryWindow::CastInProgress => {
+                let entry = context
+                    .staged_cast
+                    .ok_or("history requires an announced cast")?;
+                let cast = self.history_cast_facts(entry, BTreeMap::new(), false)?;
+                staged = StoredRow::new(self.history_record(
+                    HistoryId::Cast(entry.id),
+                    entry.controller,
+                    HistoryFact::Cast {
+                        cast: Box::new(cast),
+                    },
+                ));
+                (std::slice::from_ref(&staged), staged.turn, None)
+            }
+            HistoryWindow::EventPrefix => {
+                let anchor = context.event.ok_or("history requires an event position")?;
+                let at = rules
+                    .history
+                    .records
+                    .iter()
+                    .rposition(|row| &row.id == anchor)
+                    .ok_or("history event position was not retained")?;
+                (
+                    &rules.history.records[..=at],
+                    rules.history.records[at].turn,
+                    None,
+                )
+            }
+            HistoryWindow::PreviousTurn => (
+                &rules.history.records[..],
+                rules.turn.number.saturating_sub(1),
+                None,
+            ),
+            HistoryWindow::Combat => {
+                let Some(combat) = rules.history.combat else {
+                    return Ok(Quantity::zero());
+                };
+                (&rules.history.records[..], rules.turn.number, Some(combat))
+            }
+            HistoryWindow::Turn | HistoryWindow::CommittedCast => {
+                (&rules.history.records[..], rules.turn.number, None)
+            }
+            HistoryWindow::Game => unreachable!("game summary handled above"),
+        };
+
+        let mut total = Quantity::zero();
+        let mut by_player = [0u64; 4];
+        let mut defenders = BTreeSet::new();
+        for record in records {
+            if query.window == HistoryWindow::CommittedCast {
+                if !matches!(record.id, HistoryId::Cast(id) if Some(id) == context.cast) {
+                    continue;
+                }
+            } else if record.turn != turn || combat.is_some_and(|id| record.combat != Some(id)) {
+                continue;
+            }
+            if !context.player_matches(query.player, record.player)
+                || !self.history_matches(&query.event, record, &context)
+            {
+                continue;
+            }
+            match &query.aggregate {
+                HistoryAggregate::Exists {} => return Ok(1.into()),
+                HistoryAggregate::Count {} => total.add(&1.into()),
+                HistoryAggregate::Sum { field } => total.add(&record.field(*field)?),
+                HistoryAggregate::MaxCountPerPlayer {} => {
+                    let count = by_player
+                        .get_mut(record.player.0 as usize)
+                        .ok_or("invalid history seat")?;
+                    *count = count.checked_add(1).ok_or("history count overflow")?;
+                }
+                HistoryAggregate::DistinctDefenders {} => {
+                    if let HistoryFact::Declared {
+                        defender: Some(player),
+                        ..
+                    } = record.fact
+                        && self.is_live(player)
+                    {
+                        defenders.insert(player);
+                    }
+                }
+            }
+        }
+        Ok(match query.aggregate {
+            HistoryAggregate::DistinctDefenders {} => Quantity::from_u64(defenders.len() as u64),
+            HistoryAggregate::MaxCountPerPlayer {} => {
+                Quantity::from_u64(by_player.into_iter().max().unwrap_or(0))
+            }
+            _ => total,
+        })
+    }
+
+    fn history_matches(
+        &self,
+        event: &HistoryEvent,
+        record: &HistoryRecord,
+        context: &HistoryContext<'_>,
+    ) -> bool {
+        let actor = record.player;
+        let appearance_holds = |filter: &Pred, appearance: &HistoryAppearance| {
+            // CR 701.27: transforming changes the face, not the incarnation.
+            let same_incarnation = |id: ObjectId| ObjectId {
+                face: CardFace::Front,
+                ..id
+            };
+            triggers::predicate_holds(
+                filter,
+                appearance.object.map(same_incarnation),
+                &|r| {
+                    (r == &Ref::Source)
+                        .then_some(context.source.map(same_incarnation))
+                        .flatten()
+                },
+                &|atom| atom.matches_characteristics(&appearance.characteristics) == Some(true),
+            )
+        };
+        match (event, &record.fact) {
+            (HistoryEvent::Cast { filter }, HistoryFact::Cast { cast }) => {
+                let HistoryCast {
+                    from,
+                    spell,
+                    phase,
+                    own_turn,
+                    paid_cost,
+                    exclude_invocation,
+                } = filter;
+                from.is_none_or(|zone| zone_matches(zone, Some(cast.from), actor))
+                    && phase.is_none_or(|phase| phase_matches(phase, cast.step.phase()))
+                    && (!own_turn || cast.active == actor)
+                    && paid_cost
+                        .as_ref()
+                        .is_none_or(|identity| cast.paid_costs.contains(identity))
+                    && (!exclude_invocation
+                        || !matches!(record.id, HistoryId::Cast(id) if Some(id) == context.cast))
+                    && appearance_holds(spell, &cast.spell)
+            }
+            (HistoryEvent::Activate { from }, HistoryFact::Activated { from: actual }) => {
+                zone_matches(*from, Some(*actual), actor)
+            }
+            (
+                HistoryEvent::Move { from, to, object },
+                HistoryFact::Moved {
+                    from: prior,
+                    to: current,
+                    appearance,
+                },
+            ) => {
+                zone_matches(*from, *prior, actor)
+                    && zone_matches(*to, *current, actor)
+                    && appearance_holds(object, appearance)
+            }
+            (
+                HistoryEvent::CombatDeclaration {
+                    role,
+                    participant,
+                    defender,
+                },
+                HistoryFact::Declared {
+                    role: actual_role,
+                    participant: appearance,
+                    defender: attacked,
+                },
+            ) => {
+                (*role == HistoryCombatRole::Either || role == actual_role)
+                    && defender.is_none_or(|selector| {
+                        attacked.is_some_and(|player| context.player_matches(selector, player))
+                    })
+                    && appearance_holds(participant, appearance)
+            }
+            (
+                HistoryEvent::Damage { source, combat },
+                HistoryFact::Damaged {
+                    source: facts,
+                    combat: actual_combat,
+                    ..
+                },
+            ) => (!combat || *actual_combat) && appearance_holds(source, facts),
+            (HistoryEvent::Life { gain }, HistoryFact::Life { gain: actual, .. }) => gain == actual,
+            (HistoryEvent::Draw {}, HistoryFact::Drew {})
+            | (HistoryEvent::CreateToken {}, HistoryFact::CreatedToken {}) => true,
+            (HistoryEvent::Discard { cycled }, HistoryFact::Discarded { cycled: actual }) => {
+                !cycled || *actual
+            }
+            _ => false,
+        }
+    }
+}
+
+impl HistoryRecord {
+    fn field(&self, field: HistoryField) -> Result<Quantity, String> {
+        match (field, &self.fact) {
+            (
+                HistoryField::Amount {},
+                HistoryFact::Life { amount, .. } | HistoryFact::Damaged { amount, .. },
+            ) => Ok(amount.clone()),
+            (HistoryField::ManaValue {}, HistoryFact::Cast { cast }) => Ok(cast.mana_value.clone()),
+            (HistoryField::ManaSpent { color }, HistoryFact::Cast { cast }) => {
+                Ok(cast.spent.get(&color).cloned().unwrap_or_default())
+            }
+            _ => Err("history occurrence has no selected numeric field".into()),
+        }
+    }
+}
+
+#[cfg(all(test, feature = "testkit"))]
+mod tests {
+    use super::*;
+    use crate::testkit::{Board, Driver, FixtureCatalog, assert_recoverable};
+
+    #[test]
+    fn staged_phase_and_committed_mana_follow_the_exact_cast() {
+        for (payment, expected_colorless) in [(None, 0), (Some(1), 0), (Some(2), 1)] {
+            let mut game = Game::new(
+                Board::new(FixtureCatalog::Witness.get().clone(), "exact-cast-history")
+                    .seats(2)
+                    .step(TurnStep::PrecombatMain)
+                    .permanent_or_hand("Sol Ring", 0, 0, true)
+                    .permanent_or_hand("Forest", 0, 0, false)
+                    .permanent_or_hand("Sol Ring", 0, 0, false)
+                    .libraries("Forest", 4)
+                    .prepare(),
+            );
+            let controller = PlayerId(0);
+            let mut phase = HistoryQuery::casts(
+                HistoryWindow::CastInProgress,
+                HistoryPlayer::Controller,
+                HistoryCast {
+                    phase: Some(HistoryPhase::Main),
+                    own_turn: true,
+                    ..HistoryCast::default()
+                },
+            );
+            phase.check().unwrap();
+            let mut mana = HistoryQuery {
+                aggregate: HistoryAggregate::Sum {
+                    field: HistoryField::ManaSpent { color: Color::C },
+                },
+                ..HistoryQuery::own_cast()
+            };
+            mana.check().unwrap();
+
+            Driver::cast(&mut game, CardId(0));
+            Driver::request(&mut game, u64::MAX);
+            let entry = game.state.rules.stack.last().unwrap();
+            let cast = entry.id;
+            let staged = HistoryContext {
+                staged_cast: Some(entry),
+                ..HistoryContext::for_controller(controller)
+            };
+            assert_eq!(game.read_history(&phase, staged).unwrap(), 1.into());
+            let context = || HistoryContext {
+                cast: Some(cast),
+                ..HistoryContext::for_controller(controller)
+            };
+            phase.window = HistoryWindow::CommittedCast;
+            assert_eq!(game.read_history(&phase, context()).unwrap(), 0.into());
+
+            Driver::pay(&mut game, &payment.into_iter().collect::<Vec<_>>());
+            Driver::request(&mut game, u64::MAX);
+            assert_eq!(
+                game.read_history(&phase, context()).unwrap(),
+                i64::from(payment.is_some()).into()
+            );
+            assert_eq!(
+                game.read_history(&mana, context()).unwrap(),
+                expected_colorless.into()
+            );
+            mana.window = HistoryWindow::CastInProgress;
+            assert!(mana.check().is_err(), "staged casts have no paid mana");
+            assert_recoverable((&game).into());
+            if payment.is_some() {
+                // An additional turn of the same player has its own turn number
+                // (CR 500.7). These reads depend on that number, not seat order.
+                let same_owner = game.state.rules.turn_owner;
+                let next = game.state.rules.turn.number + 1;
+                let mut prior = HistoryQuery::casts(
+                    HistoryWindow::PreviousTurn,
+                    HistoryPlayer::Controller,
+                    HistoryCast::default(),
+                );
+                let rules = game.rules_mut();
+                rules.turn.number = next;
+                rules.history.rotate(next);
+                assert_eq!(game.state.rules.turn_owner, same_owner);
+                assert_eq!(game.read_history(&prior, context()).unwrap(), 1.into());
+                prior.window = HistoryWindow::Turn;
+                assert_eq!(game.read_history(&prior, context()).unwrap(), 0.into());
+            }
+        }
+    }
+
+    #[test]
+    fn combat_history_contains_attackers_and_blockers_until_combat_ends() {
+        let mut game = Game::new(
+            Board::new(
+                FixtureCatalog::Witness.get().clone(),
+                "combat-window-history",
+            )
+            .seats(2)
+            .step(TurnStep::BeginningCombat)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .libraries("Forest", 4)
+            .prepare(),
+        );
+        let attacker = Driver::object(&game, 0);
+        let blocker = Driver::object(&game, 1);
+        let mut query = HistoryQuery::count(
+            HistoryWindow::Combat,
+            HistoryEvent::CombatDeclaration {
+                role: HistoryCombatRole::Either,
+                participant: Pred::source(),
+                defender: None,
+            },
+            HistoryPlayer::Any,
+        );
+        query.check().unwrap();
+        let context = |source| HistoryContext {
+            source: Some(source),
+            ..HistoryContext::for_controller(PlayerId(0))
+        };
+        loop {
+            let decision = Driver::request(&mut game, 1);
+            if game.state.rules.turn.step == TurnStep::EndCombat {
+                break;
+            }
+            let answer = match decision.reason {
+                Reason::Priority => decision
+                    .pick_one(&Candidate::Action {
+                        action: Action::Pass,
+                    })
+                    .unwrap(),
+                Reason::Attackers => decision.attack(vec![(attacker, PlayerId(1))]),
+                Reason::Blockers => decision.block(vec![(blocker, attacker)]),
+                reason => panic!("unexpected combat decision: {reason:?}"),
+            };
+            game.respond(decision.player, decision.id, answer).unwrap();
+        }
+        assert_eq!(
+            game.read_history(&query, context(attacker)).unwrap(),
+            1.into()
+        );
+        assert_eq!(
+            game.read_history(&query, context(blocker)).unwrap(),
+            1.into()
+        );
+        while game.state.rules.turn.step == TurnStep::EndCombat {
+            Driver::pass(&mut game);
+            Driver::request(&mut game, 1);
+        }
+        assert_eq!(
+            game.read_history(&query, context(attacker)).unwrap(),
+            0.into()
+        );
+        query.window = HistoryWindow::Turn;
+        assert_eq!(
+            game.read_history(&query, context(attacker)).unwrap(),
+            1.into()
+        );
+        assert_recoverable((&game).into());
+    }
+}
+
+fn zone_matches(zone: HistoryZone, actual: Option<Zone>, actor: PlayerId) -> bool {
+    match (zone, actual) {
+        (HistoryZone::Any, _)
+        | (HistoryZone::Battlefield, Some(Zone::Battlefield))
+        | (HistoryZone::Hand, Some(Zone::Hand { .. }))
+        | (HistoryZone::Graveyard, Some(Zone::Graveyard { .. }))
+        | (HistoryZone::Exile, Some(Zone::Exile))
+        | (HistoryZone::Command, Some(Zone::Command { .. })) => true,
+        (HistoryZone::OwnHand, Some(Zone::Hand { owner })) => owner == actor,
+        _ => false,
+    }
+}
+
+fn phase_matches(phase: HistoryPhase, actual: Phase) -> bool {
+    matches!(
+        (phase, actual),
+        (HistoryPhase::Beginning, Phase::Beginning)
+            | (
+                HistoryPhase::PrecombatMain | HistoryPhase::Main,
+                Phase::PrecombatMain
+            )
+            | (
+                HistoryPhase::PostcombatMain | HistoryPhase::Main,
+                Phase::PostcombatMain
+            )
+            | (HistoryPhase::Combat, Phase::Combat)
+            | (HistoryPhase::Ending, Phase::Ending)
+    )
+}

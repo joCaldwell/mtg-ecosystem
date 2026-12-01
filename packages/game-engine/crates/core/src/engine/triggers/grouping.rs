@@ -237,7 +237,7 @@ impl RulesTxn {
         }
     }
 
-    pub(super) fn settled_damage_source(
+    pub(in crate::engine) fn settled_damage_source(
         &self,
         damage: &ActualDamage,
     ) -> Result<Option<Box<ObjectBefore>>, String> {
@@ -248,7 +248,7 @@ impl RulesTxn {
             .transpose()
     }
 
-    pub(super) fn frozen_event_fact<'a>(&self, facts: &'a ObjectBefore) -> Frozen<'a> {
+    pub(in crate::engine) fn frozen_event_fact<'a>(&self, facts: &'a ObjectBefore) -> Frozen<'a> {
         Frozen {
             facts,
             token: self.state.rules.tokens.contains_key(&facts.object.card),

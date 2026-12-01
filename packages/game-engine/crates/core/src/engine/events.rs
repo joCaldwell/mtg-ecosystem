@@ -2942,9 +2942,6 @@ impl RulesTxn {
                         self.apply_occurrence(&ProposedEvent::Tap { object: *object })?;
                     }
                 }
-                if !attacks.is_empty() {
-                    self.rules_mut().cast_history[player.0 as usize].attacked = true;
-                }
                 self.rules_mut().combat_declared = !attacks.is_empty();
                 let mut defenders: Vec<_> = attacks
                     .iter()
@@ -3219,6 +3216,7 @@ impl RulesTxn {
                 // ends, before the separately budgeted postcombat entry unit.
                 if self.state.rules.turn.step == TurnStep::EndCombat {
                     self.clear_combat();
+                    self.rules_mut().history.combat = None;
                 }
                 // CR 503.1a, 702.30a: count each player's upkeeps as they begin.
                 if next.step == TurnStep::Upkeep && next.step != self.state.rules.turn.step {
@@ -3232,8 +3230,8 @@ impl RulesTxn {
                     self.rules_mut().mana_ability_uses.clear();
                     self.rules_mut().activation_uses.clear();
                     self.rules_mut().trigger_uses.clear();
-                    self.rules_mut().cast_history =
-                        std::array::from_fn(|_| triggers::TurnCastHistory::default());
+                    self.rules_mut().history.rotate(next.number);
+                    self.rules_mut().play_permission_uses = std::array::from_fn(|_| vec![]);
                     let active = self.state.rules.active;
                     for o in self.rules_mut().objects.values_mut() {
                         if o.zone == Zone::Battlefield && Some(o.controller) == active {

@@ -63,6 +63,7 @@ impl Game {
             return Err("snapshot version/build/catalog/profile/hash mismatch".into());
         }
         let game = RulesTxn {
+            sampled_history_origin: None,
             opening_library_sizes: prepared.config.initial_library_sizes(),
             definition_index: RulesTxn::definition_index(&prepared.catalog, &s.state.rules.cards),
             prepared: Arc::new(prepared),

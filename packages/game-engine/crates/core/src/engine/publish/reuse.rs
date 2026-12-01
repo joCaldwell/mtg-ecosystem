@@ -164,7 +164,8 @@ impl Published {
             monarch,
             turn,
             original_seating,
-            cast_history,
+            play_permission_uses,
+            history,
             commanders,
             commander_returns,
             linked_exile: _,
@@ -221,7 +222,8 @@ impl Published {
             && *simultaneous_losses == was.simultaneous_losses
             && *losing_players == was.losing_players
             && *original_seating == was.original_seating
-            && *cast_history == was.cast_history
+            && *play_permission_uses == was.play_permission_uses
+            && *history == was.history
             && *detached == was.detached
             && *next_effect_id == was.next_effect_id
             && *next_damage_transaction_id == was.next_damage_transaction_id

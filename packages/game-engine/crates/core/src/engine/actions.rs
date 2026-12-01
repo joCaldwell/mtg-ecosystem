@@ -620,6 +620,7 @@ impl RulesTxn {
             self.validate_activated_entry(entry, *ability, source_handles)?;
             self.validate_activation_condition_check(
                 entry.controller,
+                entry.source_id()?,
                 self.activated_condition(entry.source_id()?, entry.source_face, *ability)?
                     .as_ref(),
                 condition.as_ref(),

@@ -101,20 +101,23 @@ fn spell_costs(p: &SpellProgram, context: Context) -> bool {
 /// program targets, so it cannot admit a target in a cost-gated branch
 /// (CR 601.2c, 702.33d).
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a String>) -> Result<(), String> {
-    fn cond<'a>(c: &'a kir::Cond, out: &mut Vec<&'a String>) {
+fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<(), String> {
+    fn cond<'a>(c: &'a kir::Cond, out: &mut Vec<&'a str>) {
         match c {
-            kir::Cond::CostPaid { identity } => out.push(identity),
+            kir::Cond::Compare { .. } => {
+                if let Some(identity) =
+                    kir::HistoryQuery::compared(c).and_then(|(query, _, _)| query.paid_identity())
+                {
+                    out.push(identity);
+                }
+            }
             kir::Cond::Not { condition } | kir::Cond::AnyPlayer { condition, .. } => {
                 cond(condition, out)
             }
             kir::Cond::All { conditions } => conditions.iter().for_each(|c| cond(c, out)),
-            kir::Cond::Compare { .. }
-            | kir::Cond::Exists { .. }
+            kir::Cond::Exists { .. }
             | kir::Cond::ActivePlayer { .. }
             | kir::Cond::Satisfies { .. }
-            | kir::Cond::CastBy { .. }
-            | kir::Cond::TurnHistory { .. }
             | kir::Cond::Measured { .. } => {}
         }
     }
@@ -364,8 +367,7 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
         Amount::Count { .. } | Amount::Greatest { .. } | Amount::Devotion { .. } => return false,
         // These amounts have no evaluator in a standalone group leaf.
         Amount::CountPlayers { .. }
-        | Amount::CommandZoneCasts { .. }
-        | Amount::TurnCasts { .. }
+        | Amount::History { .. }
         | Amount::CountChosenCreatureType { .. }
         | Amount::Total { .. }
         | Amount::Distinct { .. }
@@ -382,15 +384,13 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
         | Amount::StatOf { object, .. }
         | Amount::CountersOn { object, .. }
         | Amount::BlockersOf { object, .. } => erase_member_slot(object),
-        Amount::LifeOf { player } | Amount::OtherCastsManaValue { caster: player } => {
-            match player {
-                PlayerExpr::Is { who }
-                | PlayerExpr::ControllerOf { object: who }
-                | PlayerExpr::OwnerOf { object: who } => erase_member_slot(who),
-                PlayerExpr::EachOpponent | PlayerExpr::EachPlayer => {}
-            }
-        }
-        Amount::Fixed { .. } | Amount::OpponentsAttacked {} => {}
+        Amount::LifeOf { player } => match player {
+            PlayerExpr::Is { who }
+            | PlayerExpr::ControllerOf { object: who }
+            | PlayerExpr::OwnerOf { object: who } => erase_member_slot(who),
+            PlayerExpr::EachOpponent | PlayerExpr::EachPlayer => {}
+        },
+        Amount::Fixed { .. } => {}
     }
     true
 }
@@ -1261,13 +1261,25 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     {
         return cell("trigger", "attached_player_attacked:aura_host");
     }
-    if matches!(pattern, kir::EventPattern::SagaChapter { .. })
+    if let Some(chapter) = a.chapter
         && (d.characteristics.subtypes != ["Saga"]
+            || !matches!(pattern, kir::EventPattern::CounterThreshold {
+                object, counter: kir::CounterKind::Lore, threshold, increasing: true,
+            } if *object == kir::Pred::source() && *threshold == chapter && chapter > 0)
             || a.condition.once_each_turn()
             || a.condition.your_turn()
             || a.condition.intervening_if().is_some())
     {
         return cell("trigger", "saga_chapter:source_or_restriction");
+    }
+    if let Some(condition) = a.condition.match_if()
+        && !kir::HistoryQuery::compared(condition).is_some_and(|(query, cmp, value)| {
+            cmp == kir::Cmp::Exactly
+                && value.to_u32().is_some_and(|n| (1..=4).contains(&n))
+                && kir::HistoryQuery::event_prefix(pattern, query.player).as_ref() == Some(query)
+        })
+    {
+        return cell("trigger", "event_history_match");
     }
     if a.condition.once_each_turn()
         && pattern
@@ -1815,10 +1827,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             || c.subtypes != ["Saga"]
             || d.layout != FaceLayout::Single
             || d.back_face.is_some()
-            || !d
-                .triggered
-                .iter()
-                .any(|a| matches!(a.condition.pattern(), kir::EventPattern::SagaChapter { .. })))
+            || !d.triggered.iter().any(|a| a.chapter.is_some()))
     {
         return cell("shell", "saga");
     }
@@ -2108,7 +2117,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         .filter(|t| {
             matches!(
                 t.condition.intervening_if(),
-                Some(kir::Cond::CostPaid { .. })
+                Some(condition) if kir::HistoryQuery::compared(condition).is_some_and(|(query, _, _)| query.paid_identity().is_some())
             )
         })
         .collect::<Vec<_>>();
@@ -2761,6 +2770,7 @@ mod tests {
         let trigger = |domain: TargetDomain, instruction: Instruction| {
             with(|d| {
                 d.triggered.push(TriggeredAbility {
+                    chapter: None,
                     modal: None,
                     functioning_zone: FunctioningZone::Battlefield,
                     condition: TriggerCondition::on(kir::EventPattern::self_enters()),

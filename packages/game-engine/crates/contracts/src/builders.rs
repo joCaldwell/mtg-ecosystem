@@ -192,13 +192,15 @@ impl TriggeredAbility {
             }),
         });
         Self {
+            chapter: None,
             modal: None,
             functioning_zone: FunctioningZone::Battlefield,
             condition: TriggerCondition::Event {
                 pattern: kir::EventPattern::self_enters(),
-                intervening_if: Some(kir::Cond::CostPaid {
-                    identity: EVOKE_COST.into(),
-                }),
+                intervening_if: Some(
+                    kir::HistoryQuery::paid_cost(EVOKE_COST).compare(kir::Cmp::AtLeast, 1.into()),
+                ),
+                match_if: None,
                 once_each_turn: false,
                 your_turn: false,
             },
@@ -237,6 +239,7 @@ impl TriggeredAbility {
             },
         });
         Self {
+            chapter: None,
             modal: None,
             functioning_zone: FunctioningZone::Battlefield,
             condition: TriggerCondition::Event {
@@ -249,6 +252,7 @@ impl TriggeredAbility {
                     cmp: kir::Cmp::AtMost,
                     right: kir::Amount::fixed(1),
                 }),
+                match_if: None,
                 once_each_turn: false,
                 your_turn: false,
             },
@@ -337,6 +341,7 @@ impl TriggeredAbility {
             }),
         });
         Self {
+            chapter: None,
             modal: None,
             functioning_zone: FunctioningZone::Battlefield,
             condition: TriggerCondition::on(kir::EventPattern::BlockingPair {
