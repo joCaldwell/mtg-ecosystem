@@ -2,8 +2,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use kir::{
-    Allowance, Change, CombatRequirement, Cond, HandSizeChange, Scope,
-    SpellCostChange, StaticRule, ZoneExpr,
+    Allowance, Change, CombatRequirement, Cond, HandSizeChange, Scope, SpellCostChange, StaticRule,
+    ZoneExpr,
 };
 
 fn gap(code: &str) -> Failure {

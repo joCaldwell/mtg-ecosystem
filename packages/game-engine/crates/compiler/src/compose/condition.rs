@@ -44,7 +44,11 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
             C::Attacked(_) | C::LifeChange(_) | C::PlayerActionHistory(_) | C::CastCount(_)
         ) && let Some(resolved) = site.resolved
         {
-            require(site, resolved(&format!("{path}/who"))? == Some(site.you.clone()), "who")?;
+            require(
+                site,
+                resolved(&format!("{path}/who"))? == Some(site.you.clone()),
+                "who",
+            )?;
         }
         return Ok(query.compare(cmp, value));
     }
@@ -279,9 +283,9 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
             }
         }
         // CR 110.5, 506.4: the source's tap or combat status.
-        C::Status(status) => {
-            source(kir::Pred(vec![source_status(status).ok_or_else(|| reject("status"))?]))
-        }
+        C::Status(status) => source(kir::Pred(vec![
+            source_status(status).ok_or_else(|| reject("status"))?,
+        ])),
         other => return Err(reject(&variant(other))),
     })
 }
@@ -449,13 +453,13 @@ fn control_count(
         return opponent_controls(site, of, cmp, n);
     }
     let who = player(site, &format!("{path}/who"), who)?;
-    Ok(fixed_compare(
-        kir::Amount::Count {
-            set: (site.set)(of, Some(who))?,
-        },
-        cmp,
-        n,
-    ))
+    let set = (site.set)(of, Some(who))?;
+    // "one or more" and "no" are presence, the form "a [filter]" lowers to.
+    Ok(match (cmp, n.to_u32()) {
+        (Cmp::AtLeast, Some(1)) => Cond::Exists { set },
+        (Cmp::Exactly | Cmp::AtMost, Some(0)) => not(Cond::Exists { set }),
+        _ => fixed_compare(kir::Amount::Count { set }, cmp, n),
+    })
 }
 
 /// "an opponent controls ... [filter]": the filter names no controller.
@@ -658,7 +662,11 @@ fn compared(site: &Site<'_>, comparison: &ast::Comparison) -> Result<(Cmp, Quant
     bound(site, *op, fixed(value))
 }
 
-fn bound(site: &Site<'_>, op: ast::ComparisonOp, n: Option<i64>) -> Result<(Cmp, Quantity), Failure> {
+fn bound(
+    site: &Site<'_>,
+    op: ast::ComparisonOp,
+    n: Option<i64>,
+) -> Result<(Cmp, Quantity), Failure> {
     use ast::ComparisonOp::*;
     let n = n.ok_or_else(|| (site.reject)("comparison"))?;
     let (cmp, n) = match op {
@@ -668,7 +676,10 @@ fn bound(site: &Site<'_>, op: ast::ComparisonOp, n: Option<i64>) -> Result<(Cmp,
         Lt => (Cmp::AtMost, n.checked_sub(1).filter(|n| *n >= 0)),
         Eq => (Cmp::Exactly, Some(n)),
     };
-    Ok((cmp, n.ok_or_else(|| (site.reject)("comparison-bound"))?.into()))
+    Ok((
+        cmp,
+        n.ok_or_else(|| (site.reject)("comparison-bound"))?.into(),
+    ))
 }
 
 fn require(site: &Site<'_>, ok: bool, what: &str) -> Result<(), Failure> {

@@ -1095,7 +1095,10 @@ pub(super) fn object_effect(
 /// "you" is the frozen ability controller; "that player" is the event's
 /// player. A graveyard count reads only cards in that player's own
 /// graveyard (CR 404).
-pub(super) fn intervening(clause: &ast::Condition, pattern: &EventPattern) -> Result<kir::Cond, Failure> {
+pub(super) fn intervening(
+    clause: &ast::Condition,
+    pattern: &EventPattern,
+) -> Result<kir::Cond, Failure> {
     let reject = || {
         unsupported(
             "abilities.condition",

@@ -17,11 +17,11 @@ use super::*;
 
 mod activation_restrictions;
 mod alternate_spell;
-pub(crate) mod condition;
 #[cfg(test)]
 mod antecedent_tests;
 pub(crate) mod attached_player;
 mod block_account;
+pub(crate) mod condition;
 mod conditional_mana;
 pub(crate) mod control;
 mod costs;

@@ -272,10 +272,7 @@ fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operan
     }
 }
 
-fn read_intervening(
-    raw: &serde_json::Value,
-    pattern: &EventPattern,
-) -> Result<kir::Cond, Failure> {
+fn read_intervening(raw: &serde_json::Value, pattern: &EventPattern) -> Result<kir::Cond, Failure> {
     let condition = ast::Condition::deserialize(raw)
         .map_err(|error| unsupported("abilities.condition", error.to_string()))?;
     events::intervening(&condition, pattern)
@@ -1961,9 +1958,7 @@ fn a_certified_trigger_header_with_its_condition_reaches_the_trigger_decision() 
     // control, checked when the event occurs and on resolution.
     let scholar = composed(SCHOLAR_OF_STARS);
     assert_eq!(
-        scholar.triggered[0]
-            .condition
-            .intervening_if(),
+        scholar.triggered[0].condition.intervening_if(),
         Some(&kir::Cond::Exists {
             set: kir::SetExpr::battlefield(Pred(vec![
                 Atom::Type {

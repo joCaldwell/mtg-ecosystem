@@ -169,7 +169,10 @@ pub(super) fn condition(
 
 /// The activator's counted set: a board filter naming no controller or zone,
 /// or the cards in the activator's own graveyard.
-fn set(filter: &ast::ObjectFilter, controller: Option<PlayerExpr>) -> Result<kir::SetExpr, Failure> {
+fn set(
+    filter: &ast::ObjectFilter,
+    controller: Option<PlayerExpr>,
+) -> Result<kir::SetExpr, Failure> {
     if let Some(zone) = &filter.zone {
         require(
             controller.is_none()

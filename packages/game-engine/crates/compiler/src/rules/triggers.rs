@@ -147,8 +147,7 @@ pub(crate) fn triggered_effects(
     {
         program.instructions.push(instruction);
     } else if *condition.pattern() == EventPattern::self_enters()
-        && intervening
-            == Some(&kir::HistoryQuery::own_cast().compare(kir::Cmp::AtLeast, 1.into()))
+        && intervening == Some(&kir::HistoryQuery::own_cast().compare(kir::Cmp::AtLeast, 1.into()))
         && let [
             ast::Sentence {
                 bindings,
