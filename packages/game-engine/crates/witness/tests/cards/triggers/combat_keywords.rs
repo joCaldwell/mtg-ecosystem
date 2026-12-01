@@ -341,7 +341,7 @@ fn check_combat_actuals(doubled: bool) {
                 _ => None,
             })
             .collect::<std::collections::BTreeSet<_>>(),
-        std::collections::BTreeSet::from([speaker, nighthawk])
+        std::collections::BTreeSet::from([Some(speaker), Some(nighthawk)])
     );
     let taps: Vec<_> = journal
         .actuals
