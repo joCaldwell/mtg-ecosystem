@@ -111,13 +111,10 @@ fn regent_and_warden_follow_the_monarch_through_combat() {
 #[test]
 fn marchesa_reads_an_opponent_monarch_and_rechecks_after_a_concession() {
     for concede in [false, true] {
-        let mut setup = board_with(
-            compiled(&[QUEEN_MARCHESA, THORN], false),
-            TurnStep::Untap,
-        )
-        .seats(3)
-        .permanent_or_hand("Queen Marchesa", 0, 0, false)
-        .permanent_or_hand("Thorn of the Black Rose", 1, 1, true);
+        let mut setup = board_with(compiled(&[QUEEN_MARCHESA, THORN], false), TurnStep::Untap)
+            .seats(3)
+            .permanent_or_hand("Queen Marchesa", 0, 0, false)
+            .permanent_or_hand("Thorn of the Black Rose", 1, 1, true);
         for _ in 0..4 {
             setup = setup.permanent_or_hand("Swamp", 1, 1, false);
         }
@@ -190,7 +187,11 @@ fn negated(mut definition: Definition, condition: &kir::Cond) -> Definition {
         condition: Box::new(condition.clone()),
     })
     .unwrap();
-    fn wrap(value: &mut serde_json::Value, find: &serde_json::Value, not: &serde_json::Value) -> usize {
+    fn wrap(
+        value: &mut serde_json::Value,
+        find: &serde_json::Value,
+        not: &serde_json::Value,
+    ) -> usize {
         if value == find {
             *value = not.clone();
             return 1;
@@ -249,11 +250,8 @@ fn court_turn(court: Definition, warden: Definition, monarch: bool) -> (Game, Qu
 /// and the counter follow the read. The Thorn is a creature when cast.
 #[test]
 fn court_of_embereth_reads_the_monarch_on_resolution() {
-    let [court, warden] = <[Definition; 2]>::try_from(compiled(
-        &[COURT_OF_EMBERETH, THRONE_WARDEN],
-        false,
-    ))
-    .unwrap();
+    let [court, warden] =
+        <[Definition; 2]>::try_from(compiled(&[COURT_OF_EMBERETH, THRONE_WARDEN], false)).unwrap();
     let you = warden.triggered[0]
         .condition
         .intervening_if()
@@ -269,11 +267,13 @@ fn court_of_embereth_reads_the_monarch_on_resolution() {
         for program in court.triggered.iter().flat_map(TriggeredAbility::programs) {
             found += serde_json::to_string(program)
                 .unwrap()
-                .matches(&serde_json::to_string(&kir::Cond::Designated {
-                    designation: kir::PlayerDesignation::Monarch,
-                    players: PlayerExpr::you(Context::Triggered),
-                })
-                .unwrap())
+                .matches(
+                    &serde_json::to_string(&kir::Cond::Designated {
+                        designation: kir::PlayerDesignation::Monarch,
+                        players: PlayerExpr::you(Context::Triggered),
+                    })
+                    .unwrap(),
+                )
                 .count();
         }
         found

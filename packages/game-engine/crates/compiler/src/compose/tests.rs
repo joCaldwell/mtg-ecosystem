@@ -4438,6 +4438,9 @@ fn designation_reads_admit_one_holder_test_and_reject_each_and_unread_designatio
         for who in ["each-opponent", "each-player"] {
             assert_eq!(code(&edit(raw, condition, "who", who)), each, "{who}");
         }
-        assert_eq!(code(&edit(raw, condition, "designation", "initiative")), initiative);
+        assert_eq!(
+            code(&edit(raw, condition, "designation", "initiative")),
+            initiative
+        );
     }
 }
