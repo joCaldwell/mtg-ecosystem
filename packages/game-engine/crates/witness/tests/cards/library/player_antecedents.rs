@@ -45,12 +45,14 @@ const TRACE_MODES: [TraceMode; 4] = [
     TraceMode::Detailed,
 ];
 
+const QUANTA: [u64; 2] = [1, u64::MAX];
+
 const START: i64 = 20;
 
 fn runs() -> impl Iterator<Item = (TraceMode, u64)> {
     TRACE_MODES
         .into_iter()
-        .flat_map(|mode| [1, u64::MAX].map(|quantum| (mode, quantum)))
+        .flat_map(|mode| QUANTA.map(|quantum| (mode, quantum)))
 }
 
 fn pinned_board(cards: &[&str], seats: u8, seed: [u8; 32]) -> Board {
@@ -109,14 +111,18 @@ fn resolve(g: &mut Game, quantum: u64, accept: bool, target: Option<TargetEntity
     panic!("no empty-stack priority");
 }
 
+mtg_witness::trace_mode_witness!(
+    massacre_wurm_drains_the_controller_of_each_creature_as_it_died,
+    massacre_wurm_in_mode
+);
+
 /// Massacre Wurm: "When this creature enters, creatures your opponents
 /// control get -2/-2 until end of turn. Whenever a creature an opponent
 /// controls dies, that player loses 2 life." Each death drains the player
 /// who controlled that creature as it died; a creature seat 2 controls but
 /// seat 1 owns drains seat 2, and its owner loses nothing for it.
-#[test]
-fn massacre_wurm_drains_the_controller_of_each_creature_as_it_died() {
-    for (mode, quantum) in runs() {
+fn massacre_wurm_in_mode(mode: TraceMode) {
+    for quantum in QUANTA {
         let mut board =
             pinned_board(&[MASSACRE_WURM], 3, SEED).permanent_or_hand("Massacre Wurm", 0, 0, true);
         for _ in 0..6 {
@@ -240,6 +246,11 @@ fn chaos_warp_gives_the_owner_their_revealed_permanent_card() {
     }
 }
 
+mtg_witness::trace_mode_witness!(
+    union_triggers_read_the_one_entering_creature,
+    union_triggers_in_mode
+);
+
 /// Verdant Sun's Avatar: "Whenever this creature or another creature you
 /// control enters, you gain life equal to that creature's toughness." and
 /// Archon of Redemption: "Whenever this creature or another creature you
@@ -247,9 +258,8 @@ fn chaos_warp_gives_the_owner_their_revealed_permanent_card() {
 /// power." Each names the one entering creature: the Avatar itself (5),
 /// then the Archon (toughness 4 for the Avatar, power 3 for the Archon if
 /// taken), then non-flying Grizzly Bears (2, the Avatar only).
-#[test]
-fn union_triggers_read_the_one_entering_creature() {
-    for (mode, quantum) in runs() {
+fn union_triggers_in_mode(mode: TraceMode) {
+    for quantum in QUANTA {
         // The declined "may" needs no second trace matrix.
         let choices: &[bool] = if mode == TraceMode::Detailed {
             &[true, false]
