@@ -53,6 +53,12 @@ impl RulesTxn {
                 return self.sacrifice_request();
             }
             Frame::ChosenObjectCost { selected, .. } => return self.chosen_cost_request(selected),
+            Frame::Payment {
+                cast,
+                activation: Some(order),
+            } => {
+                return self.activation_order_decision(cast, order);
+            }
             Frame::LegendRule { .. } => return self.legend_request(),
             Frame::BattlefieldEntry { entry } => return self.battlefield_entry_request(entry),
             Frame::LinkedReturn { group } => return self.linked_return_request(group),
@@ -215,7 +221,7 @@ impl RulesTxn {
             Frame::ResolutionPayment { payment, .. } => self.resolution_payment_request(payment)?,
             Frame::TurnFaceUp { payment } => self.face_up_request(payment)?,
             Frame::AttackPayment { payment } => self.attack_payment_request(payment)?,
-            Frame::ManaAbility { activation } => self.permanent_mana_request(activation)?,
+            Frame::ManaAbility { activation } => return self.permanent_mana_request(activation),
             Frame::CommanderReturn {
                 object,
                 destination,

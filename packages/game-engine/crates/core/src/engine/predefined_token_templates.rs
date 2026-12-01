@@ -48,19 +48,26 @@ pub(super) fn definition(source: &Definition, id: CardId, kind: PredefinedToken)
     d.retrace = false;
     d.escape = None;
     let mana_token = matches!(kind, PredefinedToken::Treasure | PredefinedToken::Gold);
-    let costs = PermanentActivationCosts {
-        remove_source_counters: None,
-        tap: matches!(kind, PredefinedToken::Treasure | PredefinedToken::Food),
-        mana: (!mana_token).then(|| ManaCost {
-            generic: 2.into(),
-            colored: vec![],
-        }),
-        sacrifice: true,
-        pay_life: None,
-    };
+    let mut terms = vec![];
+    if !mana_token {
+        terms.push(CostTerm::Mana {
+            cost: ManaCost {
+                generic: 2.into(),
+                colored: vec![],
+            },
+        });
+    }
+    if matches!(kind, PredefinedToken::Treasure | PredefinedToken::Food) {
+        terms.push(CostTerm::TapSource);
+    }
+    terms.push(CostTerm::Object {
+        cost: ObjectCost::Source {
+            action: ChosenCostAction::Sacrifice,
+        },
+    });
+    let costs = ActivationCost(terms);
     if mana_token {
         d.mana_abilities.push(ManaAbility {
-            chosen_cost: None,
             costs,
             hybrid_mana: vec![],
             production: ManaProduction::AnyColor,
@@ -95,7 +102,7 @@ pub(super) fn definition(source: &Definition, id: CardId, kind: PredefinedToken)
             cost_changes: vec![],
             functioning_zone: FunctioningZone::Battlefield,
             restriction: None,
-            cost: ActivationCost::Composite { costs },
+            cost: costs,
             program: SpellProgram {
                 timing: SpellTiming::Instant,
                 functioning_zone: FunctioningZone::Stack,

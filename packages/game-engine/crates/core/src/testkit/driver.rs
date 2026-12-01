@@ -55,7 +55,7 @@ impl Driver {
             x_mana_cost: false,
             hybrid_mana: vec![],
             restriction: None,
-            cost: ActivationCost::TapSource,
+            cost: ActivationCost(vec![CostTerm::TapSource]),
             program: SpellProgram {
                 optional_additional_costs: vec![],
                 additional_sacrifice: None,

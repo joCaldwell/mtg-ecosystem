@@ -476,12 +476,12 @@ fn modal_activator() -> Definition {
         x_mana_cost: false,
         hybrid_mana: vec![],
         restriction: None,
-        cost: ActivationCost::Mana {
+        cost: ActivationCost(vec![CostTerm::Mana {
             cost: ManaCost {
                 generic: Quantity::from(1),
                 colored: vec![],
             },
-        },
+        }]),
         program: trigger.program,
         modal: trigger.modal,
         cost_changes: vec![],

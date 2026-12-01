@@ -466,7 +466,10 @@ impl RulesTxn {
             {
                 Frame::SpendMana { cast }
             } else {
-                Frame::Payment { cast }
+                Frame::Payment {
+                    cast,
+                    activation: None,
+                }
             },
         )
     }
@@ -566,6 +569,9 @@ impl RulesTxn {
         cast: Casting,
         selected: &[ObjectId],
     ) -> Result<(), String> {
+        if cast.origin == AnnouncementOrigin::Activated {
+            return self.start_activation_payment(cast, selected);
+        }
         let resume = cast.resume;
         match self.pay_announcement_costs(&cast, selected)? {
             // CR 608.2g: no player receives priority after a spell is cast
@@ -608,6 +614,9 @@ impl RulesTxn {
         selected: &[ObjectId],
     ) -> Result<AnnouncementPayment, String> {
         let stack = self.top()?.clone();
+        if cast.origin == AnnouncementOrigin::Activated {
+            return self.pay_fixed_activation(cast, selected);
+        }
 
         self.validate_cost_lock(&stack)?;
         self.validate_additional_cost_entry(&stack)?;
@@ -619,43 +628,6 @@ impl RulesTxn {
         }
 
         let cost = self.mana_due(&stack, cast)?;
-        if let StackKind::Activated { ability, .. } = &stack.kind
-            && let activated = &self.stack_definition(&stack)?.activated[*ability as usize]
-            && matches!(
-                activated.cost,
-                ActivationCost::DiscardSource { .. } | ActivationCost::ExileSource { .. }
-            )
-            && !self.zone_source_payable(
-                activated.functioning_zone,
-                stack.controller,
-                stack.source_id()?,
-            )
-        {
-            return Ok(AnnouncementPayment::Unpayable);
-        }
-        if let StackKind::Activated { ability, .. } = stack.kind
-            && let ActivationCost::Composite { costs } =
-                &self.stack_definition(&stack)?.activated[ability as usize].cost
-            && !self.permanent_source_costs_payable(stack.source_id()?, stack.controller, costs)
-        {
-            return Ok(AnnouncementPayment::Unpayable);
-        }
-        // CR 602.2b: a sacrifice cost that also taps its source needs that
-        // source untapped under its controller when the cost is paid.
-        let tap_with_sacrifice = match stack.kind {
-            StackKind::Activated { ability, .. } => matches!(
-                self.stack_definition(&stack)?.activated[ability as usize].cost,
-                ActivationCost::SacrificePermanent { tap: true, .. }
-            ),
-            _ => false,
-        };
-        if tap_with_sacrifice
-            && !self.current(stack.source_id()?).is_ok_and(|o| {
-                o.present_on_battlefield() && o.controller == stack.controller && !o.tapped
-            })
-        {
-            return Ok(AnnouncementPayment::Unpayable);
-        }
         let life = self.announcement_life_cost(&stack)?;
         if !self.state.rules.players[stack.controller.0 as usize].can_pay_life(&life)
             || !self.can_pay_announced(&stack, &cost)?
@@ -725,85 +697,6 @@ impl RulesTxn {
                 },
             )?;
         }
-        // CR601.2h/602.2b/702.29a: debit the complete explicit mana selection
-        // before discarding precisely the preflighted source as a cost. The
-        // containing rule step stages both occurrences atomically. No choice
-        // of another hand card, no effect-time discard, no early cost on failure.
-        if let StackKind::Activated { ability, .. } = &stack.kind
-            && matches!(
-                self.stack_definition(&stack)?.activated[*ability as usize].cost,
-                ActivationCost::DiscardSource { .. }
-            )
-        {
-            self.commit(
-                ProposedEvent::DiscardCard {
-                    object: stack.source_id()?,
-                    player: stack.controller,
-                },
-                BatchCause::AbilityActivation {
-                    stack_id: stack.id,
-                    player: stack.controller,
-                    source: stack.source_id()?,
-                    decision_id: self.state.rules.revision,
-                    ability: *ability,
-                },
-            )?;
-        }
-        // CR 602.2b, 601.2h, 701.13a: after mana, exile exactly the
-        // preflighted source card from the zone its ability functions in.
-        if let StackKind::Activated { ability, .. } = &stack.kind
-            && matches!(
-                self.stack_definition(&stack)?.activated[*ability as usize].cost,
-                ActivationCost::ExileSource { .. }
-            )
-        {
-            self.commit(
-                ProposedEvent::Move {
-                    object: stack.source_id()?,
-                    destination: Zone::Exile,
-                },
-                BatchCause::AbilityActivation {
-                    stack_id: stack.id,
-                    player: stack.controller,
-                    source: stack.source_id()?,
-                    decision_id: self.state.rules.revision,
-                    ability: *ability,
-                },
-            )?;
-        }
-        if let StackKind::Activated { ability, .. } = stack.kind
-            && let ActivationCost::Composite { costs } = self.stack_definition(&stack)?.activated
-                [ability as usize]
-                .cost
-                .clone()
-        {
-            self.pay_permanent_source_costs(
-                stack.source_id()?,
-                stack.controller,
-                &costs,
-                BatchCause::AbilityActivation {
-                    stack_id: stack.id,
-                    player: stack.controller,
-                    source: stack.source_id()?,
-                    decision_id: self.state.rules.revision,
-                    ability,
-                },
-            )?;
-        }
-        if tap_with_sacrifice && let StackKind::Activated { ability, .. } = stack.kind {
-            self.commit(
-                ProposedEvent::Tap {
-                    object: stack.source_id()?,
-                },
-                BatchCause::AbilityActivation {
-                    stack_id: stack.id,
-                    player: stack.controller,
-                    source: stack.source_id()?,
-                    decision_id: self.state.rules.revision,
-                    ability,
-                },
-            )?;
-        }
         self.pay_sacrifice_cost(&stack, &cast.sacrifices)?;
         self.commit_chosen_payment(&stack, chosen)?;
         let entry = self.rules_mut().stack.last_mut().ok_or("missing stack")?;
@@ -827,13 +720,6 @@ impl RulesTxn {
                 stack.source_id()?.card,
                 stack.controller,
                 stack.cast_from,
-            )?;
-        } else if let StackKind::Activated { ability, .. } = &stack.kind {
-            self.record_ability_activated(
-                stack.id,
-                stack.source_id()?,
-                stack.controller,
-                *ability,
             )?;
         }
         Ok(AnnouncementPayment::Completed(AnnouncementCompleted {

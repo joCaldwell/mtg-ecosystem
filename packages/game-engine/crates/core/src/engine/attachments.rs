@@ -206,13 +206,6 @@ impl RulesTxn {
         Ok(())
     }
 
-    pub(crate) fn target_is_creature(&self, object: ObjectId) -> bool {
-        self.current(object)
-            .is_ok_and(|o| o.present_on_battlefield())
-            && self
-                .structural_characteristics(object)
-                .is_ok_and(|d| d.has_type(CardKind::Creature))
-    }
     // An indexed list is valid only for the current, unchanged rules state.
     // Both paths preserve object-table order and exact phased-in membership.
     pub(super) fn battlefield_static_sources<'a>(

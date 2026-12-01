@@ -79,6 +79,10 @@ pub enum Candidate<S: Space> {
     Color {
         color: Color,
     },
+    /// CR 601.2h: positions in the invocation's nonmana term list.
+    CostTerm {
+        order: Vec<u8>,
+    },
     CreatureType {
         kind: mtg_contracts::kir::CreatureType,
     },
@@ -230,6 +234,7 @@ pub enum Reason<S: Space> {
     /// The destination of an attack. The shape identifies the legal players and permanents.
     AttackDestination,
     OrderTriggers,
+    OrderCosts,
     OpeningHand {
         mulligans_taken: u8,
         bottom_if_mulligan: u8,
@@ -345,6 +350,7 @@ impl<S: Space> Reason<S> {
             Self::OptionalResolution { .. } => 42,
             Self::ResolveEntityChoice => 43,
             Self::Replacement { .. } => 44,
+            Self::OrderCosts => 45,
         }
     }
 }

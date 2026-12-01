@@ -542,7 +542,7 @@ fn failed_murder(
 /// The ledger rows the held mana receipts of the current payment frame
 /// would revert.
 fn held_turn_history(g: &Game) -> Vec<mtg_core::HistoryRecord> {
-    let (Frame::Mana { cast } | Frame::Payment { cast }) = &g.state.rules.frame else {
+    let (Frame::Mana { cast } | Frame::Payment { cast, .. }) = &g.state.rules.frame else {
         panic!("expected a mana window")
     };
     cast.mana_activations
@@ -984,7 +984,8 @@ fn restore_rejects_forged_mana_receipt_source_rows() {
         ];
         for (i, forge) in forgeries.into_iter().enumerate() {
             let mut f = g.fork();
-            let (Frame::Mana { cast } | Frame::Payment { cast }) = &mut f.state.rules.frame else {
+            let (Frame::Mana { cast } | Frame::Payment { cast, .. }) = &mut f.state.rules.frame
+            else {
                 panic!("expected a mana window")
             };
             let receipt = cast

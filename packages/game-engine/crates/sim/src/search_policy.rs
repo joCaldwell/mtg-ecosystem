@@ -111,7 +111,7 @@ pub fn choose(
             s.allowed.iter().copied().min_by_key(|i|match d.candidates[*i as usize]{Candidate::Player{player}=>(player.0+4-view.viewer.0)%4,_=>u8::MAX}).filter(|_|attack||s.min>0).into_iter().collect()
         }).collect()},
         (Reason::Discard|Reason::ResolveDiscard|Reason::LegendRule{..},Shape::Pick{slots,..})=>Answer::Pick{picks:slots.iter().map(|s|s.allowed.iter().rev().take(s.min as usize).copied().collect()).collect()},
-        (Reason::Replacement{..}|Reason::Sacrifice|Reason::Blockers,Shape::Pick{slots,..})=>Answer::Pick{picks:slots.iter().map(|s|s.allowed.iter().take(s.min as usize).copied().collect()).collect()},
+        (Reason::Replacement{..}|Reason::OrderCosts|Reason::Sacrifice|Reason::Blockers,Shape::Pick{slots,..})=>Answer::Pick{picks:slots.iter().map(|s|s.allowed.iter().take(s.min as usize).copied().collect()).collect()},
         _=>return Err("outside foundations rollout policy".into())
     })
 }

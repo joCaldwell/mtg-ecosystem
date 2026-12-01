@@ -26,7 +26,7 @@ struct Source<'a> {
     handle: &'a ObjectHandle,
     land: bool,
     taps: bool,
-    tap_other: Option<mtg_contracts::ChosenCostFilter>,
+    tap_other: Option<mtg_contracts::SacrificeFilter>,
     amount: Quantity,
     production: ManaProduction,
     choose_bundle: bool,
@@ -319,7 +319,7 @@ impl Planner<'_> {
 fn hybrid_costs(
     ability: &ManaAbility,
 ) -> Vec<(Option<ManaCost>, Vec<mtg_contracts::HybridPayment>)> {
-    let mut costs = vec![(ability.costs.mana.clone(), vec![])];
+    let mut costs = vec![(ability.costs.mana().cloned(), vec![])];
     for symbol in &ability.hybrid_mana {
         costs = costs
             .into_iter()
@@ -372,13 +372,18 @@ fn usable_printed(
     object: &mtg_core::VisibleObject,
     life: &Quantity,
 ) -> bool {
-    !ability.costs.sacrifice
-        && ability.costs.pay_life.as_ref().is_none_or(|n| life >= n)
+    !ability
+        .costs
+        .has_source_object_cost(mtg_contracts::ChosenCostAction::Sacrifice)
+        && ability
+            .costs
+            .chosen()
+            .is_none_or(|cost| cost.action == mtg_contracts::ChosenCostAction::Tap)
+        && ability.costs.life().is_none_or(|n| life >= n)
         && (!ability.taps_source() || available_tap(object))
         && ability
             .costs
-            .remove_source_counters
-            .as_ref()
+            .removed_counters()
             .is_none_or(|cost| object.can_remove_counters(cost))
         && !(ability.restriction.is_some() && object.mana_ability_used == Some(true))
 }
@@ -816,13 +821,13 @@ pub(super) fn plan_with_reservations(
                         },
                         land,
                         taps: ability.taps_source(),
-                        tap_other: ability.chosen_cost.as_ref().map(|cost| cost.filter.clone()),
+                        tap_other: ability.costs.chosen().map(|cost| cost.filter.clone()),
                         production: production.clone(),
                         choose_bundle,
                         colors: colors.clone(),
                         cost,
                         hybrid,
-                        harm: !ability.riders.is_empty() || ability.costs.pay_life.is_some(),
+                        harm: !ability.riders.is_empty() || ability.costs.life().is_some(),
                     });
                 }
             }
@@ -1000,16 +1005,9 @@ mod tests {
         let mut v = view();
         let mut forest = land(&c, "Forest", 3);
         forest.granted_mana = vec![ManaAbility {
-            chosen_cost: None,
             restriction: None,
             condition: None,
-            costs: mtg_contracts::PermanentActivationCosts {
-                remove_source_counters: None,
-                tap: true,
-                mana: None,
-                sacrifice: false,
-                pay_life: None,
-            },
+            costs: mtg_contracts::ActivationCost(vec![mtg_contracts::CostTerm::TapSource]),
             hybrid_mana: vec![],
             production: ManaProduction::AnyColor,
             spend_restriction: None,

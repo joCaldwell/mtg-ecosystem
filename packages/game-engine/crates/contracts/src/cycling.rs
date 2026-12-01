@@ -7,8 +7,11 @@ fn cycling_cost(a: &ActivatedAbility) -> bool {
     let p = &a.program;
     a.functioning_zone == FunctioningZone::Hand
         && a.restriction.is_none()
-        && matches!(&a.cost, ActivationCost::DiscardSource { mana }
-            if !mana.generic.is_negative() && !mana.colored.contains(&Color::C))
+        && a.cost.0.len() == 2
+        && a.cost.has_source_object_cost(ChosenCostAction::Discard)
+        && a.cost
+            .mana()
+            .is_some_and(|mana| !mana.generic.is_negative() && !mana.colored.contains(&Color::C))
         && p.functioning_zone == FunctioningZone::Stack
         && p.timing == SpellTiming::Instant
         && p.resolution == SpellResolution::Instructions

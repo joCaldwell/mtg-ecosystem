@@ -10,9 +10,15 @@ use super::*;
 pub fn activated_artifact_draw_ability(ability: &ActivatedAbility) -> bool {
     let p = &ability.program;
     ability.functioning_zone == FunctioningZone::Battlefield
-        && matches!(&ability.cost, ActivationCost::Composite { costs }
-            if costs.tap && !costs.sacrifice && costs.mana.is_some()
-                && validate_permanent_costs(costs).is_ok())
+        && ability.cost.taps_source()
+        && !ability
+            .cost
+            .has_source_object_cost(ChosenCostAction::Sacrifice)
+        && ability.cost.chosen().is_none()
+        && ability.cost.mana().is_some()
+        && ability
+            .cost
+            .validate_terms(FunctioningZone::Battlefield, false)
         && p.functioning_zone == FunctioningZone::Stack
         && p.timing == SpellTiming::Instant
         && p.resolution == SpellResolution::Instructions

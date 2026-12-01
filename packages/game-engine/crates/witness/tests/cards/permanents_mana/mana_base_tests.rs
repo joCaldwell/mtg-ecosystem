@@ -182,11 +182,12 @@ fn w3_sources_lower_to_exact_productions_costs_and_riders() {
         }
     );
     let signet = &definition(&c, "Izzet Signet").mana_abilities[0];
-    assert!(signet.costs.tap && signet.costs.mana.is_some());
+    assert!(signet.costs.taps_source() && signet.costs.mana().is_some());
     assert_eq!(
         definition(&c, "Mana Confluence").mana_abilities[0]
             .costs
-            .pay_life,
+            .life()
+            .cloned(),
         Some(1.into())
     );
     assert_eq!(

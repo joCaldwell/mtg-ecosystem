@@ -265,7 +265,7 @@ fn printed_mana_choices_follow_their_conditions() {
         // The Spire's receipt kept the one artifact it saw (CR 602.5); a
         // receipt claiming none is rejected.
         let evidence = |g: &Game| match &g.state.rules.frame {
-            Frame::Mana { cast } | Frame::Payment { cast } => cast
+            Frame::Mana { cast } | Frame::Payment { cast, .. } => cast
                 .mana_activations
                 .iter()
                 .filter_map(|r| r.permanent.as_ref()?.condition.as_ref())
@@ -276,7 +276,7 @@ fn printed_mana_choices_follow_their_conditions() {
         // Spire: one artifact (the Tome). Verge: one Island or Swamp.
         assert_eq!(evidence(&g), [(1, vec![1]), (1, vec![1])]);
         let mut forged = g.fork();
-        if let Frame::Mana { cast } | Frame::Payment { cast } = &mut forged.state.rules.frame {
+        if let Frame::Mana { cast } | Frame::Payment { cast, .. } = &mut forged.state.rules.frame {
             for r in &mut cast.mana_activations {
                 if let Some(e) = r.permanent.as_mut().and_then(|p| p.condition.as_mut()) {
                     e.check = read_counts(vec![0]);

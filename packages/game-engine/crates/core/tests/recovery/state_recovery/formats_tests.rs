@@ -29,11 +29,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "5b4760b332565c073f9f1cff7677f8e6877cd65bafc704ea23fffbe822d3db17",
+    "b380250f1902541898d18bb100690c02e053f49083cbf6b6c28681cb900f8285",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "bb115c8268eb427fcab18f3d3c2381753774a55e67638d90e1d608f300bb1afc",
+    "e873f0039043c6d7f48fe187015fd22643b912872ceadd00666b399e33aeb809",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -248,17 +248,10 @@ fn granted_mana() -> Game {
             },
             vec![Change::AddManaAbilities {
                 abilities: vec![mtg_contracts::ManaAbility {
-                    chosen_cost: None,
                     spend_restriction: None,
                     restriction: None,
                     condition: None,
-                    costs: mtg_contracts::PermanentActivationCosts {
-                        remove_source_counters: None,
-                        tap: true,
-                        mana: None,
-                        sacrifice: false,
-                        pay_life: None,
-                    },
+                    costs: mtg_contracts::ActivationCost(vec![mtg_contracts::CostTerm::TapSource]),
                     hybrid_mana: vec![],
                     production: mtg_contracts::ManaProduction::AnyColor,
                     riders: vec![],
@@ -672,15 +665,15 @@ fn chosen_cost_shapes() -> Vec<Game> {
             hybrid_mana: vec![],
             modal: None,
             cost_changes: vec![],
-            cost: ActivationCost::ChooseObjects(ChosenObjectCost {
-                minimum_power: None,
-                action,
-                filter: ChosenCostFilter::Any,
-                count: 1,
-                another: false,
-                tap_source: false,
-                mana: None,
-            }),
+            cost: ActivationCost(vec![CostTerm::Object {
+                cost: ObjectCost::Chosen(ChosenObjectCost {
+                    minimum_power: None,
+                    action,
+                    filter: SacrificeFilter::default(),
+                    count: 1,
+                    another: false,
+                }),
+            }]),
             functioning_zone: FunctioningZone::Battlefield,
             restriction: None,
             program: SpellProgram::instructions(SpellTiming::Instant).with_instructions([
@@ -750,12 +743,12 @@ fn activation_condition_shapes() -> Vec<Game> {
             d.activated.push(ActivatedAbility {
                 x_mana_cost: false,
                 hybrid_mana: vec![],
-                cost: ActivationCost::Mana {
+                cost: ActivationCost(vec![CostTerm::Mana {
                     cost: ManaCost {
                         generic: 2.into(),
                         colored: vec![],
                     },
-                },
+                }]),
                 functioning_zone: FunctioningZone::Battlefield,
                 restriction: Some(ActivationRestriction {
                     window: None,
@@ -888,9 +881,11 @@ fn suspended_repeated_mana() -> Game {
         .find(|d| d.name == "Sol Ring")
         .unwrap();
     let ability = &mut ring.mana_abilities[0];
-    ability.costs.mana = Some(ManaCost {
-        generic: 1.into(),
-        colored: vec![],
+    ability.costs.0.push(CostTerm::Mana {
+        cost: ManaCost {
+            generic: 1.into(),
+            colored: vec![],
+        },
     });
     ability.production = ManaProduction::Repeated {
         symbols: vec![Color::C],
@@ -999,7 +994,7 @@ fn suspended_proliferate() -> Game {
 /// multiplication suspends on the creature controller's order, keeping the
 /// consumed proliferate input; answering it commits the placement with its
 /// recorded lineage (traced in detail).
-fn suspended_replacement_order() -> [Game; 4] {
+fn quantity_replacement_catalog() -> Catalog {
     use mtg_contracts::QuantityModification;
     use mtg_contracts::kir::{
         CounterKind, CounterRecipients, QuantityEvent, ReplacementOrigin, StaticEffect, StaticRule,
@@ -1035,6 +1030,93 @@ fn suspended_replacement_order() -> [Game; 4] {
         }];
         d.capabilities = d.requirements();
     }
+    catalog
+}
+
+fn suspended_activation_orders() -> Vec<Game> {
+    let mut catalog = quantity_replacement_catalog();
+    let ring = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Sol Ring")
+        .unwrap();
+    ring.source_labels = None;
+    let cost = ActivationCost(vec![
+        CostTerm::TapSource,
+        CostTerm::Object {
+            cost: ObjectCost::Chosen(ChosenObjectCost {
+                minimum_power: None,
+                action: ChosenCostAction::Sacrifice,
+                filter: SacrificeFilter {
+                    types: vec![CardKind::Creature],
+                    ..Default::default()
+                },
+                count: 1,
+                another: false,
+            }),
+        },
+    ]);
+    ring.mana_abilities[0].costs = cost.clone();
+    ring.activated.push(ActivatedAbility {
+        functioning_zone: FunctioningZone::Battlefield,
+        x_mana_cost: false,
+        hybrid_mana: vec![],
+        restriction: None,
+        cost,
+        program: SpellProgram::instructions(SpellTiming::Instant).with_instructions([
+            Instruction::act(
+                Verb::Draw {
+                    player: PlayerExpr::you(Context::Activated),
+                    amount: Amount::fixed(1),
+                },
+                0,
+            ),
+        ]),
+        modal: None,
+        cost_changes: vec![],
+    });
+    ring.capabilities = ring.requirements();
+    let prepared = Board::new(catalog, "snapshot-activation-order")
+        .step(TurnStep::PrecombatMain)
+        .permanent_or_hand("Sol Ring", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .permanent_or_hand("Darksteel Relic", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .prepare();
+    let mut samples = vec![];
+    for mana in [false, true] {
+        let mut game = Game::new(prepared.clone());
+        let object = Driver::object(&game, 0);
+        let bears = Driver::object(&game, 1);
+        with_sacrifice_replacement(bears, || {
+            Driver::action(
+                &mut game,
+                if mana {
+                    Action::ActivateMana { object }
+                } else {
+                    Action::ActivateAbility { object, ability: 0 }
+                },
+            );
+            assert_eq!(Driver::request(&mut game, 1).reason, Reason::SacrificeCost);
+            Driver::pick_object(&mut game, bears);
+            let decision = Driver::request(&mut game, 1);
+            assert_eq!(decision.reason, Reason::OrderCosts);
+            let answer = decision
+                .pick_one(&Candidate::CostTerm { order: vec![1, 0] })
+                .unwrap();
+            game.respond(decision.player, decision.id, answer).unwrap();
+            samples.push(game.fork());
+            let decision = Driver::request(&mut game, 1);
+            assert!(matches!(decision.reason, Reason::Replacement { .. }));
+            Game::restore(game.prepared.as_ref().clone(), &game.snapshot().unwrap()).unwrap();
+            samples.push(game);
+        });
+    }
+    samples
+}
+
+fn suspended_replacement_order() -> [Game; 4] {
+    let mut catalog = quantity_replacement_catalog();
     let spell = catalog
         .definitions
         .iter_mut()
@@ -1363,9 +1445,9 @@ fn loyalty_activation() -> String {
         hybrid_mana: vec![],
         modal: None,
         cost_changes: vec![],
-        cost: ActivationCost::Loyalty {
+        cost: ActivationCost(vec![CostTerm::Loyalty {
             change: (-1).into(),
-        },
+        }]),
         functioning_zone: FunctioningZone::Battlefield,
         restriction: None,
         program: SpellProgram::instructions(SpellTiming::MainPhase).with_instructions([
@@ -1843,6 +1925,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             suspended_repeated_mana(),
         ])
         .chain(suspended_replacement_order())
+        .chain(suspended_activation_orders())
         .chain(mana_riders())
         .chain([granted_mana()])
         .chain(chosen_cost_shapes())

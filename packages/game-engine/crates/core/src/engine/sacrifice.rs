@@ -51,21 +51,17 @@ impl RulesTxn {
                     .as_ref()
                     .map(|f| (f, 1, None))
             }
-            StackKind::Activated { ability, .. } => match &self
-                .stack_definition(entry)
-                .ok()?
-                .activated
-                .get(ability as usize)?
-                .cost
-            {
-                ActivationCost::SacrificePermanent {
-                    filter,
-                    count,
-                    another,
-                    ..
-                } => Some((filter, *count, entry.source.filter(|_| *another))),
-                _ => None,
-            },
+            StackKind::Activated { .. } => self
+                .stack_cost_terms(entry)?
+                .chosen()
+                .filter(|cost| cost.action == ChosenCostAction::Sacrifice)
+                .map(|cost| {
+                    (
+                        &cost.filter,
+                        cost.count,
+                        entry.source.filter(|_| cost.another),
+                    )
+                }),
             _ => None,
         }
     }
@@ -135,17 +131,9 @@ impl RulesTxn {
                 occurrences: selected.iter().copied().map(leaf).collect(),
             }));
         }
-        let self_cost = match stack.kind {
-            StackKind::Activated { ability, .. } => {
-                self.stack_definition(stack)?.activated[ability as usize].cost
-                    == ActivationCost::SacrificeSource
-            }
-            _ => false,
-        };
         Ok(selected
             .first()
             .copied()
-            .or(self_cost.then_some(stack.source_id()?))
             .map(|object| EventGroup::Occurrence {
                 proposed: leaf(object),
             }))

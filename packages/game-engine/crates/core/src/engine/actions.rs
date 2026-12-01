@@ -331,54 +331,9 @@ impl RulesTxn {
         {
             return Err("activation restriction is not met".into());
         }
-        if let ActivationCost::Loyalty { change } = &ability.cost {
-            self.loyalty_after_cost(player, object, change)?;
-        }
-        if let ActivationCost::TapPayLifeSacrificeSource { life } = &ability.cost {
-            self.validate_tap_life_sacrifice_source(player, object, life)?;
-        }
-        // CR 119.4, 122.1, 602.2b: life can be paid only from a life total at
-        // least that large, and only counters the source has can be removed.
-        if let ActivationCost::Composite { costs } = &ability.cost
-            && (costs.pay_life.is_some() || costs.remove_source_counters.is_some())
-            && !self.permanent_source_costs_payable(object, player, costs)
-        {
-            return Err("unpayable life or counter activation cost".into());
-        }
-        let tap = ability.cost == ActivationCost::TapSource
-            || matches!(
-                ability.cost,
-                ActivationCost::TapPayLifeSacrificeSource { .. }
-            )
-            || matches!(&ability.cost, ActivationCost::Composite { costs } if costs.tap)
-            || matches!(
-                &ability.cost,
-                ActivationCost::SacrificePermanent { tap: true, .. }
-            );
-        if tap
-            && (source.tapped
-                || (self.characteristics(object)?.has_type(CardKind::Creature)
-                    && !source.attack_ready
-                    && !self.has_keyword(source.id, KeywordAbility::Haste)?))
-        {
-            return Err("tap ability requires an untapped continuously controlled creature".into());
-        }
-        if let ActivationCost::SacrificePermanent {
-            filter,
-            count,
-            another,
-            ..
-        } = &ability.cost
-            && usize::try_from(*count).map_or(true, |n| {
-                self.sacrifice_cost_candidates(player, filter, another.then_some(object))
-                    .len()
-                    < n
-            })
-        {
-            return Err("no payable sacrifice permanent".into());
-        }
-        if let ActivationCost::ChooseObjects(cost) = &ability.cost
-            && !self.can_choose_cost(player, object, cost)?
+        self.check_activation_source_terms(player, object, &ability.cost)?;
+        if let Some(cost) = ability.cost.chosen()
+            && !self.can_choose_cost(player, object, &ability.cost, cost)?
         {
             return Err("no payable chosen-object cost".into());
         }
@@ -441,7 +396,7 @@ impl RulesTxn {
                     .player_targets
                     .extend(players);
                 if cast.origin == AnnouncementOrigin::Activated {
-                    self.continue_activation_after_targets(cast, input.decision_id)?;
+                    self.continue_activation_after_targets(cast)?;
                 } else {
                     self.rules_mut().frame = self.announcement_mana_frame(cast)?;
                 }

@@ -203,6 +203,8 @@ pub enum Frame {
     },
     Payment {
         cast: Casting,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        activation: Option<activation_payment::ActivationOrder>,
     },
     Resolve {
         frame: Resolving,

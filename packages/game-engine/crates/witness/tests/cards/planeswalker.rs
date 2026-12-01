@@ -557,7 +557,8 @@ fn planeswalker_defender_does_not_trigger_dethrone() {
 #[test]
 fn zero_loyalty_cost_stamps_the_use_without_a_counter_change() {
     let mut definition = super::evasion::lowered(JACE);
-    let mtg_contracts::ActivationCost::Loyalty { change } = &mut definition.activated[0].cost
+    let [mtg_contracts::CostTerm::Loyalty { change }] =
+        definition.activated[0].cost.0.as_mut_slice()
     else {
         panic!("Jace Beleren's first ability is a loyalty ability");
     };
