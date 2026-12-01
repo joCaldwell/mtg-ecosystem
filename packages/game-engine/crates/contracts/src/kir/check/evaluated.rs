@@ -430,6 +430,26 @@ impl Walk<'_, '_> {
             Ref::Target { slot } if self.creature_target(*slot)? => {}
             Ref::Target { slot }
                 if self.domain(*slot)? == &TargetDomain::ControlledBattlefieldCreature => {}
+            // CR 120.1: any permanent can deal damage ("Destroy target
+            // artifact. That artifact deals damage ..."). CR 208.3: a
+            // noncreature has no power or toughness, so only a creature
+            // target proves a read of its own.
+            Ref::Target { slot }
+                if matches!(
+                    self.domain(*slot)?,
+                    TargetDomain::BattlefieldPermanent
+                        | TargetDomain::ControlledBattlefieldPermanent
+                ) =>
+            {
+                if let Amount::StatOf {
+                    object: Ref::Target { slot: read },
+                    stat: Stat::Power | Stat::Toughness,
+                } = amount
+                    && read == slot
+                {
+                    return unaudited("noncreature target's power or toughness");
+                }
+            }
             Ref::EventObject { .. } => {
                 // An entry can name a noncreature. Only a creature predicate
                 // proves a power read of the entering object.

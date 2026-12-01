@@ -170,14 +170,31 @@ fn departed(role: kir::EventObjectRole) -> bool {
     )
 }
 
-/// The source of damage a pronoun names (CR 113.7a, 608.2h). The source
-/// and a trigger's event object are read from last known information once
-/// gone; an announced target must still be the permanent it was. The host
-/// of the source has no retained last-known information, so it is not a
-/// damage source here.
+/// The source of damage a pronoun names (CR 113.7a, 608.2h). The source,
+/// a trigger's event object and an announced permanent target are read from
+/// last known information once gone: "Destroy target artifact. That
+/// artifact deals damage ..." has the destroyed artifact deal it, as it
+/// last existed (CR 608.2h, last sentence; CR 120.2b), because the object
+/// deals the damage and is not acted on. This is the one site a moved
+/// target is admitted; every action on one still rejects (CR 400.7,
+/// [`permanent`]). A target already illegal as resolution began deals none
+/// (CR 608.2b). The host of the source has no retained last-known
+/// information, so it is not a damage source here.
 pub(super) fn damage_source(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
     match convert(cx, object, false)? {
-        Ref::Target { .. } => permanent(cx, object),
+        resolved @ Ref::Target { slot } => {
+            if !cx
+                .program
+                .targets
+                .get(slot as usize)
+                .is_some_and(|target| battlefield(&target.domain))
+            {
+                return Err(operand("object", "pronoun:nonpermanent_target"));
+            }
+            #[cfg(test)]
+            record(cx, object, &resolved);
+            Ok(resolved)
+        }
         Ref::AttachedTo => Err(operand("object", "attached:damage_source")),
         resolved => {
             #[cfg(test)]
