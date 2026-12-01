@@ -392,9 +392,6 @@ export type TargetDomain =
       | "own_graveyard_creature_card"
       | "own_graveyard_card"
       | "opponent_player"
-      | "stack_spell"
-      | "controlled_creature_spell"
-      | "stack_activated_or_triggered_ability"
       | "player_or_planeswalker"
       | "any_player"
     )
@@ -410,28 +407,25 @@ export type TargetDomain =
         opponents_only: boolean;
       };
     }
+  | {
+      stack: {
+        classes: StackTargetClass[];
+        /**
+         * A restriction on the spell alternative (CR 115.1, 202.3).
+         * Ability alternatives have no spell characteristics.
+         */
+        predicate?: Pred | null;
+      };
+    }
   | "any_damage_target";
 /**
+ * CR 112.1, 113.1c, 115.1: the sorts of objects that may be targets on the
+ * stack. An activated mana ability never becomes a stack object (CR 605.3b).
+ *
  * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "CardKind".
+ * via the `definition` "StackTargetClass".
  */
-export type CardKind = "land" | "creature" | "instant" | "sorcery" | "enchantment" | "artifact" | "planeswalker";
-/**
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "CreaturePowerFilter".
- */
-export type CreaturePowerFilter =
-  | {
-      comparison: "at_least";
-      value: ExactQuantity;
-    }
-  | {
-      comparison: "at_most";
-      value: ExactQuantity;
-    }
-  | {
-      comparison: "less_than_source";
-    };
+export type StackTargetClass = "spell" | "activated_ability" | "triggered_ability";
 /**
  * One conjunct of an object predicate. Card types, supertypes and subtypes
  * are the object's current ones (CR 205, 613.1d); colors are current colors
@@ -680,6 +674,11 @@ export type HistoryCombatRole = "attacker" | "blocker" | "either";
  */
 export type HistoryWindow =
   "turn" | "previous_turn" | "combat" | "event_prefix" | "cast_in_progress" | "committed_cast" | "game";
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "CardKind".
+ */
+export type CardKind = "land" | "creature" | "instant" | "sorcery" | "enchantment" | "artifact" | "planeswalker";
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "PlayerExpr".
@@ -1089,6 +1088,22 @@ export type DistinctCharacteristic = "card_type" | "basic_land_type" | "color";
  * via the `definition` "Pred".
  */
 export type Pred = Atom[];
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "CreaturePowerFilter".
+ */
+export type CreaturePowerFilter =
+  | {
+      comparison: "at_least";
+      value: ExactQuantity;
+    }
+  | {
+      comparison: "at_most";
+      value: ExactQuantity;
+    }
+  | {
+      comparison: "less_than_source";
+    };
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "EvaluationStage".
@@ -2841,32 +2856,6 @@ export interface TargetSpec {
   stage: EvaluationStage;
 }
 /**
- * Finite CR 115 filters; an empty type set means any permanent. Types are
- * alternatives; exclusions, controller and tapped restrictions are intersections.
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "PermanentFilter".
- */
-export interface PermanentFilter {
-  non_colors: Color[];
-  non_types: CardKind[];
-  opponent: boolean;
-  /**
-   * Derived creature power at target selection and resolution (CR 601.2c, 608.2b).
-   */
-  power?: CreaturePowerFilter;
-  /**
-   * Additional fixed characteristic tests at announcement and resolution.
-   */
-  predicate?: Pred | null;
-  /**
-   * Require the current battlefield incarnation to be tapped (CR 110.5,
-   * 601.2c, 608.2b). False imposes no tap-status restriction.
-   */
-  tapped?: boolean;
-  types: CardKind[];
-}
-/**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "HistoryQuery".
  */
@@ -2903,6 +2892,32 @@ export interface PlayerTest {
   cmp: Cmp;
   measure: PlayerMeasure;
   value: Amount;
+}
+/**
+ * Finite CR 115 filters; an empty type set means any permanent. Types are
+ * alternatives; exclusions, controller and tapped restrictions are intersections.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "PermanentFilter".
+ */
+export interface PermanentFilter {
+  non_colors: Color[];
+  non_types: CardKind[];
+  opponent: boolean;
+  /**
+   * Derived creature power at target selection and resolution (CR 601.2c, 608.2b).
+   */
+  power?: CreaturePowerFilter;
+  /**
+   * Additional fixed characteristic tests at announcement and resolution.
+   */
+  predicate?: Pred | null;
+  /**
+   * Require the current battlefield incarnation to be tapped (CR 110.5,
+   * 601.2c, 608.2b). False imposes no tap-status restriction.
+   */
+  tapped?: boolean;
+  types: CardKind[];
 }
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema

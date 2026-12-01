@@ -2068,9 +2068,6 @@ export type TargetDomain =
       | "own_graveyard_creature_card"
       | "own_graveyard_card"
       | "opponent_player"
-      | "stack_spell"
-      | "controlled_creature_spell"
-      | "stack_activated_or_triggered_ability"
       | "player_or_planeswalker"
       | "any_player"
     )
@@ -2086,7 +2083,25 @@ export type TargetDomain =
         opponents_only: boolean;
       };
     }
+  | {
+      stack: {
+        classes: StackTargetClass[];
+        /**
+         * A restriction on the spell alternative (CR 115.1, 202.3).
+         * Ability alternatives have no spell characteristics.
+         */
+        predicate?: Pred | null;
+      };
+    }
   | "any_damage_target";
+/**
+ * CR 112.1, 113.1c, 115.1: the sorts of objects that may be targets on the
+ * stack. An activated mana ability never becomes a stack object (CR 605.3b).
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "StackTargetClass".
+ */
+export type StackTargetClass = "spell" | "activated_ability" | "triggered_ability";
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "CreaturePowerFilter".
