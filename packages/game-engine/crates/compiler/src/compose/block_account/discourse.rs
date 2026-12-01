@@ -726,17 +726,18 @@ impl Walker<'_> {
                 && path != at.as_str()
                 && !path.starts_with(&format!("{at}/"))
         };
-        let last_move = self.moves.iter().rfind(reaches);
-        let selected_after_move = matches!(entry, ResolvedRef::StepResult(result)
-        if matches!(result.role, StepResultRole::Selection | StepResultRole::Objects)
-            && last_move.is_some_and(|moved| {
-                after(moved, &result.step) && step_of(&result.step) != Some(moved.as_str())
-            }));
+        let moved_it = self.moves.iter().filter(reaches).any(|moved| {
+            let selected_after_move = matches!(entry, ResolvedRef::StepResult(result)
+                if matches!(result.role, StepResultRole::Selection | StepResultRole::Objects)
+                    && after(moved, &result.step)
+                    && step_of(&result.step) != Some(moved.as_str()));
+            !selected_after_move && self.may_have_moved(moved, entry)
+        });
         // CR 608.2h: a read of an object the move took ("draw cards equal
         // to that creature's power") uses its current information while it
         // is where it was expected, else its last-known information; only
         // an instruction acting on it would need the object it became.
-        if last_move.is_some() && !selected_after_move && super::acts_on(path) {
+        if moved_it && super::acts_on(path) {
             return Err(no("ref:moved"));
         }
         if self.introduced.iter().any(|at| reaches(&at)) {
@@ -749,6 +750,42 @@ impl Walker<'_> {
             return Err(no("ref:moved"));
         }
         Ok(())
+    }
+
+    /// Whether the move at `moved` may have moved what `entry` names.
+    ///
+    /// CR 400.7: a move of one named object (this permanent, a target, the
+    /// event's object) or of one object its player chooses ("sacrifice a
+    /// Forest") moves only that object. An action on another referent keeps
+    /// it, since core object ids carry their incarnation: were the two the
+    /// same object, the stale id finds nothing and the action does nothing,
+    /// as CR 400.7 requires. A move of a group (several or all objects, or
+    /// one each of several players) may have moved any referent.
+    fn may_have_moved(&self, moved: &str, entry: &ResolvedRef) -> bool {
+        if matches!(entry, ResolvedRef::StepResult(result) if step_of(&result.step) == Some(moved))
+        {
+            return true;
+        }
+        if matches!(
+            self.paths.player(&format!("{moved}/who")),
+            Some(ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::EachOpponent(_))
+        ) {
+            return true;
+        }
+        let what = format!("{moved}/what");
+        match self.paths.object(&what) {
+            Some(object @ ast::ObjectRef::Filter(_)) => printed_number(object) != Some(true),
+            Some(_) => match self.out.iter().rev().find(|row| entry_path(row) == what) {
+                Some(RefEntry::Ref(row)) => match row.r#ref.as_ref() {
+                    single @ (ResolvedRef::Source(_)
+                    | ResolvedRef::Target(_)
+                    | ResolvedRef::EventObject(_)) => single == entry,
+                    _ => true,
+                },
+                _ => true,
+            },
+            None => true,
+        }
     }
 
     /// CR 115.3: "another target" can exclude an earlier target occurrence.
