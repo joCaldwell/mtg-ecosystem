@@ -129,12 +129,7 @@ macro_rules! entry_record {
 fn entry_catalog(records: &[&str]) -> Catalog {
     let mut catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
     for record in records {
-        let lowered = compile_fixture(
-            include_str!(
-                "../../../../tests/fixtures/archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json"
-            ),
-            record,
-        );
+        let lowered = compile_fixture(mtg_compiler::fixtures::CURRENT_HEADER, record);
         let mtg_compiler::CompileResult::Lowered { definition } = lowered else {
             panic!("entry choice fixture failed to lower: {lowered:?}");
         };
@@ -325,9 +320,7 @@ fn stack_spell(v: &mut PermittedView, c: &Catalog, name: &str, controller: u8) {
 fn split_development_plays_a_land_first_and_retries_only_the_other_half() {
     let mut catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
     let mtg_compiler::CompileResult::Lowered { definition } = compile_fixture(
-        include_str!(
-            "../../../../tests/fixtures/archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json"
-        ),
+        mtg_compiler::fixtures::CURRENT_HEADER,
         include_str!("../../../../tests/fixtures/cards/fcdeb83f-531c-4087-9254-7f19eb065f00.json"),
     ) else {
         panic!("expected the frozen split spell")
@@ -1772,9 +1765,7 @@ mod shared_query_tests {
 #[test]
 fn life_payment_activation_respects_affordability_and_offered_candidates() {
     let mtg_compiler::CompileResult::Lowered { definition: greed } = compile_fixture(
-        include_str!(
-            "../../../../tests/fixtures/archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json"
-        ),
+        mtg_compiler::fixtures::CURRENT_HEADER,
         include_str!("../../../../tests/fixtures/cards/1ff62220-be95-4901-b8d8-812b9a1a1b0a.json"),
     ) else {
         panic!("Greed lowers");

@@ -179,10 +179,9 @@ R5 and R6 retire as live inputs, and cut registration (D0–D2 byte diffs,
 per-cut registration) and the TS↔Rust printed-evidence certification
 (P1–P10) become lighter.
 
-Only registered R7 archives reach Rust. Whole-archive compilation uses the
-newest header. [Cut registration](game-engine-architecture.md#register-a-cut)
-still checks D0 against the build-only provenance baseline pinned by immutable
-R7 headers, and [intake](game-engine-architecture.md#rust-printed-evidence)
+One R7 registration authorizes intake. [Cut registration](game-engine-architecture.md#register-a-cut)
+compares a candidate with its registered predecessor, then replaces the
+registration and updates stable witness paths. [Intake](game-engine-architecture.md#rust-printed-evidence)
 checks P1–P10 before lowering.
 
 ## Compatibility

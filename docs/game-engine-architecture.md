@@ -320,13 +320,11 @@ consumer verifies the exact producer, manifest pin and payload proofs on load.
 
 ### Archive cuts
 
-The compiler's single-record entry and the whole-archive compile, bulk and
-coverage tools accept only the newest registered R7 header. Catalog
-verification and extraction also accept earlier registered R7 headers
-with the compiled printed decoder. Full archives stay outside Git in the
+Single-record and whole-archive compile, bulk, coverage, and catalog tools use
+the current R7 registration. The full archive stays outside Git in the
 [input store](game-engine-development.md#storage-and-cleanup).
-`accepted-archives.json` pins exact headers, archives and record bytes.
-`provenance.json` locates the checked-in witness rows.
+`accepted-archives.json` pins the exact header, archive and record bytes.
+`provenance.json` locates each checked-in record at `cards/<oracle-id>.json`.
 
 ```sh
 npm run engine:dev -- build -p mtg-sim
@@ -340,22 +338,25 @@ $SIM catalog verify ARCHIVE.jsonl packages/game-engine/tests/fixtures/provenance
 
 `python3 scripts/archive-cut.py` owns cuts. `build NAME` parses the locked
 Oracle snapshot with the committed parser into a new cached file. Use one
-`--fixture ORACLE_ID` per witness and an `mtg-sim` built from the checkout
-before registration.
+`--fixture ORACLE_ID` per added witness and an `mtg-sim` built with the current
+registry. Record the predecessor path before promoting.
 
 ```sh
 sh scripts/engine-env.sh npm run engine:dev -- build -p mtg-sim --bin mtg-sim
+PREVIOUS_ARCHIVE=$(python3 -B scripts/inputs.py path "$CURRENT_ARCHIVE_NAME")
 python3 -B scripts/archive-cut.py build "$CUT"
 python3 -B scripts/archive-cut.py register "$CUT" --fixture "$ORACLE_ID" --sim target/engine/debug/mtg-sim
 python3 -B scripts/archive-cut.py report "$PREVIOUS_ARCHIVE" "oracle-ast-${CUT}.jsonl"
 ```
 
-Registration re-runs D0 against the build receipt and runs `catalog extract`
-and `verify --promotion` (the full printed verifier over every row). It then
-adds the new lock entry, input-store copy, registry row, header, compile inputs
-and witness fixtures under `phase1-r7/HEADER/`. The lock's capture date comes
-from the producer commit. Already registered names, archives and headers are
-refused. The newest registered R7 row is the current cut.
+Registration reruns D0 against the build receipt and the current predecessor.
+The offline promotion commands verify every row, extract every retained and
+added witness, and regenerate all reviewed catalog goldens and digests.
+Registration replaces the lock entry, registry row, header and compile
+manifest and updates provenance and changed witness bytes. A failed write
+restores the prior tracked files. The retired archive remains available by
+its content-store path. Rebuild `mtg-sim` after registration to embed the new
+authority.
 
 The report accepts locked input names or file paths and lists changes in
 status, AST or printed evidence, their top-level ability kinds, and affected

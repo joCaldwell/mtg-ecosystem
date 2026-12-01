@@ -5,8 +5,7 @@ use super::*;
 mod printed;
 mod schema5;
 pub(crate) use schema5::{
-    CurrentEvidence, Schema5Evidence, VerifiedRow, current_cut, current_manifest,
-    verify_current_fixture,
+    CurrentEvidence, Schema5Evidence, VerifiedRow, current_manifest, verify_current_fixture,
 };
 
 #[derive(Clone, Debug, Deserialize)]

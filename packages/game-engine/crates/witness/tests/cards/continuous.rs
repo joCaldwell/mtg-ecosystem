@@ -51,11 +51,7 @@ const GRIM_CAPTAINS_LOCKER: &str = record!("29931e18-9dac-46fe-b9a4-72d838d79882
 const AMARANTHINE_WALL: &str = record!("3c9fcda6-3ebc-4f9d-9f73-2bb4252d9420");
 const ONE_WITH_THE_STARS: &str = record!("0ab43fc3-53ec-4686-873d-8dbeee2634f4");
 const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
-const THRESHER_LIZARD: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../tests/fixtures/phase1-r7/1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42/",
-    "46a69558-fad1-4a04-9bb6-8f971bbbb038.json"
-));
+const THRESHER_LIZARD: &str = record!("46a69558-fad1-4a04-9bb6-8f971bbbb038");
 
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);

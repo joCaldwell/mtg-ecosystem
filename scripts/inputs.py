@@ -90,9 +90,11 @@ def input_path(name):
 
 
 def current_compile_inputs():
-    """The compile manifest of the newest registered cut (as Rust's current_cut)."""
+    """The compile manifest named by the single registered cut."""
     registry = json.loads((FIXTURES / 'accepted-archives.json').read_bytes())
-    newest = [entry for entry in registry if entry['cut'] == 'r7'][-1]['manifest_sha256']
+    if len(registry) != 1 or registry[0]['cut'] != 'r7':
+        raise ValueError('expected one current R7 registration')
+    newest = registry[0]['manifest_sha256']
     matches = [path for path in sorted(FIXTURES.glob('compile-inputs-*.json'))
                if json.loads(path.read_bytes()).get('archive', {}).get('headerSha256') == newest]
     if len(matches) != 1:
@@ -194,6 +196,7 @@ def main():
     checked.add_argument('names', nargs='*')
     located = commands.add_parser('path', help='print the store path for a named pin')
     located.add_argument('name')
+    commands.add_parser('current-compile-inputs', help='print the compile manifest for the registered archive')
     cached = commands.add_parser('materialize', help='create a named cache view for path-based readers')
     cached.add_argument('names', nargs='*')
     cached.add_argument('--out', type=Path, default=MATERIALIZED)
@@ -222,6 +225,8 @@ def main():
             print(f'Verified {len(names)} input files')
         elif args.command == 'path':
             print(input_path(args.name))
+        elif args.command == 'current-compile-inputs':
+            print(current_compile_inputs())
         else:
             if args.compile and args.names:
                 cached.error('provide names or --compile MANIFEST')

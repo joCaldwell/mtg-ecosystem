@@ -674,18 +674,12 @@ mod tests {
             Err(CoverageError::UnknownArchive { .. })
         ));
         assert!(!out.exists());
-        fs::write(&archive, include_str!(
-            "../../../tests/fixtures/archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json"
-        ))
-        .unwrap();
+        fs::write(&archive, crate::tests::SUPERSEDED).unwrap();
         assert!(matches!(
             coverage(&archive, &out),
-            Err(CoverageError::UnknownArchive { reason }) if reason.contains("is superseded by")
+            Err(CoverageError::UnknownArchive { reason }) if reason.contains("unsupported archive version")
         ));
-        fs::write(&archive, include_str!(
-            "../../../tests/fixtures/archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json"
-        ))
-        .unwrap();
+        fs::write(&archive, crate::fixtures::CURRENT_HEADER).unwrap();
         assert!(matches!(
             coverage(&archive, &out),
             Err(CoverageError::ArchiveHashMismatch)

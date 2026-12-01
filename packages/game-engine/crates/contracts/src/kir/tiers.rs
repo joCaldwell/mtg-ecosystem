@@ -12,8 +12,8 @@
 //! | [`ExecutionTier::Hosting`] | every decision it raises has source labels and a client control | hosting |
 use super::*;
 use crate::{
-    ActivationCost, Capability, Definition, FunctioningZone, Instruction, SpellProgram,
-    TriggerCondition,
+    AcceptedArchive, ActivationCost, Capability, Definition, FunctioningZone, Instruction,
+    SpellProgram, TriggerCondition,
 };
 
 mod executes;
@@ -24,9 +24,10 @@ pub(super) use executes::{mana_production_supported, validate_resolution_targets
 /// checks in its own context ([`check`](super::check)).
 pub(crate) fn inspect_executable_source<T>(
     d: &Definition,
+    archive: Option<&AcceptedArchive>,
     inspect: impl FnOnce(&serde_json::Value) -> T,
 ) -> Result<T, String> {
-    executes::validate(d, inspect)
+    executes::validate(d, archive, inspect)
 }
 
 /// One admission tier (see the module table).

@@ -3,31 +3,37 @@ import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export function inputPath(name: string): string {
+function pythonInput(...args: string[]): string {
   const resolver = fileURLToPath(new URL("../inputs.py", import.meta.url));
-  return execFileSync("python3", ["-B", resolver, "path", name], { encoding: "utf8" }).trimEnd();
+  return execFileSync("python3", ["-B", resolver, ...args], { encoding: "utf8" }).trimEnd();
 }
 
-export const frozenInputs = JSON.parse(readFileSync(new URL(
-  "../../packages/game-engine/tests/fixtures/compile-inputs-phase1-r7.json", import.meta.url,
-), "utf8")) as {
+export function inputPath(name: string): string {
+  return pythonInput("path", name);
+}
+
+export interface WriterPins {
   oracle: { path: string; sha256: string; bytes: number };
   paperEvidence: { path: string; sha256: string; bytes: number };
   rules: { edition: string; sha256: string };
-};
-
-export function frozenSource(role: "oracle" | "paperEvidence"): string {
-  return inputPath(basename(frozenInputs[role].path));
 }
 
-export function archiveBaselinePin() {
-  // Existing R7 headers pin cut=r6 and both hashes. This blob is only used
-  // by the archive writer's D0 certification.
-  const lock = JSON.parse(readFileSync(new URL("../../inputs.lock.json", import.meta.url), "utf8")) as {
-    archiveBaseline: string;
-    inputs: Record<string, { sha256: string; headerSha256: string; bytes: number }>;
-  };
-  const file = lock.archiveBaseline;
-  const { sha256, headerSha256, bytes } = lock.inputs[file];
-  return { file, sha256, headerSha256, bytes };
+export function currentInputs(): WriterPins & { archive: { file: string; sha256: string; headerSha256: string; bytes: number } } {
+  return JSON.parse(readFileSync(pythonInput("current-compile-inputs"), "utf8"));
+}
+
+export function frozenSource(role: "oracle" | "paperEvidence"): string {
+  return inputPath(basename(currentInputs()[role].path));
+}
+
+export function currentPredecessor() {
+  const compile = currentInputs().archive;
+  const [current] = JSON.parse(readFileSync(new URL(
+    "../../packages/game-engine/tests/fixtures/accepted-archives.json", import.meta.url,
+  ), "utf8"));
+  if (current.cut !== "r7" || compile.sha256 !== current.file_sha256 ||
+      compile.headerSha256 !== current.manifest_sha256 || compile.bytes !== current.r6.file_bytes)
+    throw new Error("Compile manifest disagrees with the current archive registration");
+  return { file: inputPath(compile.file), name: compile.file, bytes: compile.bytes,
+    baseline: { cut: "r7" as const, manifestSha256: current.manifest_sha256 as string, fileSha256: current.file_sha256 as string } };
 }

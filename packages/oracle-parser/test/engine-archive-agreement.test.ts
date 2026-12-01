@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { parseOracleText } from '../src/index.ts';
-import { archiveBaselinePin } from '../../../scripts/lib/inputs.ts';
 
 // The engine retains exact archived records as Card IR sources. Their archive
 // headers, record hashes and parsed abilities must agree with this parser.
@@ -14,52 +13,47 @@ const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 test('retained archive hashes agree with JavaScript and source parser', () => {
   const provenance = JSON.parse(read('provenance.json'));
   const archives = JSON.parse(read('accepted-archives.json'));
-  for (const archive of archives) {
-    const raw = read(archive.manifest_file);
-    const header = JSON.parse(raw);
-    assert.equal(archive.cut, 'r7');
-    assert.equal(sha(raw.trimEnd()), archive.manifest_sha256);
-    if (archive.candidate) {
-      // A candidate cut is measured but authorizes no tracked fixture rows.
-      assert.deepEqual(archive.record_sha256, []);
-    }
-    assert.match(archive.parser_revision, /^[0-9a-f]{40}$/);
-    assert.equal(header.schemaVersion, 5);
-    assert.equal(header.cut, archive.cut);
-    assert.deepEqual(Object.keys(header.parser), ['sourceSha256']);
-    assert.equal(header.rules.sha256, provenance.rules_sha256);
-    assert.equal(header.printed.schemaVersion, 1);
-    assert.equal(header.printed.schemaSha256, archive.r6.printed_schema_sha256);
-    assert.equal(header.printed.vocabularySha256, archive.r6.printed_vocabulary_sha256);
-    assert.equal(header.printed.generatorSha256, archive.r6.printed_generator_sha256);
-    assert.equal(header.printed.recordsSha256, archive.r6.printed_records_sha256);
-    assert.equal(header.nameCatalog.sha256, archive.r6.name_catalog_sha256);
-    assert.equal(header.nameCatalog.names, archive.r6.name_catalog_names);
-    assert.equal(header.inputRecords, archive.r6.input_records);
-    assert.equal(header.corpus.canonicalRecordsSha256, archive.r6.canonical_records_sha256);
-    assert.deepEqual(Object.keys(header), ['recordType', 'artifactKind', 'schemaVersion', 'executable', 'corpus',
-      'paperEvidence', 'parser', 'rules', 'scope', 'inputRecords', 'excluded', 'cardsChecked', 'cardsOk',
-      'linesChecked', 'linesOk', 'cut', 'printed', 'nameCatalog', 'printedSummary', 'baseline']);
-    assert.deepEqual(Object.keys(header.rules), ['edition', 'url', 'sha256']);
-    assert.deepEqual(Object.keys(header.baseline), ['cut', 'manifestSha256', 'fileSha256']);
-    const baseline = archiveBaselinePin();
-    assert.equal(header.baseline.cut, 'r6');
-    assert.equal(header.baseline.manifestSha256, baseline.headerSha256);
-    assert.equal(header.baseline.fileSha256, baseline.sha256);
-    assert.equal(header.parser.sourceSha256, archive.parser_source_sha256);
-    assert.equal(header.corpus.sha256, archive.corpus_sha256);
-  }
+  assert.equal(archives.length, 1);
+  const [archive] = archives;
+  const raw = read(archive.manifest_file);
+  const header = JSON.parse(raw);
+  assert.equal(archive.cut, 'r7');
+  assert.equal(sha(raw.trimEnd()), archive.manifest_sha256);
+  assert.match(archive.parser_revision, /^[0-9a-f]{40}$/);
+  assert.equal(header.schemaVersion, 5);
+  assert.equal(header.cut, archive.cut);
+  assert.deepEqual(Object.keys(header.parser), ['sourceSha256']);
+  assert.equal(header.rules.sha256, provenance.rules_sha256);
+  assert.equal(header.printed.schemaVersion, 1);
+  assert.equal(header.printed.schemaSha256, archive.r6.printed_schema_sha256);
+  assert.equal(header.printed.vocabularySha256, archive.r6.printed_vocabulary_sha256);
+  assert.equal(header.printed.generatorSha256, archive.r6.printed_generator_sha256);
+  assert.equal(header.printed.recordsSha256, archive.r6.printed_records_sha256);
+  assert.equal(header.nameCatalog.sha256, archive.r6.name_catalog_sha256);
+  assert.equal(header.nameCatalog.names, archive.r6.name_catalog_names);
+  assert.equal(header.inputRecords, archive.r6.input_records);
+  assert.equal(header.corpus.canonicalRecordsSha256, archive.r6.canonical_records_sha256);
+  assert.deepEqual(Object.keys(header), ['recordType', 'artifactKind', 'schemaVersion', 'executable', 'corpus',
+    'paperEvidence', 'parser', 'rules', 'scope', 'inputRecords', 'excluded', 'cardsChecked', 'cardsOk',
+    'linesChecked', 'linesOk', 'cut', 'printed', 'nameCatalog', 'printedSummary', 'baseline']);
+  assert.deepEqual(Object.keys(header.rules), ['edition', 'url', 'sha256']);
+  assert.deepEqual(Object.keys(header.baseline), ['cut', 'manifestSha256', 'fileSha256']);
+  assert.deepEqual(header.baseline, archive.baseline);
+  assert.equal(header.parser.sourceSha256, archive.parser_source_sha256);
+  assert.equal(header.corpus.sha256, archive.corpus_sha256);
   assert.ok(provenance.records.length > 0);
-  // A card's witness from a later registered cut supersedes its earlier ones:
-  // those stay byte-verified frozen evidence, and only the newest must agree
-  // with the current parser (a grammar cut may change a witness's reading).
-  const cutOrder = (witness: any) => archives.findIndex((a: any) => a.manifest_file === witness.archive);
-  const card = (witness: any) => witness.oracle_id;
-  const newest = new Map<string, number>();
-  for (const witness of provenance.records) newest.set(card(witness), Math.max(newest.get(card(witness)) ?? -1, cutOrder(witness)));
+  assert.deepEqual(provenance.records.map((witness: { record_sha256: string }) => witness.record_sha256).sort(),
+    archive.record_sha256);
+  const migrated = new Set([
+    '26e4b49e-77e7-41d9-94c5-924669a82591',
+    '2da5aa33-3794-4f83-936c-9d8640833d86',
+    '867379cb-a084-4c84-97ee-557fb60814cd',
+    'abf4dcd8-5176-4f4a-b7c1-5ce24ff181bf',
+    'e4ab5ee4-4683-4219-9e15-31975e69efbb',
+  ]);
   for (const witness of provenance.records) {
-    const archive = archives.find((a: any) => a.manifest_file === witness.archive);
-    assert.ok(archive, witness.file);
+    assert.equal(witness.archive, archive.manifest_file, witness.file);
+    assert.equal(witness.file, `cards/${witness.oracle_id}.json`);
     const raw = read(witness.file);
     const record = JSON.parse(raw);
     assert.equal(sha(raw.trimEnd()), witness.record_sha256);
@@ -80,7 +74,8 @@ test('retained archive hashes agree with JavaScript and source parser', () => {
       assert.equal(sha(JSON.stringify(record.faces.map((face: any) => face.result.abilities))), record.astSha256);
     }
     // Extraction also preserves unparsed records for rejection witnesses.
-    if (record.status !== 'parsed' || cutOrder(witness) < newest.get(card(witness))!) continue;
+    if (record.status !== 'parsed') continue;
+    migrated.delete(witness.oracle_id);
     const faces = record.source.card_faces ?? [record.source];
     assert.equal(record.faces.length, faces.length, record.source.name);
     for (const [index, face] of faces.entries()) {
@@ -96,4 +91,5 @@ test('retained archive hashes agree with JavaScript and source parser', () => {
       assert.deepEqual(JSON.parse(JSON.stringify(parsed.abilities)), archived.result.abilities, face.name);
     }
   }
+  assert.deepEqual([...migrated], [], 'reparse every witness retained from the former cut tree');
 });

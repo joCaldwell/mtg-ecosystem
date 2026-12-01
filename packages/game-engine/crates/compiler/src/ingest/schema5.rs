@@ -91,26 +91,9 @@ pub(crate) struct Schema5Evidence<'a> {
     max_line: usize,
 }
 
-/// Whole-archive compilation accepts the newest registered R7 header.
-pub(crate) fn current_cut(archive: &AcceptedArchive) -> Result<&AcceptedArchive, String> {
-    let newest = mtg_contracts::accepted_archives()?
-        .iter()
-        .last()
-        .ok_or("no current archive cut is registered")?;
-    if newest.manifest_sha256 != archive.manifest_sha256 {
-        return Err(format!(
-            "archive header {} is superseded by {}; whole-archive compile, bulk and coverage read only the newest R7 header",
-            archive.manifest_sha256, newest.manifest_sha256
-        ));
-    }
-    Ok(archive)
-}
-
-/// The registered archive named by `header`, which must be of the current cut.
+/// Whole-archive intake accepts only the current registered header.
 pub(crate) fn current_manifest(header: &str) -> Result<&'static AcceptedArchive, String> {
-    let archive = mtg_contracts::accepted_manifest(header)?;
-    current_cut(archive)?;
-    Ok(archive)
+    mtg_contracts::accepted_manifest(header)
 }
 
 /// Whole-archive evidence of the current cut: every row is a verified
@@ -119,7 +102,6 @@ pub(crate) struct CurrentEvidence<'a>(Schema5Evidence<'a>);
 
 impl<'a> CurrentEvidence<'a> {
     pub(crate) fn new(archive: &'a AcceptedArchive, header_bytes: usize) -> Result<Self, String> {
-        current_cut(archive)?;
         Schema5Evidence::new(archive, header_bytes).map(Self)
     }
 

@@ -1,20 +1,11 @@
 use super::*;
 
-const R7: &str = include_str!("../../../../tests/fixtures/compile-inputs-phase1-r7.json");
-const BATCH_ONE: &str =
-    include_str!("../../../../tests/fixtures/compile-inputs-grammar-batch-r7-1.json");
-const BATCH_TWO: &str =
-    include_str!("../../../../tests/fixtures/compile-inputs-grammar-batch-r7-2.json");
 const PRODUCER: &str = "0000000000000000000000000000000000000000000000000000000000000001";
 
 /// The newest registered R7 header, the only whole-archive compile input.
-/// `scripts/archive-cut.py register` adds its row and compile inputs.
+/// `scripts/archive-cut.py register` replaces its row and compile inputs.
 fn newest() -> &'static AcceptedArchive {
-    mtg_contracts::accepted_archives()
-        .unwrap()
-        .iter()
-        .rfind(|entry| entry.cut == ArchiveCut::R7)
-        .unwrap()
+    mtg_contracts::accepted_archives().unwrap().first().unwrap()
 }
 
 /// The compile inputs of the newest registered R7 header.
@@ -111,7 +102,6 @@ fn current_manifest_pins_everything_and_logical_identity_drops_locations() {
     check_compiler(&inputs, PRODUCER).unwrap();
     let registration = check_registration(&inputs).unwrap();
     assert_eq!(registration.cut, ArchiveCut::R7);
-    assert!(!registration.candidate);
 }
 
 #[test]
@@ -170,23 +160,15 @@ fn r7_requires_its_versioned_pins() {
     }
 }
 
-/// The first R7 registration is an exact D0 against its R6 baseline; later
-/// R7 cuts list their row changes over that same baseline. Only the newest
-/// header is current, so earlier R7 inputs are now superseded.
 #[test]
-fn later_r7_cuts_list_changes_over_the_shared_d0_baseline() {
-    let first = read(&strict_read(R7).unwrap()).unwrap();
-    assert!(first.logical()["r6"].get("legacyRows").is_none());
-    for earlier in [
-        first,
-        read(&strict_read(BATCH_ONE).unwrap()).unwrap(),
-        read(&strict_read(BATCH_TWO).unwrap()).unwrap(),
-    ] {
-        assert!(matches!(
-            check_registration(&earlier),
-            Err(CompileError::Registration(e)) if e.contains("is superseded by")
-        ));
-    }
+fn current_r7_cut_requires_listed_changes_and_rejects_superseded_inputs() {
+    let mut earlier = current();
+    earlier["archive"]["headerSha256"] =
+        sha256(crate::tests::SUPERSEDED.trim_end().as_bytes()).into();
+    assert!(matches!(
+        check_registration(&read(&earlier).unwrap()),
+        Err(CompileError::Registration(e)) if e.contains("is not registered")
+    ));
     let mut current = current();
     let inputs = read(&current).unwrap();
     let registration = check_registration(&inputs).unwrap();
@@ -213,12 +195,12 @@ fn fresh_writer_fails_closed_on_a_different_reader() {
     fs::write(
         dir.join("scripts/engine-env.sh"),
         format!(
-            "case \"$*\" in *\"--expect-source {} --expect-generator {}\"*) exit 3 ;; esac\nexit 1\n",
+            "case \"$*\" in *\"--expect-source {} --expect-generator {} --reproduce-baseline\"*) exit 3 ;; esac\nexit 1\n",
             inputs.reader.source_sha256, inputs.r6.printed.generator_sha256
         ),
     )
     .unwrap();
-    let Err(CompileError::Reader(reason)) = generate_archive(&inputs, &dir, &dir) else {
+    let Err(CompileError::Reader(reason)) = generate_archive(&inputs, newest(), &dir, &dir) else {
         panic!("a different reader must fail as a reader error");
     };
     assert!(reason.contains("readable in cached mode only"), "{reason}");
@@ -227,13 +209,13 @@ fn fresh_writer_fails_closed_on_a_different_reader() {
 }
 
 #[test]
-fn fresh_writer_ignores_the_reserved_baseline_cache_basename() {
+fn fresh_writer_uses_baseline_metadata_without_resolving_a_cache_name() {
     let dir = scratch("fresh-basename");
     let mut manifest = current();
-    manifest["archive"]["file"] = "oracle-ast-grammar-batch2-candidate.v3.jsonl".into();
+    manifest["archive"]["file"] = "predecessor.jsonl".into();
     let mut inputs = read(&manifest).unwrap();
     check_registration(&inputs).unwrap();
-    // Substitute a small writer with the same reserved basename as the real one.
+    // The fresh writer receives baseline metadata and writes to a private path.
     inputs.rules.sha256 = sha256(b"rules");
     let r6 = &mut inputs.r6;
     r6.rules_path = "rules".into();
@@ -241,13 +223,14 @@ fn fresh_writer_ignores_the_reserved_baseline_cache_basename() {
     fs::create_dir(dir.join("scripts")).unwrap();
     fs::write(
         dir.join("scripts/engine-env.sh"),
-        r#"while [ "$1" != --output ]; do shift; done
-case ${2##*/} in oracle-ast-grammar-batch2-candidate.v3.jsonl) exit 1 ;; esac
+        r#"case "$*" in *"--reproduce-baseline {"*) ;; *) exit 1 ;; esac
+while [ "$1" != --output ]; do shift; done
+case ${2##*/} in archive.jsonl) ;; *) exit 1 ;; esac
 printf 'generated archive' > "$2"
 "#,
     )
     .unwrap();
-    let archive = generate_archive(&inputs, &dir, &dir).unwrap();
+    let archive = generate_archive(&inputs, newest(), &dir, &dir).unwrap();
     assert_eq!(fs::read(archive.path()).unwrap(), b"generated archive");
     fs::remove_dir_all(dir).unwrap();
 }

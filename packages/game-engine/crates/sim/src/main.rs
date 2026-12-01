@@ -20,6 +20,7 @@ const USAGE: &str = "usage: mtg-sim COMMAND
   catalog stages [PARENT]
   catalog stages --remove STAGE
   catalog build MANIFEST [--write]
+  catalog build --promotion MANIFEST
   catalog extract [--promotion] ARCHIVE PROVENANCE EXACT_NAME_OR_ORACLE_ID...
   catalog verify [--promotion] ARCHIVE PROVENANCE
   schema
@@ -115,12 +116,17 @@ fn catalog(args: &[String]) -> Result<serde_json::Value, Box<dyn std::error::Err
             _ => return Err(USAGE.into()),
         },
         Some("build") if matches!(args.len(), 2 | 3) => {
-            let write = match args.get(2).map(String::as_str) {
-                None => false,
-                Some("--write") => true,
-                Some(flag) => return Err(format!("invalid catalog build flag {flag:?}").into()),
+            let result = match &args[1..] {
+                [flag, path] if flag == "--promotion" => {
+                    mtg_compiler::generate_promotion_catalog(Path::new(path))
+                }
+                [path] => mtg_compiler::generate_catalog(Path::new(path), false),
+                [path, flag] if flag == "--write" => {
+                    mtg_compiler::generate_catalog(Path::new(path), true)
+                }
+                _ => return Err(USAGE.into()),
             };
-            match mtg_compiler::generate_catalog(Path::new(&args[1]), write) {
+            match result {
                 Ok(report) => report,
                 // The typed compiler diagnostic is the only error format.
                 Err(error) => {

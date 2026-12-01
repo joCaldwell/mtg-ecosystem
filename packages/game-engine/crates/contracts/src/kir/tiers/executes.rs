@@ -1592,6 +1592,7 @@ fn keyword(d: &Definition, k: KeywordAbility) -> bool {
 /// whole-card family, so a rejected row can never be reached another way.
 pub(crate) fn validate<T>(
     d: &Definition,
+    archive: Option<&AcceptedArchive>,
     inspect_source: impl FnOnce(&serde_json::Value) -> T,
 ) -> Result<T, String> {
     // CR 702.25a: the flanking marker and the flanking trigger come together.
@@ -1606,7 +1607,14 @@ pub(crate) fn validate<T>(
         Some(back) => format!("[{},{}]", p.abilities_json, back.provenance.abilities_json),
         None => format!("[{}]", p.abilities_json),
     };
-    if !accepted_provenance(&p.archive_manifest_sha256, &p.parser_sha256)
+    let accepted = match archive {
+        Some(archive) => {
+            p.archive_manifest_sha256 == archive.manifest_sha256
+                && p.parser_sha256 == archive.parser_source_sha256
+        }
+        None => accepted_provenance(&p.archive_manifest_sha256, &p.parser_sha256),
+    };
+    if !accepted
         || sha256(p.source_json.as_bytes()) != p.source_sha256
         || sha256(abilities_json.as_bytes()) != p.ast_sha256
     {

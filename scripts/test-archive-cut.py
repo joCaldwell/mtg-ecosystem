@@ -33,15 +33,18 @@ class ArchiveCut(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cut.archive_name(bad)
 
-    def test_lock_entry_appends_without_reformatting(self):
-        text = cut.lock_entry(LOCK, 'oracle-ast-new.jsonl', ENTRY, '2026-11-01')
-        self.assertTrue(text.startswith(LOCK.split('\n  },\n  "collections"')[0] + ',\n    "oracle-ast-new.jsonl": {'))
-        value = json.loads(text)['inputs']['oracle-ast-new.jsonl']
+    def test_lock_entry_replaces_only_the_predecessor(self):
+        lock = json.loads(LOCK)
+        lock['inputs']['oracle-ast-old.jsonl'] = ENTRY
+        result = cut.replace_lock_entry(lock, 'oracle-ast-old.jsonl', 'oracle-ast-new.jsonl', ENTRY, '2026-11-01')
+        self.assertNotIn('oracle-ast-old.jsonl', result['inputs'])
+        self.assertEqual(result['inputs']['a.json'], json.loads(LOCK)['inputs']['a.json'])
+        value = result['inputs']['oracle-ast-new.jsonl']
         self.assertEqual((value['sha256'], value['bytes']), (ENTRY['file_sha256'], 7))
         self.assertEqual(value['captured'], '2026-11-01')
         self.assertIn(ENTRY['manifest_sha256'], value['origin'])
         with self.assertRaises(ValueError):
-            cut.lock_entry(LOCK.replace('"collections"', '"other"'), 'x.jsonl', ENTRY, '2026-11-01')
+            cut.replace_lock_entry(lock, 'absent.jsonl', 'one.jsonl', ENTRY, '2026-11-01')
 
     def test_register_refuses_a_locked_name_before_reading_anything(self):
         locked = next(name for name in json.loads(cut.LOCK.read_bytes())['inputs'] if name.startswith('oracle-ast-r7'))
@@ -57,26 +60,29 @@ class ArchiveCut(unittest.TestCase):
             archive = Path(tmp) / 'oracle-ast-new.jsonl'
             archive.write_bytes(b'{"cut":"r7"}\n')
             entry = {'manifest_sha256': cut.sha(b'{"cut":"r7"}'), 'file_sha256': 'f' * 64, 'parser_revision': ''}
-            receipt = {'registryEntry': {**entry, 'file_sha256': 'e' * 64}, 'producerRevision': '1' * 40}
-            verified = {'status': 'candidate', 'd0': {'status': 'passed-with-listed-legacy-changes'},
-                        'registryEntry': entry}
+            verified = {'status': 'candidate', 'd0': {'status': 'passed'}, 'registryEntry': entry,
+                        'changedRows': []}
+            receipt = {**verified, 'registryEntry': {**entry, 'file_sha256': 'e' * 64},
+                       'producerRevision': '1' * 40}
             with patch.object(cut.subprocess, 'run', side_effect=lambda *a, **k: CompletedProcess([], 0, json.dumps(verified), '')):
                 with self.assertRaisesRegex(ValueError, 'differs from its build receipt'):
                     cut.verify_d0(archive, receipt)
                 receipt['registryEntry'] = entry
                 self.assertEqual(cut.verify_d0(archive, receipt)[0]['parser_revision'], '1' * 40)
+                receipt['changedRows'] = [{'sourceIndex': 1}]
+                with self.assertRaisesRegex(ValueError, 'differs from its build receipt'):
+                    cut.verify_d0(archive, receipt)
                 verified['d0']['status'] = 'failed'
                 with self.assertRaisesRegex(ValueError, 'D0 did not pass'):
                     cut.verify_d0(archive, receipt)
 
     def test_compile_inputs_pin_the_new_cut_on_the_current_manifest(self):
-        lock = json.loads(cut.LOCK.read_bytes())
-        baseline = lock['inputs'][lock['archiveBaseline']]
+        baseline = cut.current_inputs()['archive']
         header = {'corpus': {'snapshotFile': 'o.json', 'bytes': 1, 'sha256': '1' * 64},
                   'paperEvidence': {'snapshotFile': 'p.json', 'bytes': 2, 'sha256': '2' * 64},
                   'scope': 's', 'rules': {'edition': 'e', 'sha256': '3' * 64, 'path': 'x'}, 'schemaVersion': 5,
                   'printed': {'k': 1}, 'nameCatalog': {'n': 2},
-                  'baseline': {'cut': 'r6', 'fileSha256': baseline['sha256'],
+                  'baseline': {'cut': 'r7', 'fileSha256': baseline['sha256'],
                                'manifestSha256': baseline['headerSha256']}}
         entry = {**ENTRY, 'manifest_file': 'm.json', 'parser_revision': '4' * 40, 'parser_source_sha256': '5' * 64,
                  'r6': {'canonical_records_sha256': '6' * 64, 'file_bytes': 9}}
@@ -119,7 +125,7 @@ class ArchiveCut(unittest.TestCase):
             staged.mkdir()
             for name, text in [('first', 'new first'), ('second', 'new second'), ('new', 'new file')]:
                 (staged / name).write_text(text)
-            for name in ('first', 'second'):
+            for name in ('first', 'second', 'old'):
                 (root / name).write_text(f'old {name}')
             replace = cut.os.replace
 
@@ -130,10 +136,12 @@ class ArchiveCut(unittest.TestCase):
 
             with patch.object(cut, 'FIXTURES', root), patch.object(cut.os, 'replace', side_effect=fail_second):
                 with self.assertRaisesRegex(OSError, 'injected write failure'):
-                    cut.install_registration(staged, ['new'], [root / 'first', root / 'second'])
+                    cut.install_registration(staged, {root / 'new': staged / 'new', root / 'first': staged / 'first',
+                                                      root / 'old': None, root / 'second': staged / 'second'})
             self.assertFalse((root / 'new').exists())
             self.assertEqual((root / 'first').read_text(), 'old first')
             self.assertEqual((root / 'second').read_text(), 'old second')
+            self.assertEqual((root / 'old').read_text(), 'old old')
 
 
 if __name__ == '__main__':
