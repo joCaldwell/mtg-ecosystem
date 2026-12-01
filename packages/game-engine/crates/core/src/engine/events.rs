@@ -3372,13 +3372,23 @@ impl RulesTxn {
                 source,
                 restriction,
             } => {
+                // CR 113.7a, 608.2h: a resolving ability can add mana from
+                // its departed source. The invocation still owns that exact
+                // incarnation, independently of the source card's successor.
+                let invocation_source = self
+                    .state
+                    .rules
+                    .stack
+                    .iter()
+                    .any(|entry| entry.source == Some(*source) && entry.controller == *player);
                 if self.current(*source).is_err()
-                    && !(self
+                    && !invocation_source
+                    && !self
                         .state
                         .rules
                         .cards
                         .get(&source.card)
-                        .is_some_and(|c| !self.is_live(c.owner)))
+                        .is_some_and(|card| !self.is_live(card.owner))
                 {
                     return Err("missing mana source".into());
                 }

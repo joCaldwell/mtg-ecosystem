@@ -1233,6 +1233,33 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
         return cell("activated", "equip");
     }
     for p in a.programs() {
+        // CR 605.1a, 605.3b: an activated production may use the stack only
+        // when the checked declaration proves it is a nonmana ability.
+        if p.targets.is_empty() && !matches!(a.cost, ActivationCost::Loyalty { .. }) {
+            let mut adds = false;
+            let mut moves_library_card = false;
+            for instruction in &p.instructions {
+                let Instruction::Kernel { node, .. } = instruction;
+                kir::visit_verbs(node, &mut |verb| match verb {
+                    kir::Verb::AddMana { .. } => adds = true,
+                    kir::Verb::Draw { .. } | kir::Verb::Mill { .. } | kir::Verb::Search { .. } => {
+                        moves_library_card = true;
+                    }
+                    kir::Verb::Move {
+                        to:
+                            kir::Destination::OwnerLibraryTop
+                            | kir::Destination::OwnerLibraryBottom
+                            | kir::Destination::OwnerLibraryBottomRandom
+                            | kir::Destination::OwnerLibraryShuffled,
+                        ..
+                    } => moves_library_card = true,
+                    _ => {}
+                });
+            }
+            if adds && !moves_library_card {
+                return cell("activated", "mana_production_requires_immediate_resolution");
+            }
+        }
         cost(d, a, p)?;
         if a.modal.as_ref().and_then(|m| m.selections.get(&0)) != Some(p) {
             validate_program(
@@ -1410,8 +1437,7 @@ pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
     };
     match production {
         ManaProduction::Fixed { symbols } => !symbols.is_empty(),
-        ManaProduction::Counted { .. } => true,
-        ManaProduction::SourceCounters { counter, .. } => counter.admitted(),
+        ManaProduction::Repeated { symbols, .. } => !symbols.is_empty(),
         ManaProduction::Bundles { options } => {
             (2..=128).contains(&options.len())
                 && options.iter().enumerate().all(|(i, bundle)| {

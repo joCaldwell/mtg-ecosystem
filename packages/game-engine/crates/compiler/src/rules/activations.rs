@@ -7,6 +7,67 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
+/// CR 605.1a: classify before choosing a stack or immediate route. The
+/// typed walk includes modal control and self-replacement clauses, and
+/// ignores abilities created by the resolving body (CR 113.7a, 603.7).
+pub(crate) fn is_mana_activation(ability: &ast::Ability) -> bool {
+    let ast::Ability::Activated(_) = ability else {
+        return false;
+    };
+    let mut adds = false;
+    let mut targets = false;
+    let mut moves_library_card = false;
+    let mut separate_bodies: Vec<String> = vec![];
+    ability.visit_operands(|path, node| {
+        if separate_bodies.iter().any(|body| {
+            path.strip_prefix(body)
+                .is_some_and(|rest| rest.starts_with('/'))
+        }) {
+            return;
+        }
+        use ast::{AbilityNode as N, Cost, Effect as E, Zone};
+        match node {
+            N::Effect(E::CreateDelayedTrigger(_) | E::CreateReflexiveTrigger(_)) => {
+                separate_bodies.push(format!("{path}/effects"));
+            }
+            N::GainedAbility(_) | N::TriggeredAbility(_) | N::RiderEntry(_) => {
+                separate_bodies.push(path.to_string());
+            }
+            N::Object(ast::ObjectRef::Target(_))
+            | N::Player(ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_))
+            | N::DamageTarget(ast::DamageTarget::AnyTarget(_))
+            | N::Effect(E::DeclareTarget(_)) => targets = true,
+            N::Effect(E::AddMana(_) | E::DoubleManaPool(_) | E::LookTopMayRevealForMana(_)) => {
+                adds = true;
+            }
+            N::Effect(E::Draw(_) | E::Mill(_) | E::Search(_) | E::ShuffleIntoLibrary(_))
+            | N::Cost(Cost::Mill(_)) => moves_library_card = true,
+            N::Effect(E::MoveZone(mv)) => {
+                moves_library_card |= mv.to.zone == Zone::Library
+                    || mv
+                        .from
+                        .as_ref()
+                        .is_some_and(|zone| zone.zone == Zone::Library);
+            }
+            N::Effect(E::Exile(exile)) => {
+                moves_library_card |= exile
+                    .from
+                    .as_ref()
+                    .is_some_and(|zone| zone.zone == Zone::Library);
+            }
+            N::Cost(Cost::MoveZone(mv)) => moves_library_card |= mv.to.zone == Zone::Library,
+            N::Cost(Cost::Exile(exile)) => {
+                moves_library_card |= exile
+                    .from
+                    .as_ref()
+                    .is_some_and(|zone| zone.zone == Zone::Library);
+            }
+            _ => {}
+        }
+    });
+    adds && !targets && !moves_library_card
+}
+
 const ALL_COLORS: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
 
 /// A mana ability's costs and its two-color hybrid symbols (CR 107.4e).
@@ -145,26 +206,24 @@ fn collect_bundles(
 
 /// CR 106.4, 608.2h: a repeated bundle of one mana type counts the set once.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-pub(super) fn counted_mana(
+fn repeated_production(
     mana: &ast::ManaProduction,
     for_each: &ast::ObjectFilter,
     context: kir::Context,
-) -> Result<(Color, kir::Amount), Failure> {
-    if let ast::ManaProduction::Fixed(fixed) = mana
-        && let symbols = mana_symbols(&fixed.symbols)?
-        && let Some(&color) = symbols.first()
-        && symbols.iter().all(|symbol| *symbol == color)
-    {
-        let value = i64::try_from(symbols.len())
-            .map_err(|_| unsupported("mana", "counted symbol quantity"))?;
-        let amount = crate::operands::lower_for_each(
-            for_each,
-            &crate::ast::Amount::Fixed(Box::new(crate::ast::AmountFixed { value })),
-            context,
-        )?;
-        return Ok((color, amount));
-    }
-    Err(unsupported("mana", "counted symbol bundle"))
+) -> Result<ManaProduction, Failure> {
+    let ast::ManaProduction::Fixed(fixed) = mana else {
+        return Err(unsupported("mana", "repeated mana requires a fixed bundle"));
+    };
+    let symbols = mana_symbols(&fixed.symbols)?;
+    let count = crate::operands::lower_for_each(
+        for_each,
+        &ast::Amount::Fixed(Box::new(ast::AmountFixed { value: 1 })),
+        context,
+    )?;
+    Ok(ManaProduction::Repeated {
+        symbols,
+        count: Box::new(count),
+    })
 }
 
 /// CR 106.1a: printed mana symbols as mana types; any other symbol rejects.
@@ -184,21 +243,6 @@ fn mana_symbol(symbol: &str) -> Result<Color, Failure> {
     }
 }
 
-/// CR 122.1, 608.2h: a single symbol per counter of a named kind on
-/// the source. The same operand can be used at resolution or by a mana ability.
-pub(super) fn source_counter_mana(
-    scaled: &ast::ManaProductionScaledSymbol,
-) -> Result<(Color, kir::CounterKind), Failure> {
-    let kir::Amount::CountersOn {
-        object: kir::Ref::Source,
-        counter: Some(counter),
-    } = source_counter_amount(&scaled.amount)?
-    else {
-        return Err(unsupported("mana", "source counter mana amount"));
-    };
-    Ok((mana_symbol(&scaled.symbol)?, counter))
-}
-
 /// CR 106.1a, 106.7: the complete production of the ability's one AddMana
 /// step. A choice lists distinct fixed bundles. A "could produce" over anything but one land
 /// controlled by "you" or "an opponent" rejects.
@@ -211,8 +255,11 @@ fn production(mana: &ast::ManaProduction) -> Result<ManaProduction, Failure> {
             symbols: mana_symbols(&fixed.symbols)?,
         },
         M::ScaledSymbol(scaled) => {
-            let (color, counter) = source_counter_mana(scaled)?;
-            ManaProduction::SourceCounters { color, counter }
+            let count = source_counter_amount(&scaled.amount)?;
+            ManaProduction::Repeated {
+                symbols: vec![mana_symbol(&scaled.symbol)?],
+                count: Box::new(count),
+            }
         }
         M::AnyColor(any) if one(&any.amount) => ManaProduction::AnyColor,
         M::ChosenColor(chosen)
@@ -675,6 +722,32 @@ fn spend_filter(mut filter: ast::ObjectFilter, context: kir::Context) -> Result<
     Ok(pred)
 }
 
+/// CR 106.4, 106.6, 608.2h: lower one printed production and its unit rule.
+pub(super) fn lower_mana_output(
+    step: &ast::Effect,
+    added: &ast::EffectAddMana,
+    context: kir::Context,
+    trigger: Option<u32>,
+    bound_choice: Option<ManaProduction>,
+) -> Result<(kir::PlayerExpr, ManaProduction, Option<ManaUnitRule>), Failure> {
+    super::verbs::reads_only(step, &["who", "mana", "forEach", "restriction", "riders"])?;
+    if !matches!(*added.who, ast::PlayerRef::You(_)) {
+        return Err(unsupported("mana", "unsupported mana recipient"));
+    }
+    let production = match (bound_choice, &added.for_each) {
+        (Some(production), None) => production,
+        (Some(_), Some(_)) => return Err(unsupported("mana", "repeated mana choice")),
+        (None, Some(filter)) => repeated_production(&added.mana, filter, context)?,
+        (None, None) => production(&added.mana)?,
+    };
+    let rule = lower_spend_rule(
+        added.restriction.as_deref(),
+        added.riders.as_deref(),
+        trigger,
+    )?;
+    Ok((kir::PlayerExpr::you(context), production, rule))
+}
+
 pub(crate) fn lower_mana_ability(
     costs: &[ast::Cost],
     effects: &[ast::Sentence],
@@ -713,17 +786,11 @@ pub(crate) fn lower_mana_ability(
     let Some(add @ ast::Effect::AddMana(added)) = steps.next() else {
         return Err(unsupported("mana", "extra mana steps"));
     };
-    super::verbs::reads_only(add, &["who", "mana", "forEach", "restriction", "riders"])?;
-    let mana = &*added.mana;
-    let for_each = added.for_each.as_deref();
-    if !matches!(*added.who, ast::PlayerRef::You(_)) {
-        return Err(unsupported("mana", "unsupported mana recipient"));
-    }
-    let production = if chose_color {
+    let choice = if chose_color {
         use ast::ObjectFilterChosenColorWhich::Chosen;
-        match mana {
+        match &*added.mana {
             ast::ManaProduction::ChosenColor(chosen)
-                if for_each.is_none()
+                if added.for_each.is_none()
                     && chosen.choice.which == Chosen
                     && matches!(&*chosen.amount, ast::Amount::Devotion(devotion)
                         if matches!(*devotion.who, ast::PlayerRef::You(_))
@@ -732,36 +799,18 @@ pub(crate) fn lower_mana_ability(
                     && effects.len() == 2
                     && effects.iter().all(|sentence| sentence.steps.len() == 1) =>
             {
-                ManaProduction::ChooseDevotion {}
+                Some(ManaProduction::ChooseDevotion {})
             }
             _ => return Err(unsupported("mana", "chosen color devotion")),
         }
-    } else if let Some(for_each) = for_each {
-        let (color, amount) = counted_mana(mana, for_each, kir::Context::Activated)?;
-        let (factor, count) = match amount {
-            kir::Amount::Times { factor, of } => (factor, *of),
-            count => (Quantity::from(1), count),
-        };
-        let kir::Amount::Count {
-            set: kir::SetExpr::Matching { zone, filter },
-        } = count
-        else {
-            return Err(unsupported("mana", "counted ability amount"));
-        };
-        ManaProduction::Counted {
-            color,
-            zone,
-            factor,
-            filter,
-        }
     } else {
-        production(mana)?
+        None
     };
-    let spend_restriction = lower_spend_rule(
-        added.restriction.as_deref(),
-        added.riders.as_deref(),
-        trigger,
-    )?;
+    let (player, production, spend_restriction) =
+        lower_mana_output(add, added, kir::Context::Activated, trigger, choice)?;
+    if player != kir::PlayerExpr::you(kir::Context::Activated) {
+        return Err(unsupported("mana", "unsupported mana recipient"));
+    }
     let riders = steps
         .map(|step| {
             if matches!(step, ast::Effect::AddMana(_)) {

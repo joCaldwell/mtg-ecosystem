@@ -2,7 +2,7 @@
 //! 903.4a:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::{Node, Verb};
+use mtg_contracts::kir::{Amount, Node, Ref, SetExpr, Verb};
 
 fn is_zero(n: &u32) -> bool {
     *n == 0
@@ -545,22 +545,9 @@ impl RulesTxn {
                 return Err("unbound mana production".into());
             }
             ManaProduction::Instead { .. } => return Err("nested mana replacement".into()),
-            ManaProduction::Counted {
-                color,
-                filter,
-                zone,
-                ..
-            } => {
-                if self.mana_count(player, zone, filter) == 0 {
-                    vec![]
-                } else {
-                    vec![*color]
-                }
-            }
-            ManaProduction::SourceCounters { color, counter } => {
-                let source = source.ok_or("source-counter mana requires its source")?;
-                if self.current(source)?.counter_count(counter) > Quantity::zero() {
-                    vec![*color]
+            ManaProduction::Repeated { symbols, count } => {
+                if self.immediate_mana_count(player, source, count)? > Quantity::zero() {
+                    symbols.clone()
                 } else {
                     vec![]
                 }
@@ -1173,7 +1160,13 @@ impl RulesTxn {
             Answer::Pick { .. } if a.stage == ManaStage::Color => match input.one()? {
                 Candidate::Color { color } => self.resolve_mana_ability(a, Some(*color))?,
                 Candidate::ManaBundle { symbols } => {
-                    self.produce_mana_units(a, symbols.iter().map(|&c| (c, 1.into())).collect())?;
+                    let production = ManaProduction::Fixed {
+                        symbols: symbols.clone(),
+                    };
+                    let units = self.mana_production_units(a.player, &production, None, |_| {
+                        Err("mana bundle cannot read a count".into())
+                    })?;
+                    self.produce_mana_units(a, units)?;
                 }
                 _ => return Err("invalid mana production choice".into()),
             },
@@ -1280,9 +1273,9 @@ impl RulesTxn {
         }
         a.paid = Some(Box::new(receipt));
         match self.active_mana_production(a.player, &a.ability.production)? {
-            ManaProduction::Fixed { .. }
-            | ManaProduction::Counted { .. }
-            | ManaProduction::SourceCounters { .. } => self.resolve_mana_ability(a, None),
+            ManaProduction::Fixed { .. } | ManaProduction::Repeated { .. } => {
+                self.resolve_mana_ability(a, None)
+            }
             // CR 106.7: no type of mana is defined, so the ability adds none.
             _ if self
                 .mana_colors(a.player, &a.ability.production, Some(a.source))?
@@ -1390,43 +1383,71 @@ impl RulesTxn {
             .count()
     }
 
-    fn resolve_mana_ability(
-        &mut self,
-        a: ManaActivation,
-        color: Option<Color>,
-    ) -> Result<(), String> {
-        let units = match self.active_mana_production(a.player, &a.ability.production)? {
-            ManaProduction::Counted {
-                color,
-                factor,
-                filter,
-                zone,
+    /// CR 608.2h: the immediate route has a controller and a live source
+    /// binding, but no resolving stack entry.
+    pub(super) fn immediate_mana_count(
+        &self,
+        player: PlayerId,
+        source: Option<ObjectId>,
+        operand: &Amount,
+    ) -> Result<Quantity, String> {
+        match operand {
+            Amount::Count {
+                set: SetExpr::Matching { zone, filter },
             } => {
-                let count = self.mana_count(a.player, zone, filter);
-                let mut amount = Quantity::from(
+                let count = self.mana_count(player, zone, filter);
+                Ok(Quantity::from(
                     i64::try_from(count).map_err(|_| "mana count exceeds object limit")?,
-                );
-                amount.multiply(factor);
-                if amount == Quantity::zero() {
-                    vec![]
-                } else {
-                    vec![(*color, amount)]
-                }
+                ))
             }
-            ManaProduction::SourceCounters { color, counter } => {
-                let amount = self.current(a.source)?.counter_count(counter);
-                if amount == Quantity::zero() {
-                    vec![]
-                } else {
-                    vec![(*color, amount)]
-                }
+            Amount::CountersOn {
+                object: Ref::Source,
+                counter: Some(counter),
+            } => {
+                let source = source.ok_or("source-counter mana requires its source")?;
+                Ok(self.current(source)?.counter_count(counter))
             }
-            ManaProduction::Fixed { symbols } => {
-                symbols.iter().map(|c| (*c, Quantity::from(1))).collect()
+            Amount::Times { factor, of } => {
+                let mut count = self.immediate_mana_count(player, source, of)?;
+                count.multiply(factor);
+                Ok(count)
+            }
+            _ => Err("unaudited mana amount".into()),
+        }
+    }
+
+    /// CR 106.4, 608.2h: resolve a fixed or chosen production, reading a
+    /// repeated count once in the binding context supplied by the caller.
+    pub(super) fn mana_production_units(
+        &self,
+        player: PlayerId,
+        production: &ManaProduction,
+        color: Option<Color>,
+        read_count: impl FnOnce(&Amount) -> Result<Quantity, String>,
+    ) -> Result<Vec<(Color, Quantity)>, String> {
+        Ok(match self.active_mana_production(player, production)? {
+            ManaProduction::Fixed { symbols } => symbols
+                .iter()
+                .map(|color| (*color, Quantity::from(1)))
+                .collect(),
+            ManaProduction::Repeated { symbols, count } => {
+                let count = read_count(count)?;
+                let mut units: Vec<(Color, Quantity)> = vec![];
+                if count > Quantity::zero() {
+                    for &color in symbols {
+                        if let Some((_, amount)) = units.iter_mut().find(|(kind, _)| *kind == color)
+                        {
+                            amount.add(&count);
+                        } else {
+                            units.push((color, count.clone()));
+                        }
+                    }
+                }
+                units
             }
             ManaProduction::ChooseDevotion {} => {
                 let color = color.ok_or("devotion mana requires a chosen color")?;
-                let amount = self.devotion(a.player, &[color])?;
+                let amount = self.devotion(player, &[color])?;
                 if amount == Quantity::zero() {
                     vec![]
                 } else {
@@ -1439,9 +1460,54 @@ impl RulesTxn {
             }
             ManaProduction::Instead { .. } => return Err("nested mana replacement".into()),
             _ => color.into_iter().map(|c| (c, Quantity::from(1))).collect(),
-        };
+        })
+    }
+
+    fn resolve_mana_ability(
+        &mut self,
+        a: ManaActivation,
+        color: Option<Color>,
+    ) -> Result<(), String> {
+        let units =
+            self.mana_production_units(a.player, &a.ability.production, color, |count| {
+                self.immediate_mana_count(a.player, Some(a.source), count)
+            })?;
         self.produce_mana_units(a, units)
     }
+
+    /// CR 106.4, 106.6: credit actual units with their already bound rule
+    /// and retain the exact producer in the committed occurrences.
+    pub(super) fn credit_mana_production(
+        &mut self,
+        player: PlayerId,
+        source: ObjectId,
+        restriction: Option<ManaUnitRule>,
+        cause: BatchCause,
+        units: Vec<(Color, Quantity)>,
+    ) -> Result<Vec<EventFacts>, String> {
+        if units.is_empty() {
+            return Ok(vec![]);
+        }
+        let children = units
+            .into_iter()
+            .map(|(color, amount)| EventGroup::Occurrence {
+                proposed: ProposedEvent::AddMana {
+                    player,
+                    color,
+                    amount,
+                    source,
+                    restriction: restriction.clone(),
+                },
+            })
+            .collect();
+        let batch = self.commit_batch(cause, EventGroup::Ordered { children })?;
+        Ok(batch
+            .occurrences
+            .into_iter()
+            .map(|row| row.actual)
+            .collect())
+    }
+
     fn produce_mana_units(
         &mut self,
         mut a: ManaActivation,
@@ -1452,7 +1518,6 @@ impl RulesTxn {
         // A sacrifice cost changes the source incarnation, but the frozen
         // ability still resolves (113.7a); AddMana uses that current identity.
         let source = self.object_id(a.source.card).unwrap_or(a.source);
-        let mut children = vec![];
         let kind = match receipt.source.entry_selection {
             Some(EntrySelection::CreatureType { kind }) => Some(kind),
             _ => None,
@@ -1477,32 +1542,21 @@ impl RulesTxn {
         {
             return Err("mana-spent trigger ability added other than one unit".into());
         }
-        for (color, amount) in units {
+        for (color, amount) in &units {
             if let Some(restriction) = &restriction {
                 restricted_mana::credit(
                     &mut receipt.produced_restricted,
                     &RestrictedMana {
                         restriction: restriction.clone(),
-                        color,
+                        color: *color,
                         amount: amount.clone(),
                     },
                 );
             } else {
-                receipt.produced.entry(color).or_default().add(&amount);
+                receipt.produced.entry(*color).or_default().add(amount);
             }
-            children.push(EventGroup::Occurrence {
-                proposed: ProposedEvent::AddMana {
-                    player: a.player,
-                    color,
-                    amount,
-                    source,
-                    restriction: restriction.clone(),
-                },
-            });
         }
-        if !children.is_empty() {
-            self.commit_batch(cause, EventGroup::Ordered { children })?;
-        }
+        self.credit_mana_production(a.player, source, restriction, cause, units)?;
         self.perform_mana_riders(a)
     }
 

@@ -20,7 +20,7 @@ mod sacrifice;
 mod tap;
 mod tokens;
 pub(crate) use mana::mana_replacement;
-pub use mana::{mana_ability_tiers, mana_rider};
+pub use mana::{mana_ability_tiers, mana_rider, stack_mana_trigger};
 
 // ---------------------------------------------------------------------------
 // Checking
@@ -118,15 +118,7 @@ impl Default for DerivedRequirements {
 
 /// The single scope-and-type checker for kernel nodes.
 pub fn check(node: &Node, env: &Env<'_>) -> Result<DerivedRequirements, KirError> {
-    let mut walk = Walk {
-        env,
-        scan: false,
-        event_subject: None,
-        bound: vec![],
-        steps: Vec::new(),
-        direct_sequence_member: false,
-        out: DerivedRequirements::default(),
-    };
+    let mut walk = Walk::new(env);
     walk.node(node, false)?;
     if node.uses_continuation() {
         walk.out.capabilities.insert(Capability::KernelControlV1);
@@ -367,6 +359,18 @@ fn unaudited<T>(detail: impl Into<String>) -> Result<T, KirError> {
     Err(KirError::Unaudited(detail.into()))
 }
 impl<'a, 'e> Walk<'a, 'e> {
+    fn new(env: &'a Env<'e>) -> Self {
+        Self {
+            env,
+            scan: false,
+            event_subject: None,
+            bound: vec![],
+            steps: Vec::new(),
+            direct_sequence_member: false,
+            out: DerivedRequirements::default(),
+        }
+    }
+
     fn scan(env: &'a Env<'e>, event_subject: Option<bool>) -> Self {
         Self {
             env,
@@ -1287,11 +1291,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.amount(amount)
             }
             Verb::AddMana {
-                player,
-                mana: ManaSpec::Color { amount, .. },
+                player, production, ..
             } => {
                 self.player(player)?;
-                self.amount(amount)
+                if let crate::ManaProduction::Repeated { count, .. } = production {
+                    self.amount(count)?;
+                }
+                Ok(())
             }
             Verb::Search { player, search } => {
                 self.player(player)?;
@@ -2213,33 +2219,10 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             Verb::AddMana {
                 player,
-                mana: ManaSpec::Color { amount, .. },
-            } if self.env.context == Context::Spell
-                && *player == PlayerExpr::you(Context::Spell)
-                && amount.is_resolution_count() =>
-            {
-                self.audit_verb_amount(amount)?;
-                Ok(())
-            }
-            Verb::AddMana {
-                player,
-                mana:
-                    ManaSpec::Color {
-                        amount:
-                            amount @ Amount::CountersOn {
-                                object: Ref::Source,
-                                counter: Some(_),
-                            },
-                        ..
-                    },
-            } if self.env.context == Context::Triggered
-                && *player == PlayerExpr::you(Context::Triggered) =>
-            {
-                self.audit_verb_amount(amount)
-            }
-            Verb::AddMana { .. } | Verb::Attach { .. } | Verb::MoveCapturedPermanent { .. } => {
-                unaudited("verb")
-            }
+                production,
+                spend_restriction,
+            } => self.stack_mana_output(player, production, spend_restriction.as_ref()),
+            Verb::Attach { .. } | Verb::MoveCapturedPermanent { .. } => unaudited("verb"),
         }?;
         Ok(Tiers::EXECUTES)
     }
