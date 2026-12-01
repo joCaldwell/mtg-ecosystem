@@ -2,7 +2,58 @@
 use super::*;
 
 impl Walk<'_, '_> {
-    pub(super) fn audit_gain_control(
+    /// CR 611.2a-c, 613: one resolving continuous effect. Each group of
+    /// changes keeps its own recipient and duration rule:
+    /// - control (layer 2) alone;
+    /// - a signed power/toughness change (7c) alone, until end of turn;
+    /// - a keyword grant (6) alone, until end of turn;
+    /// - otherwise a characteristic setter over layers 4-7b.
+    pub(super) fn audit_continuous(
+        &self,
+        what: &SetExpr,
+        changes: &[Change],
+        until: Until,
+    ) -> Result<Tiers, KirError> {
+        self.audit_continuous_source(what)?;
+        if changes
+            .iter()
+            .enumerate()
+            .any(|(i, c)| changes[..i].iter().any(|d| same_change_kind(c, d)))
+        {
+            return unaudited("repeated continuous change");
+        }
+        // CR 608.2c, 701.47a: each member of a bound pool (Amass's Army)
+        // gains one creature subtype for as long as it remains.
+        if let SetExpr::Pool {
+            pool: Ref::BoundVar { .. },
+        } = what
+        {
+            return match changes {
+                [
+                    Change::Subtypes {
+                        op: SubtypeOp::Add,
+                        family: SubtypeFamily::Creature,
+                        subtypes,
+                    },
+                ] if creature_subtypes(subtypes) && until == Until::Indefinite => {
+                    Ok(Tiers::EXECUTES)
+                }
+                _ => unaudited("bound characteristic setter type or duration"),
+            };
+        }
+        match Shape::of(changes, until) {
+            Shape::Control(controller) => self
+                .audit_gain_control(what, controller, until)
+                .map(|()| Tiers::EXECUTES),
+            Shape::Pump(power, toughness) => self.audit_pump(what, power, toughness),
+            Shape::Grant(keywords) => self.audit_temporary_grant(what, keywords),
+            Shape::Setter => self
+                .audit_characteristic_set(what, changes, until)
+                .map(|()| Tiers::EXECUTES),
+        }
+    }
+
+    fn audit_gain_control(
         &self,
         what: &SetExpr,
         controller: &PlayerExpr,
@@ -28,92 +79,167 @@ impl Walk<'_, '_> {
         Ok(())
     }
 
-    pub(super) fn audit_characteristic_set(
+    /// CR 611.2c-d, 613.1d-f, 613.4b: fixed values a resolving effect
+    /// installs on its captured recipients. Layer 4 adds artifact, or
+    /// animates (creature, optionally artifact, with fixed creature
+    /// subtypes) or grants every creature type. An animation sets both base
+    /// stats, except an activated source that becomes an artifact creature
+    /// with its printed stats (CR 208.3).
+    fn audit_characteristic_set(
         &self,
         what: &SetExpr,
-        values: &CharacteristicSet,
+        changes: &[Change],
         until: Until,
     ) -> Result<(), KirError> {
-        let adds_types = matches!(&values.type_change,
-            Some(Change::AddCreatureSubtypes { subtypes })
-                if !subtypes.is_empty()
-                    && subtypes.iter().enumerate().all(|(i, subtype)|
-                        is_creature_subtype(subtype) && !subtypes[..i].contains(subtype)));
-        if matches!(
-            what,
-            SetExpr::Pool {
-                pool: Ref::BoundVar { .. }
-            }
-        ) {
-            let expected = CharacteristicSet {
-                type_change: values.type_change.clone(),
-                ..Default::default()
-            };
-            return if adds_types && *values == expected && until == Until::Indefinite {
-                Ok(())
-            } else {
-                unaudited("bound characteristic setter type or duration")
-            };
-        }
         if !matches!(
             until,
             Until::EndOfTurn | Until::ControllerNextTurn | Until::SourceLeaves
         ) || (until == Until::SourceLeaves && self.env.context == Context::Spell)
-            || values == &CharacteristicSet::default()
-            || (values.base_from.is_some()
-                && (values.base_power.is_some() || values.base_toughness.is_some()))
-            || values
-                .type_change
-                .as_ref()
-                .is_some_and(|change| !match change {
-                    Change::AddTypes { kinds } => {
-                        kinds == &[CardKind::Artifact] && values.animation.is_none()
-                    }
-                    Change::AllCreatureTypes => true,
-                    _ => false,
-                })
-            || values.colors.as_ref().is_some_and(|colors| {
-                colors
-                    .iter()
-                    .enumerate()
-                    .any(|(i, c)| *c == Color::C || colors[..i].contains(c))
-            })
-            || (!values.keywords.is_empty()
-                && !crate::supported_temporary_keywords(&values.keywords))
-            || values.animation.as_ref().is_some_and(|animation| {
-                ((values.base_power.is_none() || values.base_toughness.is_none())
-                    && values.base_from.is_none()
-                    && !(self.env.context == Context::Activated
-                        && *what
-                            == (SetExpr::One {
-                                object: Ref::Source,
-                            })
-                        && values.base_power.is_none()
-                        && values.base_toughness.is_none()
-                        && animation.add_artifact
-                        && !animation.replace_creature_subtypes
-                        && animation.creature_subtypes.is_empty()))
-                    || (animation.replace_creature_subtypes
-                        && animation.creature_subtypes.is_empty())
-                    || animation
-                        .creature_subtypes
-                        .iter()
-                        .enumerate()
-                        .any(|(i, subtype)| {
-                            !is_creature_subtype(subtype)
-                                || animation.creature_subtypes[..i].contains(subtype)
-                        })
-            })
         {
             return unaudited("characteristic setter values or duration");
         }
-        if let Some(amount) = &values.base_from
-            && !amount.is_announced_x()
+        let mut animation = None;
+        let mut subtypes = None;
+        let mut base = None;
+        let mut grants = false;
+        let mut removes = false;
+        for change in changes {
+            let valid = match change {
+                Change::AddTypes { kinds } => match kinds.as_slice() {
+                    [CardKind::Artifact] => true,
+                    [CardKind::Creature] => {
+                        animation = Some(false);
+                        true
+                    }
+                    [CardKind::Artifact, CardKind::Creature] => {
+                        animation = Some(true);
+                        true
+                    }
+                    _ => false,
+                },
+                Change::Subtypes {
+                    op,
+                    family: SubtypeFamily::Creature,
+                    subtypes: listed,
+                } => {
+                    subtypes = Some(*op);
+                    creature_subtypes(listed)
+                }
+                Change::AllCreatureTypes => true,
+                Change::SetColors { colors } => colors
+                    .iter()
+                    .enumerate()
+                    .all(|(i, c)| *c != Color::C && !colors[..i].contains(c)),
+                Change::AddKeywords { keywords } => {
+                    grants = true;
+                    crate::supported_temporary_keywords(keywords)
+                }
+                Change::SetPowerToughness { power, toughness } => {
+                    base = Some((power, toughness));
+                    match (power, toughness) {
+                        (Some(power), Some(toughness))
+                            if power.as_fixed().is_none() || toughness.as_fixed().is_none() =>
+                        {
+                            // CR 611.2d: one value read once for both stats.
+                            if power != toughness {
+                                return unaudited("characteristic setter values or duration");
+                            }
+                            if !power.is_announced_x() {
+                                self.audit_verb_amount(power)?;
+                            }
+                            true
+                        }
+                        _ => [power, toughness]
+                            .into_iter()
+                            .flatten()
+                            .all(|amount| amount.as_fixed().is_some()),
+                    }
+                }
+                // CR 113.10, 613.1f: a recipient loses every ability.
+                Change::RemoveAllAbilities {
+                    except_own_grants: false,
+                } => {
+                    removes = true;
+                    true
+                }
+                _ => false,
+            };
+            if !valid {
+                return unaudited("characteristic setter values or duration");
+            }
+        }
+        // CR 205.1a-b, 205.3d: creature subtypes belong to an animation or
+        // to an announced creature ("becomes a blue Frog").
+        let both_stats = matches!(base, Some((Some(_), Some(_))));
+        let crew = self.env.context == Context::Activated
+            && *what == SetExpr::source()
+            && animation == Some(true)
+            && subtypes.is_none()
+            && base.is_none();
+        let creature_target = match what {
+            SetExpr::One {
+                object: Ref::Target { slot },
+            } => self.creature_target(*slot)?,
+            _ => false,
+        };
+        if (subtypes.is_some() && animation.is_none() && !creature_target)
+            || (animation.is_some() && !both_stats && !crew)
+            // One effect's grants and its ability loss apply together in
+            // layer 6 (CR 613.6); no admitted card has both.
+            || (removes && grants)
         {
-            self.audit_verb_amount(amount)?;
+            return unaudited("characteristic setter values or duration");
         }
         self.audit_continuous_objects(what)?;
         Ok(())
+    }
+
+    /// CR 611.2c, 613.1f, 514.2: admitted keywords until end of turn on the
+    /// exact source of an activated ability, one announced creature (or
+    /// haste on an announced permanent, CR 702.10), the source's host or a
+    /// checked board set.
+    fn audit_temporary_grant(
+        &self,
+        what: &SetExpr,
+        keywords: &[KeywordAbility],
+    ) -> Result<Tiers, KirError> {
+        if !crate::supported_temporary_keywords(keywords) {
+            return unaudited("keyword grant targets");
+        }
+        match what {
+            SetExpr::One {
+                object: Ref::Source,
+            } if self.env.context == Context::Activated => Ok(Tiers::EXECUTES),
+            SetExpr::One {
+                object: Ref::Target { slot },
+            } if self.creature_target(*slot)? => Ok(Tiers::EXECUTES),
+            SetExpr::One {
+                object: Ref::Target { slot },
+            } if keywords == [KeywordAbility::Haste]
+                && matches!(
+                    self.domain(*slot)?,
+                    TargetDomain::BattlefieldPermanent
+                        | TargetDomain::ControlledBattlefieldPermanent
+                ) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
+            // CR 301.5f, 303.4m: the source's host.
+            SetExpr::One {
+                object: Ref::AttachedTo,
+            } => Ok(Tiers::EXECUTES),
+            SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } => {
+                Self::audited_filter(
+                    &ZoneExpr::Battlefield,
+                    &self.without_source_exclusion(filter)?,
+                )?;
+                Ok(Tiers::EXECUTES)
+            }
+            _ => unaudited("keyword grant targets"),
+        }
     }
 
     fn audit_continuous_objects(&self, what: &SetExpr) -> Result<(), KirError> {
@@ -260,23 +386,17 @@ impl Walk<'_, '_> {
         }
     }
 
-    pub(super) fn audit_modify(
+    /// CR 611.2c, 613.4c, 514.2: a signed P/T change until end of turn.
+    fn audit_pump(
         &self,
         what: &SetExpr,
-        layer: Layer,
-        change: &Change,
-        until: Until,
+        power: &Amount,
+        toughness: &Amount,
     ) -> Result<Tiers, KirError> {
-        self.audit_continuous_source(what)?;
-        match (layer, change, until) {
-            // CR 611.2c, 613.4c, 514.2: a fixed signed P/T modification of
-            // the exact source, one announced creature or a board-wide set
-            // until end of turn.
-            (
-                Layer::PowerToughnessModify,
-                Change::PowerToughness { power, toughness },
-                Until::EndOfTurn,
-            ) if power.as_fixed().is_some() && toughness.as_fixed().is_some() => match what {
+        // CR 611.2c, 613.4c: a fixed signed P/T modification of the exact
+        // source, one announced creature or a board-wide set.
+        if power.as_fixed().is_some() && toughness.as_fixed().is_some() {
+            return match what {
                 SetExpr::One {
                     object: Ref::Source,
                 } => Ok(Tiers::ALL),
@@ -316,156 +436,170 @@ impl Walk<'_, '_> {
                     .map(|()| Tiers::EXECUTES)
                 }
                 _ => unaudited("pump set"),
-            },
-            // CR 608.2h, 611.2c, 613.4c: a P/T change by a resolution count,
-            // read once as the effect begins, of the exact source of an
-            // ability, one announced creature or a board-wide creature set.
-            // Both counted deltas read the same count; announced X is never
-            // mixed in.
-            (
-                Layer::PowerToughnessModify,
-                change @ Change::PowerToughnessX { power, toughness },
-                Until::EndOfTurn,
-            ) if change.counted_x().is_some() => {
-                let x = change.counted_x().expect("guarded");
-                if [power, toughness].iter().any(|delta| {
-                    matches!(delta, PumpDelta::X { .. })
-                        || delta.counted().is_some_and(|amount| amount != x)
-                }) {
-                    return unaudited("mixed pump counts");
-                }
-                match x {
-                    Amount::StatOf {
-                        object: Ref::Source,
-                        ..
-                    } if self.env.context != Context::Spell => {}
-                    Amount::StatOf {
-                        object: Ref::Target { slot },
-                        ..
-                    } if self.target_has_facts(*slot) => {}
-                    _ => self.audit_verb_amount(x)?,
-                }
-                match what {
-                    SetExpr::One {
-                        object: Ref::Source,
-                    } if self.env.context != Context::Spell => Ok(Tiers::EXECUTES),
-                    SetExpr::One {
-                        object: Ref::AttachedTo,
-                    } => Ok(Tiers::EXECUTES),
-                    // CR 603.2, 608.2c, 608.2h: the creature an attack event names,
-                    // bound to the exact declared incarnation.
-                    SetExpr::One {
-                        object: Ref::EventObject { .. },
-                    } => Ok(Tiers::EXECUTES),
-                    SetExpr::One {
-                        object: Ref::Target { slot },
-                    } if self.creature_target(*slot)? => Ok(Tiers::EXECUTES),
-                    SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        filter,
-                    } if filter.0.contains(&Atom::Type {
-                        kind: CardKind::Creature,
-                    }) =>
-                    {
-                        Self::audited_filter(
-                            &ZoneExpr::Battlefield,
-                            &self.without_source_exclusion(filter)?,
-                        )
-                        .map(|()| Tiers::EXECUTES)
-                    }
-                    _ => unaudited("counted pump recipient"),
-                }
+            };
+        }
+        // Each delta is fixed, or the magnitude of a value read as the
+        // effect begins: the announced X or one resolution count.
+        let read = [power, toughness]
+            .into_iter()
+            .map(|delta| delta.sign_split().1)
+            .filter(|magnitude| magnitude.as_fixed().is_none())
+            .collect::<Vec<_>>();
+        if read.iter().any(|magnitude| magnitude.is_announced_x()) {
+            // CR 107.3: announced X is never mixed with a count.
+            if !read.iter().all(|magnitude| magnitude.is_announced_x()) {
+                return unaudited("mixed pump counts");
             }
-            (
-                Layer::PowerToughnessModify,
-                Change::PowerToughnessX { power, toughness },
-                Until::EndOfTurn,
-            ) if matches!(power, PumpDelta::X { .. })
-                || matches!(toughness, PumpDelta::X { .. }) =>
-            {
-                let valid = match what {
-                    SetExpr::One {
-                        object: Ref::Source,
-                    } => self.env.context == Context::Activated,
-                    SetExpr::One {
-                        object: Ref::Target { slot },
-                    } => self.creature_target(*slot)?,
-                    _ => false,
-                };
-                if valid {
-                    Ok(Tiers::EXECUTES)
-                } else {
-                    unaudited("announced X pump recipient")
-                }
-            }
-            // CR 611.2c, 613.1f, 514.2: the exact source gains keywords until
-            // end of turn.
-            (Layer::Ability, Change::AddKeywords { keywords }, Until::EndOfTurn)
-                if *what == SetExpr::source()
-                    && self.env.context == Context::Activated
-                    && crate::supported_temporary_keywords(keywords) =>
-            {
+            let valid = match what {
+                SetExpr::One {
+                    object: Ref::Source,
+                } => self.env.context == Context::Activated,
+                SetExpr::One {
+                    object: Ref::Target { slot },
+                } => self.creature_target(*slot)?,
+                _ => false,
+            };
+            return if valid {
                 Ok(Tiers::EXECUTES)
-            }
-            (Layer::Ability, Change::AddKeywords { keywords }, Until::EndOfTurn)
-                if crate::supported_temporary_keywords(keywords) =>
+            } else {
+                unaudited("announced X pump recipient")
+            };
+        }
+        // CR 608.2h, 611.2c, 613.4c: a P/T change by a resolution count,
+        // read once as the effect begins, of the exact source of an
+        // ability, one announced creature or a board-wide creature set.
+        // Both counted deltas read the same count.
+        let x = read[0];
+        if read.iter().any(|magnitude| *magnitude != x) {
+            return unaudited("mixed pump counts");
+        }
+        match x {
+            Amount::StatOf {
+                object: Ref::Source,
+                ..
+            } if self.env.context != Context::Spell => {}
+            Amount::StatOf {
+                object: Ref::Target { slot },
+                ..
+            } if self.target_has_facts(*slot) => {}
+            _ => self.audit_verb_amount(x)?,
+        }
+        match what {
+            SetExpr::One {
+                object: Ref::Source,
+            } if self.env.context != Context::Spell => Ok(Tiers::EXECUTES),
+            SetExpr::One {
+                object: Ref::AttachedTo,
+            } => Ok(Tiers::EXECUTES),
+            // CR 603.2, 608.2c, 608.2h: the creature an attack event names,
+            // bound to the exact declared incarnation.
+            SetExpr::One {
+                object: Ref::EventObject { .. },
+            } => Ok(Tiers::EXECUTES),
+            SetExpr::One {
+                object: Ref::Target { slot },
+            } if self.creature_target(*slot)? => Ok(Tiers::EXECUTES),
+            SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } if filter.0.contains(&Atom::Type {
+                kind: CardKind::Creature,
+            }) =>
             {
-                match what {
-                    SetExpr::One {
-                        object: Ref::Target { slot },
-                    } if self.creature_target(*slot)? => Ok(Tiers::EXECUTES),
-                    // CR 301.5f, 303.4m: the source's host.
-                    SetExpr::One {
-                        object: Ref::AttachedTo,
-                    } => Ok(Tiers::EXECUTES),
-                    SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        filter,
-                    } => {
-                        Self::audited_filter(
-                            &ZoneExpr::Battlefield,
-                            &self.without_source_exclusion(filter)?,
-                        )?;
-                        Ok(Tiers::EXECUTES)
-                    }
-                    _ => unaudited("keyword grant targets"),
-                }
+                Self::audited_filter(
+                    &ZoneExpr::Battlefield,
+                    &self.without_source_exclusion(filter)?,
+                )
+                .map(|()| Tiers::EXECUTES)
             }
-            _ => unaudited("verb"),
+            _ => unaudited("counted pump recipient"),
         }
     }
 }
 
-/// CR 613.4c: a targeted pump names the temporary P/T surface and a
-/// board-wide pump the reviewed wipe surface. The source pump is named by
-/// its complete ability (`Definition::requirements`). CR 613.1f: the
-/// source's own keyword grant.
-pub(super) fn capabilities(what: &SetExpr, change: &Change, out: &mut BTreeSet<Capability>) {
-    if let Change::AddKeywords { keywords } = change {
-        grant_capabilities(keywords, out);
+/// How the checker groups a resolving effect's changes (CR 613.1).
+enum Shape<'a> {
+    Control(&'a PlayerExpr),
+    Pump(&'a Amount, &'a Amount),
+    Grant(&'a [KeywordAbility]),
+    Setter,
+}
+
+impl<'a> Shape<'a> {
+    fn of(changes: &'a [Change], until: Until) -> Self {
+        match changes {
+            [Change::Controller { player }] => Self::Control(player),
+            [Change::PowerToughness { power, toughness }] if until == Until::EndOfTurn => {
+                Self::Pump(power, toughness)
+            }
+            [Change::AddKeywords { keywords }] if until == Until::EndOfTurn => {
+                Self::Grant(keywords)
+            }
+            _ => Self::Setter,
+        }
     }
-    match (what, change) {
-        (
-            SetExpr::One {
-                object: Ref::Target { .. } | Ref::EventObject { .. } | Ref::AttachedTo,
-            },
-            Change::PowerToughness { .. },
-        ) => {
-            out.insert(Capability::TemporaryPowerToughnessV1);
+}
+
+fn same_change_kind(a: &Change, b: &Change) -> bool {
+    std::mem::discriminant(a) == std::mem::discriminant(b)
+}
+
+/// Distinct creature subtypes (CR 205.3m).
+fn creature_subtypes(subtypes: &[String]) -> bool {
+    !subtypes.is_empty()
+        && subtypes
+            .iter()
+            .enumerate()
+            .all(|(i, subtype)| is_creature_subtype(subtype) && !subtypes[..i].contains(subtype))
+}
+
+/// CR 613.4c: a targeted pump names the temporary P/T surface and a
+/// board-wide pump the reviewed wipe surface; a pump that reads a value as
+/// it begins names resolved characteristics. The source pump is named by
+/// its complete ability (`Definition::requirements`). CR 613.1b: a control
+/// change; CR 613.1d-f, 613.4b: a characteristic setter. CR 613.1f: the
+/// source's own keyword grant.
+pub(super) fn capabilities(
+    what: &SetExpr,
+    changes: &[Change],
+    until: Until,
+    out: &mut BTreeSet<Capability>,
+) {
+    for change in changes {
+        if let Change::AddKeywords { keywords } = change {
+            grant_capabilities(keywords, out);
         }
-        (SetExpr::Matching { .. }, Change::PowerToughness { .. }) => {
-            out.insert(Capability::BoardWipesV1);
+    }
+    match (Shape::of(changes, until), what) {
+        (Shape::Control(_), _) => {
+            out.insert(Capability::ResolvedControlV1);
         }
-        (_, Change::PowerToughnessX { .. }) => {
+        (Shape::Pump(power, toughness), _)
+            if power.as_fixed().is_none() || toughness.as_fixed().is_none() =>
+        {
             out.insert(Capability::ResolvedCharacteristicsV1);
         }
         (
+            Shape::Pump(..),
+            SetExpr::One {
+                object: Ref::Target { .. } | Ref::EventObject { .. } | Ref::AttachedTo,
+            },
+        ) => {
+            out.insert(Capability::TemporaryPowerToughnessV1);
+        }
+        (Shape::Pump(..), SetExpr::Matching { .. }) => {
+            out.insert(Capability::BoardWipesV1);
+        }
+        (
+            Shape::Grant(_),
             SetExpr::One {
                 object: Ref::Source,
             },
-            Change::AddKeywords { .. },
         ) => {
             out.insert(Capability::ActivatedSourceKeywordGrantV1);
+        }
+        (Shape::Setter, _) => {
+            out.insert(Capability::ResolvedCharacteristicsV1);
         }
         _ => {}
     }

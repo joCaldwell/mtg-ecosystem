@@ -313,15 +313,17 @@ pub enum Layer {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Change {
-    /// Layer 7c: a signed modification.
+    /// Layer 7c: a signed modification. A resolving effect reads each
+    /// amount once, as it begins (CR 608.2h, 611.2d); a negative delta is
+    /// `Times { factor: -1 }`.
     PowerToughness { power: Amount, toughness: Amount },
-    /// Layer 7c: a signed modification bound to the invocation's announced X.
-    PowerToughnessX {
-        power: PumpDelta,
-        toughness: PumpDelta,
+    /// Layer 7b (CR 613.4b): a setter can leave either characteristic alone.
+    SetPowerToughness {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        power: Option<Amount>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        toughness: Option<Amount>,
     },
-    /// Layer 7b.
-    SetPowerToughness { power: Amount, toughness: Amount },
     /// Layer 6.
     AddKeywords { keywords: Vec<KeywordAbility> },
     /// Layer 6 (CR 113.10b): every instance of each listed keyword the
@@ -343,21 +345,24 @@ pub enum Change {
     SetColors { colors: Vec<Color> },
     /// Layer 4.
     AddTypes { kinds: Vec<CardKind> },
-    /// Layer 4 (CR 205.1b): retain existing creature subtypes.
-    AddCreatureSubtypes { subtypes: Vec<String> },
+    /// Layer 4 (CR 205.1a-b, 205.3d): add subtypes of one family, keeping
+    /// the existing ones, or replace every subtype of that family. Only a
+    /// recipient of the family's card type has subtypes of it. Replacing
+    /// every land subtype with basic land types (CR 305.7) also removes the
+    /// abilities the land's rules text generates and grants each new type's
+    /// intrinsic mana ability (CR 305.6); granted abilities, other card
+    /// types and supertypes stay.
+    Subtypes {
+        op: SubtypeOp,
+        family: SubtypeFamily,
+        subtypes: Vec<String>,
+    },
     /// Layer 4 (CR 205.1a): the new card types replace the existing ones,
     /// and subtypes no remaining card type correlates with are removed.
     /// Supertypes are kept (CR 205.4b).
     SetCardTypes { kinds: Vec<CardKind> },
     /// Layer 4 (CR 205.1a): remove card types with their correlated subtypes.
     RemoveCardTypes { kinds: Vec<CardKind> },
-    /// Layer 4 (CR 205.1a): replace every creature subtype.
-    SetCreatureSubtypes { subtypes: Vec<String> },
-    /// Layer 4 (CR 305.7): replace every land subtype with basic land types.
-    /// The land loses the abilities its rules text generates and gains the
-    /// intrinsic mana ability of each new type (CR 305.6); granted abilities
-    /// and other card types and supertypes stay.
-    SetLandSubtypes { subtypes: Vec<String> },
     /// Layer 4 (CR 205.3m): the recipient is every creature type.
     AllCreatureTypes,
     /// Layer 2.
@@ -368,9 +373,7 @@ impl Change {
     /// The one layer this change belongs to (CR 613.1, 613.4).
     pub fn layer(&self) -> Layer {
         match self {
-            Self::PowerToughness { .. } | Self::PowerToughnessX { .. } => {
-                Layer::PowerToughnessModify
-            }
+            Self::PowerToughness { .. } => Layer::PowerToughnessModify,
             Self::SetPowerToughness { .. } => Layer::PowerToughnessSet,
             Self::AddKeywords { .. }
             | Self::RemoveKeywords { .. }
@@ -379,102 +382,49 @@ impl Change {
             | Self::AddManaAbilities { .. } => Layer::Ability,
             Self::SetColors { .. } => Layer::Color,
             Self::AddTypes { .. }
-            | Self::AddCreatureSubtypes { .. }
+            | Self::Subtypes { .. }
             | Self::AllCreatureTypes
             | Self::SetCardTypes { .. }
-            | Self::RemoveCardTypes { .. }
-            | Self::SetCreatureSubtypes { .. }
-            | Self::SetLandSubtypes { .. } => Layer::Type,
+            | Self::RemoveCardTypes { .. } => Layer::Type,
             Self::Controller { .. } => Layer::Control,
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "delta", rename_all = "snake_case", deny_unknown_fields)]
-pub enum PumpDelta {
-    Fixed {
-        value: Quantity,
-    },
-    X {
-        negative: bool,
-    },
-    /// CR 608.2h, 611.2c: a resolution count read once as the effect
-    /// begins; the change keeps that value for its duration.
-    Counted {
-        amount: Amount,
-        negative: bool,
-    },
-}
-
-impl PumpDelta {
-    /// The signed change once the change's one X is known: the announced X,
-    /// or the value its counted deltas read.
-    pub fn with_x(&self, x: &Quantity) -> Quantity {
+impl Verb {
+    /// A signed P/T change or a keyword grant, alone, until end of turn
+    /// (CR 611.2c, 613.1f, 613.4c, 514.2).
+    pub fn temporary_modification(&self) -> Option<(&SetExpr, &Change)> {
         match self {
-            Self::Fixed { value } => value.clone(),
-            Self::X { negative: false }
-            | Self::Counted {
-                negative: false, ..
-            } => x.clone(),
-            Self::X { negative: true } | Self::Counted { negative: true, .. } => {
-                let mut result = Quantity::zero();
-                result.subtract(x);
-                result
-            }
-        }
-    }
-    /// The resolution count this delta reads, if any.
-    pub fn counted(&self) -> Option<&Amount> {
-        match self {
-            Self::Counted { amount, .. } => Some(amount),
+            Self::Continuous {
+                what,
+                changes,
+                until: Until::EndOfTurn,
+            } => match changes.as_slice() {
+                [change @ (Change::PowerToughness { .. } | Change::AddKeywords { .. })] => {
+                    Some((what, change))
+                }
+                _ => None,
+            },
             _ => None,
         }
     }
 }
 
-impl Change {
-    /// CR 608.2h: the one resolution count a P/T change reads. Both
-    /// counted deltas of one change read the same number.
-    pub fn counted_x(&self) -> Option<&Amount> {
-        match self {
-            Self::PowerToughnessX { power, toughness } => power.counted().or(toughness.counted()),
-            _ => None,
-        }
-    }
+/// Whether a subtype change adds to or replaces a family's subtypes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SubtypeOp {
+    Add,
+    Set,
 }
 
-/// Fixed values installed by one resolving effect (CR 611.2c, 613.6).
-/// An omitted characteristic retains its value from the other effects.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-pub struct CharacteristicSet {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub animation: Option<Animation>,
-    /// A second, unconditional layer-4 operation on the captured recipient.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub type_change: Option<Change>,
-    /// CR 611.2d: read once for both base stats, then store the resulting values.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub base_from: Option<Amount>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub colors: Option<Vec<Color>>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub keywords: Vec<KeywordAbility>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub base_power: Option<Quantity>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub base_toughness: Option<Quantity>,
-}
-
-/// CR 205.1b: this permanent becomes a creature while retaining its
-/// card types and supertypes. Only its creature subtypes can be replaced.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Animation {
-    pub add_artifact: bool,
-    pub replace_creature_subtypes: bool,
-    pub creature_subtypes: Vec<String>,
+/// The card type a subtype correlates with (CR 205.3d, 205.3i).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SubtypeFamily {
+    Creature,
+    Land,
 }
 
 /// How long a continuous effect lasts (CR 611.2a-b).
@@ -771,18 +721,6 @@ pub enum Verb {
     Counter {
         what: Ref,
     },
-    /// CR 613.1b.
-    GainControl {
-        what: SetExpr,
-        controller: PlayerExpr,
-        until: Until,
-    },
-    /// CR 611.2c, 613.1d-f, 613.4b and 613.7b.
-    SetCharacteristics {
-        what: SetExpr,
-        values: CharacteristicSet,
-        until: Until,
-    },
     /// CR 305.2, 514.2, 613.11: increase the controller's land-play allowance this turn.
     AdditionalLandPlays {
         player: PlayerExpr,
@@ -793,12 +731,12 @@ pub enum Verb {
         what: Ref,
         to: Ref,
     },
-    /// CR 611.2c: one continuous effect over the set captured as the verb is
-    /// performed. `layer` states where `change` applies (CR 613).
-    ModifyUntil {
+    /// CR 611.2a-c, 613.1, 613.7b: one resolving continuous effect. Its
+    /// changes apply, each in its own layer, to the set captured as the verb
+    /// is performed, for the stated duration.
+    Continuous {
         what: SetExpr,
-        layer: Layer,
-        change: Change,
+        changes: Vec<Change>,
         until: Until,
     },
     /// CR 508.1c, 509.1b: a combat declaration restriction.

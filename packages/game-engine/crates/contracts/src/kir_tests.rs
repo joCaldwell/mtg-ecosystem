@@ -618,13 +618,12 @@ fn control_rejects_unsupported_operands_and_children() {
             },
             Amount::fixed(1),
         )]),
-        Node::Seq(vec![Node::Do(Verb::ModifyUntil {
+        Node::Seq(vec![Node::Do(Verb::Continuous {
             what: SetExpr::source(),
-            layer: Layer::PowerToughnessModify,
-            change: Change::PowerToughness {
+            changes: vec![Change::PowerToughness {
                 power: Amount::fixed(1),
                 toughness: Amount::fixed(1),
-            },
+            }],
             until: Until::EndOfTurn,
         })]),
         choice(1, 2),
@@ -657,22 +656,20 @@ fn control_rejects_unsupported_operands_and_children() {
 
 #[test]
 fn permanent_source_modifications_require_an_executable_context() {
-    let pump = Node::Do(Verb::ModifyUntil {
+    let pump = Node::Do(Verb::Continuous {
         what: SetExpr::source(),
-        layer: Layer::PowerToughnessModify,
-        change: Change::PowerToughness {
+        changes: vec![Change::PowerToughness {
             power: Amount::fixed(1),
             toughness: Amount::fixed(1),
-        },
+        }],
         until: Until::EndOfTurn,
     });
     let grant = |keyword| {
-        Node::Do(Verb::ModifyUntil {
+        Node::Do(Verb::Continuous {
             what: SetExpr::source(),
-            layer: Layer::Ability,
-            change: Change::AddKeywords {
+            changes: vec![Change::AddKeywords {
                 keywords: vec![keyword],
-            },
+            }],
             until: Until::EndOfTurn,
         })
     };
@@ -719,26 +716,26 @@ fn continuous_effects_require_battlefield_sources_only_for_source_recipients() {
         };
         let verbs = |what: SetExpr| {
             [
-                Verb::GainControl {
+                Verb::Continuous {
                     what: what.clone(),
-                    controller: PlayerExpr::you(context),
+                    changes: vec![Change::Controller {
+                        player: PlayerExpr::you(context),
+                    }],
                     until: Until::EndOfTurn,
                 },
-                Verb::SetCharacteristics {
+                Verb::Continuous {
                     what: what.clone(),
-                    values: CharacteristicSet {
-                        colors: Some(vec![crate::Color::R]),
-                        ..Default::default()
-                    },
+                    changes: vec![Change::SetColors {
+                        colors: vec![crate::Color::R],
+                    }],
                     until: Until::EndOfTurn,
                 },
-                Verb::ModifyUntil {
+                Verb::Continuous {
                     what,
-                    layer: Layer::PowerToughnessModify,
-                    change: Change::PowerToughness {
+                    changes: vec![Change::PowerToughness {
                         power: Amount::fixed(1),
                         toughness: Amount::fixed(1),
-                    },
+                    }],
                     until: Until::EndOfTurn,
                 },
             ]
@@ -912,30 +909,40 @@ fn a_filtered_count_of_a_hidden_zone_is_rejected() {
 }
 
 #[test]
-fn a_continuous_change_carries_its_own_layer() {
-    let pump = |layer| {
-        Node::Do(Verb::ModifyUntil {
+fn a_continuous_effect_is_complete_changes_of_distinct_kinds() {
+    let effect = |changes| {
+        Node::Do(Verb::Continuous {
             what: SetExpr::target(0),
-            layer,
-            change: Change::PowerToughness {
-                power: Amount::fixed(2),
-                toughness: Amount::fixed(2),
-            },
+            changes,
             until: Until::EndOfTurn,
         })
     };
-    // CR 613.4c: a modification is not a layer-6 ability change.
-    assert!(matches!(
-        check(&pump(Layer::Ability), &spell(&creature_target())),
-        Err(KirError::Type(_))
-    ));
-    assert!(!matches!(
+    let pump = |n| Change::PowerToughness {
+        power: Amount::fixed(n),
+        toughness: Amount::fixed(n),
+    };
+    let targets = creature_target();
+    let env = spell(&targets);
+    check(&effect(vec![pump(2)]), &env).unwrap();
+    assert_eq!(
+        check(&effect(vec![]), &env),
+        Err(KirError::Type("empty continuous effect".into()))
+    );
+    assert_eq!(
+        check(&effect(vec![pump(2), pump(1)]), &env),
+        Err(KirError::Unaudited("repeated continuous change".into()))
+    );
+    // CR 613.4b: a setter that sets neither characteristic is no change.
+    assert_eq!(
         check(
-            &pump(Layer::PowerToughnessModify),
-            &spell(&creature_target())
+            &effect(vec![Change::SetPowerToughness {
+                power: None,
+                toughness: None,
+            }]),
+            &env
         ),
-        Err(KirError::Type(_) | KirError::Scope(_))
-    ));
+        Err(KirError::Type("empty base power/toughness change".into()))
+    );
     for (change, layer) in [
         (
             Change::AddKeywords {
@@ -1131,18 +1138,17 @@ fn board_wide_checks_cover_the_zone_destination_and_every_filter_atom() {
         Err(KirError::Scope(_))
     ));
     // Creature pump sets admit creature predicates regardless of conjunct order.
-    let reordered_pump = Node::Do(Verb::ModifyUntil {
+    let reordered_pump = Node::Do(Verb::Continuous {
         what: SetExpr::battlefield(Pred(vec![
             Atom::Color { color: Color::B },
             Atom::Type {
                 kind: CardKind::Creature,
             },
         ])),
-        layer: Layer::PowerToughnessModify,
-        change: Change::PowerToughness {
+        changes: vec![Change::PowerToughness {
             power: Amount::fixed(1),
             toughness: Amount::fixed(1),
-        },
+        }],
         until: Until::EndOfTurn,
     });
     check(&reordered_pump, &env).unwrap();

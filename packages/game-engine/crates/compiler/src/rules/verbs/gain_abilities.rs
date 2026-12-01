@@ -56,10 +56,10 @@ pub(super) fn lower(
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
     let until = match duration {
-        ast::Duration::EndOfTurn(_) | ast::Duration::ThisTurn(_) => kir::Until::EndOfTurn,
-        ast::Duration::YourNextTurn(_) => kir::Until::ControllerNextTurn,
-        other => return Err(operand("granted_ability_duration", variant(other))),
-    };
+        ast::Duration::AsLongAs(_) => None,
+        _ => continuous::until(cx.context, Some(duration)),
+    }
+    .ok_or_else(|| operand("granted_ability_duration", variant(duration)))?;
     let keywords = abilities
         .iter()
         .map(keyword)
@@ -80,34 +80,13 @@ pub(super) fn lower(
     } else if let Some(object) = attached_host(cx, what, true)? {
         SetExpr::One { object }
     } else if let Some(slot) = continuous::followup_target(cx, what) {
-        if keywords == [KeywordAbility::Haste] && !continuous::targets_creature(cx, slot) {
-            return Ok(cx.act(Verb::SetCharacteristics {
-                what: SetExpr::target(slot),
-                values: kir::CharacteristicSet {
-                    keywords,
-                    ..Default::default()
-                },
-                until,
-            }));
-        }
         SetExpr::target(slot)
     } else {
         SetExpr::target(bind_creature_target(cx.program, cx.slots, what)?)
     };
-    if until != kir::Until::EndOfTurn {
-        return Ok(cx.act(Verb::SetCharacteristics {
-            what,
-            values: kir::CharacteristicSet {
-                keywords,
-                ..Default::default()
-            },
-            until,
-        }));
-    }
-    Ok(cx.act(Verb::ModifyUntil {
+    Ok(cx.act(continuous::effect(
         what,
-        layer: kir::Layer::Ability,
-        change: kir::Change::AddKeywords { keywords },
-        until: kir::Until::EndOfTurn,
-    }))
+        vec![kir::Change::AddKeywords { keywords }],
+        until,
+    )))
 }

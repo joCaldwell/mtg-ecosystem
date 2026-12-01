@@ -561,63 +561,6 @@ impl RulesTxn {
         }))
     }
 
-    /// CR 400.7j, 111.8: only the successor named by the producer and
-    /// still in its recorded public zone can be acted on.
-    /// CR 611.2a-b, 400.7: one continuous effect names the exact exiled
-    /// successors still in exile as the step is performed. With none, the
-    /// step creates nothing.
-    pub(super) fn set_bound_characteristics(
-        &mut self,
-        task: Task,
-        what: &SetExpr,
-        values: &mtg_contracts::kir::CharacteristicSet,
-        until: Until,
-        block: u32,
-    ) -> Result<(), String> {
-        let frame = self.kernel_root()?.clone();
-        let actual = self
-            .bound_characteristic_kind(&task, what, values, until)?
-            .map(|kind| self.create_resolved_effect(&frame, kind, block))
-            .transpose()?;
-        self.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual }])
-    }
-
-    pub(in crate::engine) fn bound_characteristic_kind(
-        &self,
-        task: &Task,
-        what: &SetExpr,
-        values: &mtg_contracts::kir::CharacteristicSet,
-        until: Until,
-    ) -> Result<Option<ResolvedEffectKind>, String> {
-        let mut targets = match self.evaluated_objects(task, what)? {
-            Resolved::Present(objects) => objects,
-            Resolved::Absent(_) => return Ok(None),
-        };
-        targets.retain(|target| {
-            self.current(*target)
-                .is_ok_and(|o| o.present_on_battlefield())
-        });
-        if let Some(mtg_contracts::kir::Change::AddCreatureSubtypes { subtypes }) =
-            &values.type_change
-        {
-            targets.retain(|target| {
-                self.characteristics(*target).is_ok_and(|c| {
-                    c.has_type(CardKind::Creature)
-                        && subtypes.iter().any(|subtype| !c.has_subtype(subtype))
-                })
-            });
-        }
-        targets.sort_unstable();
-        targets.dedup();
-        Ok(
-            (!targets.is_empty()).then(|| ResolvedEffectKind::SetCharacteristics {
-                targets,
-                values: values.clone(),
-                until,
-            }),
-        )
-    }
-
     fn grant_play(
         &mut self,
         task: Task,
@@ -674,53 +617,99 @@ impl RulesTxn {
         )
     }
 
-    /// CR 611.2c, 613.1b: the control effect one member of an enclosing
-    /// `ForEach` creates, captured from the objects present as it is
-    /// performed, for the one live player its recipient denotes.
-    pub(in crate::engine) fn nested_control_kind(
+    /// CR 611.2a-c, 613.1, 400.7: the continuous effect a step inside an
+    /// evaluated program creates. A bound pool names the exact successors
+    /// still in their recorded public zone; a matching set, as one member
+    /// of an enclosing `ForEach`, captures the objects present as the step
+    /// is performed. With no recipient it creates nothing.
+    pub(in crate::engine) fn nested_continuous_kind(
         &self,
         task: &Task,
         verb: &Verb,
     ) -> Result<Option<ResolvedEffectKind>, String> {
-        let Verb::GainControl {
-            what: SetExpr::Matching { zone, filter },
-            controller,
+        use mtg_contracts::kir::{Change, SubtypeFamily, SubtypeOp};
+        let Verb::Continuous {
+            what,
+            changes,
             until,
         } = verb
         else {
-            return Err("unexpected nested control effect".into());
+            return Err("unexpected nested continuous effect".into());
         };
-        let [recipient] = self.control_players(task, controller)?[..] else {
-            return Ok(None);
+        let mut targets = match what {
+            SetExpr::Matching { zone, filter } => self.bound_set(task, zone, filter)?,
+            _ => match self.evaluated_objects(task, what)? {
+                Resolved::Present(objects) => objects,
+                Resolved::Absent(_) => return Ok(None),
+            },
         };
-        let mut targets = self.bound_set(task, zone, filter)?;
-        targets.retain(|&object| {
-            self.current(object)
+        targets.retain(|target| {
+            self.current(*target)
                 .is_ok_and(|o| o.present_on_battlefield())
         });
-        targets.sort();
+        // CR 205.3d: creature-type additions alone change only a creature
+        // that lacks one of them.
+        let additions: Option<Vec<&String>> = changes
+            .iter()
+            .map(|change| match change {
+                Change::Subtypes {
+                    op: SubtypeOp::Add,
+                    family: SubtypeFamily::Creature,
+                    subtypes,
+                } => Some(subtypes),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+            .map(|lists| lists.into_iter().flatten().collect());
+        if let Some(subtypes) = additions {
+            targets.retain(|target| {
+                self.characteristics(*target).is_ok_and(|c| {
+                    c.has_type(CardKind::Creature)
+                        && subtypes.iter().any(|subtype| !c.has_subtype(subtype))
+                })
+            });
+        }
+        targets.sort_unstable();
+        targets.dedup();
         if targets.is_empty()
-            || !self.is_live(recipient)
             || (*until == Until::SourceLeaves
                 && !self
                     .control_source_remains(self.entry(self.kernel_root()?.stack_id)?.source_id()?))
         {
             return Ok(None);
         }
-        Ok(Some(ResolvedEffectKind::GainControl {
+        let mut resolved = Vec::with_capacity(changes.len());
+        for change in changes {
+            resolved.push(match change {
+                Change::Controller { player } => {
+                    let [recipient] = self.control_players(task, player)?[..] else {
+                        return Ok(None);
+                    };
+                    if !self.is_live(recipient) {
+                        return Ok(None);
+                    }
+                    ResolvedChange::Controller { player: recipient }
+                }
+                change => {
+                    Self::fixed_resolved_change(change)?.ok_or("nested continuous amount")?
+                }
+            });
+        }
+        Ok(Some(ResolvedEffectKind::Continuous {
             targets,
-            controller: recipient,
+            changes: resolved,
+            announced_x: None,
             until: *until,
         }))
     }
 
-    pub(in crate::engine) fn nested_gain_control(
+    pub(in crate::engine) fn nested_continuous(
         &mut self,
         task: Task,
         verb: &Verb,
         block: u32,
     ) -> Result<(), String> {
-        let actual = match self.nested_control_kind(&task, verb)? {
+        let actual = match self.nested_continuous_kind(&task, verb)? {
             Some(kind) => {
                 let frame = self.kernel_root()?.clone();
                 Some(self.create_resolved_effect(&frame, kind, block)?)

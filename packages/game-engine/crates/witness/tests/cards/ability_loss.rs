@@ -234,15 +234,17 @@ fn ability_loss_and_type_replacement_lower_exactly() {
             Change::SetCardTypes {
                 kinds: vec![CardKind::Creature]
             },
-            Change::SetCreatureSubtypes {
+            Change::Subtypes {
+                op: mtg_contracts::kir::SubtypeOp::Set,
+                family: mtg_contracts::kir::SubtypeFamily::Creature,
                 subtypes: vec!["Elk".into()]
             },
             Change::SetColors {
                 colors: vec![Color::G]
             },
             Change::SetPowerToughness {
-                power: mtg_contracts::kir::Amount::fixed(3),
-                toughness: mtg_contracts::kir::Amount::fixed(3)
+                power: Some(mtg_contracts::kir::Amount::fixed(3)),
+                toughness: Some(mtg_contracts::kir::Amount::fixed(3))
             },
         ][..]]
     );
@@ -263,7 +265,7 @@ fn ability_loss_and_type_replacement_lower_exactly() {
     let moon = lowered(BLOOD_MOON);
     assert!(matches!(&moon.static_abilities[0].effect,
         StaticEffect::Continuous { affects: Scope::Matching { .. }, changes, condition: None }
-            if *changes == [Change::SetLandSubtypes { subtypes: vec!["Mountain".into()] }]));
+            if *changes == [Change::Subtypes { op: mtg_contracts::kir::SubtypeOp::Set, family: mtg_contracts::kir::SubtypeFamily::Land, subtypes: vec!["Mountain".into()] }]));
     let heliod = lowered(HELIOD);
     assert!(heliod.static_abilities.iter().any(|a| matches!(&a.effect,
         StaticEffect::Continuous { affects: Scope::Source, changes, condition: Some(_) }

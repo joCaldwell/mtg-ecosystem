@@ -8,7 +8,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_contracts::kir::{
-    Allowance, Amount, Atom, Change, CharacteristicSet, Cmp, CombatProhibitionScope,
+    Allowance, Amount, Atom, Change, Cmp, SubtypeFamily, SubtypeOp, CombatProhibitionScope,
     CombatRequirement, Cond, HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred,
     Ref, Scope, SetExpr, SpellCostChange, StaticRule, Until, Verb, ZoneExpr,
 };
@@ -79,14 +79,8 @@ impl ResolvedEffect {
     fn extends_beyond_creation_turn(&self) -> bool {
         matches!(
             self.kind,
-            ResolvedEffectKind::SetCharacteristics {
-                until: Until::ControllerNextTurn | Until::SourceLeaves,
-                ..
-            }
-        ) || matches!(
-            self.kind,
-            ResolvedEffectKind::GainControl {
-                until: Until::Indefinite | Until::SourceLeaves,
+            ResolvedEffectKind::Continuous {
+                until: Until::ControllerNextTurn | Until::SourceLeaves | Until::Indefinite,
                 ..
             } | ResolvedEffectKind::PlayPermission {
                 until: Until::EndOfControllerNextTurn | Until::Indefinite,
@@ -119,55 +113,44 @@ impl ResolvedEffect {
         }
     }
 }
+impl ResolvedEffectKind {
+    /// CR 613.1b: the captured objects and the player a resolved control
+    /// change gives them to.
+    pub(super) fn control_change(&self) -> Option<(&[ObjectId], PlayerId)> {
+        let Self::Continuous {
+            targets, changes, ..
+        } = self
+        else {
+            return None;
+        };
+        changes.iter().find_map(|change| match change {
+            ResolvedChange::Controller { player } => Some((targets.as_slice(), *player)),
+            _ => None,
+        })
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "effect", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResolvedEffectKind {
     RegenerationShield {
         target: ObjectId,
     },
-    GrantKeywordsSet {
+    /// CR 611.2a-d, 613.1: one resolved continuous effect. Its changes
+    /// apply to the incarnations captured as it began, in the KIR verb's
+    /// change order, each in its own layer, with every amount read once
+    /// (CR 608.2h). `announced_x` is the X the amounts read, kept so state
+    /// validation can re-derive them.
+    Continuous {
         targets: Vec<ObjectId>,
+        changes: Vec<ResolvedChange>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        modifier: Option<CreatureStatModifier>,
-        keywords: Vec<KeywordAbility>,
-    },
-    PumpSet {
-        targets: Vec<ObjectId>,
-        power: Quantity,
-        toughness: Quantity,
-    },
-    GrantKeywords {
-        target: ObjectId,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        modifier: Option<CreatureStatModifier>,
-        keywords: Vec<KeywordAbility>,
+        announced_x: Option<Quantity>,
+        until: Until,
     },
     CombatProhibition {
         affects: CombatProhibitionScope<ObjectId>,
         restriction: CombatRequirement,
     },
-    GainControl {
-        targets: Vec<ObjectId>,
-        controller: PlayerId,
-        until: Until,
-    },
-    SetCharacteristics {
-        targets: Vec<ObjectId>,
-        values: CharacteristicSet,
-        until: Until,
-    },
-    PumpAnnouncedX {
-        targets: Vec<ObjectId>,
-        x: Quantity,
-        modifier: CreatureStatModifier,
-    },
-
-    ModifyPowerToughness {
-        target: ObjectId,
-        power: Quantity,
-        toughness: Quantity,
-    },
-
     /// CR 615.1, 615.7: prevent matching damage this turn; `remaining` is
     /// the CR 615.7 shield still left.
     PreventDamage {
@@ -301,10 +284,13 @@ impl RulesTxn {
         self.current(source).map_or(0, |o| o.keyword_rank)
     }
 
-    pub(super) fn resolved_characteristic_sets(
+    /// CR 611.2c, 400.7: each change of a resolved continuous effect on
+    /// `object`, with the effect's timestamp, while `object` is the captured
+    /// incarnation on the battlefield.
+    pub(super) fn resolved_changes(
         &self,
         object: ObjectId,
-    ) -> impl Iterator<Item = (u64, &CharacteristicSet)> {
+    ) -> impl Iterator<Item = (u64, &ResolvedChange)> {
         let present = self
             .current(object)
             .is_ok_and(|o| o.present_on_battlefield());
@@ -313,11 +299,12 @@ impl RulesTxn {
             .effects
             .iter()
             .filter_map(move |effect| match &effect.kind {
-                ResolvedEffectKind::SetCharacteristics {
-                    targets, values, ..
-                } if present && targets.contains(&object) => Some((effect.timestamp, values)),
+                ResolvedEffectKind::Continuous {
+                    targets, changes, ..
+                } if present && targets.contains(&object) => Some((effect.timestamp, changes)),
                 _ => None,
             })
+            .flat_map(|(time, changes)| changes.iter().map(move |change| (time, change)))
     }
 
     pub(super) fn static_player(
@@ -1185,8 +1172,11 @@ impl RulesTxn {
                 _ => None,
             });
         let resolved = self
-            .resolved_characteristic_sets(object)
-            .filter_map(|(time, values)| Some(((time, None), values.colors.as_ref()?)));
+            .resolved_changes(object)
+            .filter_map(|(time, change)| match change {
+                ResolvedChange::SetColors { colors } => Some(((time, None), colors)),
+                _ => None,
+            });
         // CR 613.8a: static color scopes cannot read colors, and a
         // resolved setter always affects its captured objects.
         if let Some(colors) = latest_setter(colors.chain(resolved))? {
@@ -1381,22 +1371,20 @@ impl RulesTxn {
                     };
                     Some((
                         (*time, Some(self.source_rank(*source))),
-                        if power_stat { power } else { toughness }.as_fixed()?,
+                        if power_stat { power } else { toughness }
+                            .as_ref()?
+                            .as_fixed()?,
                     ))
                 });
-                let resolved =
-                    self.resolved_characteristic_sets(object)
-                        .filter_map(|(time, values)| {
-                            Some((
-                                (time, None),
-                                if power_stat {
-                                    &values.base_power
-                                } else {
-                                    &values.base_toughness
-                                }
-                                .as_ref()?,
-                            ))
-                        });
+                let resolved = self.resolved_changes(object).filter_map(|(time, change)| {
+                    let ResolvedChange::SetPowerToughness { power, toughness } = change else {
+                        return None;
+                    };
+                    Some((
+                        (time, None),
+                        if power_stat { power } else { toughness }.as_ref()?,
+                    ))
+                });
                 latest_setter(fixed.chain(resolved)).map(|value| value.cloned())
             };
             if let Some(power) = base(true)? {
@@ -1439,50 +1427,22 @@ impl RulesTxn {
             }
         }
         for e in &self.state.rules.effects {
-            // CR 611.2c/613.5-6: the stat and keyword layers of one resolved
-            // effect share the same captured incarnations and creation boundary.
-            if let ResolvedEffectKind::PumpSet {
-                targets,
-                power,
-                toughness,
-            }
-            | ResolvedEffectKind::GrantKeywordsSet {
-                targets,
-                modifier: Some(CreatureStatModifier { power, toughness }),
-                ..
-            }
-            | ResolvedEffectKind::PumpAnnouncedX {
-                targets,
-                modifier: CreatureStatModifier { power, toughness },
-                ..
+            // CR 611.2c, 613.4c: a resolved modification applies to its
+            // captured incarnation while that object is a creature.
+            let ResolvedEffectKind::Continuous {
+                targets, changes, ..
             } = &e.kind
-                && targets.contains(&object)
-                && c.has_type(CardKind::Creature)
-            {
-                c.power.as_mut().ok_or("set power")?.add(power);
-                c.toughness.as_mut().ok_or("set toughness")?.add(toughness);
+            else {
+                continue;
+            };
+            if !targets.contains(&object) || !c.has_type(CardKind::Creature) {
+                continue;
             }
-            if let ResolvedEffectKind::ModifyPowerToughness {
-                target,
-                power,
-                toughness,
-            }
-            | ResolvedEffectKind::GrantKeywords {
-                target,
-                modifier: Some(CreatureStatModifier { power, toughness }),
-                ..
-            } = &e.kind
-                && *target == object
-                && c.has_type(CardKind::Creature)
-            {
-                c.power
-                    .as_mut()
-                    .ok_or("modifier source missing power")?
-                    .add(power);
-                c.toughness
-                    .as_mut()
-                    .ok_or("modifier source missing toughness")?
-                    .add(toughness);
+            for change in changes {
+                if let ResolvedChange::PowerToughness { power, toughness } = change {
+                    c.power.as_mut().ok_or("modified power")?.add(power);
+                    c.toughness.as_mut().ok_or("modified toughness")?.add(toughness);
+                }
             }
         }
         Ok(c)
@@ -1560,11 +1520,7 @@ impl RulesTxn {
             StackKind::Spell => self.entry(frame.stack_id)?.effect_source_handles.clone(),
         };
         let target_handles = match &kind {
-            ResolvedEffectKind::PumpSet { targets, .. }
-            | ResolvedEffectKind::GrantKeywordsSet { targets, .. }
-            | ResolvedEffectKind::GainControl { targets, .. }
-            | ResolvedEffectKind::SetCharacteristics { targets, .. }
-            | ResolvedEffectKind::PumpAnnouncedX { targets, .. }
+            ResolvedEffectKind::Continuous { targets, .. }
             | ResolvedEffectKind::PlayPermission {
                 objects: targets, ..
             } => {
@@ -1582,8 +1538,6 @@ impl RulesTxn {
                 handles
             }
             ResolvedEffectKind::RegenerationShield { target }
-            | ResolvedEffectKind::GrantKeywords { target, .. }
-            | ResolvedEffectKind::ModifyPowerToughness { target, .. }
             | ResolvedEffectKind::CombatProhibition {
                 affects: CombatProhibitionScope::Target { target },
                 ..
@@ -1740,7 +1694,7 @@ impl RulesTxn {
         self.rules_mut().effects.retain(|effect| {
             !matches!(
                 effect.kind,
-                ResolvedEffectKind::SetCharacteristics {
+                ResolvedEffectKind::Continuous {
                     until: Until::ControllerNextTurn,
                     ..
                 }
@@ -1750,13 +1704,20 @@ impl RulesTxn {
     // CR 702.16e,h/616.1: the existing each-color grant is represented
     // by one candidate for matching prepared damage. Printed named-color
     // protection uses separate identities and consumed damage-time facts.
-    fn grant_prevents_damage(
-        targets: &[ObjectId],
-        keywords: &[KeywordAbility],
-        damage: &PreparedDamage,
-    ) -> bool {
+    /// CR 702.16e, 616.1: a resolved grant of protection from each color
+    /// to the damaged permanent, from a colored source.
+    fn grant_prevents_damage(kind: &ResolvedEffectKind, damage: &PreparedDamage) -> bool {
+        let ResolvedEffectKind::Continuous {
+            targets, changes, ..
+        } = kind
+        else {
+            return false;
+        };
         matches!(damage.recipient, DamageRecipient::Permanent { object } if targets.contains(&object))
-            && keywords.contains(&KeywordAbility::ProtectionFromEachColor)
+            && changes.iter().any(|change| {
+                matches!(change, ResolvedChange::AddKeywords { keywords }
+                    if keywords.contains(&KeywordAbility::ProtectionFromEachColor))
+            })
             && Self::has_color(&damage.source.characteristics)
     }
 
@@ -1847,9 +1808,7 @@ impl RulesTxn {
                     .find(|e| e.id == *id)
                     .ok_or("missing resolved effect")?;
                 match &effect.kind {
-                    ResolvedEffectKind::GrantKeywordsSet {
-                        targets, keywords, ..
-                    } if Self::grant_prevents_damage(targets, keywords, d) => {
+                    kind if Self::grant_prevents_damage(kind, d) => {
                         (Quantity::zero(), d.amount.clone())
                     }
                     ResolvedEffectKind::PreventDamage { .. } => {
@@ -1988,12 +1947,10 @@ impl RulesTxn {
                 // the task's address.
                 let (frame, nested, member) = match (&self.state.rules.frame, &effect.kind) {
                     (Frame::Resolve { frame }, _) => (frame, None, None),
-                    (
-                        Frame::Kernel { task },
-                        ResolvedEffectKind::PlayPermission { .. }
-                        | ResolvedEffectKind::SetCharacteristics { .. },
-                    ) => (self.kernel_root()?, Some(self.node_at(task)?), None),
-                    (Frame::Kernel { task }, ResolvedEffectKind::GainControl { .. }) => (
+                    (Frame::Kernel { task }, ResolvedEffectKind::PlayPermission { .. }) => {
+                        (self.kernel_root()?, Some(self.node_at(task)?), None)
+                    }
+                    (Frame::Kernel { task }, ResolvedEffectKind::Continuous { .. }) => (
                         self.kernel_root()?,
                         Some(self.node_at(task)?),
                         Some(task.as_ref()),
@@ -2026,24 +1983,10 @@ impl RulesTxn {
                             node: Node::Do(verb),
                             source_block,
                         },
-                        kind @ ResolvedEffectKind::GainControl { .. },
+                        kind @ ResolvedEffectKind::Continuous { .. },
                     ) if let Some(task) = member => {
                         *source_block == effect.origin.source_block
-                            && self.nested_control_kind(task, verb)?.as_ref() == Some(kind)
-                    }
-                    (
-                        kernel!(SetCharacteristics { what: what @ SetExpr::Pool { .. }, values, until } @ source_block),
-                        kind @ ResolvedEffectKind::SetCharacteristics { .. },
-                    ) => {
-                        *source_block == effect.origin.source_block
-                            && match &self.state.rules.frame {
-                                Frame::Kernel { task } => {
-                                    self.bound_characteristic_kind(task, what, values, *until)?
-                                        .as_ref()
-                                        == Some(kind)
-                                }
-                                _ => false,
-                            }
+                            && self.nested_continuous_kind(task, verb)?.as_ref() == Some(kind)
                     }
                     (
                         kernel!(InstallReplacement { rule, until: Until::EndOfTurn } @ source_block),
@@ -2058,13 +2001,7 @@ impl RulesTxn {
                             node: Node::Do(verb),
                             source_block,
                         },
-                        kind @ (ResolvedEffectKind::GainControl { .. }
-                        | ResolvedEffectKind::SetCharacteristics { .. }
-                        | ResolvedEffectKind::PumpAnnouncedX { .. }
-                        | ResolvedEffectKind::PumpSet { .. }
-                        | ResolvedEffectKind::ModifyPowerToughness { .. }
-                        | ResolvedEffectKind::GrantKeywords { .. }
-                        | ResolvedEffectKind::GrantKeywordsSet { .. }),
+                        kind @ ResolvedEffectKind::Continuous { .. },
                     ) => {
                         *source_block == effect.origin.source_block
                             && self.continuous_kind(frame, verb)?.as_ref() == Some(kind)
@@ -2124,11 +2061,7 @@ impl RulesTxn {
                     }
                 };
                 let valid_target_handles = match &effect.kind {
-                    ResolvedEffectKind::PumpSet { targets, .. }
-                    | ResolvedEffectKind::GrantKeywordsSet { targets, .. }
-                    | ResolvedEffectKind::GainControl { targets, .. }
-                    | ResolvedEffectKind::SetCharacteristics { targets, .. }
-                    | ResolvedEffectKind::PumpAnnouncedX { targets, .. }
+                    ResolvedEffectKind::Continuous { targets, .. }
                     | ResolvedEffectKind::PlayPermission {
                         objects: targets, ..
                     } => {
@@ -2142,8 +2075,6 @@ impl RulesTxn {
                             })
                     }
                     ResolvedEffectKind::RegenerationShield { target }
-                    | ResolvedEffectKind::GrantKeywords { target, .. }
-                    | ResolvedEffectKind::ModifyPowerToughness { target, .. }
                     | ResolvedEffectKind::CombatProhibition {
                         affects: CombatProhibitionScope::Target { target },
                         ..
@@ -2394,32 +2325,29 @@ impl RulesTxn {
                             }
                     }
                     (
-                        kernel!(GainControl { what, controller, until } @ source_block),
-                        ResolvedEffectKind::GainControl {
+                        kernel!(Continuous { what, changes, until } @ source_block),
+                        ResolvedEffectKind::Continuous {
                             targets,
-                            controller: recipient,
-                            until: duration,
+                            changes: saved,
+                            announced_x,
+                            until: lasts,
                         },
                     ) => {
                         *source_block == e.origin.source_block
-                            && until == duration
-                            && self.is_live(*recipient)
-                            && match controller {
-                                PlayerExpr::Is {
-                                    who: Ref::Controller { .. },
-                                } => *recipient == e.origin.controller,
-                                PlayerExpr::Is {
-                                    who: Ref::Target { .. },
-                                } => true,
-                                _ => false,
-                            }
-                            && self.valid_continuous_capture(e, what, targets)
-                            && (*duration != Until::SourceLeaves
+                            && until == lasts
+                            && (*until != Until::SourceLeaves
                                 || self.control_source_remains(e.origin.source))
-                            && targets.iter().any(|&object| {
-                                self.current(object)
-                                    .is_ok_and(|o| o.zone == Zone::Battlefield)
-                            })
+                            && self.valid_resolved_changes(e, changes, saved, announced_x.as_ref())
+                            && if changes.iter().any(|c| matches!(c, Change::PowerToughness { .. })) {
+                                self.valid_modify_capture(e, what, targets)
+                            } else {
+                                self.valid_continuous_capture(e, what, targets)
+                            }
+                            && (!changes.iter().any(|c| matches!(c, Change::Controller { .. }))
+                                || targets.iter().any(|&object| {
+                                    self.current(object)
+                                        .is_ok_and(|o| o.zone == Zone::Battlefield)
+                                }))
                     }
                     // CR 608.2c: one member of a per-player control change
                     // ("each player gains control of all creatures they
@@ -2434,31 +2362,34 @@ impl RulesTxn {
                                 },
                             source_block,
                         },
-                        ResolvedEffectKind::GainControl {
+                        ResolvedEffectKind::Continuous {
                             targets,
-                            controller: recipient,
+                            changes: saved,
+                            announced_x: None,
                             until: duration,
                         },
                     ) => {
-                        matches!(&**body, Node::Do(Verb::GainControl {
+                        let owner = PlayerExpr::Is {
+                            who: Ref::BoundVar { id: *var },
+                        };
+                        matches!(&**body, Node::Do(Verb::Continuous {
                                 what: what @ SetExpr::Matching { filter, .. },
-                                controller: PlayerExpr::Is { who: Ref::BoundVar { id } },
+                                changes,
                                 until,
-                            }) if id == var
-                                && until == duration
-                                && filter.0.contains(&Atom::OwnedBy {
-                                    player: PlayerExpr::Is { who: Ref::BoundVar { id: *var } },
-                                })
+                            }) if until == duration
+                                && matches!(changes.as_slice(), [Change::Controller { player }] if *player == owner)
+                                && filter.0.contains(&Atom::OwnedBy { player: owner.clone() })
                                 && self.valid_continuous_capture(e, what, targets))
                             && *source_block == e.origin.source_block
-                            && self.is_live(*recipient)
-                            && targets.iter().all(|object| {
-                                self.state
-                                    .rules
-                                    .cards
-                                    .get(&object.card)
-                                    .is_some_and(|card| card.owner == *recipient)
-                            })
+                            && matches!(saved.as_slice(), [ResolvedChange::Controller { player: recipient }]
+                                if self.is_live(*recipient)
+                                    && targets.iter().all(|object| {
+                                        self.state
+                                            .rules
+                                            .cards
+                                            .get(&object.card)
+                                            .is_some_and(|card| card.owner == *recipient)
+                                    }))
                             && (*duration != Until::SourceLeaves
                                 || self.control_source_remains(e.origin.source))
                             && targets.iter().any(|&object| {
@@ -2496,63 +2427,27 @@ impl RulesTxn {
                             && *count > Quantity::zero()
                             && e.target_handles.is_empty()
                     }
+                    // CR 400.7, 611.2c: a step inside an evaluated program
+                    // on the exact successors a bound pool names.
                     (
                         Instruction::Kernel { node, source_block },
-                        ResolvedEffectKind::SetCharacteristics {
+                        ResolvedEffectKind::Continuous {
                             targets,
-                            values,
-                            until,
+                            changes: saved,
+                            announced_x: None,
+                            until: lasts,
                         },
                     ) if node.verb().is_none() => {
                         *source_block == e.origin.source_block
                             && local_node(node, &|node| {
-                                matches!(node, Node::Do(Verb::SetCharacteristics {
+                                matches!(node, Node::Do(Verb::Continuous {
                                     what: what @ SetExpr::Pool { pool: Ref::BoundVar { .. } },
-                                    values: leaf_values,
-                                    until: leaf_until,
-                                }) if leaf_values == values && leaf_until == until
+                                    changes,
+                                    until,
+                                }) if until == lasts
+                                    && self.valid_resolved_changes(e, changes, saved, None)
                                     && self.valid_continuous_capture(e, what, targets))
                             })
-                    }
-                    (
-                        kernel!(SetCharacteristics { what, values, until } @ source_block),
-                        ResolvedEffectKind::SetCharacteristics {
-                            targets,
-                            values: saved,
-                            until: duration,
-                        },
-                    ) => {
-                        let mut expected = values.clone();
-                        let valid_values = if expected.base_from.take().is_some() {
-                            expected.base_power.clone_from(&saved.base_power);
-                            expected.base_toughness.clone_from(&saved.base_toughness);
-                            saved.base_power.as_ref().is_some_and(|p| !p.is_negative())
-                                && saved.base_power == saved.base_toughness
-                                && expected == *saved
-                        } else {
-                            values == saved
-                        };
-                        *source_block == e.origin.source_block
-                            && until == duration
-                            && (until != &Until::SourceLeaves
-                                || self.control_source_remains(e.origin.source))
-                            && valid_values
-                            && self.valid_continuous_capture(e, what, targets)
-                    }
-                    (
-                        kernel!(ModifyUntil { what, change: Change::PowerToughnessX { power, toughness },
-                            until: Until::EndOfTurn, .. } @ source_block),
-                        ResolvedEffectKind::PumpAnnouncedX {
-                            targets,
-                            x,
-                            modifier,
-                        },
-                    ) => {
-                        *source_block == e.origin.source_block
-                            && !x.is_negative()
-                            && power.with_x(x) == modifier.power
-                            && toughness.with_x(x) == modifier.toughness
-                            && self.valid_modify_capture(e, what, targets)
                     }
                     (
                         kernel!(InstallReplacement { rule: mtg_contracts::kir::ReplacementRule::Damage { prevention }, until: Until::EndOfTurn } @ source_block),
@@ -2640,88 +2535,6 @@ impl RulesTxn {
                                 _ => false,
                             }
                     }
-                    (
-                        kernel!(ModifyUntil { what: mtg_contracts::kir::SetExpr::Matching { .. }, change: mtg_contracts::kir::Change::PowerToughness { power: fixed!(power), toughness: fixed!(toughness) }, until: mtg_contracts::kir::Until::EndOfTurn, .. } @ source_block),
-                        ResolvedEffectKind::PumpSet {
-                            targets,
-                            power: p,
-                            toughness: t,
-                        },
-                    ) => {
-                        p == power
-                            && t == toughness
-                            && *source_block == e.origin.source_block
-                            && self.valid_set_effect_targets(e, targets, |printed| {
-                                self.historical_creature_possible(printed)
-                            })
-                    }
-
-                    (
-                        kernel!(ModifyUntil {
-                            what,
-                            change: Change::AddKeywords { keywords },
-                            until: mtg_contracts::kir::Until::EndOfTurn,
-                            ..
-                        } @ source_block),
-                        ResolvedEffectKind::GrantKeywords {
-                            target,
-                            modifier: None,
-                            keywords: grants,
-                            ..
-                        },
-                    ) => {
-                        keywords == grants
-                            && supported_temporary_keywords(grants)
-                            && *source_block == e.origin.source_block
-                            && match what {
-                                SetExpr::One {
-                                    object: Ref::Source,
-                                } => e.origin.activated_ability.is_some(),
-                                SetExpr::One {
-                                    object: Ref::Target { .. } | Ref::AttachedTo,
-                                } => true,
-                                _ => false,
-                            }
-                            && self.valid_modify_capture(e, what, std::slice::from_ref(target))
-                    }
-
-                    (
-                        kernel!(ModifyUntil {
-                            what: SetExpr::Matching { zone: ZoneExpr::Battlefield, .. },
-                            change: Change::AddKeywords { keywords },
-                            until: mtg_contracts::kir::Until::EndOfTurn,
-                            ..
-                        } @ source_block),
-                        ResolvedEffectKind::GrantKeywordsSet {
-                            targets,
-                            modifier: None,
-                            keywords: grants,
-                            ..
-                        },
-                    ) => {
-                        keywords == grants
-                            && supported_temporary_keywords(grants)
-                            && *source_block == e.origin.source_block
-                            && !targets.is_empty()
-                            // This structural check uses only the permanent
-                            // kinds, while replay proves the captured filter.
-                            && self.valid_permanent_capture(e, targets)
-                    }
-
-                    (
-                        kernel!(ModifyUntil { what: what @ SetExpr::One { .. }, change: mtg_contracts::kir::Change::PowerToughness { power: fixed!(power), toughness: fixed!(toughness) }, until: mtg_contracts::kir::Until::EndOfTurn, .. } @ source_block),
-                        ResolvedEffectKind::ModifyPowerToughness {
-                            target,
-                            power: p,
-                            toughness: t,
-                        },
-                    ) => {
-                        power == p
-                            && toughness == t
-                            && *source_block == e.origin.source_block
-                            && self.valid_modify_capture(e, what, std::slice::from_ref(target))
-                    }
-
                     _ => false,
                 };
             }
@@ -2731,6 +2544,89 @@ impl RulesTxn {
         }
 
         Ok(())
+    }
+
+    /// CR 608.2h, 611.2c-d: each saved change is its KIR change with every
+    /// amount read once. A fixed or X amount is re-derived exactly; a count
+    /// keeps its sign, and replay authenticates its value.
+    fn valid_resolved_changes(
+        &self,
+        effect: &ResolvedEffect,
+        changes: &[Change],
+        saved: &[ResolvedChange],
+        announced_x: Option<&Quantity>,
+    ) -> bool {
+        // The value `amount` reads with `x` as the announced X, when it
+        // reads nothing else.
+        fn derived(amount: &Amount, x: Option<&Quantity>) -> Option<Quantity> {
+            match amount {
+                Amount::Fixed { value } => Some(value.clone()),
+                Amount::Var {
+                    of: Ref::AnnouncedX,
+                } => x.cloned(),
+                Amount::Times { factor, of } => {
+                    let mut value = derived(of, x)?;
+                    value.multiply(factor);
+                    Some(value)
+                }
+                _ => None,
+            }
+        }
+        let delta = |amount: &Amount, value: &Quantity| match derived(amount, announced_x) {
+            Some(expected) => expected == *value,
+            None => {
+                if amount.sign_split().0 {
+                    *value <= Quantity::zero()
+                } else {
+                    !value.is_negative()
+                }
+            }
+        };
+        let base = |amount: &Option<Amount>, value: &Option<Quantity>| match (amount, value) {
+            (None, None) => true,
+            (Some(amount), Some(value)) => match derived(amount, announced_x) {
+                Some(expected) => expected == *value,
+                None => !value.is_negative(),
+            },
+            _ => false,
+        };
+        changes.len() == saved.len()
+            && changes.iter().any(Self::reads_announced_x)
+                == announced_x.is_some_and(|x| !x.is_negative())
+            && changes.iter().zip(saved).all(|(change, saved)| match (change, saved) {
+                (
+                    Change::PowerToughness { power, toughness },
+                    ResolvedChange::PowerToughness {
+                        power: p,
+                        toughness: t,
+                    },
+                ) => delta(power, p) && delta(toughness, t),
+                (
+                    Change::SetPowerToughness { power, toughness },
+                    ResolvedChange::SetPowerToughness {
+                        power: p,
+                        toughness: t,
+                    },
+                ) => base(power, p) && base(toughness, t) && (power != toughness || p == t),
+                (
+                    Change::Controller { player },
+                    ResolvedChange::Controller { player: recipient },
+                ) => {
+                    self.is_live(*recipient)
+                        && match player {
+                            PlayerExpr::Is {
+                                who: Ref::Controller { .. },
+                            } => *recipient == effect.origin.controller,
+                            PlayerExpr::Is {
+                                who: Ref::Target { .. },
+                            } => true,
+                            _ => false,
+                        }
+                }
+                (change, saved) => {
+                    Self::fixed_resolved_change(change).is_ok_and(|c| c.as_ref() == Some(saved))
+                }
+            })
     }
 
     /// Structural validation for a captured set. Replay authenticates the
@@ -3029,42 +2925,28 @@ impl RulesTxn {
                 .collect()
         };
         Ok(match &e.kind {
-            ResolvedEffectKind::GainControl {
+            ResolvedEffectKind::Continuous {
                 targets,
-                controller,
+                changes,
                 until,
-            } => VisibleEffect::GainControl {
+                ..
+            } => VisibleEffect::Continuous {
                 handle,
                 origin,
                 targets: set_views(targets)?,
-                controller: *controller,
-                while_source_remains: *until == Until::SourceLeaves,
-                expires_in_cleanup_of_turn: (*until == Until::EndOfTurn)
-                    .then_some(e.expires_in_cleanup_of_turn),
-            },
-            ResolvedEffectKind::SetCharacteristics {
-                targets,
-                values,
-                until,
-            } => VisibleEffect::SetCharacteristics {
-                handle,
-                origin,
-                targets: set_views(targets)?,
-                values: values.clone(),
-                expires_in_cleanup_of_turn: (*until == Until::EndOfTurn)
-                    .then_some(e.expires_in_cleanup_of_turn),
-                expires_at_controller_next_turn: *until == Until::ControllerNextTurn,
-                while_source_remains: *until == Until::SourceLeaves,
-            },
-            ResolvedEffectKind::PumpAnnouncedX {
-                targets, modifier, ..
-            } => VisibleEffect::PumpSet {
-                handle,
-                origin,
-                targets: set_views(targets)?,
-                power: modifier.power.clone(),
-                toughness: modifier.toughness.clone(),
-                expires_in_cleanup_of_turn: e.expires_in_cleanup_of_turn,
+                changes: changes.clone(),
+                duration: {
+                    let turn = e.expires_in_cleanup_of_turn;
+                    let player = e.origin.controller;
+                    match until {
+                        Until::EndOfTurn => VisibleDuration::EndOfTurn { turn },
+                        Until::EndOfCombat => VisibleDuration::EndOfCombat { turn },
+                        Until::ControllerNextTurn => VisibleDuration::UntilTurnOf { player },
+                        Until::EndOfControllerNextTurn => VisibleDuration::ThroughTurnOf { player },
+                        Until::SourceLeaves => VisibleDuration::SourceLeaves {},
+                        Until::Indefinite => VisibleDuration::Indefinite {},
+                    }
+                },
             },
             ResolvedEffectKind::CombatProhibition {
                 affects,
@@ -3094,56 +2976,6 @@ impl RulesTxn {
                 }
             }
 
-            ResolvedEffectKind::PumpSet {
-                targets,
-                power,
-                toughness,
-            } => VisibleEffect::PumpSet {
-                handle,
-                origin,
-                targets: set_views(targets)?,
-                power: power.clone(),
-                toughness: toughness.clone(),
-                expires_in_cleanup_of_turn: e.expires_in_cleanup_of_turn,
-            },
-            ResolvedEffectKind::GrantKeywordsSet {
-                targets,
-                modifier,
-                keywords,
-                ..
-            } => VisibleEffect::GrantKeywordsSet {
-                handle,
-                origin,
-                targets: set_views(targets)?,
-                modifier: modifier.clone(),
-                keywords: keywords.clone(),
-                expires_in_cleanup_of_turn: e.expires_in_cleanup_of_turn,
-            },
-            ResolvedEffectKind::GrantKeywords {
-                target,
-                modifier,
-                keywords,
-                ..
-            } => VisibleEffect::GrantKeywords {
-                handle,
-                origin,
-                target: target_view(*target)?,
-                modifier: modifier.clone(),
-                keywords: keywords.clone(),
-                expires_in_cleanup_of_turn: e.expires_in_cleanup_of_turn,
-            },
-            ResolvedEffectKind::ModifyPowerToughness {
-                target,
-                power,
-                toughness,
-            } => VisibleEffect::ModifyPowerToughness {
-                handle,
-                origin,
-                target: target_view(*target)?,
-                power: power.clone(),
-                toughness: toughness.clone(),
-                expires_in_cleanup_of_turn: e.expires_in_cleanup_of_turn,
-            },
             ResolvedEffectKind::PreventDamage {
                 kind,
                 to,
@@ -3256,9 +3088,7 @@ impl RulesTxn {
                 .ok_or("missing applicable effect")?
                 .kind
             {
-                ResolvedEffectKind::GrantKeywordsSet { .. } => {
-                    DamageEffectKind::ProtectionFromEachColor
-                }
+                ResolvedEffectKind::Continuous { .. } => DamageEffectKind::ProtectionFromEachColor,
                 ResolvedEffectKind::PreventDamage { .. } => DamageEffectKind::PreventDamage,
 
                 _ => return Err("non-damage effect in choice".into()),
@@ -3373,22 +3203,22 @@ impl RulesTxn {
         })
     }
 
-    fn characteristic_set_vocabulary(&self) -> impl Iterator<Item = &CharacteristicSet> {
-        self.catalog_verbs().filter_map(|verb| match verb {
-            mtg_contracts::kir::Verb::SetCharacteristics { values, .. } => Some(values),
-            _ => None,
-        })
+    /// Every change a resolving continuous effect of the catalog can make.
+    fn continuous_change_vocabulary(&self) -> impl Iterator<Item = &Change> {
+        self.catalog_verbs()
+            .filter_map(|verb| match verb {
+                Verb::Continuous { changes, .. } => Some(changes),
+                _ => None,
+            })
+            .flatten()
     }
 
     // CR 510.2, 613.1f: the captured keywords include resolved and static
     // grants. A static grant can disappear after capture. Admission bounds
     // the historical vocabulary, and restore replays the actual capture.
     fn historical_granted_keyword(&self, keyword: KeywordAbility) -> bool {
-        use mtg_contracts::kir::Verb;
-        self.catalog_verbs().any(|verb| match verb {
-            Verb::ModifyUntil { change: Change::AddKeywords { keywords }, .. } => keywords.contains(&keyword),
-            Verb::SetCharacteristics { values, .. } => values.keywords.contains(&keyword),
-            _ => false,
+        self.continuous_change_vocabulary().any(|change| {
+            matches!(change, Change::AddKeywords { keywords } if keywords.contains(&keyword))
         }) || self.prepared.catalog.definitions.iter().any(|d| {
             d.static_abilities.iter().any(|a| match &a.effect {
                 StaticEffect::Continuous { changes, .. } => changes.iter().any(|change|
@@ -3403,9 +3233,9 @@ impl RulesTxn {
     pub(super) fn historical_creature_possible(&self, printed: &Characteristics) -> bool {
         printed.has_type(CardKind::Creature)
             || (!matches!(printed.kind, CardKind::Instant | CardKind::Sorcery)
-                && self
-                    .characteristic_set_vocabulary()
-                    .any(|values| values.animation.is_some()))
+                && self.continuous_change_vocabulary().any(|change| {
+                    matches!(change, Change::AddTypes { kinds } if kinds.contains(&CardKind::Creature))
+                }))
     }
 
     /// `historical_creature_possible` for one object: also a card with morph,
@@ -3494,19 +3324,30 @@ impl RulesTxn {
                     _ => None,
                 })
                 .flatten()
-                .chain(
-                    self.characteristic_set_vocabulary()
-                        .filter_map(|values| values.type_change.as_ref()),
+                .chain(self.continuous_change_vocabulary())
+        };
+        let creature_subtypes_set = || {
+            vocabulary().any(|change| {
+                matches!(
+                    change,
+                    Change::Subtypes {
+                        op: SubtypeOp::Set,
+                        family: SubtypeFamily::Creature,
+                        ..
+                    }
                 )
+            })
         };
         // CR 205.1a, 305.7: admitted type replacement can change any card
         // type or subtype to one its vocabulary names; replay proves which.
         fn replaced(change: &Change) -> Option<(&[CardKind], &[String])> {
             match change {
                 Change::SetCardTypes { kinds } => Some((kinds.as_slice(), &[])),
-                Change::SetCreatureSubtypes { subtypes } | Change::SetLandSubtypes { subtypes } => {
-                    Some((&[], subtypes.as_slice()))
-                }
+                Change::Subtypes {
+                    op: SubtypeOp::Set,
+                    subtypes,
+                    ..
+                } => Some((&[], subtypes.as_slice())),
                 Change::RemoveCardTypes { .. } => Some((&[], &[])),
                 _ => None,
             }
@@ -3520,21 +3361,17 @@ impl RulesTxn {
                             Change::AddTypes { kinds } => kinds.contains(&kind),
                             other => replaced(other).is_some_and(|(k, _)| k.contains(&kind)),
                         })
-                        || (matches!(kind, CardKind::Creature | CardKind::Artifact)
-                            && self
-                                .characteristic_set_vocabulary()
-                                .any(|values| values.animation.is_some()))
                 });
             let subtypes_ok = c.subtypes.iter().all(|s| {
                 base.subtypes.contains(s)
                     || vocabulary().any(|change| match change {
-                        Change::AddCreatureSubtypes { subtypes } => subtypes.contains(s),
+                        Change::Subtypes {
+                            op: SubtypeOp::Add,
+                            subtypes,
+                            ..
+                        } => subtypes.contains(s),
                         other => replaced(other).is_some_and(|(_, names)| names.contains(s)),
                     })
-                    || self
-                        .characteristic_set_vocabulary()
-                        .filter_map(|value| value.animation.as_ref())
-                        .any(|a| a.creature_subtypes.contains(s))
             });
             if !kinds_ok
                 || !subtypes_ok
@@ -3557,39 +3394,23 @@ impl RulesTxn {
                 || c.additional_types.iter().any(|kind| {
                     !base.has_type(*kind)
                         && !vocabulary().any(|change| matches!(change, Change::AddTypes { kinds } if kinds.contains(kind)))
-                        && !(!matches!(base.kind, CardKind::Instant | CardKind::Sorcery)
-                            && c.has_type(CardKind::Creature)
-                            && self.characteristic_set_vocabulary().any(|values| {
-                                values.animation.as_ref().is_some_and(|a| match kind {
-                                    CardKind::Creature => true,
-                                    CardKind::Artifact => a.add_artifact,
-                                    _ => false,
-                                })
-                            }))
                 })
                 || (base.colors != c.colors
-                    && !vocabulary().any(|change| matches!(change, Change::SetColors { colors } if *colors == c.colors))
-                    && !self.characteristic_set_vocabulary().any(|values| values.colors.as_ref() == Some(&c.colors))))
+                    && !vocabulary().any(|change| matches!(change, Change::SetColors { colors } if *colors == c.colors))))
         {
             return Err("historical type or color outside admitted static changes".into());
         }
         if base.subtypes != c.subtypes {
-            let animations = || {
-                self.characteristic_set_vocabulary()
-                    .filter_map(|value| value.animation.as_ref())
-            };
             if !c.has_type(CardKind::Creature)
                 || c.subtypes.iter().any(|s| {
                     !base.subtypes.contains(s)
-                        && !animations().any(|a| a.creature_subtypes.contains(s))
                         && !vocabulary().any(|change| {
-                            matches!(change, Change::AddCreatureSubtypes { subtypes } if subtypes.contains(s))
+                            matches!(change, Change::Subtypes { family: SubtypeFamily::Creature, subtypes, .. } if subtypes.contains(s))
                         })
                 })
                 || base.subtypes.iter().any(|s| {
                     !c.subtypes.contains(s)
-                        && (!mtg_contracts::kir::is_creature_subtype(s)
-                            || !animations().any(|a| a.replace_creature_subtypes))
+                        && (!mtg_contracts::kir::is_creature_subtype(s) || !creature_subtypes_set())
                 })
             {
                 return Err("historical subtype outside admitted animation".into());
@@ -3602,10 +3423,7 @@ impl RulesTxn {
             let gained = c.all_creature_types
                 && vocabulary().any(|change| matches!(change, Change::AllCreatureTypes));
             let lost = !c.all_creature_types
-                && self
-                    .characteristic_set_vocabulary()
-                    .filter_map(|value| value.animation.as_ref())
-                    .any(|a| a.replace_creature_subtypes);
+                && creature_subtypes_set();
             if !gained && !lost {
                 return Err("historical creature types outside admitted changes".into());
             }
@@ -3762,18 +3580,21 @@ impl RulesTxn {
             let expected_keywords = source_definition.keywords.as_slice();
             let battlefield_creature = d.source.zone == Zone::Battlefield
                 && d.source.characteristics.has_type(CardKind::Creature);
-            // CR 113.10, 305.7: an admitted static can remove printed keywords.
+            // CR 113.10, 305.7: an admitted static or resolved effect can
+            // remove printed keywords.
             let removable = d.source.zone == Zone::Battlefield
-                && self.prepared.catalog.definitions.iter().any(|d| {
+                && (self.prepared.catalog.definitions.iter().any(|d| {
                     d.static_abilities.iter().any(|a| {
                         matches!(&a.effect, StaticEffect::Continuous { changes, .. }
                             if changes.iter().any(|c| matches!(c,
                                 Change::RemoveAllAbilities { .. }
                                 | Change::RemoveKeywords { .. }
                                 | Change::ForbidKeywords { .. }
-                                | Change::SetLandSubtypes { .. })))
+                                | Change::Subtypes { op: SubtypeOp::Set, family: SubtypeFamily::Land, .. })))
                     })
-                });
+                }) || self
+                    .continuous_change_vocabulary()
+                    .any(|c| matches!(c, Change::RemoveAllAbilities { .. })));
             let keywords_valid = expected_keywords
                 .iter()
                 .all(|k| removable || d.source.keywords.contains(k))
@@ -3896,9 +3717,7 @@ impl RulesTxn {
                         .find(|e| e.id == *id)
                         .ok_or("missing applied resolved effect")?;
                     match &e.kind {
-                        ResolvedEffectKind::GrantKeywordsSet {
-                            targets, keywords, ..
-                        } if Self::grant_prevents_damage(targets, keywords, d) => {
+                        kind if Self::grant_prevents_damage(kind, d) => {
                             (Quantity::zero(), a.before.clone())
                         }
                         ResolvedEffectKind::PreventDamage { remaining, .. } => {

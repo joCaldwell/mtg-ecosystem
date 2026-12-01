@@ -178,10 +178,12 @@ fn overwhelming_stampede_reads_the_greatest_power_once() {
         &lowered(OVERWHELMING_STAMPEDE),
         |verb| matches!(
             verb,
-            Verb::ModifyUntil {
-                change: Change::PowerToughnessX { .. },
-                ..
-            }
+            Verb::Continuous { changes, .. }
+                if changes.iter().any(|change| matches!(
+                    change,
+                    Change::PowerToughness { power, .. }
+                        if !matches!(power, mtg_contracts::kir::Amount::Fixed { .. })
+                ))
         )
     ));
     cast(&mut g, &lands, None);

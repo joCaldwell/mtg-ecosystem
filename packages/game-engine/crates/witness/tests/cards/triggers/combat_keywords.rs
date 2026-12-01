@@ -178,7 +178,7 @@ fn cor4_exalted_keeps_a_land_that_turns_face_up_before_resolution() {
     assert!(!g.current_keywords(land).contains(&KeywordAbility::Flying));
     assert!(g.state.rules.effects.iter().any(|effect| matches!(
         &effect.kind,
-        ResolvedEffectKind::ModifyPowerToughness { target, .. } if *target == land
+        ResolvedEffectKind::Continuous { targets, .. } if *targets == [land]
     )));
     assert_recoverable((&g).into());
 

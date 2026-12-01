@@ -757,8 +757,9 @@ pub(super) fn printed_with_grants(
             .spell_programs()
             .flat_map(|program| &program.instructions)
             .any(|instruction| {
-                matches!(instruction.verb(), Some(kir::Verb::SetCharacteristics { values, .. })
-                    if values.keywords.contains(ability))
+                matches!(instruction.verb(), Some(kir::Verb::Continuous { changes, .. })
+                    if changes.iter().any(|change| matches!(change,
+                        kir::Change::AddKeywords { keywords } if keywords.contains(ability))))
             })
     })
 }
@@ -837,18 +838,14 @@ pub(super) fn crew(
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     program.instructions.push(Instruction::Kernel {
         source_block: block,
-        node: kir::Node::Do(kir::Verb::SetCharacteristics {
+        node: kir::Node::Do(kir::Verb::Continuous {
             what: kir::SetExpr::One {
                 object: kir::Ref::Source,
             },
-            values: kir::CharacteristicSet {
-                animation: Some(kir::Animation {
-                    add_artifact: true,
-                    replace_creature_subtypes: false,
-                    creature_subtypes: vec![],
-                }),
-                ..Default::default()
-            },
+            // CR 702.122a, 205.1b: an artifact creature, keeping its types.
+            changes: vec![kir::Change::AddTypes {
+                kinds: vec![CardKind::Artifact, CardKind::Creature],
+            }],
             until: kir::Until::EndOfTurn,
         }),
     });
@@ -2232,30 +2229,24 @@ fn kernel(node: kir::Node, block: u32) -> Instruction {
 
 /// "[What] gets +P/+T until end of turn" (CR 611.2a, 613.4c).
 fn pump(what: kir::SetExpr, power: u32, toughness: u32) -> kir::Node {
-    kir::Node::Do(kir::Verb::ModifyUntil {
+    kir::Node::Do(kir::Verb::Continuous {
         what,
-        layer: kir::Layer::PowerToughnessModify,
-        change: kir::Change::PowerToughness {
+        changes: vec![kir::Change::PowerToughness {
             power: kir::Amount::fixed(i64::from(power)),
             toughness: kir::Amount::fixed(i64::from(toughness)),
-        },
+        }],
         until: kir::Until::EndOfTurn,
     })
 }
 
 /// CR 608.2h, 611.2c: "[what] gets +X/+X until end of turn", X counted once.
 fn counted_pump(what: kir::SetExpr, amount: kir::Amount) -> kir::Node {
-    let delta = || kir::PumpDelta::Counted {
-        amount: amount.clone(),
-        negative: false,
-    };
-    kir::Node::Do(kir::Verb::ModifyUntil {
+    kir::Node::Do(kir::Verb::Continuous {
         what,
-        layer: kir::Layer::PowerToughnessModify,
-        change: kir::Change::PowerToughnessX {
-            power: delta(),
-            toughness: delta(),
-        },
+        changes: vec![kir::Change::PowerToughness {
+            power: amount.clone(),
+            toughness: amount,
+        }],
         until: kir::Until::EndOfTurn,
     })
 }
@@ -2547,7 +2538,7 @@ pub(super) fn triggered(
         // ability resolves (CR 608.2h, 611.2c).
         "battle cry" if creature => {
             program.instructions.push(kernel(
-                Node::Do(Verb::ModifyUntil {
+                Node::Do(Verb::Continuous {
                     what: SetExpr::battlefield(Pred(vec![
                         Atom::Type {
                             kind: CardKind::Creature,
@@ -2557,11 +2548,10 @@ pub(super) fn triggered(
                             object: Ref::Source,
                         },
                     ])),
-                    layer: kir::Layer::PowerToughnessModify,
-                    change: kir::Change::PowerToughness {
+                    changes: vec![kir::Change::PowerToughness {
                         power: kir::Amount::fixed(1),
                         toughness: kir::Amount::fixed(0),
-                    },
+                    }],
                     until: kir::Until::EndOfTurn,
                 }),
                 block,

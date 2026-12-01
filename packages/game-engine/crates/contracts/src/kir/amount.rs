@@ -216,4 +216,18 @@ impl Amount {
             }
         )
     }
+    /// The negative of `of` ("-X/-0", "-1/-1 for each ...").
+    pub fn negated(of: Self) -> Self {
+        Self::Times {
+            factor: Quantity::from(-1),
+            of: Box::new(of),
+        }
+    }
+    /// The magnitude of a signed delta and whether it is negated.
+    pub fn sign_split(&self) -> (bool, &Self) {
+        match self {
+            Self::Times { factor, of } if *factor == Quantity::from(-1) => (true, of),
+            _ => (false, self),
+        }
+    }
 }

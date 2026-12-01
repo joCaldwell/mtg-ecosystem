@@ -1426,16 +1426,9 @@ impl RulesTxn {
             Node::Do(verb) if verb.is_evaluated() => {
                 self.evaluate_step(task, verb, block)?;
             }
-            Node::Do(Verb::SetCharacteristics {
-                what,
-                values,
-                until,
-            }) => {
-                self.set_bound_characteristics(task, what, values, *until, block)?;
-            }
-            Node::Do(verb @ Verb::GainControl { .. }) => {
+            Node::Do(verb @ Verb::Continuous { .. }) => {
                 let verb = verb.clone();
-                self.nested_gain_control(task, &verb, block)?;
+                self.nested_continuous(task, &verb, block)?;
             }
             Node::Do(_) => return Err("kernel control requires an evaluated verb".into()),
             Node::Reflexive {

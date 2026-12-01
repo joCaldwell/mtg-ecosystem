@@ -148,7 +148,8 @@ fn blocking_pump_program(p: &SpellProgram) -> bool {
             .all(|t| t.domain == TargetDomain::BlockingBattlefieldCreature)
         && !p.instructions.is_empty()
         && p.instructions.iter().all(|i| {
-            matches!(i, kernel!(ModifyUntil { what: target_object!(_), change: kir::Change::PowerToughness { power: fixed!(power), toughness: fixed!(toughness) }, until: kir::Until::EndOfTurn, .. })
+            matches!(i.verb().and_then(kir::Verb::temporary_modification),
+                Some((target_object!(_), kir::Change::PowerToughness { power: fixed!(power), toughness: fixed!(toughness) }))
                 if !power.is_negative() && !toughness.is_negative()
                     && (*power > Quantity::zero() || *toughness > Quantity::zero()))
         })
@@ -424,15 +425,16 @@ impl Strategy<'_> {
                 },
                 ..
             }) => *target_slot == slot,
-            kernel!(ModifyUntil {
-                what: target_object!(target_slot),
-                change: kir::Change::PowerToughness {
+            i if let Some((
+                target_object!(target_slot),
+                kir::Change::PowerToughness {
                     power: fixed!(power),
-                    toughness: fixed!(toughness)
+                    toughness: fixed!(toughness),
                 },
-                until: kir::Until::EndOfTurn,
-                ..
-            }) => *target_slot == slot && !power.is_negative() && !toughness.is_negative(),
+            )) = i.verb().and_then(kir::Verb::temporary_modification) =>
+            {
+                *target_slot == slot && !power.is_negative() && !toughness.is_negative()
+            }
             kernel!(GainLife {
                 player: target_player!(target_slot),
                 ..
@@ -2101,16 +2103,8 @@ impl Strategy<'_> {
         }
         if a.program.instructions.iter().any(|i| {
             matches!(
-                i,
-                kernel!(ModifyUntil {
-                    what: source_object!(),
-                    change: kir::Change::PowerToughness {
-                        power: _,
-                        toughness: _
-                    },
-                    until: kir::Until::EndOfTurn,
-                    ..
-                })
+                i.verb().and_then(kir::Verb::temporary_modification),
+                Some((source_object!(), kir::Change::PowerToughness { .. }))
             )
         }) && !(v.active == Some(v.viewer)
             && v.turn.step == TurnStep::PrecombatMain

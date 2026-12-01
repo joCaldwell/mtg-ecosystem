@@ -226,15 +226,19 @@ pub fn beneficial(program: &SpellProgram) -> bool {
                 player: target_player!(_),
                 ..
             }) => true,
-            kernel!(ModifyUntil {
-                what: target_object!(_),
-                change: mtg_contracts::kir::Change::PowerToughness {
-                    power: fixed!(power),
-                    toughness: fixed!(toughness)
-                },
-                until: mtg_contracts::kir::Until::EndOfTurn,
-                ..
-            }) => power > &Quantity::zero() || toughness > &Quantity::zero(),
+            instruction
+                if let Some((
+                    target_object!(_),
+                    mtg_contracts::kir::Change::PowerToughness {
+                        power: fixed!(power),
+                        toughness: fixed!(toughness),
+                    },
+                )) = instruction
+                    .verb()
+                    .and_then(mtg_contracts::kir::Verb::temporary_modification) =>
+            {
+                power > &Quantity::zero() || toughness > &Quantity::zero()
+            }
             _ => false,
         })
 }

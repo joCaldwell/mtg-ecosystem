@@ -65,10 +65,11 @@ pub(super) fn fight(
             .last()
             .filter(|i| i.source_block() == cx.source_block)
             .and_then(Instruction::verb);
-        if !matches!(previous,
-            Some(Verb::ModifyUntil { what: SetExpr::One { object: prior }, .. }
-                | Verb::PutCounters { on: SetExpr::One { object: prior }, .. }) if *prior == object)
-        {
+        let prior = previous.and_then(|verb| match verb {
+            Verb::PutCounters { on, .. } => Some(on),
+            verb => verb.temporary_modification().map(|(what, _)| what),
+        });
+        if !matches!(prior, Some(SetExpr::One { object: prior }) if *prior == object) {
             return Err(step(
                 "fight",
                 "first participant has no preceding creature effect",

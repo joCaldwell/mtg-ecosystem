@@ -68,8 +68,8 @@ fn static_layers_reapply_in_order_and_later_timestamps_win() {
                             colors: vec![Color::R],
                         },
                         Change::SetPowerToughness {
-                            power: Amount::fixed(3),
-                            toughness: Amount::fixed(4),
+                            power: Some(Amount::fixed(3)),
+                            toughness: Some(Amount::fixed(4)),
                         },
                     ],
                 ),
@@ -83,8 +83,8 @@ fn static_layers_reapply_in_order_and_later_timestamps_win() {
                             colors: vec![Color::U],
                         },
                         Change::SetPowerToughness {
-                            power: Amount::fixed(5),
-                            toughness: Amount::fixed(6),
+                            power: Some(Amount::fixed(5)),
+                            toughness: Some(Amount::fixed(6)),
                         },
                     ],
                 ),
