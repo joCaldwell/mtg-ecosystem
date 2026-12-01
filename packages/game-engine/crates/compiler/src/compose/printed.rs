@@ -780,6 +780,10 @@ mod tests {
     fn a_paid_outcome_prints_its_polarity() {
         let you_do = ast::Condition::YouDo(Box::new(ast::ConditionYouDo {}));
         let you_dont = ast::Condition::YouDont(Box::new(ast::ConditionYouDont {}));
+        let they_cant = ast::Condition::PrecedingAction(Box::new(ast::ConditionPrecedingAction {
+            who: Box::new(ast::PlayerRef::They(Box::new(ast::PlayerRefThey {}))),
+            outcome: ast::PlayerFilterPrecedingAction::Unable,
+        }));
         for (text, sentence, ok) in [
             ("if you do, you gain 1 life.", &you_do, true),
             ("if the player does, draw a card.", &you_do, true),
@@ -791,6 +795,9 @@ mod tests {
             ),
             ("if that player doesn't, draw.", &you_do, false),
             ("if the player does not, draw.", &you_dont, true),
+            ("if they can't, you draw a card.", &they_cant, true),
+            ("if that player cannot, draw.", &they_cant, true),
+            ("if they don't, you draw a card.", &they_cant, false),
         ] {
             assert_eq!(outcome_printed(text, Some(sentence)).is_ok(), ok, "{text}");
         }

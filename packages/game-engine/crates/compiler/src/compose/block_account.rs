@@ -1457,11 +1457,10 @@ fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
         // CR 608.2d: a separately printed decider is read only by a
         // sentence that names its player (checked where it lowers).
         decider_field(prior, outcome).is_some()
-            && prior.steps.iter().all(|step| {
-                step.modifiers()
-                    .decided_by
-                    .is_none_or(|_| who.is_some())
-            })
+            && prior
+                .steps
+                .iter()
+                .all(|step| step.modifiers().decided_by.is_none_or(|_| who.is_some()))
     })
 }
 
@@ -1891,7 +1890,7 @@ impl<'a> Walker<'a> {
 
     /// The decider a decision condition's subject at `path` names (see
     /// [`decider_field`]): the player accounted at the decider's printed
-    /// path, a target's controller or owner the account evaluated there
+    /// path, an accounted object's controller or owner evaluated there
     /// included (CR 608.2h). `None` when `path` is no such subject or the
     /// decider has no accounted player.
     fn decision_subject(&self, path: &str) -> Option<Candidate> {
@@ -1921,8 +1920,7 @@ impl<'a> Walker<'a> {
                 };
                 self.out.iter().find_map(|entry| match entry {
                     RefEntry::Ref(r) if r.path == of && r.scope.is_none() => {
-                        matches!(&*r.r#ref, ResolvedRef::Target(_))
-                            .then(|| Candidate::Related(relation, (*r.r#ref).clone()))
+                        Some(Candidate::Related(relation, (*r.r#ref).clone()))
                     }
                     _ => None,
                 })
@@ -4058,6 +4056,37 @@ mod tests {
         let mut each = sacrifice.clone();
         each["who"] = json!({"player":"each-player"});
         assert!(!linked(vec![json!({"steps":[each]}), you_do]));
+    }
+
+    /// CR 118.12, 608.2c: the subject of "if [player] does" names the prior
+    /// sentence's decider; a consequent pronoun keeps the one-antecedent
+    /// rule. Gix, Yawgmoth Praetor: "its controller may pay 1 life. If they
+    /// do, they draw a card." The subject is the creature's controller, but
+    /// the consequent "they" could also be the damaged opponent (CR 603.2).
+    #[test]
+    fn a_decision_subject_names_its_decider_but_a_consequent_they_stays_ambiguous() {
+        let controller = json!({"player":"controller","of":{"ref":"it"}});
+        let gix = |drawer: Value, subject: Value| {
+            json!({"kind":"triggered","trigger":{"trigger":"deals-damage",
+                "what":{"ref":"filter","filter":{"types":["creature"]},
+                    "count":{"amount":"fixed","value":1}},
+                "combat":true,"to":{"player":"an-opponent"}},
+            "effects":[{"steps":[{"effect":"pay-cost","who":controller,
+                "costs":[{"cost":"pay-life","amount":{"amount":"fixed","value":1}}],
+                "optional":true,"decidedBy":controller}]},
+            {"steps":[{"effect":"draw","who":drawer,"amount":{"amount":"fixed","value":1}}],
+                "condition":{"condition":"preceding-action","who":subject,"outcome":"performed"},
+                "conditionKind":"if"}]})
+        };
+        let they = json!({"player":"they"});
+        let refs = test_refs(gix(json!({"player":"you"}), they.clone()), true).unwrap();
+        assert!(refs.contains(&json!({"path": "/effects/1/condition/who",
+            "derived": {"relation": "controller",
+                "of": {"ref": "event-object", "role": "deals-damage"}}})));
+        assert_eq!(
+            test_refs(gix(they.clone(), they), true).unwrap_err().0,
+            "player:that-player:ambiguous"
+        );
     }
 
     #[test]

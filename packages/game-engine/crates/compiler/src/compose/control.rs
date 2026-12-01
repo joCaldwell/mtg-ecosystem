@@ -924,7 +924,9 @@ impl Site<'_> {
     ) -> Result<Option<Cond>, Failure> {
         use ast::Condition as C;
         if let Some(read) = decision_read(condition) {
-            return self.decision(path, top, read, siblings, uses_result).map(Some);
+            return self
+                .decision(path, top, read, siblings, uses_result)
+                .map(Some);
         }
         // CR 601.2, 702.33d: this spell's committed cast: its phase and the
         // mana spent on it.
