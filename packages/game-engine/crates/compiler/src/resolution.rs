@@ -553,16 +553,6 @@ impl Resolution {
                                 object: kir::Ref::Target { slot },
                             })
                     }
-                    // CR 506.2, 508.1b: the player the trigger's attacker
-                    // attacks; the checker admits it only from an event
-                    // that supplies one.
-                    (vocabulary::PlayerRelation::Defending, ResolvedRef::EventObject(_))
-                        if kind == BlockKind::Triggered =>
-                    {
-                        Some(kir::PlayerExpr::event(
-                            kir::EventPlayerRole::DefendingPlayer,
-                        ))
-                    }
                     _ => None,
                 }
             }

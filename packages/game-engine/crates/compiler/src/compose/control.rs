@@ -412,7 +412,9 @@ fn target_chooser(player: &ast::PlayerRef) -> bool {
 
 /// The target chooser a peeled optional step still carries (its may is
 /// gone, its `decidedBy` kept by [`peel_may`]), with a copy of the step
-/// without it for the step's own lowerer.
+/// without it for the step's own lowerer. The parser sets `decidedBy` only
+/// together with `optional` (oracle-parser `EffectBase.decidedBy`), so an
+/// optional-less step with a target chooser is one [`peel_may`] peeled.
 pub(crate) fn announced_decider(step: &ast::Effect) -> Option<(&ast::PlayerRef, ast::Effect)> {
     let (optional, chooser) = may_fields!(
         step,
