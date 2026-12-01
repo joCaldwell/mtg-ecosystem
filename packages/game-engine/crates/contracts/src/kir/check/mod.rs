@@ -1083,8 +1083,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
-            // CR 603.4: only an intervening "if" reads these, through
-            // [`Intervening`]; no resolving control node does.
+            // CR 603.4, 602.5: only trigger and activation sites read these,
+            // through [`super::check_cond`]; no resolving control node does.
             Cond::Satisfies { .. } | Cond::AnyPlayer { .. } | Cond::Measured { .. } => {
                 unaudited("intervening condition in a resolving node")
             }

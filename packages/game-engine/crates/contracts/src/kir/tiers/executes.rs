@@ -1205,9 +1205,9 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             || r.once_each_turn && r.times_each_turn.is_some()
             || r.times_each_turn.is_some_and(|n| n < 2)
             || r.window.is_some() && a.program.timing == SpellTiming::MainPhase
-            || r.condition
-                .as_ref()
-                .is_some_and(|c| kir::ActivationCondition::of(c).is_err()))
+            || r.condition.as_ref().is_some_and(|c| {
+                kir::check_cond(kir::CondSite::Activation { source: true }, c).is_err()
+            }))
     {
         return cell("activated", "restriction");
     }
@@ -1345,7 +1345,7 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
         return cell("trigger", "target_announcement:once_each_turn");
     }
     if let Some(condition) = a.condition.intervening_if()
-        && !kir::Intervening::of(condition).is_ok_and(|i| i.admits(pattern))
+        && kir::check_cond(kir::CondSite::Trigger { pattern }, condition).is_err()
     {
         return cell("trigger", format!("{key}:intervening_if"));
     }
@@ -1527,7 +1527,7 @@ fn mana_ability(d: &Definition, a: &ManaAbility) -> Result<(), String> {
     // A mana cost would pay nested mana after the condition was read; no
     // admitted conditioned mana ability needs that order.
     if a.condition.as_ref().is_some_and(|c| {
-        kir::ActivationCondition::of(c).is_err()
+        kir::check_cond(kir::CondSite::Activation { source: true }, c).is_err()
             || a.costs.mana.is_some()
             || !a.hybrid_mana.is_empty()
     }) {

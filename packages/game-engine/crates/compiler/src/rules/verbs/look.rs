@@ -195,13 +195,7 @@ fn revealed(reveal: &ast::Effect, movement: &ast::Effect) -> Result<LookSelectio
     let permanent = filter.permanent.take().is_some();
     let mut filter = lower_card_filter(&filter)?;
     if permanent {
-        // CR 110.4b: a permanent card is a card of a permanent type.
-        filter.0.push(kir::Atom::AnyType {
-            kinds: CardKind::CARD_TYPES
-                .into_iter()
-                .filter(|kind| !matches!(kind, CardKind::Instant | CardKind::Sorcery))
-                .collect(),
-        });
+        filter.0.push(kir::Atom::permanent_card());
     }
     let selected = match into_hand(movement) {
         Some(ast::ObjectRef::It(_)) if maximum == 1 => true,
