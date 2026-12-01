@@ -33,6 +33,11 @@ pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruct
             what: SetExpr::source(),
         }));
     }
+    if let Some(object) = attached_host(cx, what, false)? {
+        return Ok(cx.act(Verb::Tap {
+            what: SetExpr::One { object },
+        }));
+    }
     if let Some(count) = bind_optional_target_group(cx.program, cx.slots, what)? {
         return Ok(cx.act(Verb::Tap {
             what: SetExpr::Targets {
@@ -59,6 +64,11 @@ pub(super) fn untap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
     if is_this_permanent(what) && cx.context != Context::Spell {
         return Ok(cx.act(Verb::Untap {
             what: SetExpr::source(),
+        }));
+    }
+    if let Some(object) = attached_host(cx, what, false)? {
+        return Ok(cx.act(Verb::Untap {
+            what: SetExpr::One { object },
         }));
     }
     if let Some(count) = bind_optional_target_group(cx.program, cx.slots, what)? {

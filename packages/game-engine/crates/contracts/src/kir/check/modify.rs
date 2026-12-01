@@ -237,11 +237,19 @@ impl Walk<'_, '_> {
                 },
                 R::AttackAsThoughNoDefender,
             ) if self.creature_target(*slot)? => Ok(()),
+            // CR 611.2c, 301.5f, 303.4m: the ability's own source or the
+            // permanent it is attached to, while it remains a battlefield
+            // creature at resolution.
             (
                 CombatProhibitionScope::Target {
-                    target: Ref::Source,
+                    target: Ref::Source | Ref::AttachedTo,
                 },
-                R::AttackEachCombat | R::AttackAsThoughNoDefender,
+                R::CantAttack
+                | R::CantBlock
+                | R::CantAttackOrBlock
+                | R::CantBeBlocked
+                | R::AttackEachCombat
+                | R::AttackAsThoughNoDefender,
             ) => Ok(()),
             (
                 CombatProhibitionScope::Creatures {}
@@ -272,6 +280,10 @@ impl Walk<'_, '_> {
                 SetExpr::One {
                     object: Ref::Source,
                 } => Ok(Tiers::ALL),
+                // CR 301.5f, 303.4m: the source's host.
+                SetExpr::One {
+                    object: Ref::AttachedTo,
+                } => Ok(Tiers::EXECUTES),
                 // CR 702.83a, 603.10: the creature an attack event names
                 // ("that creature"), bound to the exact declared incarnation.
                 SetExpr::One {
@@ -337,6 +349,9 @@ impl Walk<'_, '_> {
                     SetExpr::One {
                         object: Ref::Source,
                     } if self.env.context != Context::Spell => Ok(Tiers::EXECUTES),
+                    SetExpr::One {
+                        object: Ref::AttachedTo,
+                    } => Ok(Tiers::EXECUTES),
                     // CR 603.2, 608.2c, 608.2h: the creature an attack event names,
                     // bound to the exact declared incarnation.
                     SetExpr::One {
@@ -399,6 +414,10 @@ impl Walk<'_, '_> {
                     SetExpr::One {
                         object: Ref::Target { slot },
                     } if self.creature_target(*slot)? => Ok(Tiers::EXECUTES),
+                    // CR 301.5f, 303.4m: the source's host.
+                    SetExpr::One {
+                        object: Ref::AttachedTo,
+                    } => Ok(Tiers::EXECUTES),
                     SetExpr::Matching {
                         zone: ZoneExpr::Battlefield,
                         filter,
@@ -428,7 +447,7 @@ pub(super) fn capabilities(what: &SetExpr, change: &Change, out: &mut BTreeSet<C
     match (what, change) {
         (
             SetExpr::One {
-                object: Ref::Target { .. } | Ref::EventObject { .. },
+                object: Ref::Target { .. } | Ref::EventObject { .. } | Ref::AttachedTo,
             },
             Change::PowerToughness { .. },
         ) => {

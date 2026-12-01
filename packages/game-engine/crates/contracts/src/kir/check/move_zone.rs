@@ -25,6 +25,14 @@ impl Walk<'_, '_> {
                 },
                 Destination::OwnerHand | Destination::OwnerLibraryTop,
             ) if self.env.context != Context::Spell => Ok(Tiers::EXECUTES),
+            // CR 301.5f, 303.4m, 400.7: the source's host as it is now; a
+            // host that left is a new object and stays where it went.
+            (
+                SetExpr::One {
+                    object: Ref::AttachedTo,
+                },
+                Destination::OwnerHand | Destination::OwnerLibraryTop | Destination::Exile,
+            ) => Ok(Tiers::EXECUTES),
             // CR 608.2n, 701.24c: the resolving spell shuffles itself into
             // its owner's library as it leaves the stack.
             (

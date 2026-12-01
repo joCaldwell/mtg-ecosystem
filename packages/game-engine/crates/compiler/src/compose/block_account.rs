@@ -1259,6 +1259,12 @@ fn direct(path: &str) -> bool {
     rest == "/to/ref" || rest.strip_prefix('/').is_some_and(letters)
 }
 
+/// CR 400.7: an instruction acts on the object at `path`, not reading its
+/// facts. A damage source performs the instruction (CR 113.7a).
+fn acts_on(path: &str) -> bool {
+    direct(path) && !path.ends_with("/source")
+}
+
 /// An instruction's own operand, also of an instruction a delayed trigger
 /// of this block makes.
 fn operand(path: &str) -> bool {
@@ -1319,6 +1325,9 @@ struct Walker<'a> {
     payer: Option<ResolvedRef>,
     /// The source moves to another zone outside its trigger.
     moved: bool,
+    /// An instruction, not a cost, moves the source: a later read of it is
+    /// unproved until results are mentions (CR 400.7, 608.2h).
+    instruction_moved: bool,
     /// The trigger is the source leaving the battlefield.
     left: bool,
     named: Vec<(Named, String)>,
@@ -1592,7 +1601,8 @@ fn refs(
         x_announced,
         bound_x: None,
         payer: None,
-        moved: object_evidence::moves_source(paths),
+        moved: object_evidence::moves_source(paths, true),
+        instruction_moved: object_evidence::moves_source(paths, false),
         left: trigger.is_some_and(object_evidence::departure),
         named: vec![],
         event_class: None,
@@ -2318,7 +2328,12 @@ impl<'a> Walker<'a> {
                         Named::Source
                     };
                     self.named.push((named, path.to_owned()));
-                    if self.left && !in_trigger {
+                    // CR 113.7a, 608.2h, 603.10a: a source that left through
+                    // its own trigger event is read by its last known
+                    // information, and can still deal damage. An instruction
+                    // acting on it means the object it became (CR 400.7,
+                    // 400.7e), which is not this mention.
+                    if self.left && !in_trigger && acts_on(path) {
                         return Err(no("source:left"));
                     }
                     self.refer(path.to_owned(), source());
@@ -2354,9 +2369,12 @@ impl<'a> Walker<'a> {
                     };
                     self.named.push((named, path.to_owned()));
                 }
-                // CR 301.5f, 303.4m: what the source is attached to.
+                // CR 301.5f, 303.4m: what the source is attached to. A
+                // source that its trigger event or a cost moved names its
+                // last-known host (CR 113.7a, 608.2h); one an instruction
+                // moves is unproved.
                 Reference::Object(ObjectRef::Variant29(_) | ObjectRef::Fortified(_)) => {
-                    if self.moved || self.left || self.source_moved {
+                    if self.instruction_moved {
                         return Err(no("attached:source-moved"));
                     }
                     self.refer(
@@ -3889,7 +3907,7 @@ mod tests {
                 .trigger("/trigger")
                 .is_some_and(object_evidence::departure)
         );
-        assert!(!object_evidence::moves_source(&paths));
+        assert!(!object_evidence::moves_source(&paths, true));
 
         let delayed = json!({"effect":"create-delayed-trigger",
             "trigger":{"trigger":"dies","what":{"ref":"self"}},
@@ -3898,7 +3916,10 @@ mod tests {
         let grouped = json!({"effect":"optional-group","who":{"player":"you"},"steps":[exile]});
         for step in [delayed, grouped] {
             let nested = ability(vec![step]);
-            assert!(object_evidence::moves_source(&AbilityPaths::new(&nested)));
+            assert!(object_evidence::moves_source(
+                &AbilityPaths::new(&nested),
+                true
+            ));
         }
     }
 

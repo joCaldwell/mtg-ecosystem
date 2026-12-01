@@ -38,6 +38,20 @@ impl RulesTxn {
                 }
                 Scope::Target { target: object }
             }
+            // CR 301.5f, 303.4m, 608.2h: the host the source is attached
+            // to, or was attached to when it left; nothing when that host
+            // is no longer the same battlefield creature (CR 400.7).
+            Scope::Target {
+                target: Ref::AttachedTo,
+            } => {
+                let Some(object) = self.source_host(self.entry(frame.stack_id)?)? else {
+                    return Ok(None);
+                };
+                if !self.is_battlefield_creature(object)? {
+                    return Ok(None);
+                }
+                Scope::Target { target: object }
+            }
             Scope::Creatures {} => Scope::Creatures {},
             Scope::CreaturesWithoutFlying {} => Scope::CreaturesWithoutFlying {},
             Scope::Target { .. } => return Err("unaudited combat prohibition target".into()),

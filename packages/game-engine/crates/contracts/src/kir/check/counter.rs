@@ -79,6 +79,10 @@ impl Walk<'_, '_> {
             SetExpr::One {
                 object: Ref::Source,
             } if self.env.context != Context::Spell => Ok(()),
+            // CR 301.5f, 303.4m, 701.19: "regenerate enchanted creature".
+            SetExpr::One {
+                object: Ref::AttachedTo,
+            } => Ok(()),
             SetExpr::One {
                 object: Ref::Target { slot },
             } if matches!(
