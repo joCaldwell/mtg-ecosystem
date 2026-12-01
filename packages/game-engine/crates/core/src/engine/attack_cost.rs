@@ -12,7 +12,7 @@
 //! when the player asks, and the player declares again.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::StaticRule;
+use mtg_contracts::kir::{StaticEffect, StaticRule};
 
 /// One chosen attack: the creature, the defending player, and the
 /// planeswalker it attacks, if any (CR 508.1b).
@@ -56,6 +56,26 @@ impl RulesTxn {
         attacks: impl IntoIterator<Item = (ObjectId, PlayerId, bool)>,
         taps: &[ObjectId],
     ) -> Result<ManaCost, String> {
+        let mut total = ManaCost {
+            generic: Quantity::zero(),
+            colored: vec![],
+        };
+        // A tap can turn on a tax's conditions or reveal a suppressed
+        // ability. Only the absence of any candidate ability skips pricing.
+        if !self
+            .indexed_battlefield_statics(None)
+            .any(|(_, _, effect)| {
+                matches!(
+                    effect,
+                    StaticEffect::Rule {
+                        rule: StaticRule::AttackCost { .. },
+                        ..
+                    }
+                )
+            })
+        {
+            return Ok(total);
+        }
         let mut quote;
         let state = if taps.is_empty() {
             self
@@ -63,10 +83,6 @@ impl RulesTxn {
             quote = self.fork();
             quote.apply_declaration_taps(taps)?;
             &quote
-        };
-        let mut total = ManaCost {
-            generic: Quantity::zero(),
-            colored: vec![],
         };
         for (attacker, defender, planeswalker) in attacks {
             state.add_attack_cost(&mut total, attacker, defender, planeswalker)?;
@@ -438,6 +454,8 @@ impl RulesTxn {
         if taps.next().is_some() {
             return Err("attack payment declaration taps invariant".into());
         }
+        // This proves membership and current status. Accepted-input replay
+        // proves completeness, since current vigilance can have changed.
         self.validate_mana_receipt_conditions(&payment.receipts)
     }
 

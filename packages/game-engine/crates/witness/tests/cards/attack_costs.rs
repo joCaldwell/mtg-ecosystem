@@ -436,6 +436,8 @@ fn losing_vigilance_during_payment_does_not_add_a_declaration_tap() {
     let tower = Driver::object(&g, 3);
     let d = attackers(&mut g);
     declare(&mut g, &d, d.attack(vec![(bears, P1)]));
+    Driver::request(&mut g, 1);
+    checked(&g);
     activate_mana(&mut g, tower);
     let d = Driver::request(&mut g, 1);
     let answer = d

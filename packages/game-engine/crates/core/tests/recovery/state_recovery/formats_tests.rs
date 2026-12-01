@@ -1099,23 +1099,35 @@ fn suspended_attack_payment() -> Game {
 }
 
 #[test]
-fn attack_payment_restore_rejects_a_tap_outside_the_declaration() {
+fn attack_payment_restore_authenticates_declaration_taps() {
     let game = suspended_attack_payment();
     let raw = game.snapshot().unwrap();
-    Game::restore(game.prepared.as_ref().clone(), &raw).unwrap();
+    let prepared = game.prepared.as_ref();
+    Game::restore(prepared.clone(), &raw).unwrap();
 
-    let mut forged: Value = serde_json::from_str(&raw).unwrap();
-    let taps = &mut forged["state"]["frame"]["payment"]["declaration_taps"];
-    assert_eq!(*taps, serde_json::json!([Driver::object(&game, 0)]));
-    *taps = serde_json::json!([Driver::object(&game, 1)]);
-    let mut forged: Snapshot = serde_json::from_value(forged).unwrap();
-    forged.state_sha256 = mtg_contracts::digest(&forged.state).unwrap();
-    let raw = canonical(&forged).unwrap();
-    let Err(error) = Game::read_snapshot(game.prepared.as_ref().clone(), &raw) else {
+    let forge = |replacement: Vec<ObjectId>| {
+        let mut forged: Value = serde_json::from_str(&raw).unwrap();
+        let taps = &mut forged["state"]["frame"]["payment"]["declaration_taps"];
+        assert_eq!(*taps, serde_json::json!([Driver::object(&game, 0)]));
+        *taps = serde_json::json!(replacement);
+        let mut forged: Snapshot = serde_json::from_value(forged).unwrap();
+        forged.state_sha256 = mtg_contracts::digest(&forged.state).unwrap();
+        canonical(&forged).unwrap()
+    };
+    let extra = forge(vec![Driver::object(&game, 1)]);
+    let Err(error) = Game::read_snapshot(prepared.clone(), &extra) else {
         panic!("accepted a tap outside the attack declaration");
     };
     assert!(
         error.contains("attack payment declaration taps invariant"),
+        "{error}"
+    );
+    let omitted = forge(vec![]);
+    let Err(error) = Game::restore(prepared.clone(), &omitted) else {
+        panic!("accepted a declaration with a missing tap");
+    };
+    assert!(
+        error.contains("not reachable from this scenario"),
         "{error}"
     );
 }
