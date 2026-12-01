@@ -324,7 +324,6 @@ function verifyRow(baseline: Buffer, line: Buffer, sourceIndex: number, changed?
 /** D0 verifies the exact LF-terminated R6 projection and candidate preimages. */
 
 export async function verifyR7Archive(baselineFile: string, candidateFile: string, pin: LegacyPin = frozen.archive, options: D0Options = {}, rulesPin = frozen.rules) {
-  const start = performance.now();
   const changed: ChangedRow[] | undefined = options.legacyChanges === "listed" ? [] : undefined;
   const legacySummary = emptyLegacySummary();
   let baselineHeader: R6Manifest | undefined;
@@ -386,7 +385,7 @@ export async function verifyR7Archive(baselineFile: string, candidateFile: strin
       throw new Error("D0 line 1: grammar-cut header differs from the schema-5 writer over its own legacy rows");
     return {
       manifest, manifestSha256, fileSha256: fileHash.digest("hex"), bytes, largestLine,
-      rows: lineNumber - 1, lines: lineNumber, elapsedMs: Math.round(performance.now() - start),
+      rows: lineNumber - 1, lines: lineNumber,
       ...(changed ? { changedRows: changed } : {}),
     };
   } finally {
@@ -395,7 +394,7 @@ export async function verifyR7Archive(baselineFile: string, candidateFile: strin
 }
 
 function reportCandidate(result: Awaited<ReturnType<typeof verifyR7Archive>>) {
-  const { manifest, manifestSha256, fileSha256, rows, lines, bytes, largestLine, elapsedMs } = result;
+  const { manifest, manifestSha256, fileSha256, rows, lines, bytes, largestLine } = result;
   const manifestFile = `archive-manifest-r7-candidate-${manifestSha256}.json`;
   return {
     status: "candidate",
@@ -423,13 +422,18 @@ function reportCandidate(result: Awaited<ReturnType<typeof verifyR7Archive>>) {
     baseline: manifest.baseline,
     sizes: { bytes, rows, lines, largestLine, archiveLimits: ARCHIVE_LIMITS, bulkLimits: BULK_LIMITS },
     printedSummary: manifest.printedSummary,
-    d0: { status: result.changedRows ? "passed-with-listed-legacy-changes" : "passed", elapsedMs },
+    d0: { status: result.changedRows ? "passed-with-listed-legacy-changes" : "passed" },
     ...(result.changedRows ? { changedRows: result.changedRows } : {}),
   };
 }
 
 export async function checkR7Candidate(baseline: string, candidate: string, options: D0Options = {}) {
-  return reportCandidate(await verifyR7Archive(baseline, candidate, frozen.archive, options));
+  const reader = fingerprint();
+  const result = await verifyR7Archive(baseline, candidate, frozen.archive, options);
+  requireSnapshot(reader, fingerprint);
+  if (result.manifest.parser.sourceSha256 !== reader.sourceSha256)
+    throw new Error("Candidate was not built with this checkout's parser sources");
+  return reportCandidate(result);
 }
 
 export async function writeR7Candidate(options: {

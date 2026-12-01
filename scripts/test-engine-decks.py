@@ -210,10 +210,14 @@ esac
         stage = importlib.util.spec_from_file_location('stage', Path(__file__).with_name('stage-deck.py'))
         module = importlib.util.module_from_spec(stage)
         stage.loader.exec_module(module)
-        inputs = json.loads(module.INPUTS.read_text())
+        manifest = module.current_compile_inputs()
+        inputs = json.loads(manifest.read_text())
+        registry = json.loads((manifest.parent / 'accepted-archives.json').read_text())
+        latest = next(entry for entry in reversed(registry) if entry['cut'] == 'r7')
         self.assertEqual(5, inputs['archive']['schemaVersion'])
-        self.assertEqual('oracle-ast-r7-grammar-b4-candidate.jsonl', inputs['archive']['file'])
-        self.assertTrue((module.INPUTS.parent / inputs['r6']['archiveManifest']).is_file())
+        self.assertEqual(latest['manifest_sha256'], inputs['archive']['headerSha256'])
+        self.assertEqual(latest['file_sha256'], inputs['archive']['sha256'])
+        self.assertTrue((manifest.parent / inputs['r6']['archiveManifest']).is_file())
 
 
 if __name__ == '__main__':
