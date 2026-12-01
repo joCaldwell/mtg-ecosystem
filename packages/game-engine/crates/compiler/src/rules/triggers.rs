@@ -120,7 +120,11 @@ pub(crate) fn trigger_scope(condition: &TriggerCondition) -> Scope {
     // The pattern of the object the event role names: a blocked-by trigger
     // names the blocker, though its matched object is the attacker.
     let object = match condition.pattern() {
-        EventPattern::BlockedByCreature { blocker, .. } => Some(blocker),
+        EventPattern::BlockingPair {
+            subject: kir::BlockingSubject::Attacker,
+            blocker,
+            ..
+        } => Some(blocker),
         pattern => pattern.object(),
     };
     let event_is_source = player.event_object_role().is_some()
@@ -152,10 +156,7 @@ pub(crate) fn trigger_scope(condition: &TriggerCondition) -> Scope {
     let source_named = !event_is_source
         && match condition.pattern() {
             EventPattern::Cast { targets_source, .. } => *targets_source,
-            EventPattern::BlockedByCreature {
-                attacker: other, ..
-            }
-            | EventPattern::BlocksCreature {
+            EventPattern::BlockingPair {
                 attacker: other, ..
             } => named(other),
             _ => false,
@@ -171,7 +172,10 @@ pub(crate) fn trigger_scope(condition: &TriggerCondition) -> Scope {
 pub(crate) fn trigger_player_binding(condition: &TriggerCondition) -> PlayerBinding {
     if let Some(role) = kir::event_player_role(condition) {
         PlayerBinding::EventPlayer(role, condition.pattern().object_role())
-    } else if matches!(condition.pattern(), EventPattern::DealsDamage { .. }) {
+    } else if condition
+        .pattern()
+        .supplies_player(kir::EventPlayerRole::DamagedPlayer)
+    {
         PlayerBinding::DamageRecipient
     } else if matches!(condition.pattern(), EventPattern::GainsLife { .. }) {
         PlayerBinding::LifeGain

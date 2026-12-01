@@ -46,12 +46,35 @@ pub struct TurnOrdinal {
     pub any_player: bool,
 }
 
+/// CR 603.2c, 700.1: which matching members make one occurrence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EventGroupBy {
+    Event,
+    Recipient,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockingSubject {
+    Attacker,
+    Blocker,
+}
+
 /// One event an ordinary triggered ability triggers on (CR 603.2).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EventPattern {
     /// CR 714.2b-c: an independent chapter ability of the source Saga.
     SagaChapter { number: u32 },
+    /// CR 122.1, 122.6–7: one actual change crosses a specified count on a
+    /// permanent, including counters the permanent was given as it entered.
+    CounterThreshold {
+        object: Pred,
+        counter: CounterKind,
+        threshold: u32,
+        increasing: bool,
+    },
     /// CR 603.6a: a permanent enters the battlefield. Its object is matched
     /// on the battlefield the event results in.
     Enters { object: Pred },
@@ -167,14 +190,14 @@ pub enum EventPattern {
     /// CR 509.3c: an unblocked attacking creature becomes blocked by the
     /// declared blockers, matched as it was before the declaration.
     BecomesBlocked { attacker: Pred },
-    /// CR 509.3b, 509.3f: a creature is declared as a blocker of an
-    /// attacking creature, once per attacker it blocks; both are matched as
-    /// they were before the declaration.
-    BlocksCreature { blocker: Pred, attacker: Pred },
-    /// CR 509.3d, 509.3f: an attacking creature becomes blocked by a
-    /// declared blocker, once per blocker; both matched as for
-    /// [`EventPattern::BlocksCreature`].
-    BlockedByCreature { attacker: Pred, blocker: Pred },
+    /// CR 509.3b, 509.3d, 509.3f: a declared attacker/blocker pair.
+    /// Both creatures are read as they were declared. The subject selects
+    /// the side whose blocking event is being observed.
+    BlockingPair {
+        subject: BlockingSubject,
+        attacker: Pred,
+        blocker: Pred,
+    },
     /// CR 120.3, 603.2c: a permanent is dealt positive damage, once per
     /// simultaneous damage event however many sources dealt it. `combat`
     /// restricts it to combat damage.
@@ -194,7 +217,13 @@ pub enum EventPattern {
         combat: bool,
         recipient: PlayerExpr,
     },
-    /// CR 603.2c: one ability with two disjoint trigger events.
+    /// CR 603.2c: one or more qualifying actual members form one event.
+    Grouped {
+        pattern: Box<EventPattern>,
+        by: EventGroupBy,
+    },
+    /// CR 603.2c: one ability observes either alternative. A committed
+    /// occurrence that matches both still triggers the ability once.
     AnyOf {
         first: Box<EventPattern>,
         second: Box<EventPattern>,
@@ -202,17 +231,52 @@ pub enum EventPattern {
 }
 
 impl EventPattern {
+    pub fn alternatives(&self) -> impl Iterator<Item = &Self> {
+        let mut next = Some(self);
+        let mut remaining = Vec::new();
+        std::iter::from_fn(move || {
+            let mut pattern = next.take().or_else(|| remaining.pop())?;
+            while let Self::AnyOf { first, second } = pattern {
+                remaining.push(second.as_ref());
+                pattern = first;
+            }
+            Some(pattern)
+        })
+    }
+
     pub fn casts_source(&self) -> bool {
-        matches!(self, Self::Cast { caster, spell, nth: None, targets_source: false, target }
-            if *caster == PlayerExpr::you(Context::Triggered)
-                && *spell == Pred::source() && target.is_empty())
+        match self {
+            Self::AnyOf { first, second } => first.casts_source() && second.casts_source(),
+            event => {
+                matches!(event, Self::Cast { caster, spell, nth: None, targets_source: false, target }
+                if *caster == PlayerExpr::you(Context::Triggered)
+                    && *spell == Pred::source() && target.is_empty())
+            }
+        }
     }
 
     /// CR 702.29c: "when you discard (or cycle) this card", which triggers
     /// from the graveyard the card was put into.
     pub fn discards_source(&self) -> bool {
-        matches!(self, Self::Discards { player, card, .. }
-            if *card == Pred::source() && player.is_you())
+        match self {
+            Self::AnyOf { first, second } => first.discards_source() && second.discards_source(),
+            event => matches!(event, Self::Discards { player, card, .. }
+                if *card == Pred::source() && player.is_you()),
+        }
+    }
+
+    /// The source must be in the zone from which this event's ability functions.
+    /// An ability has one functioning zone, so all its alternatives agree.
+    pub fn functioning_zone(&self) -> Option<crate::FunctioningZone> {
+        use crate::FunctioningZone;
+        match self {
+            Self::AnyOf { first, second } => first
+                .functioning_zone()
+                .filter(|zone| second.functioning_zone() == Some(*zone)),
+            event if event.casts_source() => Some(FunctioningZone::Stack),
+            event if event.discards_source() => Some(FunctioningZone::Graveyard),
+            _ => Some(FunctioningZone::Battlefield),
+        }
     }
 
     /// The turn ordinal this event is counted against, if any.
@@ -230,6 +294,7 @@ impl EventPattern {
     pub fn reporting_key(&self) -> &'static str {
         match self {
             Self::SagaChapter { .. } => "saga_chapter",
+            Self::CounterThreshold { .. } => "counter_threshold",
             Self::Enters { .. } => "enters",
             Self::Dies { .. } => "dies",
             Self::BecomesTapped { .. } => "becomes_tapped",
@@ -251,11 +316,11 @@ impl EventPattern {
             Self::LeavesBattlefield { .. } => "leaves_battlefield",
             Self::Blocks { .. } => "blocks",
             Self::BecomesBlocked { .. } => "becomes_blocked",
-            Self::BlocksCreature { .. } => "blocks_creature",
-            Self::BlockedByCreature { .. } => "blocked_by_creature",
+            Self::BlockingPair { .. } => "blocking_pair",
             Self::IsDealtDamage { .. } => "is_dealt_damage",
             Self::StepBegins { .. } => "step_begins",
             Self::DealsDamage { .. } => "deals_damage",
+            Self::Grouped { .. } => "grouped",
             Self::AnyOf { .. } => "any_of",
         }
     }
@@ -273,15 +338,80 @@ impl EventPattern {
             | Self::AttacksAlone { .. }
             | Self::AttacksWithGreaterPower { .. }
             | Self::AttacksPlayerWithMostLife { .. } => Some(EventObjectRole::Attacked),
-            Self::BlockedByCreature { .. } => Some(EventObjectRole::Blocker),
+            Self::BlockingPair {
+                subject: BlockingSubject::Attacker,
+                ..
+            } => Some(EventObjectRole::Blocker),
+            Self::AnyOf { first, second } => first
+                .object_role()
+                .filter(|role| second.object_role() == Some(*role)),
             _ => None,
         }
+    }
+
+    /// A scalar object role is in scope only if every alternative supplies it.
+    pub fn supplies_object(&self, role: EventObjectRole) -> bool {
+        if role == EventObjectRole::ZoneChangeSuccessor {
+            return self
+                .alternatives()
+                .all(|event| matches!(event, Self::Enters { .. } | Self::Dies { .. }));
+        }
+        self.object_role() == Some(role)
+    }
+
+    /// The printed participant the compiler can consider for a bare player
+    /// reference. Selecting a referent remains a compiler decision.
+    pub fn player_role(&self) -> Option<EventPlayerRole> {
+        match self {
+            Self::Cast { .. } => Some(EventPlayerRole::Caster),
+            Self::Draws { .. } => Some(EventPlayerRole::DrawingPlayer),
+            Self::AttachedPlayerAttacked => Some(EventPlayerRole::AttackingOpponent),
+            Self::AttacksUnblocked { .. } | Self::BecomesBlocked { .. } => {
+                Some(EventPlayerRole::DefendingPlayer)
+            }
+            Self::StepBegins { .. } => Some(EventPlayerRole::ActivePlayer),
+            Self::AnyOf { first, second } => first
+                .player_role()
+                .filter(|role| second.player_role() == Some(*role)),
+            _ => None,
+        }
+    }
+
+    /// CR 603.2, 608.2h: whether every alternative supplies the named player.
+    pub fn supplies_player(&self, role: EventPlayerRole) -> bool {
+        self.alternatives().all(|event| {
+            event.player_role() == Some(role)
+                || match role {
+                    EventPlayerRole::DamagedPlayer => matches!(
+                        event,
+                        Self::DealsDamage { .. }
+                            | Self::Grouped {
+                                by: EventGroupBy::Recipient,
+                                ..
+                            }
+                    ),
+                    EventPlayerRole::DefendingPlayer => matches!(event, Self::Attacks { .. }),
+                    EventPlayerRole::ControllerOfEventObject => event.object_role().is_some(),
+                    _ => false,
+                }
+        })
+    }
+
+    /// CR 603.2, 608.2h: whether every alternative records a scalar quantity.
+    pub fn supplies_amount(&self) -> bool {
+        self.alternatives().all(|event| {
+            matches!(
+                event,
+                Self::DealsDamage { .. } | Self::IsDealtDamage { .. } | Self::GainsLife { .. }
+            )
+        })
     }
 
     /// The predicate on the event's object, when the event has one.
     pub fn object(&self) -> Option<&Pred> {
         match self {
             Self::Enters { object }
+            | Self::CounterThreshold { object, .. }
             | Self::Dies { object }
             | Self::BecomesTapped { object }
             | Self::TurnedFaceUp { object }
@@ -290,10 +420,18 @@ impl EventPattern {
             | Self::Discards { card: object, .. }
             | Self::LeavesBattlefield { object, .. }
             | Self::IsDealtDamage { object, .. } => Some(object),
-            Self::Blocks { blocker } | Self::BlocksCreature { blocker, .. } => Some(blocker),
-            Self::BecomesBlocked { attacker } | Self::BlockedByCreature { attacker, .. } => {
-                Some(attacker)
-            }
+            Self::Blocks { blocker }
+            | Self::BlockingPair {
+                subject: BlockingSubject::Blocker,
+                blocker,
+                ..
+            } => Some(blocker),
+            Self::BecomesBlocked { attacker }
+            | Self::BlockingPair {
+                subject: BlockingSubject::Attacker,
+                attacker,
+                ..
+            } => Some(attacker),
             Self::Attacks { attacker }
             | Self::AttackDeclaration {
                 attackers: attacker,
@@ -310,6 +448,7 @@ impl EventPattern {
             | Self::Draws { .. }
             | Self::GainsLife { .. }
             | Self::AttachedPlayerAttacked
+            | Self::Grouped { .. }
             | Self::AnyOf { .. } => None,
         }
     }
@@ -526,54 +665,70 @@ fn event_pred(pred: &Pred, depth: usize) -> Result<(), KirError> {
 /// expressions. `attachment` states whether the source is an Aura or
 /// Equipment, the only sources with a host (CR 301.5, 303.4).
 pub fn check_event(pattern: &EventPattern, attachment: bool) -> Result<(), KirError> {
-    if matches!(pattern, EventPattern::SagaChapter { number: 0 }) {
-        return Err(KirError::Unaudited("zero chapter number".into()));
+    check_event_branches(pattern, attachment, 0)?;
+    if matches!(pattern, EventPattern::AnyOf { .. })
+        && pattern
+            .alternatives()
+            .any(|branch| matches!(branch, EventPattern::Grouped { .. }))
+    {
+        return Err(KirError::Scope(
+            "grouped alternatives must share a membership boundary".into(),
+        ));
     }
-    if let EventPattern::AnyOf { first, second } = pattern {
-        // Each branch names the source and neither binds an event operand.
-        // A single occurrence cannot be both an entry and a death or attack.
-        return match (&**first, &**second) {
-            (EventPattern::Enters { object }, EventPattern::Dies { object: other })
-            | (EventPattern::Enters { object }, EventPattern::Attacks { attacker: other })
-            | (
-                EventPattern::Enters { object },
-                EventPattern::LeavesBattlefield { object: other, .. },
-            ) if *object == Pred::source() && *other == Pred::source() => Ok(()),
-            // CR 506.4, 509.1a: an attacking creature is never declared as a
-            // blocker, so one declaration is either the attack or the block.
-            (EventPattern::Attacks { attacker }, EventPattern::Blocks { blocker })
-                if *attacker == Pred::source() && *blocker == Pred::source() =>
-            {
+    if pattern.functioning_zone().is_none() {
+        return Err(KirError::Scope(
+            "event alternatives differ in functioning zone".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn check_event_branches(
+    pattern: &EventPattern,
+    attachment: bool,
+    depth: usize,
+) -> Result<(), KirError> {
+    match pattern {
+        EventPattern::AnyOf { first, second } if depth < 8 => {
+            check_event_branches(first, attachment, depth + 1)?;
+            return check_event_branches(second, attachment, depth + 1);
+        }
+        EventPattern::AnyOf { .. } => {
+            return Err(KirError::Unaudited("event alternative depth".into()));
+        }
+        EventPattern::Grouped { pattern, by } => {
+            check_event_branches(pattern, attachment, depth + 1)?;
+            let damage = pattern
+                .alternatives()
+                .all(|leaf| matches!(leaf, EventPattern::DealsDamage { .. }));
+            let entry = *by == EventGroupBy::Event
+                && pattern
+                    .alternatives()
+                    .all(|leaf| matches!(leaf, EventPattern::Enters { .. }));
+            return if damage || entry {
                 Ok(())
-            }
-            // CR 119.9, 603.6a: a life gain is never an entry.
-            (EventPattern::Enters { object }, EventPattern::GainsLife { nth: None, .. })
-                if *object == Pred::source() =>
-            {
-                check_event(second, attachment)
-            }
-            // CR 509.1a: a blocking creature is never also an attacker
-            // becoming blocked, so one declaration cannot match both.
-            (EventPattern::Blocks { blocker }, EventPattern::BecomesBlocked { attacker })
-                if *blocker == Pred::source() && *attacker == Pred::source() =>
-            {
-                Ok(())
-            }
-            // CR 509.1a: in one blocking pair the source is either the
-            // blocker or the attacker, never both.
-            (
-                EventPattern::BlocksCreature { blocker, .. },
-                EventPattern::BlockedByCreature { attacker, .. },
-            ) if *blocker == Pred::source() && *attacker == Pred::source() => {
-                check_event(first, attachment)?;
-                check_event(second, attachment)
-            }
-            (EventPattern::Enters { .. }, EventPattern::Cast { .. }) => {
-                check_event(first, attachment)?;
-                check_event(second, attachment)
-            }
-            _ => Err(KirError::Unaudited("event alternatives".into())),
-        };
+            } else {
+                Err(KirError::Scope(
+                    "event lacks a supported group membership".into(),
+                ))
+            };
+        }
+        EventPattern::SagaChapter { number: 0 } => {
+            return Err(KirError::Unaudited("zero chapter number".into()));
+        }
+        EventPattern::CounterThreshold {
+            counter, threshold, ..
+        } if *threshold == 0 || !counter.admitted() => {
+            return Err(KirError::Unaudited("counter threshold".into()));
+        }
+        // Chapter numbering and spending a unit name an independent
+        // ability slot, not a predicate in a disjunction (CR 106.6, 714.2b).
+        EventPattern::SagaChapter { .. } | EventPattern::ManaSpent { .. } if depth > 0 => {
+            return Err(KirError::Scope(
+                "event requires its own ability slot".into(),
+            ));
+        }
+        _ => {}
     }
     let players: &[&PlayerExpr] = match pattern {
         EventPattern::Cast { caster, .. } => &[caster],
@@ -637,11 +792,16 @@ pub fn check_event(pattern: &EventPattern, attachment: bool) -> Result<(), KirEr
     }
     // CR 509.3f: the other creature of a blocking pair is read as it was
     // declared; it is never the source or its host, and has no status here.
-    if let EventPattern::BlocksCreature {
-        attacker: other, ..
-    }
-    | EventPattern::BlockedByCreature { blocker: other, .. } = pattern
+    if let EventPattern::BlockingPair {
+        subject,
+        attacker,
+        blocker,
+    } = pattern
     {
+        let other = match subject {
+            BlockingSubject::Attacker => blocker,
+            BlockingSubject::Blocker => attacker,
+        };
         event_pred(other, 0)?;
         if mentions(other, Ref::Source)
             || mentions(other, Ref::AttachedTo)
@@ -699,8 +859,7 @@ pub fn check_event(pattern: &EventPattern, attachment: bool) -> Result<(), KirEr
                 | EventPattern::AttacksPlayerWithMostLife { .. }
                 | EventPattern::Blocks { .. }
                 | EventPattern::BecomesBlocked { .. }
-                | EventPattern::BlocksCreature { .. }
-                | EventPattern::BlockedByCreature { .. }
+                | EventPattern::BlockingPair { .. }
         ) && any_atom(object, &|a| matches!(a, Atom::Tapped | Atom::Untapped))
         {
             return Err(KirError::Unaudited("event status atom".into()));
@@ -1225,6 +1384,9 @@ impl Intervening {
     /// The trigger event this clause can be checked against. "If you cast
     /// it" needs the source's own entry; the others read only the board.
     pub fn admits(&self, pattern: &EventPattern) -> bool {
+        if let EventPattern::AnyOf { first, second } = pattern {
+            return self.admits(first) && self.admits(second);
+        }
         match self {
             Self::SourceCastByController | Self::SourceCostPaid { .. } => {
                 *pattern == EventPattern::self_enters()
@@ -1235,13 +1397,12 @@ impl Intervening {
                 measure: ControllerMeasure::UpkeepsInControl { .. },
                 ..
             } => *pattern == EventPattern::your_upkeep(),
-            Self::ControllerComparison { .. } => match pattern {
+            Self::ControllerComparison { .. } => matches!(
+                pattern,
                 EventPattern::Enters { .. }
-                | EventPattern::Attacks { .. }
-                | EventPattern::StepBegins { .. } => true,
-                EventPattern::AnyOf { first, second } => self.admits(first) && self.admits(second),
-                _ => false,
-            },
+                    | EventPattern::Attacks { .. }
+                    | EventPattern::StepBegins { .. }
+            ),
             _ => true,
         }
     }

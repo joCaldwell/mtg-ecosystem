@@ -719,7 +719,7 @@ mod tests {
         );
         // A superseded header of the current cut is rejected the same way.
         let superseded = include_str!(
-            "../../../tests/fixtures/archive-manifest-r7-candidate-33f7fe92d707c0e03fa5106b6db110bcedfd3446cd7bcb4e3e26944bee90d453.json"
+            "../../../tests/fixtures/archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json"
         );
         assert!(
             intake(
@@ -731,7 +731,7 @@ mod tests {
             .contains("is superseded by")
         );
         let header = include_str!(
-            "../../../tests/fixtures/archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json"
+            "../../../tests/fixtures/archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json"
         )
         .as_bytes()
         .to_vec();
@@ -740,7 +740,7 @@ mod tests {
             .clone();
         // A current-cut row out of its pinned population fails at its line.
         let raw = include_str!(
-            "../../../tests/fixtures/phase1-r7/27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/32fbb638-ab14-4e8b-a07a-d4c44e3496f2.json"
+            "../../../tests/fixtures/phase1-r7/1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42/49be65fd-3755-410d-b0dc-2e5861ea2552.json"
         );
         let row = [raw.trim_end().as_bytes(), b"\n"].concat();
         assert!(

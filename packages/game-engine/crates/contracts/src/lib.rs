@@ -2686,18 +2686,6 @@ pub struct Catalog {
     pub definitions: Vec<Definition>,
 }
 impl Catalog {
-    /// Each physical source contributes its native observer/self slots once
-    /// per cast, never once per recipient permanent. Tokens/copies with
-    /// abilities are outside this physical-source proof.
-    pub fn cast_trigger_fanout_bound(&self, physical_sources: usize) -> Option<usize> {
-        self.definitions
-            .iter()
-            .map(|d| d.triggered.len())
-            .max()
-            .unwrap_or(0)
-            .checked_mul(physical_sources)
-    }
-
     /// Look up a definition in a validated, canonically ordered catalog.
     ///
     /// `read` and `validate` establish unique, increasing Oracle identities.

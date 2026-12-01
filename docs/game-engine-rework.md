@@ -188,6 +188,7 @@ Paths are under `packages/game-engine/crates/`.
   ([tiers](game-engine-architecture.md#derived-capability-tiers)). Direction: admit
   any well-typed composition the checker resolves, and retire shape-specific
   tier carve-outs.
+  S3 owns event, history and stack announcement rows. S4 owns continuous-effect and attachment rows. S5 owns zone, permission, linked-exile and target rows. S6 owns cost, mana and mode-payment rows and removes the matrix after its last row is replaced.
 - **One executor.** Some ordinary leaves still use the flat executor, and
   optional target destruction keeps a standalone route beside the shared
   signature evaluator ([Kernel IR](game-engine-architecture.md#kernel-ir)). Move
@@ -197,9 +198,6 @@ Paths are under `packages/game-engine/crates/`.
   recipient, grantor, granting ability and instance, with per-instance layer-6
   membership and last-known grants for look-back; generalize the layer-4
   dependency sorter to layer 6 (S4).
-- **Static fan-out proof.** Keep the runtime atomic capacity ceilings and drop
-  the static cast-trigger fan-out admission proof
-  ([capacities](game-engine-architecture.md#cast-trigger-fanout-preflight)).
 - **Search reconstruction.** Sampled worlds must preserve public counters,
   attachments, relative timestamps, mana permissions and turn facts from the
   [root projection](game-engine-architecture.md#permitted-capture-and-information-constraints);

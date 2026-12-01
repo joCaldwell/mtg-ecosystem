@@ -456,6 +456,7 @@ impl RulesTxn {
             _ => return Ok(()),
         }
         let mut ready = Vec::new();
+        let unreserved = self.remaining_stack_slots();
         for (&creator, row) in self.state.rules.resolution_triggers.iter() {
             if row.retired || row.firing.is_some() || !self.is_live(row.controller) {
                 continue;
@@ -463,6 +464,9 @@ impl RulesTxn {
             if let Node::Delayed { event: pattern, .. } = self.resolution_trigger_node(row)?
                 && row.due(pattern, turn.step, *owner, turn.number)
             {
+                if ready.len() == unreserved {
+                    return self.preflight_trigger_emission(ready.len() + 1);
+                }
                 ready.push(creator);
             }
         }

@@ -7,9 +7,11 @@ const GRAMMAR_BATCH_TWO: &str =
 const R7: &str = include_str!("../../../../tests/fixtures/compile-inputs-phase1-r7.json");
 const BATCH_ONE: &str =
     include_str!("../../../../tests/fixtures/compile-inputs-grammar-batch-r7-1.json");
+const BATCH_TWO: &str =
+    include_str!("../../../../tests/fixtures/compile-inputs-grammar-batch-r7-2.json");
 /// The newest registered R7 header: the only whole-archive compile input.
 const CURRENT: &str =
-    include_str!("../../../../tests/fixtures/compile-inputs-grammar-batch-r7-2.json");
+    include_str!("../../../../tests/fixtures/compile-inputs-grammar-batch-r7-4.json");
 const PRODUCER: &str = "0000000000000000000000000000000000000000000000000000000000000001";
 
 fn current() -> Value {
@@ -86,7 +88,7 @@ fn current_manifest_pins_everything_and_logical_identity_drops_locations() {
     assert!(!registration.candidate && !registration.pending);
 }
 const ARCHIVE_CURRENT_SHA256: &str =
-    "cfc2fc48370a2dcebaf4961e738bd032b0169a8f0067beb327055670a4325097";
+    "3f6d390f0b8164efa2b8c651801f81c399e899bfbec97ab4952b8281ac87691b";
 
 /// R5 and R6 are frozen: their tracked inputs stay as pins, but the
 /// whole-archive compile rejects them before reading any file.
@@ -163,7 +165,11 @@ fn r7_requires_its_versioned_pins() {
 fn later_r7_cuts_list_changes_over_the_shared_r6_baseline() {
     let first = read(&strict_read(R7).unwrap()).unwrap();
     assert!(first.logical()["r6"].get("legacyRows").is_none());
-    for earlier in [first, read(&strict_read(BATCH_ONE).unwrap()).unwrap()] {
+    for earlier in [
+        first,
+        read(&strict_read(BATCH_ONE).unwrap()).unwrap(),
+        read(&strict_read(BATCH_TWO).unwrap()).unwrap(),
+    ] {
         assert!(matches!(
             check_registration(&earlier),
             Err(CompileError::Registration(e)) if e.contains("is superseded by")

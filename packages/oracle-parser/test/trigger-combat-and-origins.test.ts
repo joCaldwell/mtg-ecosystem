@@ -524,7 +524,7 @@ describe("collective status changes (CR 603.2c)", () => {
       trigger: "becomes-tapped", what: yours, grouping: "one-or-more",
     });
     assert.deepEqual(trigger("Whenever one or more creatures you control become blocked"), {
-      trigger: "becomes-blocked", what: yours, by: undefined, grouping: "one-or-more",
+      trigger: "becomes-blocked", what: yours, grouping: "one-or-more",
     });
     assert.deepEqual(trigger("Whenever one or more creatures you control become the target of an activated ability"), {
       trigger: "becomes-target", what: yours, of: { cls: "ability", abilityKind: "activated" }, grouping: "one-or-more",

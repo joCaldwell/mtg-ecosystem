@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'packages/game-engine/tests/fixtures'
 MATERIALIZED = ROOT / 'generated' / 'inputs'
 TARGET_DECKS = ROOT / 'packages/game-engine/rl/data/phase1-target-decks.json'
-CURRENT_COMPILE_INPUTS = FIXTURES / 'compile-inputs-grammar-batch-r7-2.json'
+CURRENT_COMPILE_INPUTS = FIXTURES / 'compile-inputs-grammar-batch-r7-4.json'
 
 
 class Pin(NamedTuple):

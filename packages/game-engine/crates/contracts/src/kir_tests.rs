@@ -2,8 +2,8 @@
 use super::*;
 
 #[test]
-fn lane_d_mixed_events_admit_only_two_disjoint_source_events() {
-    let source = EventPattern::self_enters();
+fn event_alternatives_check_each_branch_and_intersect_scalar_roles() {
+    let entry = EventPattern::self_enters();
     let pair = |first, second| EventPattern::AnyOf {
         first: Box::new(first),
         second: Box::new(second),
@@ -11,22 +11,31 @@ fn lane_d_mixed_events_admit_only_two_disjoint_source_events() {
     let attack = EventPattern::Attacks {
         attacker: Pred::source(),
     };
-    let valid = pair(source.clone(), attack.clone());
+    let death = EventPattern::Dies {
+        object: Pred::creatures(),
+    };
+    let valid = pair(attack.clone(), pair(entry.clone(), death.clone()));
     check_event(&valid, false).unwrap();
-    assert!(event_player_role(&TriggerCondition::on(valid.clone())).is_none());
-    for invalid in [
-        pair(source.clone(), source.clone()),
-        pair(attack, source.clone()),
-        pair(
-            source.clone(),
-            EventPattern::Dies {
-                object: Pred::creatures(),
-            },
-        ),
-        pair(source.clone(), valid),
-    ] {
-        assert!(check_event(&invalid, false).is_err(), "{invalid:?}");
-    }
+    assert!(!valid.supplies_object(EventObjectRole::Attacked));
+    assert!(!valid.supplies_object(EventObjectRole::ZoneChangeSuccessor));
+    assert!(valid.supplies_player(EventPlayerRole::ControllerOfEventObject));
+    assert!(pair(entry.clone(), death).supplies_object(EventObjectRole::ZoneChangeSuccessor));
+    check_event(&pair(attack.clone(), attack), false).unwrap();
+
+    let bad = EventPattern::Enters {
+        object: Pred(vec![Atom::Is {
+            object: Ref::AttachedTo,
+        }]),
+    };
+    assert!(check_event(&pair(entry.clone(), bad), false).is_err());
+    let own_cast = EventPattern::Cast {
+        caster: PlayerExpr::you(Context::Triggered),
+        spell: Pred::source(),
+        nth: None,
+        targets_source: false,
+        target: Pred::default(),
+    };
+    assert!(check_event(&pair(entry, own_cast), false).is_err());
 }
 use crate::{BeginningStep, PermanentFilter};
 

@@ -1,4 +1,4 @@
-//! Catalog-independent structural limits. See docs/game-engine-capacity-policy.md.
+//! Catalog-independent structural limits. See docs/game-engine-architecture.md#capacity-faults.
 pub const DAMAGE_LIMIT: usize = 2_048;
 pub const EFFECT_LIMIT: usize = 256;
 pub const STACK_LIMIT: usize = 262_144;

@@ -429,13 +429,18 @@ export type Trigger = {
   /** untapped restricts the entry event itself (CR 603.6a, 614.12); it is
    * not a test of the permanent's status when the ability resolves. */
   | { trigger: "enters"; what: ObjectRef; from?: ZoneRef; notFrom?: ZoneRef; untapped?: true; tapped?: true; transformed?: true }
+  /** CR 302.2: the player puts a matching object onto the battlefield (the
+   * player is the one performing the put, not merely the new controller). */
+  | { trigger: "puts-onto-battlefield"; who: PlayerRef; what: ObjectRef; grouping?: "one-or-more" }
+  /** CR 603.10d: the player loses control of the object (or, in gains-control,
+   * gains control of it, optionally from a previous controller named `from`);
+   * these abilities look back in time. */
+  | { trigger: "loses-control"; who: PlayerRef; what: ObjectRef }
+  | { trigger: "gains-control"; who: PlayerRef; what: ObjectRef; from?: PlayerRef }
   /** withoutDying: any destination except a graveyard (CR 700.4). */
   | { trigger: "leaves"; what: ObjectRef; withoutDying?: true }
   | { trigger: "leaves-zone"; what: ObjectRef; from: ZoneRef }
   | { trigger: "dies"; what: ObjectRef }
-  | { trigger: "enters-or-leaves"; what: ObjectRef }
-  | { trigger: "enters-or-attacks"; what: ObjectRef }
-  | { trigger: "enters-or-dies"; what: ObjectRef }
   /** notFrom ("from anywhere other than") excludes one origin zone. */
   | { trigger: "put-into-graveyard"; what: ObjectRef; from: Zone | ZoneRef | "anywhere"; to: ZoneRef; notFrom?: ZoneRef }
   /** A move into exile, a library, a hand or the command zone. An omitted
@@ -489,7 +494,7 @@ export type Trigger = {
    * the other side of the block are one occurrence, not one per creature
    * (contrast CR 509.3b/d); the size is the number of them that must block or
    * be blocked by `what` when blockers are declared (CR 509.3e). */
-  | { trigger: "blocks"; what: ObjectRef; orBecomesBlocked?: boolean; blocking?: ObjectRef;
+  | { trigger: "blocks"; what: ObjectRef; blocking?: ObjectRef;
       blockingGrouping?: "one-or-more"; blockingSize?: Comparison }
   | { trigger: "becomes-blocked"; what: ObjectRef; by?: ObjectRef; byGrouping?: "one-or-more"; bySize?: Comparison }
   | { trigger: "becomes-target"; what: ObjectRef; of: ObjectFilter }
@@ -623,11 +628,6 @@ export type Trigger = {
    * evidence (701.59a), foraging (701.61a), or investigating (701.16a). */
   | { trigger: "proliferates" | "investigates" | "completes-dungeon" | "searches-library" | "shuffles-library" | "loses-game"
       | "becomes-monarch" | "ring-tempts" | "collects-evidence" | "forages"; who: PlayerRef }
-  /** CR 603.10d: the player loses control of the object (or, in gains-control,
-   * gains control of it, optionally from a previous controller named `from`);
-   * these abilities look back in time. */
-  | { trigger: "loses-control"; who: PlayerRef; what: ObjectRef }
-  | { trigger: "gains-control"; who: PlayerRef; what: ObjectRef; from?: PlayerRef }
   /** CR 701.26a: the player taps a matching permanent, as a cost or by an
    * effect; tapping for mana is the narrower taps-for-mana event. */
   | { trigger: "taps"; who: PlayerRef; what: ObjectRef }
@@ -647,9 +647,6 @@ export type Trigger = {
    * milled"): by any player, and a one-or-more group is every matching card
    * milled in that event, whoever milled it. */
   | { trigger: "mills"; who?: PlayerRef; what: ObjectRef }
-  /** CR 302.2: the player puts a matching object onto the battlefield (the
-   * player is the one performing the put, not merely the new controller). */
-  | { trigger: "puts-onto-battlefield"; who: PlayerRef; what: ObjectRef; grouping?: "one-or-more" }
   /** CR 701.43a: the player exerts a matching permanent, the event's object. */
   | { trigger: "exerts"; who: PlayerRef; what: ObjectRef }
   /** CR 702.110b: the creature's controller sacrifices a creature as its

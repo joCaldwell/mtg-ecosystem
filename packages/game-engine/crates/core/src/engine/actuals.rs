@@ -5,7 +5,7 @@
 //! sacrifice, mill, life changes, tap status, draw instructions and draw
 //! attempts and damage. Damage facts freeze the source, combat kind, amount
 //! and replacement prefix. Only a positive, settled hit is damage dealt.
-//! The runtime invariants in `docs/game-engine-mechanics.md` own the
+//! The runtime invariants in `docs/game-engine-architecture.md#runtime-invariants` own the
 //! contract. CR 111.1-2, 111.13, 119.2–10, 120.4b, 120.8, 121.2, 121.6, 400.7, 508.1f, 603.2c, 603.6a,
 //! 603.10a, 700.4, 701.9, 701.17, 701.21, 701.26, 702.29, 733.1:
 //! <https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt>
@@ -157,6 +157,16 @@ impl CounterChange {
         let mut delta = self.current.clone();
         delta.subtract(&self.previous);
         delta
+    }
+
+    /// CR 122.7: compare the balances of the actual change.
+    pub(super) fn crosses(&self, threshold: u32, increasing: bool) -> bool {
+        let threshold = Quantity::from(i64::from(threshold));
+        if increasing {
+            self.previous < threshold && self.current >= threshold
+        } else {
+            self.current < threshold && self.previous >= threshold
+        }
     }
 }
 

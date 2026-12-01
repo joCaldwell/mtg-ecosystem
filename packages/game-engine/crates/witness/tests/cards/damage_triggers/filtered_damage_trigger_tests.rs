@@ -2,6 +2,7 @@
 //! Standalone predicate probes below use real source facts and explicitly typed
 //! patterns; they do not modify or claim new semantics for a card definition.
 use super::*;
+use mtg_contracts::kir::EventPattern;
 fn catalog() -> Catalog {
     let mut c = FixtureCatalog::Witness.get().clone();
     let manifest = include_str!("../../../../../tests/fixtures/archive-manifest-phase1-r5.json");
@@ -184,6 +185,77 @@ fn pending(g: &mut Game) {
 }
 fn witness(t: &PendingTrigger) -> TriggerEventWitness {
     serde_json::from_value(serde_json::to_value(t).unwrap()["witness"].clone()).unwrap()
+}
+
+#[test]
+fn grouped_combat_damage_keeps_one_trigger_per_recipient_and_only_matching_members() {
+    // Synthetic KIR for the event in the frozen Thopter Spy Network text.
+    // Use Research Thief's existing draw program and artifact-creature filter.
+    let mut catalog = catalog();
+    let definition = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Research Thief")
+        .unwrap();
+    let trigger = &mut definition.triggered[0];
+    trigger.condition = TriggerCondition::on(EventPattern::Grouped {
+        pattern: Box::new(trigger.condition.pattern().clone()),
+        by: mtg_contracts::kir::EventGroupBy::Recipient,
+    });
+    definition.capabilities = definition.requirements();
+    let mut board = Board::new(catalog, "grouped-combat-damage")
+        .step(TurnStep::PrecombatMain)
+        .card("Research Thief", 0, 0, Zone::Battlefield)
+        .card("Alpha Myr", 0, 0, Zone::Battlefield)
+        .card("Alpha Myr", 0, 0, Zone::Battlefield)
+        .card("Alpha Myr", 0, 0, Zone::Battlefield)
+        .card("Grizzly Bears", 0, 0, Zone::Battlefield);
+    let mut attacks = vec![(1, 1), (2, 1), (3, 2), (4, 1)];
+    for source in 5..21 {
+        board = board.card("Alpha Myr", 0, 0, Zone::Battlefield);
+        attacks.push((source, 1));
+    }
+    let prepared = limit_stack(board.libraries("Swamp", 8).prepare(), 2);
+    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+    attack(&mut g, 1, &attacks);
+    pending(&mut g);
+    let grouped = g
+        .state
+        .rules
+        .pending_triggers
+        .iter()
+        .map(|trigger| {
+            let TriggerEventWitness::Grouped {
+                player: Some(player),
+                members,
+            } = &trigger.witness
+            else {
+                panic!("missing grouped witness: {:?}", trigger.witness);
+            };
+            assert!(members.windows(2).all(|pair| pair[0].id < pair[1].id));
+            let mut sources = members
+                .iter()
+                .map(|member| member.witness.subject().unwrap().card.0)
+                .collect::<Vec<_>>();
+            sources.sort_unstable();
+            (*player, sources)
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
+    assert_eq!(g.state.rules.pending_triggers.len(), 2);
+    assert_eq!(
+        grouped,
+        [
+            (PlayerId(1), vec![1, 2].into_iter().chain(5..21).collect()),
+            (PlayerId(2), vec![3])
+        ]
+        .into()
+    );
+    let before = g.state.rules.libraries[&PlayerId(0)].len();
+    placed(&mut g);
+    resolve(&mut g);
+    resolve(&mut g);
+    assert_eq!(g.state.rules.libraries[&PlayerId(0)].len(), before - 2);
+    assert_recoverable((&g).into());
 }
 #[test]
 fn filtered_damage_exact_sources_separate_observer_damager_and_owner() {
@@ -419,6 +491,92 @@ fn filtered_damage_multiple_observers_and_members_retain_occurrence_multiplicity
         resolve(&mut g);
     }
     assert_eq!(g.state.rules.libraries[&PlayerId(0)].len(), count - 4);
+}
+
+#[test]
+fn trigger_capacity_fault_rolls_back_last_simultaneous_member_and_replays() {
+    let fixture = prepared(&[
+        ("Research Thief", 0, 0, Zone::Battlefield),
+        ("Alpha Myr", 0, 0, Zone::Battlefield),
+        ("Alpha Myr", 0, 0, Zone::Battlefield),
+    ]);
+    let mut game = Game::with_trace(limit_stack(fixture, 1), TraceMode::Detailed);
+    attack(&mut game, 1, &[(1, 1), (2, 1)]);
+    for _ in 0..100 {
+        let before = game.fork();
+        match game.advance(Budget::new(1)) {
+            Advance::Suspended { .. } => (),
+            Advance::AwaitingDecision(_) => passive(&mut game),
+            Advance::Fault(fault) => {
+                assert_eq!(fault, "stack capacity exceeded");
+                assert_eq!(
+                    game.state.rules.typed_fault,
+                    Some(RuleFault::StackCapacityExceeded {
+                        capacity: 1,
+                        requested: 2
+                    })
+                );
+                assert_eq!(game.state.rules.next_trigger_id, 0);
+                assert!(game.state.rules.pending_triggers.is_empty());
+                assert_eq!(game.state.rules.players[1].life, Quantity::from(40));
+                assert_recoverable((&before).into());
+                let mut restored =
+                    Game::restore(game.prepared.as_ref().clone(), &before.snapshot().unwrap())
+                        .unwrap();
+                assert_eq!(restored.advance(Budget::new(1)), Advance::Fault(fault));
+                assert_eq!(restored.state, game.state);
+                assert_eq!(restored.trace, game.trace);
+                let fault_snapshot = game.snapshot().unwrap();
+                let restored =
+                    Game::restore(game.prepared.as_ref().clone(), &fault_snapshot).unwrap();
+                assert_eq!(restored.snapshot().unwrap(), fault_snapshot);
+                return;
+            }
+            other => panic!("expected stack capacity fault, got {other:?}"),
+        }
+    }
+    panic!("combat did not reach the capacity boundary");
+}
+
+#[test]
+fn trigger_capacity_counts_occupied_stack_and_pending_before_the_batch() {
+    let fixture = prepared(&[
+        ("Research Thief", 0, 0, Zone::Battlefield),
+        ("Alpha Myr", 0, 0, Zone::Battlefield),
+        ("Alpha Myr", 0, 0, Zone::Battlefield),
+        ("Lightning Bolt", 0, 0, Zone::Hand { owner: PlayerId(0) }),
+        ("Mountain", 0, 0, Zone::Battlefield),
+    ]);
+    let mut game = Game::with_trace(limit_stack(fixture, 3), TraceMode::Detailed);
+    let first = Driver::object(&game, 1);
+    Driver::cast(&mut game, CardId(3));
+    Driver::pick_object(&mut game, first);
+    Driver::pay(&mut game, &[4]);
+
+    let hits = [first, Driver::object(&game, 2)].map(|source| DamageOccurrence {
+        source,
+        controller: PlayerId(0),
+        recipient: DamageRecipient::Player {
+            player: PlayerId(1),
+        },
+        amount: 2.into(),
+    });
+    game.commit_combat_damage(hits[..1].to_vec()).unwrap();
+    assert_eq!(game.state.rules.stack.len(), 1);
+    assert_eq!(game.state.rules.pending_triggers.len(), 1);
+    let mut expected = game.state.clone();
+    let trace = game.trace.clone();
+    let fault = RuleFault::StackCapacityExceeded {
+        capacity: 3,
+        requested: 4,
+    };
+    assert_eq!(
+        game.commit_combat_damage(hits.to_vec()).unwrap_err(),
+        "stack capacity exceeded"
+    );
+    expected.rules.typed_fault = Some(fault);
+    assert_eq!(game.state, expected);
+    assert_eq!(game.trace, trace);
 }
 #[test]
 fn filtered_damage_observer_and_damager_departure_preserve_frozen_witness() {

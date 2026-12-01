@@ -200,6 +200,12 @@ outcomes serialize as data; clones are independent.
   proposal and each applied replacement, the last being the producer (CR
   614.16). A member carries at most one facet per kind, so an entry counts once
   whether moved or created. The reducer runs identically when nothing matches.
+- **Trigger matching.** An ability can observe alternatives with one
+  functioning zone. The checker exposes scalar roles shared by every
+  alternative. Matching uses committed members and coalesces overlapping
+  alternatives on the same member. Grouped matches retain qualifying entries
+  or damage by event or recipient. Counter thresholds compare the balances
+  before and after placement or removal, including placement on entry.
 - **E2: replacement before commit.** A replacement is proposed, matched (each
   functioning instance once per member, CR 614.5), chosen (the affected object's
   controller orders interacting effects, CR 616.1; simultaneous members in APNAP
@@ -257,13 +263,11 @@ resource boundaries, never claims that every game fits:
 
 #### Cast-trigger fanout preflight
 
-Before publishing a batch, the engine preflights its entire trigger emission
-against stack/pending headroom and ID arithmetic; overflow rolls back payment,
-events and IDs atomically. The static admission proof
-(`Catalog::cast_trigger_fanout_bound`, checked by dynamic admission and profile
-validation tests) is **transitional**: the direction is to keep the runtime
-atomic ceilings and drop the static proof
-([open debt](game-engine-rework.md#open-engineering-debt)).
+Each trigger producer reserves capacity against the occupied stack, pending
+triggers, and available trigger and stack IDs. The rule transaction publishes
+all of an occurrence's emissions together. Overflow rolls back the occurrence
+and preserves the typed capacity fault. Pod admission checks deck legality and
+the projected catalog.
 
 ## Catalogs and build identity
 

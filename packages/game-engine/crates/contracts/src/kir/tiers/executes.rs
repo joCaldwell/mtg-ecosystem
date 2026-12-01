@@ -1222,7 +1222,9 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     let key = a.condition.reporting_key();
     kir::check_event(pattern, d.characteristics.is_attachment())
         .map_err(|e| format!("cell:trigger:{key}:{e}"))?;
-    if matches!(pattern, kir::EventPattern::AttachedPlayerAttacked)
+    if pattern
+        .alternatives()
+        .any(|event| matches!(event, kir::EventPattern::AttachedPlayerAttacked))
         && !(d.characteristics.has_supported_aura_subtypes()
             && d.spell.as_ref().is_some_and(|spell| {
                 spell
@@ -1241,32 +1243,27 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     {
         return cell("trigger", "saga_chapter:source_or_restriction");
     }
+    if a.condition.once_each_turn()
+        && pattern
+            .alternatives()
+            .any(|event| matches!(event, kir::EventPattern::BecomesTarget { .. }))
+    {
+        return cell("trigger", "target_announcement:once_each_turn");
+    }
     if let Some(condition) = a.condition.intervening_if()
         && !kir::Intervening::of(condition).is_ok_and(|i| i.admits(pattern))
     {
         return cell("trigger", format!("{key}:intervening_if"));
     }
-    // CR 702.29c: a discard of this card triggers from the graveyard it
-    // was put into; every other admitted event from the battlefield.
-    let (zone, source_kind) = if pattern.discards_source() {
-        (
-            FunctioningZone::Graveyard,
-            !matches!(
-                kind,
-                CardKind::Instant | CardKind::Sorcery | CardKind::Planeswalker
-            ),
-        )
-    } else if pattern.casts_source() {
+    let zone = pattern.functioning_zone().expect("checked event zone");
+    let source_kind = match zone {
         // CR 702.85a, 305.9: any spell, never a land.
-        (FunctioningZone::Stack, kind != CardKind::Land)
-    } else {
-        (
-            FunctioningZone::Battlefield,
-            !matches!(
-                kind,
-                CardKind::Instant | CardKind::Sorcery | CardKind::Planeswalker
-            ),
-        )
+        FunctioningZone::Stack => kind != CardKind::Land,
+        FunctioningZone::Battlefield | FunctioningZone::Graveyard => !matches!(
+            kind,
+            CardKind::Instant | CardKind::Sorcery | CardKind::Planeswalker
+        ),
+        FunctioningZone::Hand | FunctioningZone::Any => false,
     };
     if a.functioning_zone != zone || !source_kind {
         return cell("trigger", format!("{key}:source"));

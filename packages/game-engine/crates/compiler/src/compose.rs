@@ -484,11 +484,12 @@ fn trigger_event(
         }
     }
     intervening?;
-    let functioning_zone = if condition.pattern().discards_source() {
-        FunctioningZone::Graveyard
-    } else {
-        FunctioningZone::Battlefield
-    };
+    let functioning_zone = condition.pattern().functioning_zone().ok_or_else(|| {
+        unsupported(
+            "abilities.trigger",
+            "alternatives differ in functioning zone",
+        )
+    })?;
     Ok(TriggeredAbility {
         modal: None,
         functioning_zone,

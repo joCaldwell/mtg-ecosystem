@@ -26,6 +26,7 @@ fn old_deep_owned_fork(game: &Game) -> Game {
                 catalog_digest: game.prepared.catalog_digest.clone(),
                 config: game.prepared.config.clone(),
                 profile_digest: game.prepared.profile_digest.clone(),
+                stack_limit: game.prepared.stack_limit,
             }),
             definition_index: Arc::clone(&game.definition_index),
             state: game.state.clone(),

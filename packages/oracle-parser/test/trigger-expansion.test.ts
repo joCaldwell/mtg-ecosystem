@@ -154,7 +154,10 @@ describe("structured trigger alternatives", () => {
       ],
     });
     assert.deepEqual(trigger("Whenever this creature blocks or becomes blocked"), {
-      trigger: "blocks", what: thisCreature, orBecomesBlocked: true,
+      trigger: "any-of", events: [
+        { trigger: "blocks", what: thisCreature },
+        { trigger: "becomes-blocked", what: thisCreature },
+      ],
     });
     unsupported("Whenever this creature blocks or becomes blocked by");
   });

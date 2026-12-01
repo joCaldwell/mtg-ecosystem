@@ -202,14 +202,21 @@ impl RulesTxn {
         self.rules_mut().typed_fault = Some(fault);
         reason.into()
     }
-    pub(crate) fn check_stack_capacity(&mut self, additional: usize) -> Result<(), String> {
-        let requested = self
-            .state
+    fn occupied_stack_slots(&self) -> usize {
+        self.state
             .rules
             .stack
             .len()
             .saturating_add(self.state.rules.pending_triggers.len())
-            .saturating_add(additional);
+    }
+
+    pub(super) fn remaining_stack_slots(&self) -> usize {
+        self.stack_limit()
+            .saturating_sub(self.occupied_stack_slots())
+    }
+
+    pub(crate) fn check_stack_capacity(&mut self, additional: usize) -> Result<(), String> {
+        let requested = self.occupied_stack_slots().saturating_add(additional);
         if requested > self.stack_limit() {
             return Err(self.capacity_error(RuleFault::StackCapacityExceeded {
                 capacity: self.stack_limit(),

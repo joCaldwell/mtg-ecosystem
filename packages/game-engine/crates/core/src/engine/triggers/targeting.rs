@@ -50,7 +50,7 @@ impl RulesTxn {
         let actor = entry.controller;
         let is_spell = entry.kind.is_spell();
         let mut drafts = Vec::new();
-        let limit = self.stack_limit();
+        let unreserved = self.remaining_stack_slots();
         for subject in Self::targeted_permanents(entry) {
             if !self
                 .current(subject)
@@ -80,24 +80,24 @@ impl RulesTxn {
                 }
                 let definition = self.copiable_definition(object.id)?;
                 for (index, ability) in definition.triggered.iter().enumerate() {
-                    let EventPattern::BecomesTarget {
-                        object: pred,
-                        by,
-                        kind,
-                    } = ability.condition.pattern()
-                    else {
+                    if ability.condition.your_turn()
+                        && self.state.rules.active != Some(object.controller)
+                    {
                         continue;
-                    };
+                    }
                     let identity = |r: &Ref| match r {
                         Ref::Source => Some(object.id),
                         Ref::AttachedTo => object.attached_to.and_then(AttachmentHost::object),
                         _ => None,
                     };
-                    if kind.matches(is_spell)
-                        && player_in(by, Some(actor), object.controller)
-                        && holds(pred, Some(&facts), object.controller, subject, &identity)
-                    {
-                        if drafts.len() >= limit {
+                    let matched = ability.condition.pattern().alternatives().any(|event| {
+                        matches!(event, EventPattern::BecomesTarget { object: pred, by, kind }
+                            if kind.matches(is_spell)
+                                && player_in(by, Some(actor), object.controller)
+                                && holds(pred, Some(&facts), object.controller, subject, &identity))
+                    });
+                    if matched {
+                        if drafts.len() >= unreserved {
                             return self.preflight_trigger_emission(drafts.len() + 1);
                         }
                         drafts.push(TargetTriggerDraft {
@@ -121,6 +121,7 @@ impl RulesTxn {
             }
         }
         if !drafts.is_empty() {
+            self.preflight_trigger_emission(drafts.len())?;
             self.rules_mut()
                 .stack
                 .last_mut()
