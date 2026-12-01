@@ -47,6 +47,9 @@ const BLAZING_ARCHON: &str = record!("82a70e4c-01ed-4280-80e4-86cb2bf6e63d");
 const URBORG: &str = record!("db6174d7-211d-4817-b8e4-8384594c83f9");
 const NATURES_REVOLT: &str = record!("0df0503b-25e7-499b-a703-a867f2da790c");
 const ENSOUL_ARTIFACT: &str = record!("02628058-c9d8-4265-afd1-3fb697ec89f7");
+const MIGHTSTONES_ANIMATION: &str = record!("de68a69a-0c4e-43b9-821d-2fe2269b5e48");
+const LIVING_LANDS: &str = record!("8f0179fe-6d7d-49cc-ab06-d3b402c6fc8d");
+const YAVIMAYA: &str = record!("8dd5f5af-d2d8-4356-8617-8381081b930c");
 
 const ALL: &[&str] = &[
     KENRITHS_TRANSFORMATION,
@@ -77,6 +80,9 @@ const ALL: &[&str] = &[
     URBORG,
     NATURES_REVOLT,
     ENSOUL_ARTIFACT,
+    MIGHTSTONES_ANIMATION,
+    LIVING_LANDS,
+    YAVIMAYA,
 ];
 
 fn lowered(raw: &str) -> Definition {
@@ -1344,4 +1350,110 @@ fn ensoul_artifact_animates_the_enchanted_artifact() {
     assert!(c.has_type(CardKind::Artifact) && c.has_type(CardKind::Creature));
     assert_eq!(c.subtypes, ["Equipment"]);
     assert_eq!(pt(&g, hammer), (q(5), q(5)));
+}
+
+/// CR 613.8a: Yavimaya makes every land a Forest, which changes what
+/// Living Lands applies to, so Living Lands waits for it whichever came
+/// first. Every land, either player's, is a 1/1 Forest creature that
+/// keeps its other land types and mana.
+#[test]
+fn living_lands_waits_for_yavimaya_whatever_the_timestamps() {
+    const LIVING: &str = "Living Lands";
+    const YAVIMAYA_NAME: &str = "Yavimaya, Cradle of Growth";
+    for (first, second) in [(LIVING, YAVIMAYA_NAME), (YAVIMAYA_NAME, LIVING)] {
+        let g = game(&[
+            ("Mountain", 0, B),
+            ("Island", 1, B),
+            (first, 0, B),
+            (second, 0, B),
+        ]);
+        let yavimaya = object(&g, if first == YAVIMAYA_NAME { 2 } else { 3 });
+        for (land, subtypes, mana) in [
+            (
+                object(&g, 0),
+                &["Mountain", "Forest"][..],
+                &[Color::R, Color::G][..],
+            ),
+            (object(&g, 1), &["Island", "Forest"], &[Color::U, Color::G]),
+            (yavimaya, &["Forest"], &[Color::G]),
+        ] {
+            let c = g.characteristics(land).unwrap();
+            assert!(
+                c.has_type(CardKind::Land) && c.has_type(CardKind::Creature),
+                "{first} then {second}"
+            );
+            assert_eq!(c.subtypes, subtypes);
+            assert_eq!(pt(&g, land), (q(1), q(1)));
+            assert_eq!(g.mana_abilities(land).unwrap(), mana);
+        }
+    }
+}
+
+/// CR 613.4b, 613.7: two Auras each set the enchanted artifact's base P/T
+/// in 7b, and the later timestamp wins; a +1/+1 counter applies on top
+/// (CR 613.4c).
+#[test]
+fn two_base_setters_on_one_artifact_follow_timestamps() {
+    // Ensoul Artifact costs {1}{U}; Mightstone's Animation {3}{U}.
+    let cost = |card: u32| if card == 0 { 2 } else { 4 };
+    for (first, second, base) in [(0, 1, 4), (1, 0, 5)] {
+        let mut cards = vec![
+            ("Ensoul Artifact", 0, H),
+            ("Mightstone's Animation", 0, H),
+            ("Colossus Hammer", 0, B),
+        ];
+        cards.extend([("Island", 0, B); 6]);
+        let mut g = game(&cards);
+        let hammer = object(&g, 2);
+        let lands: Vec<u32> = (3..9).collect();
+        let (paid_first, paid_second) = lands.split_at(cost(first));
+        cast_on(&mut g, first, &[hammer], paid_first);
+        cast_on(&mut g, second, &[hammer], paid_second);
+        for aura in [first, second] {
+            let aura = object(&g, aura);
+            assert_eq!(
+                g.current(aura).unwrap().attached_to,
+                Some(AttachmentHost::Object(hammer))
+            );
+        }
+        assert_eq!(
+            pt(&g, hammer),
+            (q(base), q(base)),
+            "base from card {second}"
+        );
+        // The counter is placed directly; no witness card here adds one.
+        g.state
+            .rules
+            .objects
+            .get_mut(&hammer.card)
+            .unwrap()
+            .plus_one_counters = 1.into();
+        assert_eq!(pt(&g, hammer), (q(base + 1), q(base + 1)));
+    }
+}
+
+/// CR 115.1, 601.2c: with only a non-animating land static in play (and
+/// animating statics only in the catalog), a land is not a creature, so
+/// Giant Growth offers only the creature.
+#[test]
+fn giant_growth_cannot_target_an_unanimated_land() {
+    let mut g = game(&[
+        ("Giant Growth", 0, H),
+        ("Llanowar Elves", 0, B),
+        ("Forest", 0, B),
+        ("Urborg, Tomb of Yawgmoth", 0, B),
+    ]);
+    let elves = object(&g, 1);
+    Driver::cast(&mut g, CardId(0));
+    let d = Driver::request(&mut g, u64::MAX);
+    assert!(matches!(d.reason, Reason::Targets { .. }));
+    let offered: Vec<_> = d
+        .candidates
+        .iter()
+        .filter_map(|c| match c {
+            Candidate::Object { object } => Some(*object),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(offered, [elves]);
 }
