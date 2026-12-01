@@ -2,8 +2,9 @@
 //! commit one effect for the complete captured set.
 //!
 //! The shared executor captures legal announced objects, the exact ability
-//! source, an event-bound creature or a matching battlefield set. An
-//! incarnation that arrives later cannot join the capture (CR 400.7, 611.2c).
+//! source, an event-bound object, an attached host or a matching battlefield
+//! set. An incarnation that arrives later cannot join the capture
+//! (CR 400.7, 611.2c).
 //!
 //! Layer 4 adds creature or artifact, with fixed creature subtypes or all
 //! creature types. Layer 5 sets colors. Layer 6 adds admitted keywords.
@@ -64,28 +65,12 @@ impl RulesTxn {
             SetExpr::Matching { zone, filter } => self.kernel_set(frame, zone, filter)?.0,
             _ => return Err("unexpected continuous effect operand".into()),
         };
+        // CR 208.3a, 611.2c: capture the permanent even when it has no P/T.
+        // Whether a P/T change applies is determined in layer 7.
         targets.retain(|&object| {
             self.current(object)
                 .is_ok_and(|o| o.present_on_battlefield())
         });
-        // CR 208.3a: keep an exact source's P/T effect even when the source
-        // has no stats. Layer 7 applies it if the same permanent becomes a creature.
-        let source_pump = matches!(
-            verb,
-            Verb::ModifyUntil {
-                what: SetExpr::One {
-                    object: Ref::Source
-                },
-                change: Change::PowerToughness { .. } | Change::PowerToughnessX { .. },
-                ..
-            }
-        );
-        if matches!(verb, Verb::ModifyUntil { .. })
-            && !source_pump
-            && !matches!(what, SetExpr::Matching { .. })
-        {
-            targets.retain(|&object| self.target_is_creature(object));
-        }
         if targets.is_empty() {
             return Ok(None);
         }
