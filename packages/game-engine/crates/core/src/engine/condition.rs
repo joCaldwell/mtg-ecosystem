@@ -478,7 +478,7 @@ impl Walk<'_, '_, '_> {
                 Some(txn.static_count(source, set)? > 0)
             }
             (CondCtx::Resolution { task }, Cond::Exists { set }) => {
-                Some(!txn.control_objects(*task, set)?.is_empty())
+                Some(!txn.control_objects(task, set)?.is_empty())
             }
             (_, Cond::Exists { set }) => Some(self.current_count(set)? > 0),
             (CondCtx::Static { source }, Cond::ActivePlayer { player }) => Some(
@@ -589,7 +589,7 @@ impl Walk<'_, '_, '_> {
     fn read_amount(&self, amount: &Amount) -> Result<Option<Quantity>, String> {
         match self.ctx {
             CondCtx::Static { source } => self.txn.static_amount(source, amount),
-            CondCtx::Resolution { task } => self.txn.control_amount(*task, amount).map(Some),
+            CondCtx::Resolution { task } => self.txn.control_amount(task, amount).map(Some),
             CondCtx::Trigger(_) | CondCtx::Activation { .. } => self.current_amount(amount),
         }
     }
