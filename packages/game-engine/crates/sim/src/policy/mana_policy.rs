@@ -374,86 +374,112 @@ fn condition_holds(
     source: &mtg_core::VisibleObject,
     condition: Option<&mtg_contracts::kir::Cond>,
 ) -> bool {
-    use mtg_contracts::kir::ActivationCondition as C;
-    use mtg_core::query::{Tri, in_view, matches_battlefield_pred, matches_pred};
+    use mtg_contracts::kir::{CondSite, check_cond};
     let Some(condition) = condition else {
         return true;
     };
-    let Ok(form) = C::of(condition) else {
-        return false;
-    };
-    // The plan's own taps would change a count that reads tapped status.
-    fn reads_tapped(atoms: &[mtg_contracts::kir::Atom]) -> bool {
-        use mtg_contracts::kir::Atom;
+    check_cond(CondSite::Activation { source: true }, condition).is_ok()
+        && view_condition(view, view.viewer, Some(source), condition, true) == Some(true)
+}
+
+/// A condition read from the permitted view: battlefield counts, the
+/// viewer's graveyard and hand size, and the source's own facts. `None`
+/// when any read is undecided or is not planned from the view (turn
+/// history, opponents' boards, names, life). With `taps`, a read of tapped
+/// status is undecided: the plan's own taps would change it.
+fn view_condition(
+    view: &PermittedView,
+    you: PlayerId,
+    source: Option<&mtg_core::VisibleObject>,
+    condition: &mtg_contracts::kir::Cond,
+    taps: bool,
+) -> Option<bool> {
+    use mtg_contracts::kir::{Amount, Atom, Cmp, Cond, Pred, Ref, SetExpr, ZoneExpr};
+    use mtg_core::query::{Tri, in_view, matches_battlefield_pred, matches_pred};
+    fn reads_tapped(atoms: &[Atom]) -> bool {
         atoms.iter().any(|a| match a {
             Atom::Tapped | Atom::Untapped => true,
             Atom::AnyOf { alternatives } => alternatives.iter().any(|p| reads_tapped(&p.0)),
             _ => false,
         })
     }
-    if form.leaves().into_iter().any(|leaf| match leaf {
-        C::Controlled { filter, .. } | C::GraveyardCards { filter, .. } | C::Source { filter } => {
-            reads_tapped(&filter.0)
-        }
-        _ => false,
-    }) {
-        return false;
-    }
-    let you = view.viewer;
-    let decided = |answers: Vec<Tri>| -> Option<u32> {
-        let mut count = 0u32;
+    let usable = |filter: &Pred| !(taps && reads_tapped(&filter.0));
+    let decided = |answers: &mut dyn Iterator<Item = Tri>| -> Option<i64> {
+        let mut count = 0i64;
         for answer in answers {
             match answer {
-                Tri::Yes => count = count.checked_add(1)?,
+                Tri::Yes => count += 1,
                 Tri::No => {}
                 Tri::Unknown => return None,
             }
         }
         Some(count)
     };
-    let count = |leaf: &C| -> Option<u32> {
-        match leaf {
-            C::Controlled { filter, .. } => decided(
-                view.objects
+    let count = |set: &SetExpr| -> Option<i64> {
+        match set {
+            SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } if usable(filter) => decided(
+                &mut view
+                    .objects
                     .iter()
                     .filter(|o| o.zone == Zone::Battlefield)
-                    .map(|o| matches_battlefield_pred(&in_view(view, o), you, filter))
-                    .collect(),
+                    .map(|o| matches_battlefield_pred(&in_view(view, o), you, filter)),
             ),
-            C::GraveyardCards { filter, .. } => decided(
-                view.objects
+            SetExpr::Matching {
+                zone: ZoneExpr::Graveyard { of },
+                filter,
+            } if of.is_you() => decided(
+                &mut view
+                    .objects
                     .iter()
                     .filter(|o| o.zone == (Zone::Graveyard { owner: you }) && o.token.is_none())
-                    .map(|o| matches_pred(&in_view(view, o), you, filter))
-                    .collect(),
+                    .map(|o| matches_pred(&in_view(view, o), you, filter)),
             ),
-            C::HandCards { .. } => view
+            SetExpr::Matching {
+                zone: ZoneExpr::Hand { of },
+                filter,
+            } if of.is_you() && filter.0.is_empty() => view
                 .players
                 .iter()
                 .find(|p| p.player == you)
-                .map(|p| p.hand_count),
-            C::Source { filter } => {
-                decided(vec![matches_pred(&in_view(view, source), you, filter)])
-            }
-            // Turn history, opponents' boards, names and life are not
-            // planned from the view: the source stays out of the plan.
-            C::History { .. }
-            | C::BoardCountComparison(_)
-            | C::OpponentControls { .. }
-            | C::SharedName { .. }
-            | C::GraveyardCardTypes { .. }
-            | C::LifeAboveStarting { .. }
-            | C::TotalPower { .. }
-            | C::SourceEnteredThisTurn
-            | C::All(_)
-            | C::Any(_) => None,
+                .and_then(|p| i64::try_from(p.hand_count).ok()),
+            _ => None,
         }
     };
-    form.leaves()
-        .into_iter()
-        .map(count)
-        .collect::<Option<Vec<_>>>()
-        .is_some_and(|counts| form.passes(&counts))
+    match condition {
+        Cond::Not { condition } => {
+            view_condition(view, you, source, condition, taps).map(|held| !held)
+        }
+        Cond::All { conditions } => conditions
+            .iter()
+            .map(|c| view_condition(view, you, source, c, taps))
+            .collect::<Option<Vec<_>>>()
+            .map(|held| held.into_iter().all(|h| h)),
+        Cond::Exists { set } => count(set).map(|n| n > 0),
+        Cond::Compare {
+            left: Amount::Count { set },
+            cmp,
+            right: Amount::Fixed { value },
+        } => {
+            let actual = Quantity::from(count(set)?);
+            Some(match cmp {
+                Cmp::AtLeast => actual >= *value,
+                Cmp::AtMost => actual <= *value,
+                Cmp::Exactly => actual == *value,
+            })
+        }
+        Cond::Satisfies {
+            object: Ref::Source,
+            filter,
+        } if usable(filter) => match matches_pred(&in_view(view, source?), you, filter) {
+            Tri::Yes => Some(true),
+            Tri::No => Some(false),
+            Tri::Unknown => None,
+        },
+        _ => None,
+    }
 }
 
 /// The colors one ability of a permanent `controller` controls produces.
@@ -514,7 +540,6 @@ pub(super) fn active_production<'a>(
     controller: PlayerId,
     production: &'a ManaProduction,
 ) -> &'a ManaProduction {
-    use mtg_contracts::kir::ActivationCondition as Condition;
     let ManaProduction::Instead {
         condition,
         original,
@@ -525,32 +550,7 @@ pub(super) fn active_production<'a>(
     };
     let replace = match condition {
         ManaReplacementCondition::Controlled { condition } => {
-            let Ok(form) = Condition::of(condition) else {
-                return original;
-            };
-            let count = |leaf: &Condition| {
-                let Condition::Controlled { filter, .. } = leaf else {
-                    return None;
-                };
-                let count = view
-                    .objects
-                    .iter()
-                    .filter(|object| {
-                        mtg_core::query::matches_battlefield_pred(
-                            &mtg_core::query::in_view(view, object),
-                            controller,
-                            filter,
-                        )
-                        .is_yes()
-                    })
-                    .count();
-                u32::try_from(count).ok()
-            };
-            form.leaves()
-                .into_iter()
-                .map(count)
-                .collect::<Option<Vec<_>>>()
-                .is_some_and(|counts| form.passes(&counts))
+            view_condition(view, controller, None, condition, false) == Some(true)
         }
         ManaReplacementCondition::LandPlayedThisTurn => {
             view.active == Some(controller) && view.turn.lands_played > 0

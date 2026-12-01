@@ -1,0 +1,518 @@
+//! The one admission of a [`Cond`] at the site that reads it. CR 603.4
+//! (intervening "if"), 602.5 and 605.3a (activation conditions), 604.1 and
+//! 611.3a (static abilities), 614.12 (entry replacement), 608.2h (last-known
+//! information). Pinned rules:
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//!
+//! A leaf is admitted at a site only if that site's reader in the rules
+//! core supplies every read it needs: the players, the bound objects, the
+//! facts, history and visibility. The site table:
+//!
+//! | Site | Reader | Reads |
+//! | --- | --- | --- |
+//! | [`CondSite::Static`] | type-layer static reader | counts, counters, devotion, active player, command-zone casts |
+//! | [`CondSite::Trigger`] | current-state reader over derived facts | board, graveyard and hand-size counts, life, total power, greatest mana value, card types, the source's facts and control interval, turn history, the committed cast on a self-entry |
+//! | [`CondSite::Activation`] | the same reader | the same, plus the activation measures |
+//! | [`CondSite::Entry`] | the pre-entry static reader | battlefield counts and the number of opponents |
+//!
+//! Resolving conditions are checked by the kernel node checker, which owns
+//! the resolution scope ([`super::check`]).
+//!
+//! **Visibility.** A trigger's presence and an activation's legality are
+//! public, so no site reads a hidden zone's characteristics: only a hand's
+//! size is read (CR 402.3), and no library is read.
+//!
+//! **Absent operands.** A leaf whose operand can be absent at its site is
+//! unsatisfied when it is, and no rule says what negating that means
+//! (CR 607.5a, 208.5 cover narrower cases). Such a leaf under any `Not` is
+//! rejected (`condition:negated_absent`).
+use super::*;
+
+/// Where a condition is read, with what that site binds.
+#[derive(Clone, Copy, Debug)]
+pub enum CondSite<'a> {
+    /// CR 604.1, 611.3a: a static ability's condition.
+    Static,
+    /// CR 603.4: a triggered ability's intervening "if", read when the
+    /// event occurs and again as the ability resolves.
+    Trigger { pattern: &'a EventPattern },
+    /// CR 602.5, 605.3a: read as an activation begins. `source` is false
+    /// where the condition can't read the ability's source (a mana
+    /// replacement, CR 614.15).
+    Activation { source: bool },
+    /// CR 614.12: read against the battlefield before the entrant enters.
+    Entry,
+}
+
+/// Whether the site reads `cond`; see the module table.
+pub fn check_cond(site: CondSite<'_>, cond: &Cond) -> Result<(), KirError> {
+    if let CondSite::Trigger { pattern } = site
+        && pattern
+            .alternatives()
+            .any(|event| matches!(event, EventPattern::BecomesTarget { .. }))
+    {
+        // CR 603.2, 601.2c: a targeting trigger is checked mid-announcement,
+        // before any condition reader has a settled game state.
+        return Err(unread("condition at a targeting trigger"));
+    }
+    Checker {
+        site,
+        vars: Vec::new(),
+    }
+    .cond(cond, false)
+}
+
+fn unread(what: &str) -> KirError {
+    KirError::Unaudited(format!("condition:{what}"))
+}
+
+fn require(ok: bool, what: &str) -> Result<(), KirError> {
+    if ok { Ok(()) } else { Err(unread(what)) }
+}
+
+struct Checker<'a> {
+    site: CondSite<'a>,
+    vars: Vec<u32>,
+}
+
+impl Checker<'_> {
+    fn current_state(&self) -> bool {
+        matches!(
+            self.site,
+            CondSite::Trigger { .. } | CondSite::Activation { .. }
+        )
+    }
+
+    fn cond(&mut self, cond: &Cond, negated: bool) -> Result<(), KirError> {
+        match cond {
+            Cond::Not { condition } => self.cond(condition, true),
+            Cond::All { conditions } => {
+                require(!conditions.is_empty(), "empty_all")?;
+                conditions.iter().try_for_each(|c| self.cond(c, negated))
+            }
+            Cond::AnyPlayer {
+                var,
+                players,
+                condition,
+            } => {
+                require(self.current_state(), "player_domain")?;
+                require(
+                    matches!(players, PlayerExpr::EachOpponent | PlayerExpr::EachPlayer),
+                    "player_domain",
+                )?;
+                require(!self.vars.contains(var), "player_domain")?;
+                self.vars.push(*var);
+                let checked = self.cond(condition, negated);
+                self.vars.pop();
+                checked
+            }
+            Cond::Compare { left, cmp, right } => {
+                if let Some((query, value)) = committed_cast(left, *cmp, right) {
+                    return self.committed_cast(query, value);
+                }
+                for amount in [left, right] {
+                    let absent = self.amount(amount)?;
+                    require(!(absent && negated), "negated_absent")?;
+                }
+                Ok(())
+            }
+            Cond::Exists { set } => self.set(set),
+            Cond::ActivePlayer { player } => match self.site {
+                CondSite::Static => {
+                    require(super::statics::player_is_bound(player), "active_player")
+                }
+                CondSite::Entry => Err(unread("active_player")),
+                _ => self.player(player),
+            },
+            Cond::Satisfies { object, filter } => {
+                let absent = self.satisfies(object, filter)?;
+                require(!(absent && negated), "negated_absent")
+            }
+            Cond::Measured {
+                measure,
+                cmp,
+                value,
+            } => self.measured(measure, *cmp, value),
+        }
+    }
+
+    /// One player the site binds: "you", an [`Cond::AnyPlayer`] member, or
+    /// an event participant the core records for this pattern.
+    fn player(&self, player: &PlayerExpr) -> Result<(), KirError> {
+        let bound = match player {
+            _ if player.is_you() => true,
+            PlayerExpr::Is {
+                who: Ref::BoundVar { id },
+            } => self.vars.contains(id),
+            PlayerExpr::Is {
+                who: Ref::EventPlayer { role },
+            } => match self.site {
+                CondSite::Trigger { pattern } => event_player(pattern, *role),
+                _ => false,
+            },
+            _ => false,
+        };
+        require(bound, "player")
+    }
+
+    /// Whether the amount can read as absent, or why the site can't read it.
+    fn amount(&self, amount: &Amount) -> Result<bool, KirError> {
+        if let Amount::Fixed { .. } = amount {
+            return Ok(false);
+        }
+        match self.site {
+            CondSite::Static => require(super::statics::condition_amount(amount), "static_amount"),
+            CondSite::Entry => match amount {
+                Amount::Count {
+                    set:
+                        SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            filter,
+                        },
+                } => require(super::statics::entry_pred(filter), "entry_count"),
+                // CR 102.3: the number of opponents.
+                Amount::CountPlayers {
+                    players: PlayerExpr::EachOpponent,
+                    such_that: None,
+                } => Ok(()),
+                _ => Err(unread("entry_amount")),
+            },
+            CondSite::Trigger { .. } | CondSite::Activation { .. } => match amount {
+                Amount::Count { set } => self.set(set),
+                // CR 119.1: a player's life total.
+                Amount::LifeOf { player } => self.player(player),
+                // CR 208.1: the total power of matching permanents.
+                Amount::Total {
+                    set:
+                        SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            filter,
+                        },
+                    stat: Stat::Power,
+                }
+                // CR 202.3: the greatest mana value among them.
+                | Amount::Greatest {
+                    set:
+                        SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            filter,
+                        },
+                    stat: Stat::ManaValue,
+                } => self.board(filter),
+                // CR 205.2a, 404: the card types among a graveyard's cards.
+                Amount::Distinct {
+                    set:
+                        SetExpr::Matching {
+                            zone: ZoneExpr::Graveyard { of },
+                            filter,
+                        },
+                    characteristic: DistinctCharacteristic::CardType,
+                } => {
+                    self.player(of)?;
+                    require(card_pred(filter), "graveyard_filter")
+                }
+                // CR 608.2h, 702.30a: the source's control interval, absent
+                // when "you" no longer control it.
+                Amount::UpkeepsInControl {
+                    object: Ref::Source,
+                    player,
+                } if matches!(self.site, CondSite::Trigger { .. }) => {
+                    self.player(player)?;
+                    return Ok(true);
+                }
+                Amount::History { query } => self.history(query),
+                _ => Err(unread("amount")),
+            },
+        }?;
+        Ok(false)
+    }
+
+    /// CR 400.2, 402.3: a public set the current-state reader counts.
+    fn set(&self, set: &SetExpr) -> Result<(), KirError> {
+        match self.site {
+            CondSite::Static => require(super::statics::condition_set(set), "static_set"),
+            CondSite::Entry => match set {
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                } => require(super::statics::entry_pred(filter), "entry_count"),
+                _ => Err(unread("entry_set")),
+            },
+            CondSite::Trigger { .. } | CondSite::Activation { .. } => match set {
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                } => self.board(filter),
+                SetExpr::Matching {
+                    zone: ZoneExpr::Graveyard { of },
+                    filter,
+                } => {
+                    self.player(of)?;
+                    require(card_pred(filter), "graveyard_filter")
+                }
+                SetExpr::Matching {
+                    zone: ZoneExpr::Hand { of },
+                    filter,
+                } => {
+                    self.player(of)?;
+                    // CR 402.3: a hand's size is public, its cards are not.
+                    require(filter.0.is_empty(), "hidden_zone")
+                }
+                _ => Err(unread("set")),
+            },
+        }
+    }
+
+    /// CR 109.5, 613: a battlefield filter over derived facts. A controller
+    /// is "you", an opponent, any player or one bound player; identity names
+    /// only the source.
+    fn board(&self, filter: &Pred) -> Result<(), KirError> {
+        let mut controllers = Vec::new();
+        collect_controllers(filter, &mut controllers);
+        for player in controllers {
+            if !matches!(player, PlayerExpr::EachOpponent | PlayerExpr::EachPlayer) {
+                self.player(player)?;
+            }
+        }
+        require(facts_pred(filter, 0, Subject::Board), "board_filter")
+    }
+
+    /// Whether the read can be absent, or why the site can't read it.
+    fn satisfies(&self, object: &Ref, filter: &Pred) -> Result<bool, KirError> {
+        require(!filter.0.is_empty(), "satisfies")?;
+        match (self.site, object) {
+            // CR 506.4, 110.5, 208.1: the source's own facts. At a trigger's
+            // match the source may have left the battlefield.
+            (CondSite::Trigger { .. }, Ref::Source) => {
+                require(facts_pred(filter, 0, Subject::Source), "source_filter")?;
+                Ok(true)
+            }
+            (CondSite::Activation { source: true }, Ref::Source) => {
+                require(facts_pred(filter, 0, Subject::Source), "source_filter")?;
+                Ok(false)
+            }
+            _ => Err(unread("satisfies")),
+        }
+    }
+
+    /// CR 602.5: the activation measures.
+    fn measured(&self, measure: &Measure, cmp: Cmp, value: &Quantity) -> Result<(), KirError> {
+        let CondSite::Activation { source } = self.site else {
+            return Err(unread("measure"));
+        };
+        require(
+            cmp == Cmp::AtLeast && !value.is_negative() && *value != Quantity::zero(),
+            "measure",
+        )?;
+        let yours = |filter: &Pred| {
+            let controller = Atom::ControlledBy {
+                player: PlayerExpr::you(Context::Activated),
+            };
+            let rest: Vec<_> = filter.0.iter().filter(|a| **a != controller).collect();
+            rest.len() + 1 == filter.0.len()
+                && !rest.is_empty()
+                && rest.iter().all(|a| permanent_atom(a))
+        };
+        let ok = match measure {
+            Measure::OpponentControls { filter } => {
+                !filter.0.is_empty() && filter.0.iter().all(permanent_atom)
+            }
+            Measure::SharedName { filter } | Measure::TotalPower { filter } => yours(filter),
+            Measure::SourceEnteredThisTurn {} => source && *value == Quantity::from(1),
+            Measure::LifeAboveStarting {} => true,
+        };
+        require(ok, "measure")
+    }
+
+    /// CR 500, 601.2i: turn history the site's reader measures.
+    fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
+        match self.site {
+            CondSite::Static => require(query.command_zone_casts(), "history"),
+            CondSite::Entry => Err(unread("history")),
+            CondSite::Trigger { .. } | CondSite::Activation { .. } => {
+                require(
+                    matches!(
+                        query.window,
+                        HistoryWindow::Turn | HistoryWindow::PreviousTurn | HistoryWindow::Combat
+                    ) && !matches!(
+                        query.player,
+                        HistoryPlayer::CandidateController | HistoryPlayer::EventPlayer
+                    ) && !(matches!(self.site, CondSite::Activation { .. })
+                        && matches!(query.aggregate, HistoryAggregate::DistinctDefenders {})),
+                    "history",
+                )?;
+                query.check()
+            }
+        }
+    }
+
+    /// CR 601.2, 603.4: "if you cast it" or "if its evoke cost was paid" on
+    /// the source's own entry, read from the cast that became it.
+    fn committed_cast(&self, query: &HistoryQuery, value: &Quantity) -> Result<(), KirError> {
+        let CondSite::Trigger { pattern } = self.site else {
+            return Err(unread("committed_cast"));
+        };
+        require(
+            *pattern == EventPattern::self_enters()
+                && *value == Quantity::from(1)
+                && (*query == HistoryQuery::own_cast()
+                    || *query == HistoryQuery::paid_cost(crate::EVOKE_COST)),
+            "committed_cast",
+        )?;
+        query.check()
+    }
+}
+
+/// A committed-cast comparison, the only form a committed-cast query has.
+fn committed_cast<'a>(
+    left: &'a Amount,
+    cmp: Cmp,
+    right: &'a Amount,
+) -> Option<(&'a HistoryQuery, &'a Quantity)> {
+    match (left, right) {
+        (Amount::History { query }, Amount::Fixed { value })
+            if query.window == HistoryWindow::CommittedCast && cmp == Cmp::AtLeast =>
+        {
+            Some((query, value))
+        }
+        (Amount::History { query }, _) | (_, Amount::History { query })
+            if query.window == HistoryWindow::CommittedCast =>
+        {
+            // Any other shape is rejected by `history`.
+            None
+        }
+        _ => None,
+    }
+}
+
+/// CR 603.2, 603.4: the event players the core records for every
+/// alternative of `pattern`.
+fn event_player(pattern: &EventPattern, role: EventPlayerRole) -> bool {
+    pattern.alternatives().all(|event| match role {
+        EventPlayerRole::ControllerOfEventObject => matches!(event, EventPattern::Enters { .. }),
+        EventPlayerRole::ActivePlayer => matches!(event, EventPattern::StepBegins { .. }),
+        _ => false,
+    })
+}
+
+fn collect_controllers<'p>(filter: &'p Pred, out: &mut Vec<&'p PlayerExpr>) {
+    for atom in &filter.0 {
+        if let Atom::ControlledBy { player } = atom {
+            out.push(player);
+        }
+    }
+}
+
+/// Where a facts predicate is read: over each permanent of a battlefield
+/// count, or over the source alone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Subject {
+    Board,
+    Source,
+}
+
+/// CR 613: the atoms the derived-facts reader answers for a permanent. In
+/// a count, a top-level controller is any one bound player and only
+/// "another" names the source; nested controllers and the source's own
+/// facts read only "you", an opponent or any player.
+fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
+    filter.0.len() <= 16
+        && filter.0.iter().all(|atom| match atom {
+            Atom::Type { .. }
+            | Atom::NotType { .. }
+            | Atom::Legendary
+            | Atom::NotLegendary
+            | Atom::Basic
+            | Atom::NotBasic
+            | Atom::Color { .. }
+            | Atom::NotColor { .. }
+            | Atom::Tapped
+            | Atom::Untapped
+            | Atom::Attacking
+            | Atom::Blocking
+            | Atom::Token
+            | Atom::NotToken
+            | Atom::Keyword { .. }
+            | Atom::NotKeyword { .. } => true,
+            Atom::AnyType { kinds } => !kinds.is_empty(),
+            Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => {
+                crate::cast_subtype::subtype_spelling(subtype)
+            }
+            Atom::Power { value, .. }
+            | Atom::Toughness { value, .. }
+            | Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
+            // Bound by `Checker::board`.
+            Atom::ControlledBy { .. } if depth == 0 && subject == Subject::Board => true,
+            Atom::ControlledBy { player } => {
+                player.is_you()
+                    || matches!(player, PlayerExpr::EachOpponent | PlayerExpr::EachPlayer)
+            }
+            // CR 903.3: "your commander".
+            Atom::CommanderOf { player } => player.is_you(),
+            // "another": a count never names the source itself, which
+            // `Cond::Satisfies` reads.
+            Atom::IsNot { object } => subject == Subject::Board && *object == Ref::Source,
+            Atom::AnyOf { alternatives } => {
+                depth < 8
+                    && alternatives.len() >= 2
+                    && alternatives
+                        .iter()
+                        .all(|p| !p.0.is_empty() && facts_pred(p, depth + 1, subject))
+            }
+            Atom::Is { .. }
+            | Atom::OwnedBy { .. }
+            | Atom::SharesCreatureTypeWith { .. }
+            | Atom::Counters { .. }
+            | Atom::SourceChosenColor {}
+            | Atom::SourceChosenCreatureType {}
+            | Atom::History { .. } => false,
+        })
+}
+
+/// CR 404.2: a graveyard card's types and subtypes.
+fn card_pred(filter: &Pred) -> bool {
+    filter.0.iter().all(|atom| match atom {
+        Atom::Type { .. } | Atom::NotType { .. } | Atom::AnyType { .. } | Atom::Subtype { .. } => {
+            true
+        }
+        Atom::AnyOf { alternatives } => {
+            alternatives.len() >= 2 && alternatives.iter().all(|p| !p.0.is_empty() && card_pred(p))
+        }
+        _ => false,
+    })
+}
+
+/// The characteristic and status atoms the activation measures read with
+/// fully derived facts (CR 613).
+fn permanent_atom(atom: &Atom) -> bool {
+    match atom {
+        Atom::Type { .. }
+        | Atom::NotType { .. }
+        | Atom::AnyType { .. }
+        | Atom::Subtype { .. }
+        | Atom::NotSubtype { .. }
+        | Atom::Legendary
+        | Atom::NotLegendary
+        | Atom::Basic
+        | Atom::NotBasic
+        | Atom::Color { .. }
+        | Atom::NotColor { .. }
+        | Atom::Token
+        | Atom::NotToken
+        | Atom::Tapped
+        | Atom::Untapped
+        | Atom::Keyword {
+            keyword: KeywordAbility::Flying,
+        } => true,
+        Atom::Power { value, .. } | Atom::Toughness { value, .. } => {
+            value.as_fixed().is_some_and(|v| !v.is_negative())
+        }
+        Atom::AnyOf { alternatives } => {
+            alternatives.len() >= 2
+                && alternatives
+                    .iter()
+                    .all(|p| !p.0.is_empty() && p.0.iter().all(permanent_atom))
+        }
+        _ => false,
+    }
+}

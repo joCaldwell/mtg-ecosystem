@@ -1875,23 +1875,29 @@ fn intervening_counts_reject_nested_identity() {
         set: SetExpr::battlefield(Pred(vec![inner, you.clone()])),
     };
     let nested = Atom::AnyOf {
-        alternatives: vec![Pred(vec![Atom::AnyOf {
-            alternatives: vec![Pred(vec![Atom::Is {
-                object: Ref::Source,
-            }])],
-        }])],
+        alternatives: vec![
+            Pred(vec![Atom::Token]),
+            Pred(vec![Atom::AnyOf {
+                alternatives: vec![
+                    Pred(vec![Atom::Is {
+                        object: Ref::Source,
+                    }]),
+                    Pred(vec![Atom::Tapped]),
+                ],
+            }]),
+        ],
+    };
+    let site = CondSite::Trigger {
+        pattern: &EventPattern::self_enters(),
     };
     assert!(matches!(
-        Intervening::of(&count(nested)),
+        check_cond(site, &count(nested)),
         Err(KirError::Unaudited(_))
     ));
     let other = Atom::IsNot {
         object: Ref::Source,
     };
-    assert!(matches!(
-        Intervening::of(&count(other)),
-        Ok(Intervening::BattlefieldCount { .. })
-    ));
+    assert_eq!(check_cond(site, &count(other)), Ok(()));
 }
 
 /// CR 615.1, 609.7a: a resolved prevention's damage-time source filter
@@ -1949,10 +1955,14 @@ fn resolved_prevention_source_filters_reject_object_identity() {
     }
 }
 
-/// CR 602.5: evidence counts are `u32`; a condition whose comparison could
-/// change outcome once its measure is clamped is not admitted.
+/// CR 602.5, 603.4: a site admits only what its reader supplies. Evidence
+/// records exact quantities, so any comparison of an admitted read is exact.
 #[test]
-fn activation_conditions_admit_only_exact_comparisons() {
+fn condition_sites_admit_their_reads() {
+    let activation = CondSite::Activation { source: true };
+    let trigger = CondSite::Trigger {
+        pattern: &EventPattern::your_upkeep(),
+    };
     let life_gained = HistoryQuery {
         window: HistoryWindow::Turn,
         player: HistoryPlayer::Controller,
@@ -1961,24 +1971,51 @@ fn activation_conditions_admit_only_exact_comparisons() {
             field: HistoryField::Amount {},
         },
     };
-    let casts = HistoryQuery::casts(
-        HistoryWindow::Turn,
-        HistoryPlayer::Controller,
-        HistoryCast::default(),
-    );
-    assert!(ActivationCondition::of(&life_gained.clone().compare(Cmp::AtLeast, 1.into())).is_ok());
-    assert!(ActivationCondition::of(&life_gained.clone().compare(Cmp::Exactly, 4.into())).is_err());
-    assert!(ActivationCondition::of(&life_gained.compare(Cmp::AtMost, 4.into())).is_err());
-    assert!(ActivationCondition::of(&casts.clone().compare(Cmp::Exactly, 2.into())).is_ok());
     let beyond = i64::from(u32::MAX) + 1;
-    assert!(ActivationCondition::of(&casts.compare(Cmp::AtLeast, beyond.into())).is_err());
-    let life = |value: i64| Cond::Measured {
+    for cond in [
+        life_gained.clone().compare(Cmp::AtLeast, 1.into()),
+        life_gained.compare(Cmp::Exactly, 4.into()),
+        HistoryQuery::casts(
+            HistoryWindow::Turn,
+            HistoryPlayer::Controller,
+            HistoryCast::default(),
+        )
+        .compare(Cmp::AtLeast, beyond.into()),
+    ] {
+        assert_eq!(check_cond(activation, &cond), Ok(()), "{cond:?}");
+        assert_eq!(check_cond(trigger, &cond), Ok(()), "{cond:?}");
+    }
+    let measured = |value: i64| Cond::Measured {
         measure: Measure::LifeAboveStarting {},
         cmp: Cmp::AtLeast,
         value: value.into(),
     };
-    assert!(ActivationCondition::of(&life(7)).is_ok());
-    assert!(ActivationCondition::of(&life(beyond)).is_err());
+    assert_eq!(check_cond(activation, &measured(beyond)), Ok(()));
+    assert!(check_cond(activation, &measured(0)).is_err());
+    assert!(check_cond(trigger, &measured(7)).is_err());
+    // CR 402.3: only a hand's size is public.
+    let hand = |filter: Pred| Cond::Exists {
+        set: SetExpr::Matching {
+            zone: ZoneExpr::Hand {
+                of: PlayerExpr::you(Context::Triggered),
+            },
+            filter,
+        },
+    };
+    assert_eq!(check_cond(trigger, &hand(Pred::default())), Ok(()));
+    assert!(check_cond(trigger, &hand(Pred(vec![Atom::Token]))).is_err());
+    // A trigger's source may have left; its absent facts are never negated.
+    let tapped = Cond::Satisfies {
+        object: Ref::Source,
+        filter: Pred(vec![Atom::Tapped]),
+    };
+    let untapped = Cond::Not {
+        condition: Box::new(tapped.clone()),
+    };
+    assert_eq!(check_cond(trigger, &tapped), Ok(()));
+    assert!(check_cond(trigger, &untapped).is_err());
+    assert_eq!(check_cond(activation, &untapped), Ok(()));
+    assert!(check_cond(CondSite::Activation { source: false }, &tapped).is_err());
 }
 
 /// CR 122.1, 601.2f: a cost change or static condition counting counters of

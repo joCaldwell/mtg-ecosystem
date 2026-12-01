@@ -88,6 +88,11 @@ pub(super) enum CondCtx<'a> {
         player: PlayerId,
         source: Option<ObjectId>,
     },
+    /// CR 614.12: read against the battlefield before `entrant` enters,
+    /// with its controller as "you".
+    Entry {
+        entrant: &'a Object,
+    },
 }
 
 impl CondCtx<'_> {
@@ -98,6 +103,7 @@ impl CondCtx<'_> {
             Self::Trigger(read) => read.controller,
             Self::Resolution { .. } => txn.entry(txn.kernel_root()?.stack_id)?.controller,
             Self::Activation { player, .. } => *player,
+            Self::Entry { entrant } => entrant.controller,
         })
     }
 }
@@ -204,7 +210,7 @@ impl Walk<'_, '_, '_> {
             } => {
                 if matches!(
                     self.ctx,
-                    CondCtx::Static { .. } | CondCtx::Resolution { .. }
+                    CondCtx::Static { .. } | CondCtx::Resolution { .. } | CondCtx::Entry { .. }
                 ) {
                     return Err("player domain has no reader at this site".into());
                 }
@@ -466,6 +472,9 @@ impl Walk<'_, '_, '_> {
             (CondCtx::Resolution { task }, Cond::Exists { set }) => {
                 Some(!txn.control_objects(task, set)?.is_empty())
             }
+            (CondCtx::Entry { entrant }, Cond::Exists { set }) => {
+                Some(txn.entry_count(entrant, set)? > 0)
+            }
             (_, Cond::Exists { set }) => Some(self.current_count(set)? > 0),
             (CondCtx::Static { source }, Cond::ActivePlayer { player }) => Some(
                 txn.state
@@ -551,6 +560,7 @@ impl Walk<'_, '_, '_> {
         match self.ctx {
             CondCtx::Static { source } => self.txn.static_amount(source, amount),
             CondCtx::Resolution { task } => self.txn.control_amount(task, amount).map(Some),
+            CondCtx::Entry { entrant } => self.txn.entry_amount(entrant, amount).map(Some),
             CondCtx::Trigger(_) | CondCtx::Activation { .. } => self.current_amount(amount),
         }
     }
@@ -594,7 +604,11 @@ impl Walk<'_, '_, '_> {
         let mut rest = Vec::with_capacity(filter.0.len());
         for atom in &filter.0 {
             match atom {
-                Atom::ControlledBy { player } if !player.is_you() => {
+                // CR 102.2-102.3: "an opponent" and "a player" are read per
+                // permanent; any other player is one bound player.
+                Atom::ControlledBy {
+                    player: player @ PlayerExpr::Is { .. },
+                } if !player.is_you() => {
                     let player = self.one_player(player)?;
                     if controller.is_some_and(|c| c != player) {
                         return Ok(Vec::new());
