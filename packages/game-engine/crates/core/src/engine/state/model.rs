@@ -402,6 +402,28 @@ impl StackInstance {
         self.source
             .ok_or_else(|| "this invocation has no object source".into())
     }
+
+    /// A triggered ability's intervening-condition bindings (CR 603.4).
+    pub(in crate::engine) fn trigger_instance(&self) -> Option<TriggerInstance<'_>> {
+        let StackKind::Triggered {
+            ability,
+            witness,
+            entry_cast,
+            ..
+        } = &self.kind
+        else {
+            return None;
+        };
+        Some(TriggerInstance {
+            ability: *ability,
+            source: self.source,
+            face: self.program_face(),
+            controller: self.controller,
+            source_facts: self.source_facts.as_ref(),
+            witness,
+            entry_cast: *entry_cast,
+        })
+    }
 }
 
 #[cfg(test)]

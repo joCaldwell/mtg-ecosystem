@@ -723,38 +723,13 @@ impl RulesTxn {
         })
     }
 
+    /// CR 604.1, 611.3a: whether a static ability's condition holds now.
     pub(super) fn static_condition(
         &self,
         source: &Object,
         condition: &Cond,
     ) -> Result<bool, String> {
-        Ok(match condition {
-            Cond::Compare { left, cmp, right } => self
-                .static_amount(source, left)?
-                .zip(self.static_amount(source, right)?)
-                .is_some_and(|(left, right)| static_compare(&left, *cmp, &right)),
-            Cond::Exists { set } => self.static_count(source, set)? > 0,
-            Cond::ActivePlayer { player } => self
-                .state
-                .rules
-                .active
-                .is_some_and(|active| self.static_player(player, source.controller, active)),
-            Cond::Not { condition } => !self.static_condition(source, condition)?,
-            Cond::All { conditions } => {
-                for c in conditions {
-                    if !self.static_condition(source, c)? {
-                        return Ok(false);
-                    }
-                }
-                true
-            }
-            Cond::CostPaid { .. }
-            | Cond::Satisfies { .. }
-            | Cond::CastBy { .. }
-            | Cond::TurnHistory { .. }
-            | Cond::AnyPlayer { .. }
-            | Cond::Measured { .. } => false,
-        })
+        self.evaluate_condition(&CondCtx::Static { source }, condition)
     }
 
     /// The battlefield statics that exist after ability removal (CR 305.7,

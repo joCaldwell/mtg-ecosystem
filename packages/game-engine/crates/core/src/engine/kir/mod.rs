@@ -471,7 +471,7 @@ impl RulesTxn {
             .count()
     }
 
-    fn greatest_stat(
+    pub(in crate::engine) fn greatest_stat(
         &self,
         objects: Vec<ObjectId>,
         stat: mtg_contracts::kir::Stat,

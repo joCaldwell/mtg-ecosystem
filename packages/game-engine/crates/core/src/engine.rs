@@ -117,6 +117,9 @@ pub const ALLOWED: [(&str, &str); 5] = [
 ];
 
 pub mod choices;
+mod condition;
+use condition::{CondCtx, TriggerRead, TriggerStage};
+pub use condition::{ConditionEvidence, Observed};
 pub mod graveyard_targets;
 pub use choices::*;
 pub(in crate::engine) mod ability_layers;

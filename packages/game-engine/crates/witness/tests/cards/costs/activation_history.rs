@@ -29,10 +29,32 @@ const XEREX: &str = record!("2e150f97-5688-4559-94b8-86c33fda28a0");
 const TROVE: &str = record!("d604c75e-9d81-49de-80bc-08f4ef3ee975");
 const STALLION: &str = record!("0dc6a90e-c517-445e-9a93-29b3119fb4dc");
 
+/// The values an activation condition read, in order (CR 602.5).
+fn read_values(c: &ConditionEvidence) -> Vec<u32> {
+    c.observed
+        .iter()
+        .filter_map(|o| match o {
+            Observed::Value(v) => v.to_u32(),
+            Observed::Absent | Observed::Members(_) => None,
+        })
+        .collect()
+}
+
+/// Passing evidence that read `counts`.
+fn read_counts(counts: Vec<u32>) -> ConditionEvidence {
+    ConditionEvidence {
+        passed: true,
+        observed: counts
+            .into_iter()
+            .map(|n| Observed::Value(i64::from(n).into()))
+            .collect(),
+    }
+}
+
 /// The top stack entry's recorded activation-time counts.
 fn evidence(g: &Game) -> Option<Vec<u32>> {
     match &g.state.rules.stack.last()?.kind {
-        StackKind::Activated { condition, .. } => condition.as_ref().map(|c| c.counts.clone()),
+        StackKind::Activated { condition, .. } => condition.as_ref().map(read_values),
         _ => None,
     }
 }
@@ -44,7 +66,7 @@ fn forge(g: &Game, counts: Vec<u32>) -> Game {
     else {
         panic!("expected an activated stack entry")
     };
-    *condition = Some(stack_costs::ActivationConditionCheck { counts });
+    *condition = Some(read_counts(counts));
     f
 }
 

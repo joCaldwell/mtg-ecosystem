@@ -355,7 +355,7 @@ pub enum Event {
         controller: PlayerId,
         ability: EffectiveTriggerAbility,
         stage: InterveningStage,
-        check: InterveningCheck,
+        check: ConditionEvidence,
     },
     TriggeredAbilityNotPlaced {
         trigger_id: TriggerId,
