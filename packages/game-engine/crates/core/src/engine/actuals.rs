@@ -393,7 +393,9 @@ impl LedgerDelta {
     }
 
     pub(super) fn apply(&self, history: &mut HistoryLedger) {
-        history.records.extend_from_slice(&self.records);
+        for record in &self.records {
+            history.push(record.clone());
+        }
     }
 
     pub(super) fn check_holds(&self, history: &HistoryLedger) -> Result<(), String> {
@@ -401,7 +403,7 @@ impl LedgerDelta {
         for expected in &self.records {
             let offset = history.records[after..]
                 .iter()
-                .position(|actual| actual == expected)
+                .position(|actual| &**actual == expected)
                 .ok_or("history delta names an absent row")?;
             after += offset + 1;
         }
@@ -410,7 +412,7 @@ impl LedgerDelta {
 
     pub(super) fn revert(&self, history: &mut HistoryLedger) -> Result<(), String> {
         self.check_holds(history)?;
-        history.records.retain(|row| !self.records.contains(row));
+        history.records.retain(|row| !self.records.contains(&**row));
         Ok(())
     }
 }
@@ -1056,7 +1058,7 @@ impl RulesTxn {
                     HistoryFact::Moved {
                         from: actual.zone_change().map(|change| change.from),
                         to: Some(Zone::Battlefield),
-                        appearance: Box::new(appearance),
+                        appearance: Box::new((&appearance).into()),
                     },
                 );
             }
@@ -1066,7 +1068,7 @@ impl RulesTxn {
                     HistoryFact::Moved {
                         from: Some(Zone::Battlefield),
                         to: actual.zone_change().map(|change| change.destination),
-                        appearance: Box::new(prior.clone()),
+                        appearance: Box::new(prior.into()),
                     },
                 );
             }
@@ -1105,7 +1107,7 @@ impl RulesTxn {
                 push(
                     player,
                     HistoryFact::Damaged {
-                        source,
+                        source: Box::new(source.as_ref().into()),
                         combat: *kind == DamageKind::Combat,
                         amount: hit.amount.clone(),
                     },
@@ -1172,7 +1174,7 @@ impl RulesTxn {
                         participant.controller,
                         HistoryFact::Declared {
                             role,
-                            participant: Box::new(participant),
+                            participant: Box::new((&participant).into()),
                             defender,
                         },
                     ));

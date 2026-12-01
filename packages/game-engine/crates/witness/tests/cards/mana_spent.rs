@@ -321,6 +321,26 @@ fn departed_producer_case(mode: TraceMode, q: u64) {
         assert_eq!(triggers_from(&game, Driver::object(&game, path)), 1);
     }
     assert_recoverable((&game).into());
+    if mode == TraceMode::Off && q == 1 {
+        let mut forged: Snapshot = strict_read(&game.snapshot().unwrap()).unwrap();
+        let spent_id = forged
+            .state
+            .rules
+            .stack
+            .iter_mut()
+            .find_map(|entry| match &mut entry.kind {
+                StackKind::Triggered {
+                    event: TriggerOccurrenceId::ManaSpent(id),
+                    ..
+                } => Some(id),
+                _ => None,
+            })
+            .expect("expected a mana-spent trigger on the stack");
+        spent_id.unit = u32::MAX;
+        forged.state_sha256 = digest(&forged.state).unwrap();
+        let invalid = canonical(&forged).unwrap();
+        assert!(Game::read_snapshot(game.prepared.as_ref().clone(), &invalid).is_err());
+    }
     assert_eq!(settle(&mut game), vec![1, 1]);
 
     let prepared = board()

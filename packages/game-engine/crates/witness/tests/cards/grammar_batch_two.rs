@@ -197,7 +197,10 @@ fn hand(game: &Game) -> usize {
 fn grammar_batch_two_drudge_draws_after_a_graveyard_cast() {
     let definition = lowered(DRUDGE);
     let triggered = format!("{:?}", definition.triggered);
-    for fact in ["SpellsCastFromGraveyard", "AbilitiesActivatedFromGraveyard"] {
+    for fact in [
+        "Cast { filter: HistoryCast { from: Some(Graveyard)",
+        "Activate { from: Graveyard }",
+    ] {
         assert!(triggered.contains(fact), "{fact}: {triggered}");
     }
     for flashback in [false, true] {
@@ -239,7 +242,8 @@ fn grammar_batch_two_hellkite_destroys_only_the_damaged_controllers_permanents()
     )));
     let activated = format!("{:?}", definition.activated);
     assert!(
-        activated.contains("ControllerTookSourceCombatDamage")
+        activated.contains("Damage { source: Pred([Is { object: Source }]), combat: true }")
+            && activated.contains("player: CandidateController")
             && activated.contains("NotType")
             && activated.contains("AnnouncedX"),
         "{activated}"

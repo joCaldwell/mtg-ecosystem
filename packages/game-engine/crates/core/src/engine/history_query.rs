@@ -2,6 +2,7 @@
 //! CR 400.7d, 500.7, 506.1, 601.2i, 603.4, 608.2h, 903.8.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use crate::engine::publish::stored_history::StoredRow;
 use mtg_contracts::kir::{
     HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryEvent, HistoryField, HistoryPhase,
     HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone, Pred, Ref,
@@ -28,6 +29,34 @@ pub struct HistoryRecord {
     pub fact: HistoryFact,
 }
 
+/// The characteristic and identity fields available to history predicates.
+/// Event witnesses and reversible costs keep their own full before-state rows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryAppearance {
+    pub object: ObjectId,
+    pub zone: Zone,
+    pub controller: PlayerId,
+    #[serde(default, skip_serializing_if = "state::is_zero_count")]
+    pub transforms: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub face_down: bool,
+    pub characteristics: Characteristics,
+}
+
+impl From<&ObjectBefore> for HistoryAppearance {
+    fn from(facts: &ObjectBefore) -> Self {
+        Self {
+            object: facts.object,
+            zone: facts.zone,
+            controller: facts.controller,
+            transforms: facts.transforms,
+            face_down: facts.face_down,
+            characteristics: facts.characteristics.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "fact", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HistoryFact {
@@ -40,15 +69,15 @@ pub enum HistoryFact {
     Moved {
         from: Option<Zone>,
         to: Option<Zone>,
-        appearance: Box<ObjectBefore>,
+        appearance: Box<HistoryAppearance>,
     },
     Declared {
         role: HistoryCombatRole,
-        participant: Box<ObjectBefore>,
+        participant: Box<HistoryAppearance>,
         defender: Option<PlayerId>,
     },
     Damaged {
-        source: Box<ObjectBefore>,
+        source: Box<HistoryAppearance>,
         combat: bool,
         amount: Quantity,
     },
@@ -66,7 +95,7 @@ pub enum HistoryFact {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HistoryCastFacts {
-    pub spell: Box<ObjectBefore>,
+    pub spell: Box<HistoryAppearance>,
     pub from: Zone,
     pub step: TurnStep,
     pub active: PlayerId,
@@ -94,12 +123,16 @@ impl HistoryCastFacts {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HistoryLedger {
-    pub records: Shared<Vec<HistoryRecord>>,
+    pub records: Shared<Vec<StoredRow<HistoryRecord>>>,
     /// Unique batch identity of the current beginning-of-combat event.
     pub combat: Option<u64>,
 }
 
 impl HistoryLedger {
+    pub fn push(&mut self, record: HistoryRecord) {
+        self.records.push(StoredRow::new(record));
+    }
+
     pub(super) fn rotate(&mut self, turn: u64) {
         self.records
             .retain(|record| record.turn >= turn.saturating_sub(1));
@@ -120,7 +153,7 @@ impl HistoryLedger {
 
     pub(super) fn charge(&self) -> usize {
         self.records.iter().fold(0usize, |total, record| {
-            total.saturating_add(stored_history::payload_charge(record))
+            total.saturating_add(record.bytes().map_or(usize::MAX, <[u8]>::len))
         })
     }
 }
@@ -160,6 +193,16 @@ impl HistoryContext<'_> {
 }
 
 impl RulesTxn {
+    fn validate_history_appearance(&self, fact: &HistoryAppearance) -> Result<(), String> {
+        self.validate_characteristic_identity(
+            fact.object,
+            fact.transforms,
+            fact.face_down,
+            fact.zone,
+            &fact.characteristics,
+        )
+    }
+
     pub(super) fn validate_history(&self) -> Result<(), String> {
         let rules = &self.state.rules;
         let history = &rules.history;
@@ -185,7 +228,7 @@ impl RulesTxn {
             }
             let valid = match (&record.id, &record.fact) {
                 (HistoryId::Cast(id), HistoryFact::Cast { cast }) => {
-                    self.validate_fact_identity(&cast.spell)?;
+                    self.validate_history_appearance(&cast.spell)?;
                     id.0 < rules.next_stack_id
                         && cast.spell.zone == Zone::Stack
                         && cast.spell.controller == record.player
@@ -223,7 +266,7 @@ impl RulesTxn {
                         defender,
                     },
                 ) => {
-                    self.validate_fact_identity(participant)?;
+                    self.validate_history_appearance(participant)?;
                     record
                         .combat
                         .is_some_and(|batch| batch <= id.occurrence.batch)
@@ -247,11 +290,11 @@ impl RulesTxn {
                             && appearance.zone == Zone::Battlefield
                             && appearance.controller == record.player =>
                         {
-                            self.validate_fact_identity(appearance)?;
+                            self.validate_history_appearance(appearance)?;
                             0
                         }
                         HistoryFact::Damaged { source, amount, .. } if positive(amount) => {
-                            self.validate_fact_identity(source)?;
+                            self.validate_history_appearance(source)?;
                             1
                         }
                         HistoryFact::Life { amount, .. } if positive(amount) => 2,
@@ -265,6 +308,33 @@ impl RulesTxn {
                 _ => false,
             };
             if !valid {
+                return Err(invalid());
+            }
+        }
+        for entry in &*rules.stack {
+            if !entry.kind.is_spell() {
+                continue;
+            }
+            let cast = history.cast(entry.id);
+            if entry.paid.is_none() || self.is_spell_copy(entry) {
+                if cast.is_some() {
+                    return Err(invalid());
+                }
+                continue;
+            }
+            if !cast.is_some_and(|cast| {
+                entry.source == Some(cast.spell.object)
+                    && entry.controller == cast.spell.controller
+                    && entry.cast_from == cast.from
+                    && entry
+                        .selected_additional_costs
+                        .as_deref()
+                        .unwrap_or_default()
+                        == cast.paid_costs
+                    && self
+                        .stack_mana_value(entry)
+                        .is_ok_and(|amount| amount == cast.mana_value)
+            }) {
                 return Err(invalid());
             }
         }
@@ -321,7 +391,7 @@ impl RulesTxn {
                 cast: Box::new(cast),
             },
         );
-        self.rules_mut().history.records.push(record);
+        self.rules_mut().history.push(record);
         Ok(())
     }
 
@@ -332,7 +402,9 @@ impl RulesTxn {
         completed: bool,
     ) -> Result<HistoryCastFacts, String> {
         Ok(HistoryCastFacts {
-            spell: Box::new(self.object_before(entry.source_id()?)?),
+            spell: Box::new(HistoryAppearance::from(
+                &self.object_before(entry.source_id()?)?,
+            )),
             from: entry.cast_from,
             step: self.state.rules.turn.step,
             active: self.state.rules.turn_owner,
@@ -372,13 +444,13 @@ impl RulesTxn {
                     .staged_cast
                     .ok_or("history requires an announced cast")?;
                 let cast = self.history_cast_facts(entry, BTreeMap::new(), false)?;
-                staged = self.history_record(
+                staged = StoredRow::new(self.history_record(
                     HistoryId::Cast(entry.id),
                     entry.controller,
                     HistoryFact::Cast {
                         cast: Box::new(cast),
                     },
-                );
+                ));
                 (std::slice::from_ref(&staged), staged.turn, None)
             }
             HistoryWindow::EventPrefix => {
@@ -466,23 +538,21 @@ impl RulesTxn {
         context: &HistoryContext<'_>,
     ) -> bool {
         let actor = record.player;
-        let appearance_holds = |filter: &Pred, appearance: &ObjectBefore| {
+        let appearance_holds = |filter: &Pred, appearance: &HistoryAppearance| {
             // CR 701.27: transforming changes the face, not the incarnation.
             let same_incarnation = |id: ObjectId| ObjectId {
                 face: CardFace::Front,
                 ..id
             };
-            let frozen = self.frozen_event_fact(appearance);
-            triggers::holds(
+            triggers::predicate_holds(
                 filter,
-                Some(&frozen),
-                context.controller,
                 same_incarnation(appearance.object),
                 &|r| {
                     (r == &Ref::Source)
                         .then_some(context.source.map(same_incarnation))
                         .flatten()
                 },
+                &|atom| atom.matches_characteristics(&appearance.characteristics) == Some(true),
             )
         };
         match (event, &record.fact) {
@@ -570,6 +640,165 @@ impl HistoryRecord {
             }
             _ => Err("history occurrence has no selected numeric field".into()),
         }
+    }
+}
+
+#[cfg(all(test, feature = "testkit"))]
+mod tests {
+    use super::*;
+    use crate::testkit::{Board, Driver, FixtureCatalog, assert_recoverable};
+
+    #[test]
+    fn staged_phase_and_committed_mana_follow_the_exact_cast() {
+        for (payment, expected_colorless) in [(None, 0), (Some(1), 0), (Some(2), 1)] {
+            let mut game = Game::new(
+                Board::new(FixtureCatalog::Witness.get().clone(), "exact-cast-history")
+                    .seats(2)
+                    .step(TurnStep::PrecombatMain)
+                    .permanent_or_hand("Sol Ring", 0, 0, true)
+                    .permanent_or_hand("Forest", 0, 0, false)
+                    .permanent_or_hand("Sol Ring", 0, 0, false)
+                    .libraries("Forest", 4)
+                    .prepare(),
+            );
+            let controller = PlayerId(0);
+            let mut phase = HistoryQuery::casts(
+                HistoryWindow::CastInProgress,
+                HistoryPlayer::Controller,
+                HistoryCast {
+                    phase: Some(HistoryPhase::Main),
+                    own_turn: true,
+                    ..HistoryCast::default()
+                },
+            );
+            phase.check().unwrap();
+            let mut mana = HistoryQuery {
+                aggregate: HistoryAggregate::Sum {
+                    field: HistoryField::ManaSpent { color: Color::C },
+                },
+                ..HistoryQuery::own_cast()
+            };
+            mana.check().unwrap();
+
+            Driver::cast(&mut game, CardId(0));
+            Driver::request(&mut game, u64::MAX);
+            let entry = game.state.rules.stack.last().unwrap();
+            let cast = entry.id;
+            let staged = HistoryContext {
+                staged_cast: Some(entry),
+                ..HistoryContext::for_controller(controller)
+            };
+            assert_eq!(game.read_history(&phase, staged).unwrap(), 1.into());
+            let context = || HistoryContext {
+                cast: Some(cast),
+                ..HistoryContext::for_controller(controller)
+            };
+            phase.window = HistoryWindow::CommittedCast;
+            assert_eq!(game.read_history(&phase, context()).unwrap(), 0.into());
+
+            Driver::pay(&mut game, &payment.into_iter().collect::<Vec<_>>());
+            Driver::request(&mut game, u64::MAX);
+            assert_eq!(
+                game.read_history(&phase, context()).unwrap(),
+                i64::from(payment.is_some()).into()
+            );
+            assert_eq!(
+                game.read_history(&mana, context()).unwrap(),
+                expected_colorless.into()
+            );
+            mana.window = HistoryWindow::CastInProgress;
+            assert!(mana.check().is_err(), "staged casts have no paid mana");
+            assert_recoverable((&game).into());
+            if payment.is_some() {
+                // An additional turn of the same player has its own turn number
+                // (CR 500.7). These reads depend on that number, not seat order.
+                let same_owner = game.state.rules.turn_owner;
+                let next = game.state.rules.turn.number + 1;
+                let mut prior = HistoryQuery::casts(
+                    HistoryWindow::PreviousTurn,
+                    HistoryPlayer::Controller,
+                    HistoryCast::default(),
+                );
+                let rules = game.rules_mut();
+                rules.turn.number = next;
+                rules.history.rotate(next);
+                assert_eq!(game.state.rules.turn_owner, same_owner);
+                assert_eq!(game.read_history(&prior, context()).unwrap(), 1.into());
+                prior.window = HistoryWindow::Turn;
+                assert_eq!(game.read_history(&prior, context()).unwrap(), 0.into());
+            }
+        }
+    }
+
+    #[test]
+    fn combat_history_contains_attackers_and_blockers_until_combat_ends() {
+        let mut game = Game::new(
+            Board::new(
+                FixtureCatalog::Witness.get().clone(),
+                "combat-window-history",
+            )
+            .seats(2)
+            .step(TurnStep::BeginningCombat)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .libraries("Forest", 4)
+            .prepare(),
+        );
+        let attacker = Driver::object(&game, 0);
+        let blocker = Driver::object(&game, 1);
+        let mut query = HistoryQuery::count(
+            HistoryWindow::Combat,
+            HistoryEvent::CombatDeclaration {
+                role: HistoryCombatRole::Either,
+                participant: Pred::source(),
+                defender: None,
+            },
+            HistoryPlayer::Any,
+        );
+        query.check().unwrap();
+        let context = |source| HistoryContext {
+            source: Some(source),
+            ..HistoryContext::for_controller(PlayerId(0))
+        };
+        loop {
+            let decision = Driver::request(&mut game, 1);
+            if game.state.rules.turn.step == TurnStep::EndCombat {
+                break;
+            }
+            let answer = match decision.reason {
+                Reason::Priority => decision
+                    .pick_one(&Candidate::Action {
+                        action: Action::Pass,
+                    })
+                    .unwrap(),
+                Reason::Attackers => decision.attack(vec![(attacker, PlayerId(1))]),
+                Reason::Blockers => decision.block(vec![(blocker, attacker)]),
+                reason => panic!("unexpected combat decision: {reason:?}"),
+            };
+            game.respond(decision.player, decision.id, answer).unwrap();
+        }
+        assert_eq!(
+            game.read_history(&query, context(attacker)).unwrap(),
+            1.into()
+        );
+        assert_eq!(
+            game.read_history(&query, context(blocker)).unwrap(),
+            1.into()
+        );
+        while game.state.rules.turn.step == TurnStep::EndCombat {
+            Driver::pass(&mut game);
+            Driver::request(&mut game, 1);
+        }
+        assert_eq!(
+            game.read_history(&query, context(attacker)).unwrap(),
+            0.into()
+        );
+        query.window = HistoryWindow::Turn;
+        assert_eq!(
+            game.read_history(&query, context(attacker)).unwrap(),
+            1.into()
+        );
+        assert_recoverable((&game).into());
     }
 }
 

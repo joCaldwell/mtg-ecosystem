@@ -320,29 +320,25 @@ fn combat_source_history_rejects_at_the_ledger_row() {
         .find(|object| object.zone == Zone::Battlefield)
         .unwrap()
         .id;
-    let source = Box::new(game.object_before(id).unwrap());
+    let source = Box::new((&game.object_before(id).unwrap()).into());
     let turn = game.state.rules.turn.number;
-    game.state
-        .rules
-        .history
-        .records
-        .push(history_query::HistoryRecord {
-            id: history_query::HistoryId::Actual(EventId {
-                occurrence: OccurrenceId {
-                    batch: 0,
-                    path: vec![],
-                },
-                member: 0,
-            }),
-            turn,
-            combat: None,
-            player: PlayerId(1),
-            fact: history_query::HistoryFact::Damaged {
-                source,
-                combat: true,
-                amount: 1.into(),
+    game.state.rules.history.push(history_query::HistoryRecord {
+        id: history_query::HistoryId::Actual(EventId {
+            occurrence: OccurrenceId {
+                batch: 0,
+                path: vec![],
             },
-        });
+            member: 0,
+        }),
+        turn,
+        combat: None,
+        player: PlayerId(1),
+        fact: history_query::HistoryFact::Damaged {
+            source,
+            combat: true,
+            amount: 1.into(),
+        },
+    });
     let outcome = game.capture_search(PlayerId(0), Budget::unlimited());
     let CaptureOutcome::Rejected(SearchRejection::UnsupportedHistory(path)) = outcome else {
         panic!("combat source identities should reject at capture");

@@ -593,7 +593,7 @@ fn reversed_treasure_sacrifice_clears_only_its_own_departure() {
             checked(g);
             // A receipt claiming a fact the turn no longer records.
             let mut f = g.fork();
-            f.state.rules.history.records.retain(|row| row != &undo[0]);
+            f.state.rules.history.records.retain(|row| **row != undo[0]);
             assert!(f.validate_state().is_err());
         });
         assert_eq!(

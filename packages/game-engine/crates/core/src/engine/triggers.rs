@@ -816,13 +816,24 @@ pub(super) fn holds<F: ObjectFacts>(
     subject: ObjectId,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
+    predicate_holds(pred, subject, identity, &|atom| {
+        facts.is_some_and(|f| query::matches_atom(f, you, atom) == Tri::Yes)
+    })
+}
+
+pub(super) fn predicate_holds(
+    pred: &Pred,
+    subject: ObjectId,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+    evaluates: &impl Fn(&Atom) -> bool,
+) -> bool {
     pred.0.iter().all(|atom| match atom {
         Atom::Is { object } => identity(object) == Some(subject),
         Atom::IsNot { object } => identity(object) != Some(subject),
         Atom::AnyOf { alternatives } => alternatives
             .iter()
-            .any(|p| holds(p, facts, you, subject, identity)),
-        _ => facts.is_some_and(|f| query::matches_atom(f, you, atom) == Tri::Yes),
+            .any(|p| predicate_holds(p, subject, identity, evaluates)),
+        _ => evaluates(atom),
     })
 }
 
@@ -2950,7 +2961,10 @@ impl RulesTxn {
             .rules
             .history
             .cast(cast.stack_id)
-            .is_some_and(|row| row.spell.as_ref() == &cast.spell && row.from == cast.cast_from)
+            .is_some_and(|row| {
+                *row.spell == history_query::HistoryAppearance::from(&cast.spell)
+                    && row.from == cast.cast_from
+            })
             && cast.stack_id.0 < self.state.rules.next_stack_id
             && cast.caster.0 < 4
             && cast.spell.controller == cast.caster
@@ -3892,14 +3906,6 @@ impl RulesTxn {
                 .ok_or("snapshot missing triggered source facts")?,
             source_handles,
         )?;
-        self.validate_match_condition(
-            entry.source_id()?,
-            entry.program_face(),
-            *ability,
-            entry.controller,
-            match_condition.as_ref(),
-            witness,
-        )?;
         if let EffectiveTriggerAbility::Followup { creator } = *ability {
             self.validate_resolution_trigger_invocation(
                 creator,
@@ -3952,6 +3958,14 @@ impl RulesTxn {
         {
             return Err("snapshot triggered invocation invariant".into());
         }
+        self.validate_match_condition(
+            entry.source_id()?,
+            entry.program_face(),
+            *ability,
+            entry.controller,
+            match_condition.as_ref(),
+            witness,
+        )?;
         Ok(Some(*trigger_id))
     }
     pub(crate) fn validate_trigger_state(&self) -> Result<(), String> {

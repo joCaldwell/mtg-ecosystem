@@ -34,8 +34,7 @@ fn spells_this_turn(g: &Game, seat: usize) -> usize {
 
 /// Monk of the Open Hand: "Whenever you cast your second spell each turn,
 /// put a +1/+1 counter on this creature." Only the second spell triggers;
-/// the ledger survives a mid-turn snapshot and must agree with the cast
-/// flags it sits beside.
+/// the ledger survives a mid-turn snapshot and is reproduced by replay.
 #[test]
 fn turn_history_second_spell_triggers_once_and_survives_restore() {
     let mut g = Game::with_trace(
@@ -73,7 +72,12 @@ fn turn_history_second_spell_triggers_once_and_survives_restore() {
         .history
         .records
         .retain(|row| row.player != PlayerId(0) || !matches!(row.fact, HistoryFact::Cast { .. }));
-    assert_forgery_rejected(&g, forged, "seating/table invariant");
+    forged.state_sha256 = digest(&forged.state).unwrap();
+    let invalid = canonical(&forged).unwrap();
+    let error = Game::restore(g.prepared.as_ref().clone(), &invalid)
+        .err()
+        .expect("removed cast must fail replay");
+    assert!(error.contains("snapshot is not reachable"), "{error}");
     let snapshot = g.snapshot().unwrap();
     let mut g = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
 

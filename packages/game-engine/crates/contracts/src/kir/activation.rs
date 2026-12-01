@@ -325,7 +325,8 @@ impl ActivationCondition {
                 && !matches!(
                     query.player,
                     HistoryPlayer::CandidateController | HistoryPlayer::EventPlayer
-                ) =>
+                )
+                && !matches!(query.aggregate, HistoryAggregate::DistinctDefenders {}) =>
             {
                 query.check()?;
                 Self::History {

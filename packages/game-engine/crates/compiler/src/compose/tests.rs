@@ -20,6 +20,76 @@ fn card(kind: CardKind) -> Card<'static> {
 }
 
 #[test]
+fn frozen_temporal_operands_carry_their_exact_window_and_fields() {
+    const MANIFEST: &str = "archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json";
+    let accepted = mtg_contracts::accepted_archives().unwrap();
+    let archive = accepted
+        .iter()
+        .find(|row| row.manifest_file == MANIFEST)
+        .unwrap();
+    let condition = |raw: &str, pointer: &str| {
+        ArchiveEvidence::verify_fixture(archive, raw).unwrap();
+        let row: serde_json::Value = serde_json::from_str(raw).unwrap();
+        ast::Condition::deserialize(row.pointer(pointer).unwrap()).unwrap()
+    };
+    let dragster = condition(
+        include_str!("../../../../tests/fixtures/cards/6aa96a6e-9a88-4662-aa26-b4c16c0ef650.json"),
+        "/faces/0/result/abilities/0/condition",
+    );
+    assert_eq!(
+        turn_facts::lower(&dragster).unwrap().query.event,
+        kir::HistoryEvent::CombatDeclaration {
+            role: kir::HistoryCombatRole::Either,
+            participant: kir::Pred::source(),
+            defender: None,
+        }
+    );
+    assert_eq!(
+        turn_facts::lower(&dragster).unwrap().query.window,
+        kir::HistoryWindow::Combat
+    );
+
+    let phase = condition(
+        include_str!("../../../../tests/fixtures/cards/3029df1d-d02a-4fed-8ab4-000a2096f823.json"),
+        "/faces/0/result/abilities/0/effects/1/condition",
+    );
+    for window in [
+        kir::HistoryWindow::CastInProgress,
+        kir::HistoryWindow::CommittedCast,
+    ] {
+        let query = turn_facts::spell_cast(&phase, window).unwrap().query;
+        assert_eq!(
+            query,
+            kir::HistoryQuery::casts(
+                window,
+                kir::HistoryPlayer::Controller,
+                kir::HistoryCast {
+                    phase: Some(kir::HistoryPhase::Main),
+                    own_turn: true,
+                    ..Default::default()
+                }
+            )
+        );
+        query.check().unwrap();
+    }
+
+    let paid = condition(
+        include_str!("../../../../tests/fixtures/cards/c9cd57f6-1f69-4ea1-9672-ca944759c7e8.json"),
+        "/faces/0/result/abilities/1/effects/0/condition",
+    );
+    let check = turn_facts::spell_cast(&paid, kir::HistoryWindow::CommittedCast).unwrap();
+    check.query.check().unwrap();
+    assert_eq!(
+        check.query.aggregate,
+        kir::HistoryAggregate::Sum {
+            field: kir::HistoryField::ManaSpent { color: Color::C }
+        }
+    );
+    assert_eq!((check.cmp, check.value), (kir::Cmp::AtLeast, 3.into()));
+    assert!(turn_facts::spell_cast(&paid, kir::HistoryWindow::CastInProgress).is_none());
+}
+
+#[test]
 fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operands() {
     let creature = card(CardKind::Creature);
     let source = json!({"ref":"this","noun":"creature"});
@@ -3295,18 +3365,15 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
         )
         .compare(cmp, value)
     };
-    let departure = kir::HistoryQuery {
-        aggregate: kir::HistoryAggregate::Exists {},
-        ..kir::HistoryQuery::count(
-            kir::HistoryWindow::Turn,
-            kir::HistoryEvent::Move {
-                from: kir::HistoryZone::Battlefield,
-                to: kir::HistoryZone::Any,
-                object: kir::Pred::default(),
-            },
-            kir::HistoryPlayer::Controller,
-        )
-    }
+    let departure = kir::HistoryQuery::count(
+        kir::HistoryWindow::Turn,
+        kir::HistoryEvent::Move {
+            from: kir::HistoryZone::Battlefield,
+            to: kir::HistoryZone::Any,
+            object: kir::Pred::default(),
+        },
+        kir::HistoryPlayer::Controller,
+    )
     .compare(kir::Cmp::AtLeast, 1.into());
     let source = "Pred([Is { object: Source }])";
     let controller = "Is { who: Controller { role: AbilityController } }";

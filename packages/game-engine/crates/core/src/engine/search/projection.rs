@@ -35,6 +35,9 @@ enum ProjectedHistoryFact {
         cycled: bool,
     },
     CreatedToken {},
+    Activated {
+        from: Zone,
+    },
     Entered {
         object: String,
         from: Option<Zone>,
@@ -48,7 +51,8 @@ impl SampledWorldProjection {
         game: &mut RulesTxn,
         objects: &BTreeMap<String, ObjectId>,
     ) -> Result<(), SearchRejection> {
-        let mut records = Vec::with_capacity(self.history.len());
+        let mut ledger = HistoryLedger::default();
+        let mut next_stack_id = game.state.rules.next_stack_id;
         for row in &self.history {
             let fact = match &row.fact {
                 ProjectedHistoryFact::Life { gain, amount } => HistoryFact::Life {
@@ -60,6 +64,7 @@ impl SampledWorldProjection {
                     HistoryFact::Discarded { cycled: *cycled }
                 }
                 ProjectedHistoryFact::CreatedToken {} => HistoryFact::CreatedToken {},
+                ProjectedHistoryFact::Activated { from } => HistoryFact::Activated { from: *from },
                 ProjectedHistoryFact::Entered {
                     object,
                     from,
@@ -68,27 +73,37 @@ impl SampledWorldProjection {
                     let id = objects
                         .get(object)
                         .ok_or_else(|| invariant("history entry missing from map"))?;
-                    let mut appearance = game.object_before(*id).map_err(invariant)?;
-                    appearance.controller = row.player;
-                    appearance.characteristics = characteristics.as_ref().clone();
                     HistoryFact::Moved {
                         from: *from,
                         to: Some(Zone::Battlefield),
-                        appearance: Box::new(appearance),
+                        appearance: Box::new(history_query::HistoryAppearance {
+                            object: *id,
+                            zone: Zone::Battlefield,
+                            controller: row.player,
+                            transforms: 0,
+                            face_down: false,
+                            characteristics: characteristics.as_ref().clone(),
+                        }),
                     }
                 }
             };
             // Only the selected facts and their relative order survive the
             // empty-stack boundary. A new world uses its own occurrence IDs.
-            let batch = records.len() as u64;
-            records.push(HistoryRecord {
-                id: HistoryId::Actual(EventId {
+            let id = if matches!(fact, HistoryFact::Activated { .. }) {
+                let id = HistoryId::Activation(StackId(next_stack_id));
+                next_stack_id += 1;
+                id
+            } else {
+                HistoryId::Actual(EventId {
                     occurrence: OccurrenceId {
-                        batch,
+                        batch: ledger.records.len() as u64,
                         path: vec![],
                     },
                     member: 0,
-                }),
+                })
+            };
+            ledger.push(HistoryRecord {
+                id,
                 turn: row.turn,
                 combat: None,
                 player: row.player,
@@ -96,11 +111,9 @@ impl SampledWorldProjection {
             });
         }
         let rules = game.rules_mut();
-        rules.next_batch_id = records.len() as u64;
-        rules.history = HistoryLedger {
-            records: records.into(),
-            combat: None,
-        };
+        rules.next_batch_id = ledger.records.len() as u64;
+        rules.next_stack_id = next_stack_id;
+        rules.history = ledger;
         Ok(())
     }
 }
@@ -303,6 +316,9 @@ impl RulesTxn {
                         ProjectedHistoryFact::Discarded { cycled: *cycled }
                     }
                     HistoryFact::CreatedToken {} => ProjectedHistoryFact::CreatedToken {},
+                    HistoryFact::Activated { from } => {
+                        ProjectedHistoryFact::Activated { from: *from }
+                    }
                     HistoryFact::Moved {
                         from,
                         to: Some(Zone::Battlefield),

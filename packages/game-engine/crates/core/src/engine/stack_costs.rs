@@ -413,7 +413,7 @@ impl RulesTxn {
             player,
             HistoryFact::Activated { from },
         );
-        self.rules_mut().history.records.push(record);
+        self.rules_mut().history.push(record);
         self.record_event(Event::AbilityActivated {
             stack_id,
             source,
