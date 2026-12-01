@@ -444,7 +444,7 @@ fn view_condition(
                 .players
                 .iter()
                 .find(|p| p.player == you)
-                .and_then(|p| i64::try_from(p.hand_count).ok()),
+                .map(|p| i64::from(p.hand_count)),
             _ => None,
         }
     };
