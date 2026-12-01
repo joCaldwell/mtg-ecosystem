@@ -343,10 +343,7 @@ impl RulesTxn {
                     Self::chosen_cost_frame(cast)
                 };
             } else {
-                self.rules_mut().frame = Frame::Payment {
-                    cast,
-                    activation: None,
-                };
+                self.rules_mut().frame = Frame::Payment { cast, order: None };
             }
         }
         Ok(())

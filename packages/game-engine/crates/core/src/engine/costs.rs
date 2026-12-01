@@ -336,9 +336,7 @@ impl RulesTxn {
                         // CR 702.81a, 702.133a: retrace and jump-start use the
                         // mana cost; their discard is a chosen-object cost.
                         Zone::Graveyard { .. }
-                            if definition.retrace
-                                || definition.graveyard_payment
-                                    == Some(mtg_contracts::GraveyardPayment::DiscardCard) =>
+                            if definition.retrace || definition.has_graveyard_discard() =>
                         {
                             definition.characteristics.mana_cost.clone()
                         }

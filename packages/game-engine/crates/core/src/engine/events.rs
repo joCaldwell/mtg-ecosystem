@@ -485,7 +485,7 @@ enum BatchAuthority<'a> {
     ResolveManaProduction,
     PlaceCounters,
     PlaceMainPhaseLore,
-    ActivationPayment(&'a [Option<activation_payment::BoundCostTerm>]),
+    BoundPayment(&'a [Option<activation_payment::BoundCostTerm>]),
     RemoveCounters,
     /// CR 614.1c, 614.12: the entry replacements chosen for each entrant
     /// of one entry batch, all read against the same prior state.
@@ -1555,7 +1555,7 @@ impl RulesTxn {
         self.commit_batch_inner(cause, group, false, entries, None, &[])
     }
 
-    pub(super) fn commit_activation_payment_batch(
+    pub(super) fn commit_ordered_payment_batch(
         &mut self,
         cause: BatchCause,
         children: Vec<EventGroup>,
@@ -1756,7 +1756,7 @@ impl RulesTxn {
             }
         }
         let authority = if !payment.is_empty() {
-            BatchAuthority::ActivationPayment(payment)
+            BatchAuthority::BoundPayment(payment)
         } else if !entry_override.is_empty()
             || land.is_some()
             || resolving_spell.is_some()
@@ -1959,7 +1959,7 @@ impl RulesTxn {
             EventGroup::Ordered { children } => {
                 for (i, child) in children.iter().enumerate() {
                     if path.is_empty()
-                        && let BatchAuthority::ActivationPayment(terms) = authority
+                        && let BatchAuthority::BoundPayment(terms) = authority
                         && let Some(term) = &terms[i]
                     {
                         term.check(self, child)?;
@@ -2622,7 +2622,7 @@ impl RulesTxn {
                 EventFacts::default()
             }
             ProposedEvent::PayCounterCost { object, cost } => {
-                if !matches!(authority, BatchAuthority::ActivationPayment(_)) {
+                if !matches!(authority, BatchAuthority::BoundPayment(_)) {
                     return Err("counter cost requires payment authority".into());
                 }
                 self.current(*object)?;
@@ -2824,7 +2824,7 @@ impl RulesTxn {
                     return Err("invalid sacrifice event".into());
                 }
                 #[cfg(feature = "testkit")]
-                if matches!(authority, BatchAuthority::ActivationPayment(_))
+                if matches!(authority, BatchAuthority::BoundPayment(_))
                     && crate::testkit::sacrifice_replacement_subject(*object)
                 {
                     let result = self.replace_quantity(

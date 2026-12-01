@@ -1172,8 +1172,15 @@ fn compose_face(
                             {
                                 return Err(unsupported("keyword", "keyword:jump-start:source"));
                             }
-                            definition.graveyard_payment =
-                                Some(mtg_contracts::GraveyardPayment::DiscardCard);
+                            definition.graveyard_costs.push(CostTerm::Object {
+                                cost: ObjectCost::Chosen(ChosenObjectCost {
+                                    action: ChosenCostAction::Discard,
+                                    filter: SacrificeFilter::default(),
+                                    count: 1,
+                                    minimum_power: None,
+                                    another: false,
+                                }),
+                            });
                         }
                         // CR 702.34a: flashback is an instant's or sorcery's
                         // alternative cost from its owner's graveyard.
@@ -1183,7 +1190,7 @@ fn compose_face(
                             }
                             let (mana, payment) = keywords::flashback(one, text)?;
                             definition.flashback = Some(mana);
-                            definition.graveyard_payment = payment;
+                            definition.graveyard_costs.extend(payment);
                         }
                         // CR 702.37a-b: morph and megamorph let this
                         // permanent card be cast face down (CR 708.2a).

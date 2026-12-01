@@ -1,60 +1,24 @@
 //! CR 601.2h, 602.2b, 605.3: check and settle complete activation payments.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use chosen_cost::valid_selection_prefix;
 use history_query::{HistoryId, HistoryLedger};
 use payments::{AnnouncementCompleted, AnnouncementPayment};
 
 impl RulesTxn {
-    pub(super) fn activation_order_label(&self, order: &[u8]) -> Option<String> {
-        let terms = match &self.state.rules.frame {
-            Frame::ManaAbility { activation } => &activation.ability.costs,
-            Frame::Payment { .. } => self.stack_cost_terms(self.top().ok()?)?,
-            _ => return None,
-        };
-        let action_label = |action, source| match (action, source) {
-            (ChosenCostAction::Discard, true) => "Discard this card",
-            (ChosenCostAction::Discard, false) => "Discard the chosen cards",
-            (ChosenCostAction::ExileFromGraveyard, true) => "Exile this card",
-            (ChosenCostAction::ExileFromGraveyard, false) => "Exile the chosen cards",
-            (ChosenCostAction::Sacrifice, true) => "Sacrifice this permanent",
-            (ChosenCostAction::Sacrifice, false) => "Sacrifice the chosen permanents",
-            (ChosenCostAction::Tap, _) => "Tap the chosen permanents",
-        };
-        let mut labels = terms
-            .0
-            .iter()
-            .filter_map(|term| {
-                Some(match term {
-                    CostTerm::Mana { .. } => return None,
-                    CostTerm::TapSource => "Tap this permanent".into(),
-                    CostTerm::PayLife { amount } => format!("Pay {amount} life"),
-                    CostTerm::RemoveSourceCounters { .. } => {
-                        "Remove counters from this permanent".into()
-                    }
-                    CostTerm::Loyalty { .. } => "Pay loyalty".into(),
-                    CostTerm::Object {
-                        cost: ObjectCost::Source { action },
-                    } => action_label(*action, true).into(),
-                    CostTerm::Object {
-                        cost: ObjectCost::Chosen(cost),
-                    } => action_label(cost.action, false).into(),
-                })
-            })
-            .collect::<Vec<String>>();
-        if matches!(self.state.rules.frame, Frame::Payment { .. }) {
-            let life = payments::phyrexian_life(&self.top().ok()?.hybrid_colors);
-            if life > Quantity::zero() {
-                labels.push(format!("Pay {life} life"));
+    pub(super) fn payment_order_label(&self, order: &[u8]) -> Option<String> {
+        match &self.state.rules.frame {
+            Frame::ManaAbility { activation } => {
+                payment_order_label(activation.ability.costs.0.iter(), order)
             }
+            Frame::Payment {
+                cast,
+                order: Some(selection),
+            } => {
+                let payment = self.stack_payment(cast, &selection.selected).ok()??;
+                payment_order_label(payment.terms.iter().map(|term| &term.term), order)
+            }
+            _ => None,
         }
-        Some(
-            order
-                .iter()
-                .map(|&i| labels.get(i as usize).map(String::as_str))
-                .collect::<Option<Vec<_>>>()?
-                .join(", then "),
-        )
     }
 
     pub(super) fn check_activation_source_terms(
@@ -123,16 +87,57 @@ impl RulesTxn {
     }
 }
 
+fn payment_order_label<'a>(
+    terms: impl Iterator<Item = &'a CostTerm>,
+    order: &[u8],
+) -> Option<String> {
+    let action_label = |action, source| match (action, source) {
+        (ChosenCostAction::Discard, true) => "Discard this card",
+        (ChosenCostAction::Discard, false) => "Discard the chosen cards",
+        (ChosenCostAction::ExileFromGraveyard, true) => "Exile this card",
+        (ChosenCostAction::ExileFromGraveyard, false) => "Exile the chosen cards",
+        (ChosenCostAction::Sacrifice, true) => "Sacrifice this permanent",
+        (ChosenCostAction::Sacrifice, false) => "Sacrifice the chosen permanents",
+        (ChosenCostAction::Tap, _) => "Tap the chosen permanents",
+    };
+    let labels = terms
+        .filter_map(|term| {
+            Some(match term {
+                CostTerm::Mana { .. } => return None,
+                CostTerm::TapSource => "Tap this permanent".into(),
+                CostTerm::PayLife { amount } => format!("Pay {amount} life"),
+                CostTerm::RemoveSourceCounters { .. } => {
+                    "Remove counters from this permanent".into()
+                }
+                CostTerm::Loyalty { .. } => "Pay loyalty".into(),
+                CostTerm::Object {
+                    cost: ObjectCost::Source { action },
+                } => action_label(*action, true).into(),
+                CostTerm::Object {
+                    cost: ObjectCost::Chosen(cost),
+                } => action_label(cost.action, false).into(),
+            })
+        })
+        .collect::<Vec<String>>();
+    Some(
+        order
+            .iter()
+            .map(|&i| labels.get(i as usize).map(String::as_str))
+            .collect::<Option<Vec<_>>>()?
+            .join(", then "),
+    )
+}
+
 /// CR 601.2h: the exact selected subjects stay private. A choice stores one
 /// complete order so a replacement request can replay the entire payment.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ActivationOrder {
+pub struct PaymentOrder {
     selected: Vec<ObjectId>,
     order: Option<Vec<u8>>,
 }
 
-const ILLEGAL_ORDER: &str = "activation term cannot be paid in this order";
+const ILLEGAL_ORDER: &str = "cost term cannot be paid in this order";
 
 pub(super) fn object_cost_event(
     player: PlayerId,
@@ -215,21 +220,14 @@ impl BoundCostTerm {
             cost: ObjectCost::Chosen(cost),
         } = &self.term
         {
-            let eligible = txn.eligible_cost_objects(self.player, self.source, cost, false)?;
-            let payable = if let Some(minimum) = cost.minimum_power {
-                txn.crew_choices(&eligible, &self.selected, minimum)?.1
-            } else {
-                u32::try_from(self.selected.len()) == Ok(cost.count)
-                    && valid_selection_prefix(&self.selected, &eligible)
-            };
-            if !payable {
+            if !txn.chosen_cost_payable(self.player, self.source, cost, &self.selected)? {
                 return Err(ILLEGAL_ORDER.into());
             }
         } else {
             txn.check_cost_term(self.player, self.source, &self.term)?;
         }
         if self.group() != *group {
-            return Err("activation term settlement evidence mismatch".into());
+            return Err("cost term settlement evidence mismatch".into());
         }
         Ok(())
     }
@@ -238,20 +236,20 @@ impl BoundCostTerm {
 /// The rest of the batch is a permutation of the nonmana terms. This value
 /// is derived from the invocation, the locked mana allocation and the exact
 /// chosen subjects each time it is used.
-pub(super) struct ActivationPayment {
+pub(super) struct BoundPayment {
     player: PlayerId,
     cause: BatchCause,
-    mana: Option<ProposedEvent>,
+    fixed: Vec<ProposedEvent>,
     terms: Vec<BoundCostTerm>,
 }
 
-impl ActivationPayment {
+impl BoundPayment {
     pub(super) fn new(
-        terms: &ActivationCost,
+        terms: &[CostTerm],
         source: ObjectId,
         player: PlayerId,
         cause: BatchCause,
-        mana: Option<ProposedEvent>,
+        fixed: Vec<ProposedEvent>,
         additional_life: Quantity,
         selected: &[ObjectId],
     ) -> Self {
@@ -259,7 +257,6 @@ impl ActivationPayment {
         // Every admitted term acts on that incarnation. An action seeking
         // a predecessor's newly created or moved object must reject in KIR.
         let mut terms = terms
-            .0
             .iter()
             .filter(|t| !matches!(t, CostTerm::Mana { .. }))
             .cloned()
@@ -272,18 +269,13 @@ impl ActivationPayment {
         Self {
             player,
             cause,
-            mana,
+            fixed,
             terms: terms
                 .into_iter()
                 .map(|term| BoundCostTerm {
                     player,
                     source,
-                    selected: if matches!(
-                        term,
-                        CostTerm::Object {
-                            cost: ObjectCost::Chosen(_)
-                        }
-                    ) {
+                    selected: if term.chosen_object().is_some() {
                         selected.to_vec()
                     } else {
                         vec![]
@@ -301,7 +293,7 @@ impl ActivationPayment {
     ) -> Result<Vec<OccurrenceResult>, String> {
         let mut children = vec![];
         let mut proof = vec![];
-        if let Some(proposed) = &self.mana {
+        for proposed in &self.fixed {
             children.push(EventGroup::Occurrence {
                 proposed: proposed.clone(),
             });
@@ -316,7 +308,7 @@ impl ActivationPayment {
             return Ok(vec![]);
         }
         Ok(txn
-            .commit_activation_payment_batch(self.cause.clone(), children, &proof)?
+            .commit_ordered_payment_batch(self.cause.clone(), children, &proof)?
             .occurrences)
     }
 
@@ -336,6 +328,7 @@ impl ActivationPayment {
         }
         // The contract admits one term per slot. A symbolic life payment
         // adds at most one slot and cannot co-occur with a printed life term.
+        debug_assert!(self.terms.len() < u8::BITS as usize);
         let mut permutations_in_order = vec![];
         permutations(
             &mut vec![],
@@ -477,7 +470,7 @@ impl RulesTxn {
         &self,
         cast: &Casting,
         selected: &[ObjectId],
-    ) -> Result<Option<ActivationPayment>, String> {
+    ) -> Result<Option<BoundPayment>, String> {
         let stack = self.top()?;
         let StackKind::Activated { ability, .. } = stack.kind else {
             return Err("activation payment requires a stack ability".into());
@@ -519,7 +512,9 @@ impl RulesTxn {
             {
                 return Err("activation's source cannot pay two tap costs".into());
             }
-            self.chosen_cost_events(player, source, chosen, subjects)?;
+            if !self.chosen_cost_payable(player, source, chosen, subjects)? {
+                return Err("chosen-object cost is not payable".into());
+            }
         }
         let spending = cast
             .spending
@@ -533,8 +528,8 @@ impl RulesTxn {
             spending,
             restricted,
         });
-        Ok(Some(ActivationPayment::new(
-            terms,
+        Ok(Some(BoundPayment::new(
+            &terms.0,
             source,
             player,
             BatchCause::AbilityActivation {
@@ -544,40 +539,35 @@ impl RulesTxn {
                 decision_id: self.state.rules.revision,
                 ability,
             },
-            mana,
+            mana.into_iter().collect(),
             life,
             subjects,
         )))
     }
 
-    fn complete_activation_payment(
+    fn complete_stack_payment(
         &mut self,
-        payment: &ActivationPayment,
+        cast: &Casting,
+        payment: &BoundPayment,
         order: &[u8],
     ) -> Result<AnnouncementPayment, String> {
         let stack = self.top()?.clone();
+        let uncounterable =
+            stack.kind.is_spell() && self.cast_spending_prevents_countering(&stack, cast)?;
         let occurrences = payment.settle(self, order)?;
-        if let Some(chosen) = payment.terms.iter().find(|term| {
-            matches!(
-                term.term,
-                CostTerm::Object {
-                    cost: ObjectCost::Chosen(_)
-                }
-            )
-        }) {
-            let CostTerm::Object {
-                cost: ObjectCost::Chosen(cost),
-            } = &chosen.term
-            else {
-                unreachable!()
-            };
+        if let Some((chosen, cost)) = payment
+            .terms
+            .iter()
+            .find_map(|term| term.term.chosen_object().map(|cost| (term, cost)))
+        {
             if cost.action == ChosenCostAction::Sacrifice {
+                let records_cost_object = self.records_sacrificed_cost_object(&stack)?;
                 let entry = self
                     .rules_mut()
                     .stack
                     .last_mut()
                     .ok_or("missing sacrifice invocation")?;
-                if let [object] = chosen.selected.as_slice() {
+                if records_cost_object && let [object] = chosen.selected.as_slice() {
                     let fact = occurrences.iter()
                         .filter(|o| matches!(o.proposed, ProposedEvent::Sacrifice { object: id, .. } if id == *object))
                         .find_map(|o| o.before.objects.iter().find(|fact| fact.object == *object))
@@ -615,109 +605,123 @@ impl RulesTxn {
             .last_mut()
             .ok_or("missing paid invocation")?
             .paid = Some(stack.total_cost.clone());
-        let StackKind::Activated { ability, .. } = stack.kind else {
-            return Err("activation payment completion invariant".into());
-        };
-        self.record_ability_activated(stack.id, stack.source_id()?, stack.controller, ability)?;
+        match stack.kind {
+            StackKind::Activated { ability, .. } => {
+                self.record_ability_activated(
+                    stack.id,
+                    stack.source_id()?,
+                    stack.controller,
+                    ability,
+                )?;
+            }
+            StackKind::Spell => self.finish_paid_cast(&stack, cast, uncounterable)?,
+            _ => return Err("stack payment completion invariant".into()),
+        }
         Ok(AnnouncementPayment::Completed(AnnouncementCompleted {
             stack_id: stack.id,
             controller: stack.controller,
         }))
     }
 
-    pub(super) fn pay_fixed_activation(
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn pay_announcement_costs(
         &mut self,
         cast: &Casting,
         selected: &[ObjectId],
     ) -> Result<AnnouncementPayment, String> {
-        let Some(payment) = self.stack_activation_payment(cast, selected)? else {
+        let Some(payment) = self.stack_payment(cast, selected)? else {
             return Ok(AnnouncementPayment::Unpayable);
         };
         let orders = payment.orders(self);
         let [order] = orders.as_slice() else {
-            return Err("activation requires a cost order choice".into());
+            return Err("payment requires one legal cost order".into());
         };
-        self.complete_activation_payment(&payment, order)
+        self.complete_stack_payment(cast, &payment, order)
     }
 
-    pub(super) fn start_activation_payment(
+    pub(super) fn start_stack_payment(
         &mut self,
         cast: Casting,
         selected: &[ObjectId],
     ) -> Result<(), String> {
-        let Some(payment) = self.stack_activation_payment(&cast, selected)? else {
-            let undo = cast.undo_mana;
-            self.reverse_cast(cast, "activation costs no longer payable", undo)?;
-            return Ok(self.stabilize()?);
-        };
-        let orders = payment.orders(self);
-        match orders.as_slice() {
-            [] => {
-                let undo = cast.undo_mana;
-                self.reverse_cast(cast, "no legal activation payment order", undo)?;
-                return Ok(self.stabilize()?);
+        let result = if let Some(payment) = self.stack_payment(&cast, selected)? {
+            let orders = payment.orders(self);
+            match orders.as_slice() {
+                [] => AnnouncementPayment::Unpayable,
+                [order] => self.complete_stack_payment(&cast, &payment, order)?,
+                _ => {
+                    self.rules_mut().frame = Frame::Payment {
+                        cast,
+                        order: Some(PaymentOrder {
+                            selected: selected.to_vec(),
+                            order: None,
+                        }),
+                    };
+                    return Ok(());
+                }
             }
-            [order] => self.complete_activation_payment(&payment, order)?,
-            _ => {
-                self.rules_mut().frame = Frame::Payment {
-                    cast,
-                    activation: Some(ActivationOrder {
-                        selected: selected.to_vec(),
-                        order: None,
-                    }),
-                };
-                return Ok(());
-            }
+        } else {
+            AnnouncementPayment::Unpayable
         };
-        self.rules_mut().priority = payment.player;
-        self.rules_mut().frame = Frame::Priority;
-        Ok(self.stabilize()?)
+        self.finish_announcement_payment(cast, result)
     }
 
-    pub(super) fn activation_order_decision(
+    fn stack_payment(
         &self,
         cast: &Casting,
-        order: &ActivationOrder,
+        selected: &[ObjectId],
+    ) -> Result<Option<BoundPayment>, String> {
+        if cast.origin.is_spell() {
+            self.stack_spell_payment(cast, selected)
+        } else {
+            self.stack_activation_payment(cast, selected)
+        }
+    }
+
+    pub(super) fn payment_order_decision(
+        &self,
+        cast: &Casting,
+        order: &PaymentOrder,
     ) -> Result<Option<Decision<Rules>>, String> {
         if order.order.is_some() {
             return Ok(None);
         }
         let payment = self
-            .stack_activation_payment(cast, &order.selected)?
-            .ok_or("unpayable ordered activation")?;
+            .stack_payment(cast, &order.selected)?
+            .ok_or("unpayable ordered payment")?;
         Ok(Some(payment.decision(self, payment.orders(self))))
     }
 
-    pub(super) fn validate_activation_order(
+    pub(super) fn validate_payment_order(
         &self,
         cast: &Casting,
-        selection: &ActivationOrder,
+        selection: &PaymentOrder,
     ) -> Result<(), String> {
         let payment = self
-            .stack_activation_payment(cast, &selection.selected)?
-            .ok_or("unpayable snapshot activation order")?;
+            .stack_payment(cast, &selection.selected)?
+            .ok_or("unpayable snapshot payment order")?;
         validate_order_representative(&payment.orders(self), selection.order.as_deref())
     }
 
     /// CR 800.4a: a departure can remove a bound subject or a continuous
     /// effect that made two payment orders distinct.
-    pub(super) fn revalidate_activation_order_departure(&mut self) -> Result<(), String> {
+    pub(super) fn revalidate_payment_order_departure(&mut self) -> Result<(), String> {
         let Frame::Payment {
             cast,
-            activation: Some(selection),
+            order: Some(selection),
         } = &self.state.rules.frame
         else {
             return Ok(());
         };
         let orders = self
-            .stack_activation_payment(cast, &selection.selected)
+            .stack_payment(cast, &selection.selected)
             .ok()
             .flatten()
             .map_or_else(Vec::new, |payment| payment.orders(self));
         let cast = cast.clone();
         if orders.is_empty() {
             let undo = cast.undo_mana;
-            return self.reverse_cast(cast, "departure made activation costs unpayable", undo);
+            return self.reverse_cast(cast, "departure made costs unpayable", undo);
         }
         let mut selection = selection.clone();
         if refresh_order(&orders, &mut selection.order) {
@@ -725,39 +729,37 @@ impl RulesTxn {
             rules.pending = None;
             rules.frame = Frame::Payment {
                 cast,
-                activation: Some(selection),
+                order: Some(selection),
             };
         }
         Ok(())
     }
 
-    pub(super) fn activation_order_step(
+    pub(super) fn payment_order_step(
         &mut self,
         cast: Casting,
-        mut selection: ActivationOrder,
+        mut selection: PaymentOrder,
     ) -> Result<(), String> {
         let payment = self
-            .stack_activation_payment(&cast, &selection.selected)?
-            .ok_or("unpayable ordered activation")?;
+            .stack_payment(&cast, &selection.selected)?
+            .ok_or("unpayable ordered payment")?;
         if let Some(order) = &selection.order {
-            self.complete_activation_payment(&payment, order)?;
-            self.rules_mut().priority = payment.player;
-            self.rules_mut().frame = Frame::Priority;
-            return Ok(self.stabilize()?);
+            let completed = self.complete_stack_payment(&cast, &payment, order)?;
+            return self.finish_announcement_payment(cast, completed);
         }
         let input = self
             .rules_mut()
             .pending
             .take()
-            .ok_or("missing activation cost order")?;
+            .ok_or("missing cost order")?;
         let Candidate::CostTerm { order } = input.one()? else {
-            return Err("expected activation cost order".into());
+            return Err("expected cost order".into());
         };
         validate_order_representative(&payment.orders(self), Some(order))?;
         selection.order = Some(order.clone());
         self.rules_mut().frame = Frame::Payment {
             cast,
-            activation: Some(selection),
+            order: Some(selection),
         };
         Ok(())
     }
@@ -770,7 +772,7 @@ pub(super) fn validate_order_representative(
     if !selected.map_or(orders.len() > 1, |order| {
         orders.iter().any(|offered| offered == order)
     }) {
-        return Err("activation cost order was not offered".into());
+        return Err("cost order was not offered".into());
     }
     Ok(())
 }

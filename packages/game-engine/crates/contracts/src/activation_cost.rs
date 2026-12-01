@@ -1,4 +1,4 @@
-//! CR 118.3, 601.2f–h, 602.2b, 605.3: the terms of one complete activation cost.
+//! CR 118.3, 601.2f–h, 602.2b, 605.3: terms of a cost.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 
 use super::{
@@ -67,6 +67,24 @@ pub enum CostTerm<M = ManaCost, A = Quantity, F = SacrificeFilter> {
     Loyalty {
         change: Quantity,
     },
+}
+
+impl<M, A, F> CostTerm<M, A, F> {
+    pub fn chosen_object(&self) -> Option<&ChosenObjectCost<F>> {
+        match self {
+            Self::Object {
+                cost: ObjectCost::Chosen(cost),
+            } => Some(cost),
+            _ => None,
+        }
+    }
+
+    pub fn life(&self) -> Option<&A> {
+        match self {
+            Self::PayLife { amount } => Some(amount),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -151,19 +169,11 @@ impl ActivationCost {
     }
 
     pub fn chosen(&self) -> Option<&ChosenObjectCost> {
-        self.0.iter().find_map(|term| match term {
-            CostTerm::Object {
-                cost: ObjectCost::Chosen(cost),
-            } => Some(cost),
-            _ => None,
-        })
+        self.0.iter().find_map(CostTerm::chosen_object)
     }
 
     pub fn life(&self) -> Option<&Quantity> {
-        self.0.iter().find_map(|term| match term {
-            CostTerm::PayLife { amount } => Some(amount),
-            _ => None,
-        })
+        self.0.iter().find_map(CostTerm::life)
     }
 
     pub fn removed_counters(&self) -> Option<&RemoveCounterCost> {
@@ -193,7 +203,7 @@ impl ActivationCost {
 }
 
 impl ChosenObjectCost {
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         use ChosenCostAction::{Discard, ExileFromGraveyard, Sacrifice, Tap};
         let f = &self.filter;
         if self.count == 0 || self.another && self.action == Discard {

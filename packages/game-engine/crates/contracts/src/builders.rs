@@ -140,7 +140,7 @@ impl SpellProgram {
     pub fn instructions(timing: SpellTiming) -> Self {
         Self {
             optional_additional_costs: vec![],
-            additional_sacrifice: None,
+            additional_costs: vec![],
             timing,
             resolution: SpellResolution::Instructions,
             functioning_zone: FunctioningZone::Stack,
@@ -469,7 +469,7 @@ mod tests {
     fn spell_program_constructors_start_empty_on_the_stack() {
         let literal = SpellProgram {
             optional_additional_costs: vec![],
-            additional_sacrifice: None,
+            additional_costs: vec![],
             timing: SpellTiming::Instant,
             resolution: SpellResolution::Instructions,
             functioning_zone: FunctioningZone::Stack,

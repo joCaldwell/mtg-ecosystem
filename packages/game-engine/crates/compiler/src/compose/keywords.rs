@@ -1359,8 +1359,7 @@ pub(super) fn escape(keyword: &ast::KeywordInstance, text: &str) -> Result<Escap
 pub(super) fn flashback(
     keyword: &ast::KeywordInstance,
     text: &str,
-) -> Result<(ManaCost, Option<mtg_contracts::GraveyardPayment>), Failure> {
-    use mtg_contracts::GraveyardPayment;
+) -> Result<(ManaCost, Option<CostTerm>), Failure> {
     let reject = || {
         unsupported(
             "keyword",
@@ -1404,7 +1403,7 @@ pub(super) fn flashback(
             }
             (
                 format!("Pay {} life", fixed.value),
-                GraveyardPayment::Life {
+                CostTerm::PayLife {
                     amount: fixed.value.into(),
                 },
             )
@@ -1434,13 +1433,18 @@ pub(super) fn flashback(
             };
             (
                 format!("Sacrifice {objects}"),
-                GraveyardPayment::Sacrifice {
-                    filter: SacrificeFilter {
-                        types: vec![kind],
-                        subtypes,
-                        ..Default::default()
-                    },
-                    count,
+                CostTerm::Object {
+                    cost: ObjectCost::Chosen(ChosenObjectCost {
+                        action: ChosenCostAction::Sacrifice,
+                        filter: SacrificeFilter {
+                            types: vec![kind],
+                            subtypes,
+                            ..Default::default()
+                        },
+                        count,
+                        minimum_power: None,
+                        another: false,
+                    }),
                 },
             )
         }

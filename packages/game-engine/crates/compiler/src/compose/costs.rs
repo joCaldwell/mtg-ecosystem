@@ -401,7 +401,7 @@ pub(super) fn spell_additional(
         return Err(reject(&variant(cost)));
     };
     if !line.starts_with("As an additional cost to cast this spell, sacrifice ")
-        || spell.additional_sacrifice.is_some()
+        || !spell.additional_costs.is_empty()
     {
         return Err(reject("printed"));
     }
@@ -413,6 +413,14 @@ pub(super) fn spell_additional(
     if count != 1 || another {
         return Err(reject("sacrifice_count"));
     }
-    spell.additional_sacrifice = Some(filter);
+    spell.additional_costs.push(CostTerm::Object {
+        cost: ObjectCost::Chosen(ChosenObjectCost {
+            action: ChosenCostAction::Sacrifice,
+            filter,
+            count,
+            minimum_power: None,
+            another,
+        }),
+    });
     Ok(())
 }

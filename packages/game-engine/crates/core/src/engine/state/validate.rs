@@ -477,11 +477,7 @@ impl RulesTxn {
                 if (!cast.sacrifices.is_empty()
                     && !matches!(
                         self.underlying_mana_frame(&s.rules.frame)?,
-                        Frame::SacrificeCost { .. }
-                            | Frame::Payment {
-                                activation: Some(_),
-                                ..
-                            }
+                        Frame::SacrificeCost { .. } | Frame::Payment { order: Some(_), .. }
                     ))
                     || cast.origin.is_spell() != top.kind.is_spell()
                     || cast.stack_id != top.id
@@ -579,26 +575,20 @@ impl RulesTxn {
                     self.validate_chosen_cost_frame(top, cast, selected)?;
                 }
                 if let Frame::Payment {
-                    activation: Some(order),
-                    ..
+                    order: Some(order), ..
                 } = stage
                 {
-                    self.validate_activation_order(cast, order)?;
+                    self.validate_payment_order(cast, order)?;
                 }
-                if matches!(
-                    stage,
-                    Frame::Payment {
-                        activation: None,
-                        ..
-                    }
-                ) && cast.origin == AnnouncementOrigin::Activated
+                if matches!(stage, Frame::Payment { order: None, .. })
                     && cast.spending.is_some()
-                    && (top.total_cost != zero_mana_cost()
+                    && (cast.origin.is_spell()
+                        || top.total_cost != zero_mana_cost()
                         || self
                             .stack_cost_terms(top)
                             .is_some_and(|terms| terms.chosen().is_some()))
                 {
-                    return Err("snapshot activation payment lacks its bound order".into());
+                    return Err("snapshot payment lacks its bound order".into());
                 }
             }
             Frame::Resolve { frame } | Frame::ResolutionChoice { frame, .. } => {

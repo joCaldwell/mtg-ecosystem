@@ -2,7 +2,7 @@
 //! 903.4a:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use activation_payment::{ActivationPayment, refresh_order, validate_order_representative};
+use activation_payment::{BoundPayment, refresh_order, validate_order_representative};
 use mtg_contracts::kir::{Amount, Node, Ref, SetExpr, Verb};
 
 fn is_zero(n: &u32) -> bool {
@@ -754,13 +754,8 @@ impl RulesTxn {
     fn activation_settlement_frame<'a>(&'a self, frame: &'a Frame) -> Result<&'a Frame, String> {
         if let Frame::ReplacementOrder { order } = frame {
             let resume = self.saved_frame(order.resume)?;
-            if matches!(
-                resume,
-                Frame::Payment {
-                    activation: Some(_),
-                    ..
-                }
-            ) || matches!(resume, Frame::ManaAbility { activation } if activation.stage == ManaStage::Order)
+            if matches!(resume, Frame::Payment { order: Some(_), .. })
+                || matches!(resume, Frame::ManaAbility { activation } if activation.stage == ManaStage::Order)
             {
                 return Ok(resume);
             }
@@ -1272,7 +1267,7 @@ impl RulesTxn {
         &self,
         a: &ManaActivation,
         selection: &ManaOrder,
-    ) -> Result<ActivationPayment, String> {
+    ) -> Result<BoundPayment, String> {
         self.validate_permanent_mana_costs(a.player, a.source, a.slot())?;
         match (a.ability.costs.chosen(), selection.selected) {
             (None, None) => {}
@@ -1283,7 +1278,9 @@ impl RulesTxn {
                 {
                     return Err("unpayable chosen mana cost".into());
                 }
-                self.chosen_cost_events(a.player, a.source, cost, &[object])?;
+                if !self.chosen_cost_payable(a.player, a.source, cost, &[object])? {
+                    return Err("unpayable chosen mana cost".into());
+                }
             }
             _ => return Err("missing exact subject of chosen mana cost".into()),
         }
@@ -1305,12 +1302,12 @@ impl RulesTxn {
         } else if !selection.spending.is_empty() || !selection.restricted.is_empty() {
             return Err("unexpected mana allocation".into());
         }
-        Ok(ActivationPayment::new(
-            &a.ability.costs,
+        Ok(BoundPayment::new(
+            &a.ability.costs.0,
             a.source,
             a.player,
             a.cause(),
-            mana,
+            mana.into_iter().collect(),
             Quantity::zero(),
             selection.selected.as_slice(),
         ))

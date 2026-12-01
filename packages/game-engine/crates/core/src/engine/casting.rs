@@ -217,26 +217,32 @@ impl RulesTxn {
             ));
         }
         if printed_graveyard_route {
-            use mtg_contracts::GraveyardPayment;
-            match &definition.graveyard_payment {
-                Some(GraveyardPayment::DiscardCard)
-                    if !self.state.rules.objects.values().any(|o| {
-                        o.zone == (Zone::Hand { owner: player })
-                            && !self.state.rules.tokens.contains_key(&o.id.card)
-                    }) =>
-                {
-                    return Err(RuleError::illegal(
-                        "graveyard cast requires a card to discard",
-                    ));
+            for cost in definition
+                .graveyard_costs
+                .iter()
+                .filter_map(CostTerm::chosen_object)
+            {
+                match cost.action {
+                    ChosenCostAction::Discard
+                        if !self.state.rules.objects.values().any(|o| {
+                            o.zone == (Zone::Hand { owner: player })
+                                && !self.state.rules.tokens.contains_key(&o.id.card)
+                        }) =>
+                    {
+                        return Err(RuleError::illegal(
+                            "graveyard cast requires a card to discard",
+                        ));
+                    }
+                    ChosenCostAction::Sacrifice
+                        if self.sacrifice_candidates(player, &cost.filter).len()
+                            < cost.count as usize =>
+                    {
+                        return Err(RuleError::illegal(
+                            "graveyard cast requires permanents to sacrifice",
+                        ));
+                    }
+                    _ => {}
                 }
-                Some(GraveyardPayment::Sacrifice { filter, count })
-                    if self.sacrifice_candidates(player, filter).len() < *count as usize =>
-                {
-                    return Err(RuleError::illegal(
-                        "graveyard cast requires permanents to sacrifice",
-                    ));
-                }
-                _ => {}
             }
         }
         // CR 702.138a, 601.2b: an escape cast needs enough other cards to exile.
@@ -344,9 +350,8 @@ impl RulesTxn {
         source: &Characteristics,
     ) -> Result<Option<&'static str>, String> {
         if program
-            .additional_sacrifice
-            .as_ref()
-            .is_some_and(|filter| self.sacrifice_candidates(player, filter).is_empty())
+            .printed_sacrifice()
+            .is_some_and(|cost| self.sacrifice_candidates(player, &cost.filter).is_empty())
         {
             return Ok(Some("no payable sacrifice cost"));
         }
@@ -389,8 +394,7 @@ impl RulesTxn {
         self.validate_ordinary_cast_quote(definition, viewer)?;
         if !proposal.ordinary_graveyard()
             && matches!(proposal.cast_from, Zone::Graveyard { .. })
-            && let Some(mtg_contracts::GraveyardPayment::Life { amount }) =
-                &definition.graveyard_payment
+            && let Some(amount) = definition.graveyard_costs.iter().find_map(CostTerm::life)
             && !self.state.rules.players[viewer.0 as usize].can_pay_life(amount)
         {
             return Err("insufficient life for graveyard cast".into());
@@ -1383,10 +1387,9 @@ impl RulesTxn {
         if entry.kind.is_spell()
             && !self.is_spell_copy(entry)
             && entry.uses_printed_graveyard_route()
-            && self.stack_definition(entry).is_ok_and(|d| {
-                d.flashback.is_some()
-                    || d.graveyard_payment == Some(mtg_contracts::GraveyardPayment::DiscardCard)
-            })
+            && self
+                .stack_definition(entry)
+                .is_ok_and(|d| d.flashback.is_some() || d.has_graveyard_discard())
         {
             StackDeparture::ExileOnLeaveStack
         } else {

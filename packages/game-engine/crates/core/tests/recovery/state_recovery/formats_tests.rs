@@ -1115,6 +1115,59 @@ fn suspended_activation_orders() -> Vec<Game> {
     samples
 }
 
+fn suspended_cast_order() -> Game {
+    let mut catalog = quantity_replacement_catalog();
+    let spell = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Unsummon")
+        .unwrap();
+    spell.source_labels = None;
+    spell.flashback = Some(spell.characteristics.mana_cost.clone());
+    spell.graveyard_costs = vec![CostTerm::PayLife { amount: 3.into() }];
+    spell.spell.as_mut().unwrap().additional_costs = vec![CostTerm::Object {
+        cost: ObjectCost::Chosen(ChosenObjectCost {
+            minimum_power: None,
+            action: ChosenCostAction::Sacrifice,
+            filter: SacrificeFilter {
+                types: vec![CardKind::Creature],
+                ..Default::default()
+            },
+            count: 1,
+            another: false,
+        }),
+    }];
+    spell.capabilities = spell.requirements();
+
+    let prepared = Board::new(catalog, "snapshot-cast-order")
+        .step(TurnStep::PrecombatMain)
+        .card("Unsummon", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
+        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .prepare();
+    let mut game = Game::new(prepared);
+    let target = Driver::object(&game, 2);
+    let bears = Driver::object(&game, 1);
+    with_sacrifice_replacement(bears, || {
+        Driver::cast(&mut game, CardId(0));
+        Driver::pick_object(&mut game, target);
+        Driver::pay(&mut game, &[3]);
+        assert_eq!(Driver::request(&mut game, 1).reason, Reason::SacrificeCost);
+        Driver::pick_object(&mut game, bears);
+        let decision = Driver::request(&mut game, 1);
+        assert_eq!(decision.reason, Reason::OrderCosts);
+        let answer = decision
+            .pick_one(&Candidate::CostTerm { order: vec![1, 0] })
+            .unwrap();
+        game.respond(decision.player, decision.id, answer).unwrap();
+        let decision = Driver::request(&mut game, 1);
+        assert!(matches!(decision.reason, Reason::Replacement { .. }));
+        Game::restore(game.prepared.as_ref().clone(), &game.snapshot().unwrap()).unwrap();
+    });
+    game
+}
+
 fn suspended_replacement_order() -> [Game; 4] {
     let mut catalog = quantity_replacement_catalog();
     let spell = catalog
@@ -1927,6 +1980,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         ])
         .chain(suspended_replacement_order())
         .chain(suspended_activation_orders())
+        .chain([suspended_cast_order()])
         .chain(mana_riders())
         .chain([granted_mana()])
         .chain(chosen_cost_shapes())

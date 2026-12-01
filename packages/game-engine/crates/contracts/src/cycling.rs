@@ -16,7 +16,7 @@ fn cycling_cost(a: &ActivatedAbility) -> bool {
         && p.timing == SpellTiming::Instant
         && p.resolution == SpellResolution::Instructions
         && p.optional_additional_costs.is_empty()
-        && p.additional_sacrifice.is_none()
+        && p.additional_costs.is_empty()
         && p.targets.is_empty()
 }
 

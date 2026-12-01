@@ -55,7 +55,10 @@ mod power_filtered_removal;
 pub mod bulk_catalog;
 pub mod kir;
 mod strict_io;
-pub use strict_io::{JsonByteProof, strict_read_seekable, strict_read_seekable_verified};
+pub use strict_io::{
+    JsonByteProof, strict_read_seekable, strict_read_seekable_for_build,
+    strict_read_seekable_verified,
+};
 
 /// The sole active Card IR schema accepted and emitted by the engine.
 pub const CURRENT_IR_VERSION: u32 = 1;
@@ -1081,22 +1084,6 @@ pub struct EscapeCost {
     #[schemars(range(min = 1))]
     pub exile_other: u32,
 }
-/// CR 601.2h, 702.34a, 702.133a: a graveyard cast can owe a nonmana
-/// payment in addition to its mana, while the same card in hand does not.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum GraveyardPayment {
-    Life {
-        amount: Quantity,
-    },
-    Sacrifice {
-        filter: SacrificeFilter,
-        #[schemars(range(min = 1))]
-        count: u32,
-    },
-    /// Use the printed mana cost and exile the card on stack departure.
-    DiscardCard,
-}
 /// CR 702.33a/e: one source-bound optional fixed mana declaration. The
 /// identity names the exact archived keyword; conditions cannot link by position.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1126,8 +1113,9 @@ pub struct PermanentCompletion {
 pub struct SpellProgram {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub optional_additional_costs: Vec<OptionalAdditionalManaCost>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub additional_sacrifice: Option<SacrificeFilter>,
+    /// CR 601.2f–h: required printed additional costs on every cast.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional_costs: Vec<CostTerm>,
     pub timing: SpellTiming,
     pub resolution: SpellResolution,
     pub functioning_zone: FunctioningZone,
@@ -1137,6 +1125,15 @@ pub struct SpellProgram {
     pub variable_target_count: Option<kir::VariableTargetCount>,
     pub targets: Vec<TargetSpec>,
     pub instructions: Vec<Instruction>,
+}
+
+impl SpellProgram {
+    pub fn printed_sacrifice(&self) -> Option<&ChosenObjectCost> {
+        self.additional_costs
+            .iter()
+            .filter_map(CostTerm::chosen_object)
+            .find(|cost| cost.action == ChosenCostAction::Sacrifice)
+    }
 }
 
 /// CR 601.2b, 602.2b, 603.3c and 700.2a–d: one announcement or placement
@@ -1875,8 +1872,9 @@ pub struct Definition {
     /// and is exiled whenever it would leave the stack.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flashback: Option<ManaCost>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub graveyard_payment: Option<GraveyardPayment>,
+    /// CR 601.2h, 702.34a, 702.133a: nonmana costs of the printed graveyard route.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub graveyard_costs: Vec<CostTerm>,
     /// CR 702.37a-b: the morph or megamorph ability of this card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face_down: Option<FaceDownCast>,
@@ -1928,7 +1926,14 @@ impl Definition {
         self.flashback.is_some()
             || self.retrace
             || self.escape.is_some()
-            || self.graveyard_payment == Some(GraveyardPayment::DiscardCard)
+            || self.has_graveyard_discard()
+    }
+
+    /// CR 702.133a: this route uses printed mana and one unrestricted discard.
+    pub fn has_graveyard_discard(&self) -> bool {
+        self.flashback.is_none()
+            && matches!(self.graveyard_costs.as_slice(), [term]
+                if term.chosen_object().is_some_and(|cost| cost.action == ChosenCostAction::Discard))
     }
 
     pub fn face(&self, face: CardFace) -> Option<&Self> {
@@ -2093,6 +2098,22 @@ impl Definition {
         }
         for program in self.spell_programs() {
             add_program_requirements(&mut set, program);
+        }
+        // CR 601.2h: printed and permission-specific nonmana terms can
+        // make the order of settlement a choice after mana is allocated.
+        let phyrexian = self
+            .characteristics
+            .hybrid_mana
+            .iter()
+            .any(|symbol| symbol.colors.contains(&HybridPayment::PayTwoLife));
+        if self.spell_programs().any(|p| {
+            p.additional_costs.len() + self.graveyard_costs.len() > 1
+                || phyrexian
+                    && (!p.additional_costs.is_empty()
+                        || self.retrace
+                        || self.has_graveyard_discard())
+        }) {
+            set.insert(Capability::OrderCostsV1);
         }
         if self.characteristics.subtypes == ["Vehicle"] {
             set.insert(Capability::VehicleV1);
@@ -2765,50 +2786,87 @@ pub fn strict_read<T: de::DeserializeOwned>(json: &str) -> Result<T, String> {
     let _: UniqueJson = serde_json::from_str(json).map_err(|e| e.to_string())?;
     serde_json::from_str(json).map_err(|e| e.to_string())
 }
+/// Check the exact build at the root during the duplicate-key scan, before
+/// the current build's types attempt to decode a private payload.
+pub fn strict_read_for_build<T: de::DeserializeOwned>(
+    json: &str,
+    build: &str,
+) -> Result<T, String> {
+    let mut decoder = serde_json::Deserializer::from_str(json);
+    de::DeserializeSeed::deserialize(UniqueJsonVisitor(Some(build)), &mut decoder)
+        .map_err(|error| error.to_string())?;
+    decoder.end().map_err(|error| error.to_string())?;
+    serde_json::from_str(json).map_err(|error| error.to_string())
+}
+
 /// Reject duplicates before tagged enums or maps could discard a repeated field.
 struct UniqueJson;
+
 impl<'de> Deserialize<'de> for UniqueJson {
     fn deserialize<D: de::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct Visitor;
-        impl<'de> de::Visitor<'de> for Visitor {
-            type Value = UniqueJson;
-            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str("JSON without duplicate object keys")
+        d.deserialize_any(UniqueJsonVisitor(None))
+    }
+}
+
+struct UniqueJsonVisitor<'a>(Option<&'a str>);
+
+impl<'de> de::DeserializeSeed<'de> for UniqueJsonVisitor<'_> {
+    type Value = UniqueJson;
+
+    fn deserialize<D: de::Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+        d.deserialize_map(self)
+    }
+}
+
+impl<'de> de::Visitor<'de> for UniqueJsonVisitor<'_> {
+    type Value = UniqueJson;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("JSON without duplicate object keys")
+    }
+    fn visit_map<M: de::MapAccess<'de>>(self, mut m: M) -> Result<UniqueJson, M::Error> {
+        let mut keys = BTreeSet::new();
+        let mut expected_build = self.0;
+        while let Some(k) = m.next_key::<String>()? {
+            let is_build = expected_build.is_some() && k == "build_id";
+            if !keys.insert(k) {
+                return Err(de::Error::custom("duplicate JSON key"));
             }
-            fn visit_map<M: de::MapAccess<'de>>(self, mut m: M) -> Result<UniqueJson, M::Error> {
-                let mut keys = BTreeSet::new();
-                while let Some(k) = m.next_key::<String>()? {
-                    if !keys.insert(k) {
-                        return Err(de::Error::custom("duplicate JSON key"));
-                    }
-                    m.next_value::<UniqueJson>()?;
+            if let Some(expected) = expected_build.filter(|_| is_build) {
+                if m.next_value::<String>()? != expected {
+                    return Err(de::Error::custom("snapshot build identity mismatch"));
                 }
-                Ok(UniqueJson)
-            }
-            fn visit_seq<A: de::SeqAccess<'de>>(self, mut a: A) -> Result<UniqueJson, A::Error> {
-                while a.next_element::<UniqueJson>()?.is_some() {}
-                Ok(UniqueJson)
-            }
-            fn visit_bool<E: de::Error>(self, _: bool) -> Result<UniqueJson, E> {
-                Ok(UniqueJson)
-            }
-            fn visit_i64<E: de::Error>(self, _: i64) -> Result<UniqueJson, E> {
-                Ok(UniqueJson)
-            }
-            fn visit_u64<E: de::Error>(self, _: u64) -> Result<UniqueJson, E> {
-                Ok(UniqueJson)
-            }
-            fn visit_f64<E: de::Error>(self, _: f64) -> Result<UniqueJson, E> {
-                Ok(UniqueJson)
-            }
-            fn visit_str<E: de::Error>(self, _: &str) -> Result<UniqueJson, E> {
-                Ok(UniqueJson)
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<UniqueJson, E> {
-                Ok(UniqueJson)
+                expected_build = None;
+            } else {
+                m.next_value::<UniqueJson>()?;
             }
         }
-        d.deserialize_any(Visitor)
+        if expected_build.is_some() {
+            return Err(de::Error::custom("missing snapshot build identity"));
+        }
+        Ok(UniqueJson)
+    }
+    fn visit_seq<A: de::SeqAccess<'de>>(self, mut a: A) -> Result<UniqueJson, A::Error> {
+        while a.next_element::<UniqueJson>()?.is_some() {}
+        Ok(UniqueJson)
+    }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<UniqueJson, E> {
+        Ok(UniqueJson)
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<UniqueJson, E> {
+        Ok(UniqueJson)
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<UniqueJson, E> {
+        Ok(UniqueJson)
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<UniqueJson, E> {
+        Ok(UniqueJson)
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<UniqueJson, E> {
+        Ok(UniqueJson)
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<UniqueJson, E> {
+        Ok(UniqueJson)
     }
 }
 

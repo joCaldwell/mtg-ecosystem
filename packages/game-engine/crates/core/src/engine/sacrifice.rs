@@ -38,19 +38,13 @@ impl RulesTxn {
         entry: &'a StackInstance,
     ) -> Option<(&'a SacrificeFilter, u32, Option<ObjectId>)> {
         match entry.kind {
-            StackKind::Spell => {
-                if entry.uses_printed_graveyard_route()
-                    && let Some(mtg_contracts::GraveyardPayment::Sacrifice { filter, count }) =
-                        &self.stack_definition(entry).ok()?.graveyard_payment
-                {
-                    return Some((filter, *count, None));
-                }
-                self.program_for(entry)
-                    .ok()?
-                    .additional_sacrifice
-                    .as_ref()
-                    .map(|f| (f, 1, None))
-            }
+            StackKind::Spell => self
+                .spell_cost_terms(entry)
+                .ok()?
+                .into_iter()
+                .filter_map(CostTerm::chosen_object)
+                .find(|cost| cost.action == ChosenCostAction::Sacrifice)
+                .map(|cost| (&cost.filter, cost.count, None)),
             StackKind::Activated { .. } => self
                 .stack_cost_terms(entry)?
                 .chosen()
@@ -117,62 +111,6 @@ impl RulesTxn {
         }
         Ok(())
     }
-    pub(super) fn sacrifice_payment_group(
-        &self,
-        stack: &StackInstance,
-        selected: &[ObjectId],
-    ) -> Result<Option<EventGroup>, String> {
-        let leaf = |object| ProposedEvent::Sacrifice {
-            object,
-            player: stack.controller,
-        };
-        if selected.len() > 1 {
-            return Ok(Some(EventGroup::Simultaneous {
-                occurrences: selected.iter().copied().map(leaf).collect(),
-            }));
-        }
-        Ok(selected
-            .first()
-            .copied()
-            .map(|object| EventGroup::Occurrence {
-                proposed: leaf(object),
-            }))
-    }
-
-    pub(super) fn pay_sacrifice_cost(
-        &mut self,
-        stack: &StackInstance,
-        selected: &[ObjectId],
-    ) -> Result<(), String> {
-        let Some(group) = self.sacrifice_payment_group(stack, selected)? else {
-            return Ok(());
-        };
-        let fact = match &group {
-            EventGroup::Occurrence {
-                proposed: ProposedEvent::Sacrifice { object, .. },
-            } => Some(self.object_before(*object)?),
-            _ => None,
-        };
-        self.commit_batch(
-            BatchCause::Payment {
-                stack_id: stack.id,
-                player: stack.controller,
-            },
-            group,
-        )?;
-        let entry = self
-            .rules_mut()
-            .stack
-            .last_mut()
-            .ok_or("missing sacrifice invocation")?;
-        if let Some(fact) = fact {
-            entry.sacrificed = Some(fact);
-        } else {
-            entry.sacrificed_set = selected.to_vec();
-        }
-        Ok(())
-    }
-
     pub(super) fn sacrifice_request(&self) -> Result<Option<Decision<Rules>>, String> {
         Ok(match &self.state.rules.frame {
             Frame::SacrificeCost { cast } => {
@@ -252,32 +190,38 @@ impl RulesTxn {
         self.validate_fact_identity(fact)
     }
 
+    /// Only the printed additional sacrifice supplies a spell's CostResult
+    /// (CR 118.8, 601.2h). A graveyard-only term has its own selected set.
+    pub(super) fn records_sacrificed_cost_object(
+        &self,
+        entry: &StackInstance,
+    ) -> Result<bool, String> {
+        Ok(match entry.kind {
+            StackKind::Spell => self.program_for(entry)?.printed_sacrifice().is_some(),
+            StackKind::Activated { .. } => true,
+            _ => false,
+        })
+    }
+
     pub(super) fn validate_sacrifice_state(&self) -> Result<(), String> {
         for e in &self.state.rules.stack {
+            let count = self
+                .invocation_sacrifice(e)
+                .map_or(0, |(_, count, _)| count);
+            let cost_object = count == 1 && self.records_sacrificed_cost_object(e)?;
+            let complete = self.stack_entry_complete(e);
             if let Some(f) = &e.sacrificed {
-                // CR 707.10: a copy can read an original paid object whose
-                // controller is different from the copier.
-                if (f.controller != e.controller && !self.is_spell_copy(e))
-                    || (!matches!(e.kind, StackKind::Activated { .. })
-                        && self.invocation_sacrifice(e).is_none())
-                {
+                // CR 707.10: copies retain the paid object of the original.
+                if !cost_object || (f.controller != e.controller && !self.is_spell_copy(e)) {
                     return Err("snapshot sacrificed cost facts invariant".into());
                 }
                 self.validate_sacrificed_fact(f)?;
             }
-            let count = self
-                .invocation_sacrifice(e)
-                .map_or(0, |(_, count, _)| count);
-            if self.stack_entry_complete(e) && count == 1 && e.sacrificed.is_none() {
+            if complete && cost_object && e.sacrificed.is_none() {
                 return Err("snapshot missing sacrifice cost facts".into());
             }
-            let expected = if count > 1 && self.stack_entry_complete(e) {
-                count
-            } else {
-                0
-            };
+            let expected = if !cost_object && complete { count } else { 0 };
             if u32::try_from(e.sacrificed_set.len()) != Ok(expected)
-                || count > 1 && e.sacrificed.is_some()
                 || !e.sacrificed_set.windows(2).all(|w| w[0] < w[1])
             {
                 return Err("snapshot fixed sacrifice cost facts".into());
