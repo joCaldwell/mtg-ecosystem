@@ -69,6 +69,8 @@ enum Kind {
         path: String,
         step: PaymentStep,
         unless: bool,
+        /// The reading sentence's printed decider; `None` is "you".
+        decider: Option<String>,
     },
     UnlessPays {
         path: String,
@@ -119,12 +121,14 @@ pub(super) fn peel(effects: Vec<ast::Sentence>) -> Result<Peeled, Failure> {
     // The printed optional payment an "if you do/don't" sentence reads.
     let mut payment = None;
     while let Some((index, sentence)) = printed.next() {
-        if let Some((step, unless)) = paid_sentence(&sentence, printed.peek().map(|(_, next)| next))
+        if let Some((step, unless, named)) =
+            paid_sentence(&sentence, printed.peek().map(|(_, next)| next))
         {
             payment = Some(Kind::Pays {
                 path: format!("/effects/{index}/steps/0"),
                 step,
                 unless,
+                decider: named.then(|| format!("/effects/{}/condition/who", index + 1)),
             });
             continue;
         }
@@ -221,12 +225,13 @@ fn private_selection(effects: &[ast::Sentence]) -> bool {
 fn paid_sentence(
     sentence: &ast::Sentence,
     next: Option<&ast::Sentence>,
-) -> Option<(PaymentStep, bool)> {
+) -> Option<(PaymentStep, bool, bool)> {
     let next = next?;
-    let unless = match next.condition.as_deref()? {
-        ast::Condition::YouDo(_) => false,
-        ast::Condition::YouDont(_) => true,
-        _ => return None,
+    let (who, outcome) = decision_read(next.condition.as_deref()?)?;
+    let unless = match outcome {
+        ast::PlayerFilterPrecedingAction::Performed => false,
+        ast::PlayerFilterPrecedingAction::NotPerformed => true,
+        ast::PlayerFilterPrecedingAction::Unable => return None,
     };
     if next.condition_kind != Some(ast::SentenceConditionKind::If)
         || next.condition_position.is_some()
@@ -257,19 +262,24 @@ fn paid_sentence(
         {
             PaymentStep::Pay(pay.clone())
         }
-        // CR 608.2c: "Sacrifice a creature. If you do": the sentence
-        // performs on whether the mandatory sacrifice was performed.
+        // CR 608.2c, 701.21a: "[Player] sacrifices a creature [of their
+        // choice]. If [they] do": the sentence performs on whether the
+        // mandatory sacrifice was performed.
         ast::Effect::Sacrifice(sacrifice)
             if (sacrifice.optional.is_some() || !unless)
+                && sacrifice
+                    .chosen_by
+                    .as_deref()
+                    .is_none_or(|chooser| chooser == sacrifice.who.as_ref())
                 && step
-                    .first_unread_field(&["who", "optional", "decidedBy", "what"])
+                    .first_unread_field(&["who", "optional", "decidedBy", "what", "chosenBy"])
                     .is_none() =>
         {
             PaymentStep::Sacrifice(sacrifice.clone())
         }
         _ => return None,
     };
-    Some((step, unless))
+    Some((step, unless, who.is_some()))
 }
 
 /// Append one typed printed step's core steps, recording its choice.
@@ -500,10 +510,12 @@ impl Site<'_> {
                     Some(path) => self.player(path)?,
                     None => PlayerExpr::you(self.context),
                 };
-                // CR 800.4a, 800.4g: a departed chooser who would search
-                // or shuffle only their own library has none left, so any
-                // reassigned choice performs nothing.
-                if !chooser.is_you() && !own_library(&node, &chooser) {
+                // CR 608.2d: one named player decides; the kernel checker
+                // admits who (`kir::check`, optional chooser). CR 800.4a,
+                // 800.4g: a departed chooser who would search or shuffle
+                // only their own library has none left, so any reassigned
+                // choice performs nothing.
+                if !matches!(chooser, PlayerExpr::Is { .. }) && !own_library(&node, &chooser) {
                     return reject("optional_chooser");
                 }
                 // CR 608.2d, 402.3: "you may put/return [cards] from your
@@ -527,19 +539,29 @@ impl Site<'_> {
                 }
                 Node::Optional { chooser, node }
             }
-            Kind::Pays { path, step, unless } => {
+            Kind::Pays {
+                path,
+                step,
+                unless,
+                decider,
+            } => {
+                // CR 608.2d, 118.12: the payer decides; a separately printed
+                // chooser, and the reading sentence's decider, name the same
+                // player.
                 let payer = self.player(&format!("{path}/who"))?;
                 let decided_by = match step {
                     PaymentStep::Pay(pay) => pay.decided_by.as_deref(),
                     PaymentStep::Sacrifice(sacrifice) => sacrifice.decided_by.as_deref(),
                 };
-                let chooser = if decided_by.is_some() {
-                    self.player(&format!("{path}/decidedBy"))?
-                } else {
-                    PlayerExpr::you(self.context)
-                };
-                if chooser != payer {
+                if decided_by.is_some() && self.player(&format!("{path}/decidedBy"))? != payer {
                     return reject("payment_shape");
+                }
+                let reader = match decider {
+                    Some(path) => self.player(path)?,
+                    None => PlayerExpr::you(self.context),
+                };
+                if reader != payer {
+                    return reject("decision_player");
                 }
                 let payment = match step {
                     PaymentStep::Pay(pay) => {
@@ -821,6 +843,42 @@ impl Site<'_> {
 
     /// The printed conditions only a resolving instruction reads, at any
     /// level of the condition printed at `top`.
+    /// CR 118.12: "if [player] does / doesn't / can't" reads the decision
+    /// the one earlier decision step of this instruction recorded
+    /// (`block_account::decisions_linked` ties it to the preceding
+    /// sentence), and only that step's own decider may be named. "Doesn't"
+    /// is any other record: declined, or unable.
+    fn decision(
+        &self,
+        path: &str,
+        top: &str,
+        (who, outcome): (Option<&ast::PlayerRef>, ast::PlayerFilterPrecedingAction),
+        siblings: Option<&[Node]>,
+        uses_result: &std::cell::Cell<bool>,
+    ) -> Result<Cond, Failure> {
+        let step = (path == top)
+            .then(|| siblings.and_then(decision_step))
+            .flatten()
+            .ok_or_else(|| unsupported("compose.control", "decision_step"))?;
+        let decider = match who {
+            Some(_) => self.player(&format!("{path}/who"))?,
+            None => PlayerExpr::you(self.context),
+        };
+        if siblings.and_then(|nodes| decider_of(&nodes[step as usize])) != Some(&decider) {
+            return reject("decision_player");
+        }
+        uses_result.set(true);
+        use ast::PlayerFilterPrecedingAction as O;
+        let is = |is| Cond::Decision { step, is };
+        Ok(match outcome {
+            O::Performed => is(kir::StepDecision::Accepted),
+            O::NotPerformed => Cond::Not {
+                condition: Box::new(is(kir::StepDecision::Accepted)),
+            },
+            O::Unable => is(kir::StepDecision::Unable),
+        })
+    }
+
     fn leaf(
         &self,
         path: &str,
@@ -830,6 +888,9 @@ impl Site<'_> {
         uses_result: &std::cell::Cell<bool>,
     ) -> Result<Option<Cond>, Failure> {
         use ast::Condition as C;
+        if let Some(read) = decision_read(condition) {
+            return self.decision(path, top, read, siblings, uses_result).map(Some);
+        }
         // CR 601.2, 702.33d: this spell's committed cast: its phase and the
         // mana spent on it.
         // CR 608.2c, 707.10. The Time Spiral Remastered release notes,
@@ -976,29 +1037,6 @@ impl Site<'_> {
                 kir::HistoryQuery::paid_cost(mtg_contracts::KICKER_COST)
                     .compare(Cmp::AtLeast, 1.into())
             }
-            // CR 118.12: "if you do/don't" reads the decision the one
-            // earlier decision step of this instruction recorded
-            // (`block_account::decisions_linked` ties it to the preceding
-            // sentence's one optional action). "Doesn't" is any other
-            // record: declined, or unable to start.
-            C::YouDo(_) | C::YouDont(_) if path == top => {
-                let Some(step) = siblings.and_then(decision_step) else {
-                    return reject("you_do");
-                };
-                uses_result.set(true);
-                let does = Cond::Decision {
-                    step,
-                    is: kir::StepDecision::Accepted,
-                };
-                if matches!(condition, C::YouDo(_)) {
-                    does
-                } else {
-                    Cond::Not {
-                        condition: Box::new(does),
-                    }
-                }
-            }
-            C::YouDo(_) | C::YouDont(_) => return reject("you_do"),
             _ => return Ok(None),
         }))
     }
@@ -1060,6 +1098,31 @@ fn decision_step(siblings: &[Node]) -> Option<u32> {
     kir::records_decision(last)
         .then(|| u32::try_from(siblings.len() - 1).ok())
         .flatten()
+}
+
+/// The one player who makes a decision step's decision: its chooser or
+/// payer (CR 118.12, 608.2d).
+fn decider_of(node: &Node) -> Option<&PlayerExpr> {
+    match node {
+        Node::Optional { chooser, .. } => Some(chooser),
+        Node::IfPays { payer, .. } | Node::UnlessPays { payer, .. } => Some(payer),
+        _ => None,
+    }
+}
+
+/// CR 118.12: "If [player] does / doesn't / can't": the printed decider
+/// (`None` is "you") and the outcome the sentence reads. The one reading of
+/// every decision condition.
+pub(crate) fn decision_read(
+    condition: &ast::Condition,
+) -> Option<(Option<&ast::PlayerRef>, ast::PlayerFilterPrecedingAction)> {
+    use ast::PlayerFilterPrecedingAction as O;
+    match condition {
+        ast::Condition::YouDo(_) => Some((None, O::Performed)),
+        ast::Condition::YouDont(_) => Some((None, O::NotPerformed)),
+        ast::Condition::PrecedingAction(read) => Some((Some(&read.who), read.outcome)),
+        _ => None,
+    }
 }
 
 /// A body whose every verb searches or shuffles `player`'s own library.

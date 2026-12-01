@@ -155,7 +155,11 @@ pub(crate) fn each_other_player(player: &ast::PlayerRef) -> bool {
 
 fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
     match who {
-        ast::PlayerRef::ThatPlayer(_) if let Some(player) = referent::player(cx, who)? => {
+        // CR 608.2c: "that player" or "they" the account resolved to a
+        // target player or a target's controller or owner.
+        ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::They(_)
+            if let Some(player) = referent::player(cx, who)? =>
+        {
             Ok(player)
         }
         ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::They(_) => {

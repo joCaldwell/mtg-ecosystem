@@ -141,10 +141,11 @@ impl<'a> Paths<'a> {
             format!("{mode}/effects/{sentence}/steps/{}", step - 1)
         } else {
             let own = self.sentence(&format!("{mode}/effects/{sentence}"))?;
-            if !matches!(
-                own.condition.as_deref(),
-                None | Some(ast::Condition::YouDo(_))
-            ) {
+            // CR 118.12: unconditional, or "if you do".
+            if !own.condition.as_deref().is_none_or(|condition| {
+                crate::compose::control::decision_read(condition)
+                    == Some((None, ast::PlayerFilterPrecedingAction::Performed))
+            }) {
                 return None;
             }
             let prior = format!("{mode}/effects/{}", sentence.checked_sub(1)?);

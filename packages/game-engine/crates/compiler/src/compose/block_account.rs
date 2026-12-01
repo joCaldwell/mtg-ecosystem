@@ -1008,6 +1008,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::OpponentCount(_)
             | C::Pays(_)
             | C::PlayerActionHistory(_)
+            | C::PrecedingAction(_)
             | C::Remains(_)
             | C::Status(_)
             | C::WasCast(_)
@@ -1433,18 +1434,22 @@ fn in_scope(at: &str, path: &str) -> bool {
 /// you do" after a bare mandatory sacrifice ("Sacrifice a creature. If you
 /// do, ...") refers to whether that sacrifice was performed.
 fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
+    use ast::PlayerFilterPrecedingAction as O;
     paths.nodes().all(|(path, node)| {
         let ast::AbilityNode::Sentence(sentence) = node else {
             return true;
         };
-        let decision = matches!(
-            sentence.condition.as_deref(),
-            Some(ast::Condition::YouDo(_) | ast::Condition::YouDont(_))
-        );
+        let Some((who, outcome)) = sentence
+            .condition
+            .as_deref()
+            .and_then(super::control::decision_read)
+        else {
+            return true;
+        };
         let Some((list, index)) = path.rsplit_once('/') else {
             return true;
         };
-        if !decision || !(list == "/effects" || list.ends_with("/effects")) {
+        if !(list == "/effects" || list.ends_with("/effects")) {
             return true;
         }
         let Some(prior) = index
@@ -1456,8 +1461,8 @@ fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
             return false;
         };
         let ast::Sentence {
-            condition: None,
-            condition_kind: None,
+            condition,
+            condition_kind,
             condition_position: None,
             otherwise: None,
             bindings: None,
@@ -1467,20 +1472,36 @@ fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
         else {
             return false;
         };
-        let performed = matches!(
-            (sentence.condition.as_deref(), steps.as_slice()),
-            (Some(ast::Condition::YouDo(_)), [ast::Effect::Sacrifice(sacrifice)])
-                if sacrifice.optional.is_none() && matches!(*sacrifice.who, ast::PlayerRef::You(_))
+        let optional = steps
+            .iter()
+            .filter(|step| step.modifiers().optional)
+            .count();
+        // CR 118.12a: "[X] unless [player] pays [cost]" records whether
+        // that player paid.
+        let unless_pays = matches!(
+            (condition.as_deref(), condition_kind),
+            (Some(ast::Condition::Pays(_)), Some(ast::SentenceConditionKind::Unless))
         );
-        (performed
-            || steps
-                .iter()
-                .filter(|step| step.modifiers().optional)
-                .count()
-                == 1)
-            && steps
-                .iter()
-                .all(|step| step.modifiers().decided_by.is_none())
+        if condition.is_some() && !unless_pays {
+            return false;
+        }
+        // CR 608.2c, 701.21a: whether a mandatory sacrifice was performed.
+        let performed = outcome == O::Performed
+            && matches!(steps.as_slice(), [ast::Effect::Sacrifice(sacrifice)]
+                if sacrifice.optional.is_none());
+        // CR 608.2d: the decision's one decider; the reading sentence names
+        // that player (resolved where it lowers).
+        let decider = steps.iter().all(|step| {
+            step.modifiers()
+                .decided_by
+                .is_none_or(|_| who.is_some())
+        });
+        decider
+            && if unless_pays {
+                optional == 0
+            } else {
+                performed || optional == 1
+            }
     })
 }
 
