@@ -485,7 +485,7 @@ impl Site<'_> {
                 return reject("self_replacement_instructions");
             }
             return Ok(Node::If {
-                condition: self.condition(path, &self.printed_condition(path)?)?,
+                condition: self.condition(path, &self.printed_condition(path)?, None)?,
                 then: Box::new(replacement),
                 otherwise: Some(Box::new(original)),
             });
@@ -580,30 +580,7 @@ impl Site<'_> {
             },
             Kind::Condition { path, unless } => {
                 let printed = self.printed_condition(path)?;
-                let condition = if let ast::Condition::Count(count) = &printed {
-                    let Some((family, filter)) = crate::rules::card_result::card_result(&count.of)?
-                    else {
-                        return reject("count_condition");
-                    };
-                    let producer = crate::rules::card_result::producer(siblings, family)?;
-                    let step = u32::try_from(producer)
-                        .map_err(|_| invalid("compose.control", "step index overflow"))?;
-                    let (cmp, value) = compare_fixed(&count.comparison)?;
-                    *uses_result = true;
-                    Cond::Compare {
-                        left: kir::Amount::Count {
-                            set: SetExpr::Result {
-                                step,
-                                filter,
-                                destination: None,
-                            },
-                        },
-                        cmp,
-                        right: kir::Amount::Fixed { value },
-                    }
-                } else {
-                    self.condition(path, &printed)?
-                };
+                let condition = self.condition(path, &printed, Some((siblings, uses_result)))?;
                 Node::If {
                     condition: if *unless {
                         Cond::Not {
@@ -662,9 +639,72 @@ impl Site<'_> {
         Ok(())
     }
 
-    /// CR 608.2c, 109.5: a board condition the continuation reads.
-    fn condition(&self, path: &str, condition: &ast::Condition) -> Result<Cond, Failure> {
+    /// CR 608.2c: a resolving "if", lowered by the one condition lowerer
+    /// ([`super::condition::lower`]) at this block's resolution site and
+    /// admitted by the kernel checker's [`kir::CondSite::Resolution`].
+    /// `result` is the instruction's earlier steps, where a printed count
+    /// may read an earlier card result, and whether it does.
+    fn condition(
+        &self,
+        path: &str,
+        printed: &ast::Condition,
+        result: Option<(&[Node], &mut bool)>,
+    ) -> Result<Cond, Failure> {
+        let used = std::cell::Cell::new(false);
+        let siblings = result.as_ref().map(|(siblings, _)| *siblings);
+        let leaf = |at: &str, clause: &ast::Condition| self.leaf(at, path, clause, siblings, &used);
+        let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| match controller {
+            Some(player) => self.controlled(player, filter),
+            None => reject("count_condition"),
+        };
+        let resolved = |at: &str| {
+            self.resolution
+                .control_player(self.index, self.typed, at, self.context)
+        };
+        // CR 608.2h: "it" is the announced card an earlier instruction may
+        // have moved. Moved objects and step results are E1's (S1).
+        let object = |at: &str, what: &ast::ObjectRef| -> Result<Ref, Failure> {
+            if !matches!(what, ast::ObjectRef::It(_)) {
+                return reject("condition:is_filter");
+            }
+            let slot = self
+                .resolution
+                .target_slot_at(self.index, at)?
+                .ok_or_else(|| unsupported("compose.control", "unbound_previous_card"))?;
+            Ok(Ref::Target { slot })
+        };
+        let site = super::condition::Site {
+            you: PlayerExpr::you(self.context),
+            resolved: Some(&resolved),
+            event_player: None,
+            set: &set,
+            amount: &|_| reject("condition:compare"),
+            reject: &|what| unsupported("compose.control", format!("condition:{what}")),
+            object: Some(&object),
+            committed: super::condition::Committed::Unnamed,
+            turn_history: false,
+            leaf: Some(&leaf),
+        };
+        let condition = super::condition::lower(&site, path, printed)?;
+        if let Some((_, uses_result)) = result {
+            *uses_result |= used.get();
+        }
+        Ok(condition)
+    }
+
+    /// The printed conditions only a resolving instruction reads, at any
+    /// level of the condition printed at `top`.
+    fn leaf(
+        &self,
+        path: &str,
+        top: &str,
+        condition: &ast::Condition,
+        siblings: Option<&[Node]>,
+        uses_result: &std::cell::Cell<bool>,
+    ) -> Result<Option<Cond>, Failure> {
         use ast::Condition as C;
+        // CR 601.2, 702.33d: this spell's committed cast: its phase and the
+        // mana spent on it.
         // CR 608.2c, 707.10. The Time Spiral Remastered release notes,
         // Return to Dust entry, confirm the cast phase controls resolution
         // and leaves the second announced target intact, including on copies.
@@ -673,41 +713,41 @@ impl Site<'_> {
             && let Some(check) =
                 super::turn_facts::spell_cast(condition, kir::HistoryWindow::CommittedCast)
         {
-            return Ok(check.query.compare(check.cmp, check.value));
+            return Ok(Some(check.query.compare(check.cmp, check.value)));
         }
-        match condition {
-            C::Not(clause) => Ok(Cond::Not {
-                condition: Box::new(self.condition(&format!("{path}/of"), &clause.of)?),
-            }),
-            C::Conditions(clause) => {
-                let any = clause.condition == ast::ConditionConditionsCondition::AnyOf;
-                if clause.conditions.len() < 2 {
-                    return reject(if any { "any_of_shape" } else { "all_of_shape" });
+        Ok(Some(match condition {
+            // CR 608.2c: a printed count of an earlier card result reads
+            // that step's objects.
+            C::Count(count) if path == top && siblings.is_some() => {
+                let Some((family, filter)) = crate::rules::card_result::card_result(&count.of)?
+                else {
+                    return reject("count_condition");
+                };
+                let producer =
+                    crate::rules::card_result::producer(siblings.expect("guarded"), family)?;
+                let step = u32::try_from(producer)
+                    .map_err(|_| invalid("compose.control", "step index overflow"))?;
+                let (cmp, value) = compare_fixed(&count.comparison)?;
+                uses_result.set(true);
+                Cond::Compare {
+                    left: kir::Amount::Count {
+                        set: SetExpr::Result {
+                            step,
+                            filter,
+                            destination: None,
+                        },
+                    },
+                    cmp,
+                    right: kir::Amount::Fixed { value },
                 }
-                let conditions = clause
-                    .conditions
-                    .iter()
-                    .enumerate()
-                    .map(|(i, item)| {
-                        let condition = self.condition(&format!("{path}/conditions/{i}"), item)?;
-                        Ok(if any {
-                            Cond::Not {
-                                condition: Box::new(condition),
-                            }
-                        } else {
-                            condition
-                        })
-                    })
-                    .collect::<Result<_, Failure>>()?;
-                let all = Cond::All { conditions };
-                Ok(if any {
-                    Cond::Not {
-                        condition: Box::new(all),
-                    }
-                } else {
-                    all
-                })
             }
+            // CR 601.2i, 602.2b: "you've cast a spell from a graveyard" and
+            // "activated an ability of a card in a graveyard" this turn.
+            // Temporary resolution-only reads: `turn_facts` doesn't read
+            // graveyard origin, and folding them there would admit them at
+            // trigger and activation sites. Owner S3: fold them into
+            // `turn_facts::lower` with witnesses and drop
+            // `condition::Site::turn_history`.
             C::CastCount(clause)
                 if matches!(
                     clause.who.as_ref(),
@@ -723,7 +763,7 @@ impl Site<'_> {
                     return reject("graveyard_history_shape");
                 }
                 let (cmp, value) = compare_fixed(&clause.comparison)?;
-                Ok(kir::HistoryQuery::casts(
+                kir::HistoryQuery::casts(
                     kir::HistoryWindow::Turn,
                     kir::HistoryPlayer::Controller,
                     kir::HistoryCast {
@@ -731,7 +771,7 @@ impl Site<'_> {
                         ..kir::HistoryCast::default()
                     },
                 )
-                .compare(cmp, value))
+                .compare(cmp, value)
             }
             C::PlayerActionHistory(clause)
                 if matches!(clause.who.as_ref(), ast::PlayerRef::You(_))
@@ -754,54 +794,14 @@ impl Site<'_> {
                     return reject("graveyard_history_shape");
                 }
                 let (cmp, value) = compare_fixed(&clause.comparison)?;
-                Ok(kir::HistoryQuery::count(
+                kir::HistoryQuery::count(
                     kir::HistoryWindow::Turn,
                     kir::HistoryEvent::Activate {
                         from: kir::HistoryZone::Graveyard,
                     },
                     kir::HistoryPlayer::Controller,
                 )
-                .compare(cmp, value))
-            }
-            // CR 608.2h: "if it was a creature card" reads the announced
-            // graveyard incarnation, even after the preceding exile.
-            C::IsFilter(clause)
-                if clause.time.is_some()
-                    && matches!(clause.what.as_ref(), ast::ObjectRef::It(_))
-                    && clause.filter.cls == Some(ast::ObjectFilterCls::Card)
-                    && clause
-                        .filter
-                        .types
-                        .as_deref()
-                        .is_some_and(|types| types == ["creature"])
-                    && present_fields(&clause.filter) == ["types", "cls"] =>
-            {
-                let slot = self
-                    .resolution
-                    .target_slot_at(self.index, &format!("{path}/what"))?
-                    .ok_or_else(|| unsupported("compose.control", "unbound_previous_card"))?;
-                Ok(Cond::Satisfies {
-                    object: Ref::Target { slot },
-                    filter: kir::Pred(vec![kir::Atom::Type {
-                        kind: CardKind::Creature,
-                    }]),
-                })
-            }
-            C::Control(clause) if clause.time.is_none() && clause.as_of.is_none() => {
-                let filter = one_object(&clause.what)
-                    .ok_or_else(|| unsupported("compose.control", "control_shape"))?;
-                Ok(Cond::Exists {
-                    set: self.controlled(&format!("{path}/who"), filter)?,
-                })
-            }
-            C::ControlCount(clause) => {
-                let set = self.controlled(&format!("{path}/who"), &clause.of)?;
-                let (cmp, value) = compare_fixed(&clause.comparison)?;
-                Ok(Cond::Compare {
-                    left: kir::Amount::Count { set },
-                    cmp,
-                    right: kir::Amount::Fixed { value },
-                })
+                .compare(cmp, value)
             }
             // CR 702.33d: "if this spell was kicked" reads the spell's own
             // declared kicker cost.
@@ -812,20 +812,20 @@ impl Site<'_> {
                     && clause.comparison.op == ast::ComparisonOp::Ge
                     && is_one(&clause.comparison.value) =>
             {
-                Ok(kir::HistoryQuery::paid_cost(mtg_contracts::KICKER_COST)
-                    .compare(Cmp::AtLeast, 1.into()))
+                kir::HistoryQuery::paid_cost(mtg_contracts::KICKER_COST)
+                    .compare(Cmp::AtLeast, 1.into())
             }
-            C::YouDo(_) | C::YouDont(_) => reject("you_do"),
-            other => Err(unsupported(
-                "compose.control",
-                format!("condition:{}", variant(other)),
-            )),
-        }
+            C::YouDo(_) | C::YouDont(_) => return reject("you_do"),
+            _ => return Ok(None),
+        }))
     }
 
-    /// The permanents the player at `who` controls matching `filter`.
-    fn controlled(&self, who: &str, filter: &ast::ObjectFilter) -> Result<SetExpr, Failure> {
-        let player = self.player(who)?;
+    /// The permanents `player` controls matching `filter`: "you" only.
+    fn controlled(
+        &self,
+        player: PlayerExpr,
+        filter: &ast::ObjectFilter,
+    ) -> Result<SetExpr, Failure> {
         if !player.is_you() {
             return reject("controller");
         }
