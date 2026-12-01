@@ -144,7 +144,7 @@ npm run engine:decks -- play "Jo's Cascade" 0
 npm run engine:decks -- bench SIM --bulk-artifact DIR --manifest-sha SHA --pod-decks A.json --swap SLOT:REMOVE:ADD --blocks 8 --out NEW_DIR
 ```
 
-`coverage` is a diagnostic; it does not choose work. The capability lead owns the
+`coverage` is a diagnostic; it does not choose work. The planner owns the
 blocker/concept taxonomy and the all-blocker probe on merged main
 ([measurement](game-engine-rework.md#measurement)); it is a diagnostic, not a
 per-PR metric. `stage` admits four copies of a
@@ -164,7 +164,7 @@ directory in the cache. Use it to find example cards; never paste its numbers
 into a PR body as evidence. Base runs are cached
 by `--cache` and built in the shared sweep-baseline target.
 Concepts come from [blocker-concepts.tsv](../scripts/blocker-concepts.tsv), which
-only the lead and probe owner edit. Codes no row matches count as `unlabelled`,
+only the planner edits. Codes no row matches count as `unlabelled`,
 and `compare.md` reports unlabelled instances added, so a renamed code shows as
 removed and unlabelled rather than as progress. Unblock counts are upper bounds:
 the probe sees only the first lowering failure within a sentence.
