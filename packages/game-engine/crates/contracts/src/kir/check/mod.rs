@@ -2377,22 +2377,24 @@ impl ResolutionScope for Walk<'_, '_> {
         }
     }
 
-    /// CR 400.7, 608.2h, 712.8a: an announced graveyard card's printed
-    /// type, read even after an earlier instruction moved it; the core
-    /// reader reads exactly this (`engine::condition`). Moved objects and
-    /// step results are E1's (S1).
+    /// CR 400.7, 608.2h, 712.8a: an announced object, read as it is now or,
+    /// once an earlier instruction moved it, as it last existed; the core
+    /// reader reads exactly this (`engine::condition`).
     fn object(&self, object: &Ref, filter: &Pred) -> Result<(), KirError> {
         match object {
             Ref::Target { slot }
                 if matches!(
                     self.domain(*slot)?,
-                    TargetDomain::GraveyardCard { .. }
+                    TargetDomain::BattlefieldPermanent
+                        | TargetDomain::ControlledBattlefieldPermanent
+                        | TargetDomain::BattlefieldCreature
+                        | TargetDomain::ControlledBattlefieldCreature
+                        | TargetDomain::BlockingBattlefieldCreature
+                        | TargetDomain::CreatureOrPlaneswalker
+                        | TargetDomain::GraveyardCard { .. }
                         | TargetDomain::OwnGraveyardCard
                         | TargetDomain::OwnGraveyardCreatureCard
-                ) && filter.0.as_slice()
-                    == [Atom::Type {
-                        kind: CardKind::Creature,
-                    }] =>
+                ) && super::condition::object_facts_pred(filter) =>
             {
                 Ok(())
             }

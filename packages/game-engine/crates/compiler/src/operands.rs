@@ -779,6 +779,15 @@ pub(crate) fn lower_filter(filter: &ast::ObjectFilter, context: Context) -> Resu
     lower_filter_for(filter, PlayerExpr::you(context), false)
 }
 
+/// CR 608.2h: a board filter one bound object is tested against, as it is
+/// now or as it last existed; "you" is the reading site's controller.
+pub(crate) fn lower_object_filter(
+    filter: &ast::ObjectFilter,
+    you: PlayerExpr,
+) -> Result<Pred, Failure> {
+    lower_filter_for(filter, you, false)
+}
+
 fn lower_filter_for(
     filter: &ast::ObjectFilter,
     you: PlayerExpr,
