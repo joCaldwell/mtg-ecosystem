@@ -1329,7 +1329,8 @@ impl RulesTxn {
         // Dependencies of project_visible_object, its derived characteristics and
         // ability restrictions: the physical card/token definitions, entry copies
         // and back faces above; the object incarnation and its dirty chunk; active
-        // effects, stack, turn number, mana uses, and combat below.
+        // effects, stack, turn number, mana uses, combat and the designation
+        // holders a static condition reads (CR 725.3) below.
         // Static sources can read other permanents, so a dirty board with a static
         // source in either revision or an active effect invalidates the whole layer.
         // Reusing a viewer row also requires unchanged viewer knowledge, the same
@@ -1343,6 +1344,7 @@ impl RulesTxn {
                     && Shared::same(&rules.stack, &old.rules.stack)
                     && rules.turn.number == old.rules.turn.number
                     && rules.active == old.rules.active
+                    && rules.monarch == old.rules.monarch
                     && rules.mana_ability_uses == old.rules.mana_ability_uses
                     && rules.combat == old.rules.combat
                     && (dirty.as_ref().is_some_and(BTreeSet::is_empty)

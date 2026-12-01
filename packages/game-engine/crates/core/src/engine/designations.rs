@@ -64,14 +64,20 @@ fn program(verb: Verb) -> SpellProgram {
 }
 
 impl RulesTxn {
+    /// CR 725.1, 725.4: the player holding `designation`, if any. A player
+    /// who leaves the game passes it on first, so a holder is always live.
+    pub(super) fn designation_holder(&self, designation: PlayerDesignation) -> Option<PlayerId> {
+        match designation {
+            PlayerDesignation::Monarch => self.state.rules.monarch,
+        }
+    }
+
     fn set_designated_player(
         &mut self,
         designation: PlayerDesignation,
         next: Option<PlayerId>,
     ) -> Result<(), String> {
-        let previous = match designation {
-            PlayerDesignation::Monarch => self.state.rules.monarch,
-        };
+        let previous = self.designation_holder(designation);
         if previous == next {
             return Ok(());
         }

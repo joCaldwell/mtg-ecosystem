@@ -336,6 +336,20 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
                 },
             }
         }
+        // CR 725.3: "you're the monarch", "an opponent is the monarch",
+        // "there is no monarch". Only the monarch has state; the other
+        // designations reject until theirs exists.
+        C::Designation(held) => {
+            let ast::ConditionDesignation { who, designation } = held.as_ref();
+            let designation = match designation {
+                ast::PlayerDesignation::Monarch => kir::PlayerDesignation::Monarch,
+                other => return Err(reject(&format!("designation:{}", other.as_str()))),
+            };
+            Cond::Designated {
+                designation,
+                players: designation_players(site, &format!("{path}/who"), who)?,
+            }
+        }
         // CR 110.5, 506.4: the source's tap or combat status.
         C::Status(status) => source(kir::Pred(vec![
             source_status(status).ok_or_else(|| reject("status"))?,
@@ -632,6 +646,27 @@ fn player(site: &Site<'_>, path: &str, who: &ast::PlayerRef) -> Result<PlayerExp
         require(site, resolved(path)? == Some(lowered.clone()), "player")?;
     }
     Ok(lowered)
+}
+
+/// CR 725.3: the players a designation read tests. "an opponent" and "a
+/// player" ask whether some member holds it, which is membership in the
+/// domain; that reading is local to this leaf. "each ..." rejects: for a
+/// designation several players can hold (CR 702.131c, 702.195b) it means all
+/// of them do.
+fn designation_players(
+    site: &Site<'_>,
+    path: &str,
+    who: &ast::PlayerRef,
+) -> Result<PlayerExpr, Failure> {
+    match who {
+        ast::PlayerRef::AnOpponent(_) => Ok(PlayerExpr::EachOpponent),
+        ast::PlayerRef::APlayer(_) => Ok(PlayerExpr::EachPlayer),
+        ast::PlayerRef::EachOpponent(_) | ast::PlayerRef::EachPlayer(_) => {
+            Err((site.reject)("designation:each"))
+        }
+        ast::PlayerRef::You(_) | ast::PlayerRef::ThatPlayer(_) => player(site, path, who),
+        _ => Err((site.reject)("player")),
+    }
 }
 
 /// CR 506.4, 110.5: the source's current combat or tap status.
