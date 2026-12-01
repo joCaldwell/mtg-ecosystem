@@ -30,6 +30,9 @@ pub enum EvaluatedVerb {
     Shuffle,
     PartitionLibrary,
     CapturedPrefix,
+    /// CR 611.2c: a resolved continuous effect. Its step result is the set
+    /// it captured; the evaluator does not perform it.
+    Continuous,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -195,6 +198,19 @@ const BATTLEFIELD_SUBJECTS: OperandSlot = OperandSlot {
     ],
     quantity: None,
     absent: Absent::SkipMember,
+};
+
+/// CR 608.2c, 611.2c: tap and untap also read the set the immediately
+/// preceding continuous step captured ("untap them").
+const TAP_SUBJECTS: OperandSlot = OperandSlot {
+    accepts: &[
+        OperandClass::Source,
+        OperandClass::Attached,
+        OperandClass::Target,
+        OperandClass::Measure,
+        OperandClass::StepResult,
+    ],
+    ..BATTLEFIELD_SUBJECTS
 };
 
 pub struct VerbSignature {
@@ -448,14 +464,25 @@ const MOVE: VerbSignature = VerbSignature {
 };
 const TAP_STATUS: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::TapStatus,
-    slots: &[BATTLEFIELD_SUBJECTS],
+    slots: &[TAP_SUBJECTS],
     distribution: Distribution::EachSimultaneous,
     object_result_read: ObjectUse::ActOnLiveIncarnation,
     projections: &[],
 };
 const DESTROY: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Destroy,
+    slots: &[BATTLEFIELD_SUBJECTS],
     ..TAP_STATUS
+};
+/// CR 608.2c, 611.2c: a continuous step's objects are the battlefield
+/// incarnations its effect captured, phased-out permanents excluded
+/// (CR 702.26e). It has no evaluated operands.
+const CONTINUOUS: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::Continuous,
+    slots: &[],
+    distribution: Distribution::EachSimultaneous,
+    object_result_read: ObjectUse::ActOnLiveIncarnation,
+    projections: &[StepRole::Objects],
 };
 const CHANGE_FACE: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::ChangeFace,
@@ -936,7 +963,16 @@ impl Verb {
 /// Stage 1 allows a direct action or a single guarded body.
 pub fn step_producer(node: &Node) -> Option<(&'static VerbSignature, Option<u32>)> {
     let (verb, child) = step_producer_verb(node)?;
-    Some((verb.evaluated()?.0, child))
+    Some((producer_signature(verb)?, child))
+}
+
+/// The signature whose projections a step of `verb` records: an evaluated
+/// verb's, or a continuous effect's captured set.
+pub fn producer_signature(verb: &Verb) -> Option<&'static VerbSignature> {
+    match verb {
+        Verb::Continuous { .. } => Some(&CONTINUOUS),
+        verb => Some(verb.evaluated()?.0),
+    }
 }
 
 pub fn step_producer_verb(node: &Node) -> Option<(&Verb, Option<u32>)> {
