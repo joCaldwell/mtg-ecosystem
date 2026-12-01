@@ -1108,8 +1108,9 @@ export type Verb =
       verb: "sacrifice";
     }
   | {
-      mana: ManaSpec;
       player: PlayerExpr;
+      production: ManaProduction;
+      spend_restriction?: ManaUnitRule | null;
       verb: "add_mana";
     }
   | {
@@ -1312,14 +1313,118 @@ export type Until =
   | "source_leaves"
   | "indefinite";
 /**
+ * CR 106.1, 106.4: the mana added by one resolving instruction.
+ *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "ManaSpec".
+ * via the `definition` "ManaProduction".
  */
-export type ManaSpec = {
-  amount: Amount;
-  color: Color;
-  mana: "color";
-};
+export type ManaProduction =
+  | {
+      mana: "fixed";
+      symbols: Color[];
+    }
+  | {
+      count: Amount;
+      mana: "repeated";
+      symbols: Color[];
+    }
+  | {
+      mana: "bundles";
+      options: Color[][];
+    }
+  | {
+      mana: "any_color";
+    }
+  | {
+      mana: "source_chosen_color";
+    }
+  | {
+      mana: "commander_color";
+    }
+  | {
+      amount: ExactQuantity;
+      colors: Color[];
+      mana: "choose";
+      source_chosen?: boolean;
+    }
+  | {
+      mana: "choose_devotion";
+    }
+  | {
+      colors_only: boolean;
+      controller: ManaLandController;
+      mana: "lands_could_produce";
+    }
+  | {
+      condition: ManaReplacementCondition;
+      mana: "instead";
+      original: ManaProduction;
+      replacement: ManaProduction;
+    };
+/**
+ * Whose lands a "could produce" ability inspects, relative to the mana
+ * ability's controller (CR 109.5, 102.3).
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "ManaLandController".
+ */
+export type ManaLandController = "you" | "opponents";
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "ManaReplacementCondition".
+ */
+export type ManaReplacementCondition =
+  | {
+      condition: Cond;
+      test: "controlled";
+    }
+  | {
+      test: "land_played_this_turn";
+    };
+/**
+ * CR 106.6, 101.2: an effect on the spell the unit was spent to cast.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "ManaSpendEffect".
+ */
+export type ManaSpendEffect =
+  | {
+      effect: "cannot_be_countered";
+      spell: Pred;
+    }
+  | {
+      ability: number;
+      effect: "trigger";
+      origin?: ManaOrigin | null;
+    };
+/**
+ * CR 712.8a,d-f and 715.4: a two-part card has its front (or normal)
+ * characteristics until its back face (or Adventure) is chosen for the
+ * stack or battlefield, or the permanent transforms.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "CardFace".
+ */
+export type CardFace = "front" | "back";
+/**
+ * CR 601.2h, 602.2b, 608.2d: purchases whose cost a mana unit can pay.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "ManaSpendPermit".
+ */
+export type ManaSpendPermit =
+  | {
+      filter: Pred;
+      purchase: "spell";
+    }
+  | {
+      battlefield: boolean;
+      purchase: "activation";
+      source: Pred;
+    }
+  | {
+      purchase: "resolution";
+    };
 /**
  * The zone of its chooser that a [`SearchSpec`] selects from (CR 400.1).
  *
@@ -1436,130 +1541,10 @@ export type PumpDelta =
       negative: boolean;
     };
 /**
- * CR 106.1, 106.4: the mana one resolving mana ability adds.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "ManaProduction".
- */
-export type ManaProduction =
-  | {
-      mana: "fixed";
-      symbols: Color[];
-    }
-  | {
-      color: Color;
-      factor: ExactQuantity;
-      filter: Pred;
-      mana: "counted";
-      zone: ZoneExpr;
-    }
-  | {
-      color: Color;
-      counter: CounterKind;
-      mana: "source_counters";
-    }
-  | {
-      mana: "bundles";
-      options: Color[][];
-    }
-  | {
-      mana: "any_color";
-    }
-  | {
-      mana: "source_chosen_color";
-    }
-  | {
-      mana: "commander_color";
-    }
-  | {
-      amount: ExactQuantity;
-      colors: Color[];
-      mana: "choose";
-      source_chosen?: boolean;
-    }
-  | {
-      mana: "choose_devotion";
-    }
-  | {
-      colors_only: boolean;
-      controller: ManaLandController;
-      mana: "lands_could_produce";
-    }
-  | {
-      condition: ManaReplacementCondition;
-      mana: "instead";
-      original: ManaProduction;
-      replacement: ManaProduction;
-    };
-/**
- * Whose lands a "could produce" ability inspects, relative to the mana
- * ability's controller (CR 109.5, 102.3).
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "ManaLandController".
- */
-export type ManaLandController = "you" | "opponents";
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "ManaReplacementCondition".
- */
-export type ManaReplacementCondition =
-  | {
-      condition: Cond;
-      test: "controlled";
-    }
-  | {
-      test: "land_played_this_turn";
-    };
-/**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "ManaActivationRestriction".
  */
 export type ManaActivationRestriction = "once_each_turn";
-/**
- * CR 106.6, 101.2: an effect on the spell the unit was spent to cast.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "ManaSpendEffect".
- */
-export type ManaSpendEffect =
-  | {
-      effect: "cannot_be_countered";
-      spell: Pred;
-    }
-  | {
-      ability: number;
-      effect: "trigger";
-      origin?: ManaOrigin | null;
-    };
-/**
- * CR 712.8a,d-f and 715.4: a two-part card has its front (or normal)
- * characteristics until its back face (or Adventure) is chosen for the
- * stack or battlefield, or the permanent transforms.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "CardFace".
- */
-export type CardFace = "front" | "back";
-/**
- * CR 601.2h, 602.2b, 608.2d: purchases whose cost a mana unit can pay.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "ManaSpendPermit".
- */
-export type ManaSpendPermit =
-  | {
-      filter: Pred;
-      purchase: "spell";
-    }
-  | {
-      battlefield: boolean;
-      purchase: "activation";
-      source: Pred;
-    }
-  | {
-      purchase: "resolution";
-    };
 /**
  * CR 613.1: the layer a continuous change applies in.
  *
@@ -3019,6 +3004,28 @@ export interface CreatureToken {
   toughness: ExactQuantity;
 }
 /**
+ * CR 106.6: permissions form a disjunction over purchases. A spend effect
+ * applies to the paid spell only when this exact unit pays part of its cost.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "ManaUnitRule".
+ */
+export interface ManaUnitRule {
+  on_spend?: ManaSpendEffect | null;
+  permit: ManaSpendPermit[];
+}
+/**
+ * CR 603.7e: the object whose mana ability produced a unit.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "ManaOrigin".
+ */
+export interface ManaOrigin {
+  card: number;
+  face?: CardFace;
+  incarnation: number;
+}
+/**
  * CR 701.23: what a search looks for and where the found cards go. An
  * empty filter is a search "simply for a quantity of cards": the searcher
  * must find `maximum`, or as many as the library holds (CR 701.23d). With a
@@ -3120,28 +3127,6 @@ export interface ManaAbility {
   riders?: Node[];
   source_block: number;
   spend_restriction?: ManaUnitRule | null;
-}
-/**
- * CR 106.6: permissions form a disjunction over purchases. A spend effect
- * applies to the paid spell only when this exact unit pays part of its cost.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "ManaUnitRule".
- */
-export interface ManaUnitRule {
-  on_spend?: ManaSpendEffect | null;
-  permit: ManaSpendPermit[];
-}
-/**
- * CR 603.7e: the object whose mana ability produced a unit.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "ManaOrigin".
- */
-export interface ManaOrigin {
-  card: number;
-  face?: CardFace;
-  incarnation: number;
 }
 /**
  * CR 615.1, 615.7, 611.2a: a prevention effect a resolving spell or
