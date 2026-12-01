@@ -329,16 +329,31 @@ $SIM catalog extract ARCHIVE.jsonl packages/game-engine/tests/fixtures/provenanc
 $SIM catalog verify ARCHIVE.jsonl packages/game-engine/tests/fixtures/provenance.json
 ```
 
-#### Promote or re-pin R6
+#### Register a cut
 
-**Transitional** until the archive-cut follow-up lands. After reviewing a
-candidate's D0 receipt and producer commit, run
-`sh scripts/promote-archive-cut.sh CANDIDATE D0 --r5 R5 --sim SIM
---producer-revision COMMIT --out NEW_DIR`, adding `--grammar-cut NAME
---previous-r6 PATH` and one `--fixture ORACLE_ID` per witness for a listed grammar
-cut (the same flags promote later R7 cuts over their baseline). The script
-installs fixtures, registry and provenance only if every exact row matches.
-`scripts/compare-archive-cut.py` compares cuts (`d1`, `d2`, `fixtures`).
+`python3 scripts/archive-cut.py` owns cuts. `build NAME` parses the locked
+Oracle snapshot with the committed parser into a new cached file. Use one
+`--fixture ORACLE_ID` per witness and an `mtg-sim` built from the checkout
+before registration.
+
+```sh
+sh scripts/engine-env.sh npm run engine:dev -- build -p mtg-sim --bin mtg-sim
+python3 -B scripts/archive-cut.py build "$CUT"
+python3 -B scripts/archive-cut.py register "$CUT" --fixture "$ORACLE_ID" --sim target/engine/debug/mtg-sim
+python3 -B scripts/archive-cut.py report "$PREVIOUS_ARCHIVE" "oracle-ast-${CUT}.jsonl"
+```
+
+Registration re-runs D0 against the build receipt and runs `catalog extract`
+and `verify --promotion` (the full printed verifier over every row). It then
+adds the new lock entry, input-store copy, registry row, header, compile inputs
+and witness fixtures under `phase1-r7/HEADER/`. The lock's capture date comes
+from the producer commit. Already registered names, archives and headers are
+refused. The newest registered R7 row is the current cut.
+
+The report accepts locked input names or file paths and lists changes in
+status, AST or printed evidence, their top-level ability kinds, and affected
+witness fixtures. It writes `changed-ids.txt` and commands for comparing
+blocker concepts from the checkouts that admit the respective cuts.
 
 #### Rust printed evidence
 

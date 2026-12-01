@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::{EventGroupBy, EventPattern};
 
 fn catalog() -> Catalog {
     FixtureCatalog::Match.get().clone()
@@ -281,5 +282,171 @@ fn natural_pending_trigger_snapshots_reject_rehashed_provenance_forgeries() {
         saved.state = serde_json::from_value(value).unwrap();
         saved.state_sha256 = digest(&saved.state).unwrap();
         assert!(Game::restore(g.prepared.as_ref().clone(), &canonical(&saved).unwrap()).is_err());
+    }
+}
+
+/// Essence Warden's "another creature enters" trigger, grouped by event
+/// (CR 603.2c), as Marneus Calgar's printed grouped entry lowers.
+fn grouped_warden_game(mode: TraceMode) -> Game {
+    let mut catalog = catalog();
+    let definition = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Essence Warden")
+        .unwrap();
+    let trigger = &mut definition.triggered[0];
+    trigger.condition = TriggerCondition::on(EventPattern::Grouped {
+        pattern: Box::new(trigger.condition.pattern().clone()),
+        by: EventGroupBy::Event,
+    });
+    definition.capabilities = definition.requirements();
+    let mut g = Game::with_trace(witness_scenario(catalog, ScenarioConfig::triggers()), mode);
+    let bounce = movement(&g, 5, Zone::Hand { owner: PlayerId(0) });
+    g.commit_batch(BatchCause::Fixture, leaf(bounce)).unwrap();
+    assert!(g.state.rules.pending_triggers.is_empty());
+    g
+}
+fn warden_groups(g: &Game) -> Vec<Vec<EventId>> {
+    g.state
+        .rules
+        .pending_triggers
+        .iter()
+        .filter(|t| [3, 17, 29].contains(&t.source.unwrap().card.0))
+        .map(|t| {
+            let TriggerEventWitness::Grouped {
+                player: None,
+                members,
+            } = &t.witness
+            else {
+                panic!("missing grouped witness: {:?}", t.witness);
+            };
+            members.iter().map(|member| member.id.clone()).collect()
+        })
+        .collect()
+}
+/// Two creatures entering in one simultaneous node: one trigger per Warden,
+/// whose members span the node's two leaf occurrences.
+fn simultaneous_entry(mode: TraceMode) -> Game {
+    let mut g = grouped_warden_game(mode);
+    let occurrences = vec![
+        movement(&g, 4, Zone::Battlefield),
+        movement(&g, 5, Zone::Battlefield),
+    ];
+    g.commit_batch(
+        BatchCause::Fixture,
+        EventGroup::Simultaneous { occurrences },
+    )
+    .unwrap();
+    let groups = warden_groups(&g);
+    assert_eq!(groups.len(), 3);
+    for members in &groups {
+        let paths: Vec<_> = members
+            .iter()
+            .map(|id| id.occurrence.path.clone())
+            .collect();
+        assert_eq!(paths, [vec![0], vec![1]]);
+    }
+    g
+}
+fn restores(g: &Game, mutate: impl Fn(&mut serde_json::Value)) -> bool {
+    let mut value = serde_json::to_value(&g.state).unwrap();
+    let index = g
+        .state
+        .rules
+        .pending_triggers
+        .iter()
+        .position(|t| t.source.unwrap().card == CardId(3))
+        .unwrap();
+    mutate(&mut value["pending_triggers"][index]);
+    let mut saved: Snapshot = strict_read(&g.snapshot().unwrap()).unwrap();
+    saved.state = serde_json::from_value(value).unwrap();
+    saved.state_sha256 = digest(&saved.state).unwrap();
+    // Fixture batches are not replayable inputs, so read the snapshot's
+    // structural admission, which runs before restore's replay comparison.
+    Game::read_snapshot(g.prepared.as_ref().clone(), &canonical(&saved).unwrap()).is_ok()
+}
+
+#[test]
+fn grouped_entry_spanning_simultaneous_occurrences_restores() {
+    for mode in [
+        TraceMode::Off,
+        TraceMode::Compact,
+        TraceMode::Stream,
+        TraceMode::Detailed,
+    ] {
+        let g = simultaneous_entry(mode);
+        assert!(restores(&g, |_| {}));
+        let (restored, _) =
+            Game::read_snapshot(g.prepared.as_ref().clone(), &g.snapshot().unwrap()).unwrap();
+        assert_eq!(restored.state, g.state);
+        assert_eq!(restored.trace(), g.trace());
+    }
+}
+
+#[test]
+fn grouped_restore_refuses_members_outside_one_publication() {
+    let g = simultaneous_entry(TraceMode::Detailed);
+    type Mutation = fn(&mut serde_json::Value);
+    let mutations: Vec<Mutation> = vec![
+        // A same-batch sibling under another parent, or at another depth.
+        |t| t["witness"]["members"][1]["id"]["occurrence"]["path"] = serde_json::json!([1, 0]),
+        |t| t["witness"]["members"][1]["id"]["occurrence"]["path"] = serde_json::json!([0, 0]),
+        // Another batch.
+        |t| {
+            let batch = t["witness"]["members"][1]["id"]["occurrence"]["batch"]
+                .as_u64()
+                .unwrap();
+            t["witness"]["members"][1]["id"]["occurrence"]["batch"] = serde_json::json!(batch - 1)
+        },
+        // A repeated member under a new index.
+        |t| {
+            let mut repeat = t["witness"]["members"][1].clone();
+            repeat["id"]["member"] = serde_json::json!(1);
+            t["witness"]["members"].as_array_mut().unwrap().push(repeat);
+        },
+        // The trigger's event is not its first member's occurrence.
+        |t| t["event"]["path"] = serde_json::json!([1]),
+    ];
+    for mutate in mutations {
+        assert!(!restores(&g, mutate));
+    }
+}
+
+#[test]
+fn grouped_entry_reads_the_entrant_on_the_battlefield_like_ungrouped() {
+    // Collection re-run with the entrant's row moved off the battlefield:
+    // neither the grouped nor the ungrouped matcher admits it.
+    for grouped in [true, false] {
+        let mut g = if grouped {
+            grouped_warden_game(TraceMode::Detailed)
+        } else {
+            let mut g = game();
+            let bounce = movement(&g, 5, Zone::Hand { owner: PlayerId(0) });
+            g.commit_batch(BatchCause::Fixture, leaf(bounce)).unwrap();
+            g
+        };
+        let before = g.fork();
+        let batch = g
+            .commit_batch(
+                BatchCause::Fixture,
+                leaf(movement(&g, 5, Zone::Battlefield)),
+            )
+            .unwrap();
+        let wardens = |g: &Game| {
+            g.state
+                .rules
+                .pending_triggers
+                .iter()
+                .filter(|t| [3, 17, 29].contains(&t.source.unwrap().card.0))
+                .count()
+        };
+        assert_eq!(wardens(&g), 3);
+        g.state.rules.pending_triggers.clear();
+        let entrant = g.object_id(CardId(5)).unwrap();
+        g.state.rules.objects.get_mut(&entrant.card).unwrap().zone =
+            Zone::Graveyard { owner: PlayerId(0) };
+        g.collect_triggers(&BatchCause::Fixture, &before, &batch.occurrences)
+            .unwrap();
+        assert_eq!(wardens(&g), 0, "grouped: {grouped}");
     }
 }
