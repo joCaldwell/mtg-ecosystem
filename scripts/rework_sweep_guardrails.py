@@ -21,29 +21,48 @@ def binder_guardrails(archive):
 
 
 def retired_cut_references(crates, sources, literals):
-    """Count R4 references and R5/R6 routes into current source admission.
-
-    R4 is unregistered. R5 and R6 remain registered for frozen archive and
-    fixture tools. Count legacy intake at the single-row compile entry,
-    recompilation in runtime replay, and legacy fields on the current row
-    decoder. Registry references (including the R7 baseline) stay live.
-    """
+    """Track retired archive paths and readers through the fixture migration."""
+    crates = Path(crates)
+    legacy_symbols = re.compile(r'\b(?:ArchiveCut::R[456]|R5_MANIFEST|frozen::read_r[56])\b')
+    legacy_paths = re.compile(
+        r'phase1-r[56](?:/[^"\s,]+|[-.][^"\s,]*)?'
+        r'|(?:expected-|catalogs/)?[\w-]+-r5(?:-ir)?(?:\.json|\.sha256)?'
+    )
+    rust = dict(sources)
+    strings = dict(literals)
+    for path in sorted(crates.glob('*')):
+        extra = [path / 'build.rs']
+        for directory in ('tests', 'examples', 'benches'):
+            extra.extend((path / directory).rglob('*.rs'))
+        for source in sorted(extra):
+            if source.is_file():
+                name = source.relative_to(crates).as_posix()
+                rust[name], strings[name], _ = rust_source(source.read_text())
     names = []
-    for name, code in sorted(sources.items()):
-        names.extend(f'{name}:ArchiveCut::R4' for _ in re.finditer(r'\bArchiveCut::R4\b', code))
+    for name, code in sorted(rust.items()):
+        names.extend(f'{name}:{match.group()}' for match in legacy_symbols.finditer(code))
         for match in re.finditer(r'\benum\s+ArchiveCut\b', code):
             names.extend(f'{name}:enum ArchiveCut::{member}'
-                         for member, _, _ in variants(body(code, match.end())) if member == 'R4')
-    fixtures = Path(crates).parent / 'tests/fixtures'
+                         for member, _, _ in variants(body(code, match.end()))
+                         if member in ('R4', 'R5', 'R6'))
+        for _, literal in strings.get(name, []):
+            names.extend(f'{name}:{match.group()}' for match in legacy_paths.finditer(literal))
+    fixtures = crates.parent / 'tests/fixtures'
     registry = fixtures / 'accepted-archives.json'
     if registry.exists():
         names.extend(f'accepted-archives.json:{row["manifest_file"]}'
-                     for row in json.loads(registry.read_text()) if row.get('cut') == 'r4')
+                     for row in json.loads(registry.read_text()) if row.get('cut') in ('r4', 'r5', 'r6'))
     if fixtures.exists():
         names.extend(sorted(path.relative_to(fixtures).as_posix() for path in fixtures.rglob('*')
                             if re.search(r'(^|-)r4(-|\.|$)', path.name)))
-    legacy_routes = (r'\b(?:ArchiveCut::R[56]|ArchiveEvidence::verify_fixture'
-                     r'|CardInput::(?:frozen_)?fixture|frozen::read_r[56]'
+        for directory in ('catalogs', 'profiles'):
+            for path in sorted((fixtures / directory).glob('*.json')):
+                name = path.relative_to(fixtures).as_posix()
+                if legacy_paths.search(name):
+                    names.append(name)
+                names.extend(f'{name}:{match.group()}' for match in legacy_paths.finditer(path.read_text()))
+    legacy_routes = (r'\b(?:ArchiveEvidence::verify_fixture'
+                     r'|CardInput::(?:frozen_)?fixture'
                      r'|lower_frozen_fixture|compile_frozen_witness)\b')
     path = 'compiler/src/lib.rs'
     code = sources.get(path, '')

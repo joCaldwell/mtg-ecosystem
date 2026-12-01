@@ -3,32 +3,31 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
-const MANIFEST: &str =
-    include_str!("../../../../../tests/fixtures/archive-manifest-phase1-r5.json");
+const MANIFEST: &str = mtg_witness::CURRENT_MANIFEST;
 
 fn board() -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for raw in [
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/84dc18f0-8225-4b40-a165-b10321e41769.json"
+            "../../../../../tests/fixtures/cards/84dc18f0-8225-4b40-a165-b10321e41769.json"
         ),
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/cfb8cdde-11f6-441a-942b-32d8c191fc90.json"
+            "../../../../../tests/fixtures/cards/cfb8cdde-11f6-441a-942b-32d8c191fc90.json"
         ),
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/4fe8af73-c84a-44bd-9739-ee5c8b027874.json"
+            "../../../../../tests/fixtures/cards/4fe8af73-c84a-44bd-9739-ee5c8b027874.json"
         ),
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/7c427c3d-ecd8-45ef-bebd-8f10f4a311db.json"
+            "../../../../../tests/fixtures/cards/7c427c3d-ecd8-45ef-bebd-8f10f4a311db.json"
         ),
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/6e2c2423-d854-4478-99e6-64f29851f026.json"
+            "../../../../../tests/fixtures/cards/6e2c2423-d854-4478-99e6-64f29851f026.json"
         ),
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/7358e164-5704-4e78-9b21-6a9bf2a968ce.json"
+            "../../../../../tests/fixtures/cards/7358e164-5704-4e78-9b21-6a9bf2a968ce.json"
         ),
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/a8dba58b-2956-492e-ae30-49db2ae68e53.json"
+            "../../../../../tests/fixtures/cards/a8dba58b-2956-492e-ae30-49db2ae68e53.json"
         ),
     ] {
         match mtg_witness::compile(MANIFEST, raw) {

@@ -4,14 +4,12 @@ use super::*;
 use mtg_contracts::{CardFace, KICKER_COST, kir::CounterKind};
 use mtg_sim::policy::{Policy, Strategy};
 
-const R7: &str = include_str!(
-    "../../../../../tests/fixtures/archive-manifest-r7-candidate-0afa21ef4e5f422c8594140c27e7c87e4c0680a3301594a47ac285e9c5f90322.json"
-);
+const R7: &str = mtg_witness::CURRENT_MANIFEST;
 
 macro_rules! r7 {
     ($id:literal) => {
         include_str!(concat!(
-            "../../../../../tests/fixtures/phase1-r7/",
+            "../../../../../tests/fixtures/cards/",
             $id,
             ".json"
         ))
@@ -82,7 +80,7 @@ fn quote(game: &mut Game, times: usize) -> Result<ManaCost, String> {
 #[test]
 fn multikicker_chalice_locks_cost_and_enters_with_charge_counters() {
     const STATUE: &str = include_str!(
-        "../../../../../tests/fixtures/phase1-r5/183954d2-7b40-4c7e-adfa-d80191ab5ad6.json"
+        "../../../../../tests/fixtures/cards/183954d2-7b40-4c7e-adfa-d80191ab5ad6.json"
     );
     let mut b =
         fixture(CHALICE, &[(STATUE, None)]).permanent_or_hand("Everflowing Chalice", 0, 0, true);
@@ -123,7 +121,7 @@ fn multikicker_chalice_locks_cost_and_enters_with_charge_counters() {
 #[test]
 fn multikicker_pack_has_colored_payments_and_blink_has_no_cast_facts() {
     const CLOUDSHIFT: &str = include_str!(
-        "../../../../../tests/fixtures/phase1-r5/6879f5ce-7a1b-4606-bad1-885779b0d456.json"
+        "../../../../../tests/fixtures/cards/6879f5ce-7a1b-4606-bad1-885779b0d456.json"
     );
     let mut b = fixture(PACK, &[(CLOUDSHIFT, None)]).permanent_or_hand("Gnarlid Pack", 0, 0, true);
     for _ in 0..6 {

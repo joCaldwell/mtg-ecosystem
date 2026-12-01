@@ -3,9 +3,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
-const FERRY: &str = include_str!(
-    "../../../../../tests/fixtures/phase1-r5/09726c3d-f700-4bf4-a9e7-326fe41b0a4a.json"
-);
+const FERRY: &str =
+    include_str!("../../../../../tests/fixtures/cards/09726c3d-f700-4bf4-a9e7-326fe41b0a4a.json");
 
 #[test]
 fn crew_checks_total_power_and_uses_the_stack() {

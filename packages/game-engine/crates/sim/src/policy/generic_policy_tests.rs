@@ -122,11 +122,7 @@ fn observation(view: PermittedView) -> Observation {
 
 macro_rules! entry_record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -134,7 +130,9 @@ fn entry_catalog(records: &[&str]) -> Catalog {
     let mut catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
     for record in records {
         let lowered = compile_fixture(
-            include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
+            include_str!(
+                "../../../../tests/fixtures/archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json"
+            ),
             record,
         );
         let mtg_compiler::CompileResult::Lowered { definition } = lowered else {
@@ -327,10 +325,10 @@ fn stack_spell(v: &mut PermittedView, c: &Catalog, name: &str, controller: u8) {
 fn split_development_plays_a_land_first_and_retries_only_the_other_half() {
     let mut catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
     let mtg_compiler::CompileResult::Lowered { definition } = compile_fixture(
-        include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
         include_str!(
-            "../../../../tests/fixtures/phase1-r5/fcdeb83f-531c-4087-9254-7f19eb065f00.json"
+            "../../../../tests/fixtures/archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json"
         ),
+        include_str!("../../../../tests/fixtures/cards/fcdeb83f-531c-4087-9254-7f19eb065f00.json"),
     ) else {
         panic!("expected the frozen split spell")
     };
@@ -435,7 +433,7 @@ fn selective_set_damage_uses_the_stack_controller_and_scores_lethal_recipients()
 
 #[test]
 fn tap_cantrip_policy_consumes_admitted_program_and_offered_candidates() {
-    let c = mtg_compiler::catalog::embedded_catalog("witness-r5").unwrap();
+    let c = mtg_compiler::catalog::embedded_catalog("witness").unwrap();
     let mut v = board::view();
     v.active = Some(v.viewer);
     v.turn.step = TurnStep::PrecombatMain;
@@ -499,7 +497,7 @@ fn tap_cantrip_policy_consumes_admitted_program_and_offered_candidates() {
 
 #[test]
 fn mana_planner_preserves_flexible_source_for_the_second_color() {
-    let c = mtg_compiler::catalog::embedded_catalog("witness-r5").unwrap();
+    let c = mtg_compiler::catalog::embedded_catalog("witness").unwrap();
     let mut v = board::view();
     v.objects = vec![
         board::card(&c, "Birds of Paradise", v.viewer.0, Zone::Battlefield),
@@ -523,7 +521,7 @@ fn mana_planner_preserves_flexible_source_for_the_second_color() {
 
 #[test]
 fn optional_effect_uses_the_bound_target_slot_and_entity_targets_spread() {
-    let mut c = mtg_compiler::catalog::embedded_catalog("witness-r5").unwrap();
+    let mut c = mtg_compiler::catalog::embedded_catalog("witness").unwrap();
     let mut v = board::view();
     v.objects = vec![board::card(&c, "Storm Crow", 0, Zone::Battlefield)];
     stack_spell(&mut v, &c, "Lightning Bolt", 3);
@@ -619,7 +617,7 @@ fn optional_effect_uses_the_bound_target_slot_and_entity_targets_spread() {
 
 #[test]
 fn generic_policy_develops_flash_at_opponents_end_and_chooses_legends() {
-    let mut c = mtg_compiler::catalog::embedded_catalog("witness-r5").unwrap();
+    let mut c = mtg_compiler::catalog::embedded_catalog("witness").unwrap();
     let mut v = board::view();
     let viewer = v.viewer;
     let d = c
@@ -689,7 +687,7 @@ mod permanent_owner_hand_policy_tests {
     use super::*;
 
     fn fixture(name: &str, target: &str) -> (Catalog, PermittedView) {
-        let c = mtg_compiler::catalog::embedded_catalog("witness-r5").unwrap();
+        let c = mtg_compiler::catalog::embedded_catalog("witness").unwrap();
         let d = c.definitions.iter().find(|d| d.name == name).unwrap();
         assert!(
             d.capabilities
@@ -874,7 +872,7 @@ mod activated_permanent_tap_policy_tests {
     use super::*;
 
     fn fixture() -> (Catalog, PermittedView) {
-        let c = mtg_compiler::catalog::embedded_catalog("witness-r5").unwrap();
+        let c = mtg_compiler::catalog::embedded_catalog("witness").unwrap();
         let d = c
             .definitions
             .iter()
@@ -1021,7 +1019,7 @@ mod activated_headless_policy_tests {
     use super::*;
 
     fn baseline() -> (Catalog, PermittedView) {
-        let c = mtg_compiler::catalog::embedded_catalog("witness-r5").unwrap();
+        let c = mtg_compiler::catalog::embedded_catalog("witness").unwrap();
         let mut v = board::view();
         v.active = Some(v.viewer);
         v.turn_owner = v.viewer;
@@ -1183,7 +1181,7 @@ mod temporal_adept_policy_tests {
     use super::*;
 
     fn fixture(target: &str) -> (Catalog, PermittedView) {
-        let c = mtg_compiler::catalog::embedded_catalog("witness-r5").unwrap();
+        let c = mtg_compiler::catalog::embedded_catalog("witness").unwrap();
         let d = c
             .definitions
             .iter()
@@ -1415,7 +1413,7 @@ mod temporal_adept_policy_tests {
 mod untap_activation_policy_tests {
     use super::*;
     fn fixture() -> (Catalog, PermittedView) {
-        let c = mtg_compiler::catalog::embedded_catalog("witness-r5").unwrap();
+        let c = mtg_compiler::catalog::embedded_catalog("witness").unwrap();
         let mut v = board::view();
         v.active = Some(v.viewer);
         v.turn_owner = v.viewer;
@@ -1569,7 +1567,7 @@ mod untap_activation_policy_tests {
 #[test]
 fn indestructible_policy_sole_destruction_declines_and_announced_choice_falls_back() {
     use mtg_contracts::KeywordAbility;
-    let c = mtg_compiler::catalog::embedded_catalog("witness-r5").unwrap();
+    let c = mtg_compiler::catalog::embedded_catalog("witness").unwrap();
     for (spell, protected, ordinary) in [
         ("Murder", "Darksteel Myr", "Grizzly Bears"),
         ("Shatter", "Darksteel Relic", "Sol Ring"),
@@ -1704,7 +1702,7 @@ mod shared_query_tests {
     // permanent and counted phased-out permanents.
     #[test]
     fn policy_filters_and_sets_follow_the_shared_core_predicates() {
-        let c = mtg_compiler::catalog::embedded_catalog("witness-r5").unwrap();
+        let c = mtg_compiler::catalog::embedded_catalog("witness").unwrap();
         let mut v = view();
         let me = v.viewer;
         let opponent = (0..4).find(|p| PlayerId(*p) != me).unwrap();
@@ -1773,14 +1771,14 @@ mod shared_query_tests {
 #[test]
 fn life_payment_activation_respects_affordability_and_offered_candidates() {
     let mtg_compiler::CompileResult::Lowered { definition: greed } = compile_fixture(
-        include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
         include_str!(
-            "../../../../tests/fixtures/phase1-r5/1ff62220-be95-4901-b8d8-812b9a1a1b0a.json"
+            "../../../../tests/fixtures/archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json"
         ),
+        include_str!("../../../../tests/fixtures/cards/1ff62220-be95-4901-b8d8-812b9a1a1b0a.json"),
     ) else {
         panic!("Greed lowers");
     };
-    let mut c = mtg_compiler::catalog::embedded_catalog("witness-r5").unwrap();
+    let mut c = mtg_compiler::catalog::embedded_catalog("witness").unwrap();
     c.definitions.push(*greed);
     c.definitions.sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let mut v = board::view();
@@ -1845,7 +1843,7 @@ fn life_payment_activation_respects_affordability_and_offered_candidates() {
 /// matching hand card.
 #[test]
 fn generic_policy_reveals_for_entry_and_prefers_untapped_land_plays() {
-    let mut c = mtg_compiler::catalog::embedded_catalog("witness-r5").unwrap();
+    let mut c = mtg_compiler::catalog::embedded_catalog("witness").unwrap();
     let plains = c
         .definitions
         .iter_mut()
@@ -1925,7 +1923,7 @@ fn generic_policy_reveals_for_entry_and_prefers_untapped_land_plays() {
 /// CR 400.2: a reveal with no matching hand card offers Decline alone.
 #[test]
 fn generic_policy_declines_a_decline_only_entry_reveal() {
-    let c = mtg_compiler::catalog::embedded_catalog("witness-r5").unwrap();
+    let c = mtg_compiler::catalog::embedded_catalog("witness").unwrap();
     let mut o = observation(board::view());
     let viewer = o.view.viewer;
     o.decision = Some(Decision {
@@ -1965,7 +1963,7 @@ fn generic_policy_declines_a_decline_only_entry_reveal() {
 /// "can't be blocked by more than one creature") leaves it unblocked.
 #[test]
 fn block_policy_respects_least_and_greatest_blocker_counts() {
-    let c = mtg_compiler::catalog::embedded_catalog("witness-r5").unwrap();
+    let c = mtg_compiler::catalog::embedded_catalog("witness").unwrap();
     let mut v = board::view();
     let viewer = v.viewer;
     let attacker_seat = (viewer.0 + 1) % 4;
@@ -2033,7 +2031,7 @@ fn block_policy_respects_least_and_greatest_blocker_counts() {
 /// candidates.
 #[test]
 fn generic_policy_casts_face_down_and_turns_face_up() {
-    let mut c = mtg_compiler::catalog::embedded_catalog("witness-r5").unwrap();
+    let mut c = mtg_compiler::catalog::embedded_catalog("witness").unwrap();
     let dreadmaw = c
         .definitions
         .iter_mut()
@@ -2108,7 +2106,7 @@ fn generic_policy_casts_face_down_and_turns_face_up() {
 
 #[test]
 fn observation_only_delve_applies_after_hybrid_choice() {
-    let mut c = mtg_compiler::catalog::embedded_catalog("witness-r5").unwrap();
+    let mut c = mtg_compiler::catalog::embedded_catalog("witness").unwrap();
     let bears = c
         .definitions
         .iter_mut()

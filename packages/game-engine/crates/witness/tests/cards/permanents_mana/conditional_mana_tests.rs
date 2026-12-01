@@ -6,7 +6,7 @@ use mtg_compiler::CompileResult;
 macro_rules! record {
     ($id:literal) => {
         include_str!(concat!(
-            "../../../../../tests/fixtures/phase1-r5/",
+            "../../../../../tests/fixtures/cards/",
             $id,
             ".json"
         ))
@@ -19,7 +19,7 @@ const RIVER: &str = record!("8a83d284-75a0-4901-b7d9-c4b7586ee327");
 macro_rules! batch_r7_1 {
     ($id:literal) => {
         include_str!(concat!(
-            "../../../../../tests/fixtures/phase1-r7/33f7fe92d707c0e03fa5106b6db110bcedfd3446cd7bcb4e3e26944bee90d453/",
+            "../../../../../tests/fixtures/cards/",
             $id,
             ".json"
         ))

@@ -1,4 +1,4 @@
-//! Frozen R5 witnesses for CR 603.4's two checkpoints.
+//! current-cut witnesses for CR 603.4's two checkpoints.
 use super::*;
 use mtg_contracts::kir::{
     HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryEvent, HistoryField, HistoryPlayer,
@@ -176,7 +176,7 @@ fn intervening_history_creature_death_uses_its_pre_move_controller() {
 /// "other" outside a permanent's own context rejects at the block account.
 #[test]
 fn intervening_history_keeps_other_frozen_blockers() {
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, AMBUSHER);
+    let result = mtg_witness::compile_pinned(AMBUSHER);
     let mtg_compiler::CompileResult::Lowered { definition } = &result else {
         panic!("Nightpack Ambusher lowers: {result:?}");
     };

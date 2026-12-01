@@ -322,8 +322,8 @@ consumer verifies the exact producer, manifest pin and payload proofs on load.
 
 The compiler's single-record entry and the whole-archive compile, bulk and
 coverage tools accept only the registered R7 cut. R5 and R6 are frozen: `catalog
-verify` and `extract` check their pins, witnesses lower their extracted rows,
-and the retained profiles use IR compiled from R5. Full archives stay outside
+verify` and `extract` still check their pins. The live witnesses and catalogs
+lower rows extracted from the current cut into `tests/fixtures/cards/`. Full archives stay outside
 Git in the [input store](game-engine-development.md#storage-and-cleanup).
 `accepted-archives.json` and `provenance.json` pin exact bytes, and exact
 registered headers choose the reader. The target state is one pinned source
@@ -332,7 +332,7 @@ parsed by the current parser ([foundation plan](game-engine-rework.md#archive-cu
 ```sh
 npm run engine:dev -- build -p mtg-sim
 SIM=target/engine/debug/mtg-sim
-$SIM catalog build packages/game-engine/tests/fixtures/catalogs/phase1-r5.json [--write]
+$SIM catalog build packages/game-engine/tests/fixtures/catalogs/composition.json [--write]
 $SIM catalog extract ARCHIVE.jsonl packages/game-engine/tests/fixtures/provenance.json 'Exact Card Name' oracle-id
 $SIM catalog verify ARCHIVE.jsonl packages/game-engine/tests/fixtures/provenance.json
 ```

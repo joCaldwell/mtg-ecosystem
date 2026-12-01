@@ -1,5 +1,5 @@
 //! "Activate only if" conditions on turn history, opponents' boards, shared
-//! names, graveyard card types and life from frozen R5 (CR 602.5, 500,
+//! names, graveyard card types and life from current-cut (CR 602.5, 500,
 //! 601.2i, 111.2, 102.2-102.3, 201.2, 205.2a, 103.4). One measurement
 //! decides whether an activation is offered and may begin; the counts it
 //! read stay with the activation and survive a snapshot round trip.
@@ -11,7 +11,7 @@ use mtg_core::ManaAbilityIdentity;
 macro_rules! record {
     ($id:literal) => {
         include_str!(concat!(
-            "../../../../../tests/fixtures/phase1-r5/",
+            "../../../../../tests/fixtures/cards/",
             $id,
             ".json"
         ))
@@ -692,8 +692,7 @@ fn reversed_mana_sacrifice_does_not_enable_morbid() {
 #[test]
 fn face_down_permanents_share_no_name() {
     use mtg_contracts::kir::{Atom, Cmp, Cond, Measure, Pred};
-    let mtg_compiler::CompileResult::Lowered { definition } =
-        mtg_witness::compile(mtg_witness::R5_MANIFEST, ATLAS)
+    let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(ATLAS)
     else {
         panic!("Endless Atlas did not lower");
     };

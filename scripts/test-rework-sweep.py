@@ -1504,13 +1504,17 @@ mod tests { fn test() { let _ = Verb::Draw { amount: 2 }; } }
         self.assertEqual(guardrails(self.out)['routing_ladder_pairs'], {'count': 0, 'pairs': []})
 
 
-    def test_retired_cut_guardrail_counts_r4_code_registry_and_fixtures(self):
+    def test_retired_cut_guardrail_counts_code_registry_and_fixtures(self):
         crates = self.out / 'engine/crates'
         self.write_guardrail_sources(crates)
         archives = crates / 'contracts/src/archives.rs'
-        archives.write_text('enum ArchiveCut { R4, R5 }\n'
+        archives.write_text('enum ArchiveCut { R4, R5, R6, R7 }\n'
                             'fn f(c: ArchiveCut) { matches!(c, ArchiveCut::R4); } // ArchiveCut::R4\n'
                             'const S: &str = "ArchiveCut::R4";\n')
+        witness = crates / 'compiler/tests/witness.rs'
+        witness.parent.mkdir(parents=True)
+        witness.write_text('const RAW: &str = include_str!("phase1-r6/example.json");\n'
+                           'fn check() { use_manifest(R5_MANIFEST); frozen::read_r6(RAW); }\n')
         fixtures = crates.parent / 'tests/fixtures'
         fixtures.mkdir(parents=True)
         (fixtures / 'accepted-archives.json').write_text(json.dumps(
@@ -1519,11 +1523,23 @@ mod tests { fn test() { let _ = Verb::Draw { amount: 2 }; } }
         (fixtures / 'phase1-r5').mkdir()
         for name in ('archive-manifest-phase1-r4.json', 'archive-manifest-phase1-r5.json', 'phase1-r5/r4-library.json'):
             (fixtures / name).write_text('{}')
+        (fixtures / 'catalogs').mkdir()
+        catalog = fixtures / 'catalogs/witness-r5.json'
+        catalog.write_text('{"records":["../phase1-r5/library.json"]}')
         self.assertEqual(guardrails(crates)['retired_cut_references']['names'], [
-            'contracts/src/archives.rs:ArchiveCut::R4', 'contracts/src/archives.rs:enum ArchiveCut::R4',
+            'compiler/tests/witness.rs:R5_MANIFEST', 'compiler/tests/witness.rs:frozen::read_r6',
+            'compiler/tests/witness.rs:phase1-r6/example.json',
+            'contracts/src/archives.rs:ArchiveCut::R4',
+            'contracts/src/archives.rs:enum ArchiveCut::R4',
+            'contracts/src/archives.rs:enum ArchiveCut::R5',
+            'contracts/src/archives.rs:enum ArchiveCut::R6',
             'accepted-archives.json:archive-manifest-phase1-r4.json',
-            'archive-manifest-phase1-r4.json', 'phase1-r5/r4-library.json'])
-        archives.write_text('enum ArchiveCut { R5 }\n')
+            'accepted-archives.json:archive-manifest-phase1-r5.json',
+            'archive-manifest-phase1-r4.json', 'phase1-r5/r4-library.json',
+            'catalogs/witness-r5.json', 'catalogs/witness-r5.json:phase1-r5/library.json'])
+        archives.write_text('enum ArchiveCut { R7 }\n')
+        witness.unlink()
+        catalog.unlink()
         (fixtures / 'accepted-archives.json').write_text('[]')
         for name in ('archive-manifest-phase1-r4.json', 'phase1-r5/r4-library.json'):
             (fixtures / name).unlink()
@@ -1552,8 +1568,10 @@ mod tests { fn test() { let _ = Verb::Draw { amount: 2 }; } }
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(code)
         self.assertEqual(guardrails(crates)['retired_cut_references'], {
-            'count': 6,
-            'names': ['compiler/src/lib.rs:compile:ArchiveEvidence::verify_fixture',
+            'count': 8,
+            'names': ['compiler/src/frozen.rs:ArchiveCut::R5',
+                      'contracts/src/archives.rs:ArchiveCut::R6',
+                      'compiler/src/lib.rs:compile:ArchiveEvidence::verify_fixture',
                       'compiler/src/lib.rs:compile:CardInput::frozen_fixture',
                       'compiler/src/lib.rs:compile:lower_frozen_fixture',
                       'sim/src/main.rs:embedded_catalog',

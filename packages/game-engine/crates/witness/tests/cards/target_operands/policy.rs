@@ -1,5 +1,5 @@
 //! The baseline policy answers announced X and target counts within the
-//! bounds the targets impose (CR 115.3, 601.2b-c) on frozen R5 sources.
+//! bounds the targets impose (CR 115.3, 601.2b-c) on current-cut sources.
 use super::*;
 use mtg_sim::policy::{Policy, Strategy};
 

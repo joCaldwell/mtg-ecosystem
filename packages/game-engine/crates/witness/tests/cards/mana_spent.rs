@@ -8,17 +8,11 @@ use std::collections::BTreeMap;
 
 macro_rules! r7 {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r7/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
-const R7_MANIFEST: &str = include_str!(
-    "../../../../tests/fixtures/archive-manifest-r7-candidate-0afa21ef4e5f422c8594140c27e7c87e4c0680a3301594a47ac285e9c5f90322.json"
-);
+const R7_MANIFEST: &str = mtg_witness::CURRENT_MANIFEST;
 const PATH_OF_ANCESTRY: &str = r7!("b473e293-59e3-4e04-acf2-622604aeb25f");
 const LAPIS_ORB: &str = r7!("c61ab8e1-ef23-465d-bcd3-f771434988b2");
 const SCALED_NURTURER: &str = r7!("13b96709-0e88-476b-9485-956e682bb818");
@@ -26,7 +20,7 @@ const EZURI: &str = r7!("6734497c-16f0-4c4b-ba24-337333511fc6");
 const UNIVERSAL_AUTOMATON: &str = r7!("d50b1d2e-1825-432a-ab73-068fdc356f50");
 const DRAGON_HATCHLING: &str = r7!("3f48f6a7-906d-4287-8440-06bfabc93b89");
 const TERROR: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/b81f041d-98db-4408-9472-c483e4a502bc.json");
+    include_str!("../../../../tests/fixtures/cards/b81f041d-98db-4408-9472-c483e4a502bc.json");
 
 const P0: PlayerId = PlayerId(0);
 
@@ -51,7 +45,7 @@ fn board() -> Board {
         (R7_MANIFEST, EZURI),
         (R7_MANIFEST, UNIVERSAL_AUTOMATON),
         (R7_MANIFEST, DRAGON_HATCHLING),
-        (mtg_witness::R5_MANIFEST, TERROR),
+        (mtg_witness::CURRENT_MANIFEST, TERROR),
     ] {
         let result = mtg_witness::compile(manifest, raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {

@@ -1,4 +1,4 @@
-//! Frozen R5 witnesses for disjoint trigger alternatives and same-kind
+//! current-cut witnesses for disjoint trigger alternatives and same-kind
 //! departures (CR 119.9, 506.4, 509.1a, 509.3a, 603.2c, 603.6c, 603.10a,
 //! 700.7).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
@@ -9,7 +9,7 @@ const VELA: &str = record!("185e34f0-60ae-4b07-94ac-96cef11b1604");
 const BRANDYWINE_FARMER: &str = record!("0fea3406-e5c7-4d5c-9890-6f1bc04a7cb8");
 const MACH_1: &str = record!("75810ce7-328c-4512-8e36-fd3badbd3997");
 const ZULAPORT_CUTTHROAT: &str = record!("76b003e0-15af-4f22-bdf2-1ade5430964a");
-const BLOOD_ARTIST: &str = record!("blood-artist");
+const BLOOD_ARTIST: &str = record!("310f141c-7f37-4729-aed6-dd9c09db448d");
 const FALKENRATH_NOBLE: &str = record!("3739b179-bc81-4737-8376-66a57e16b942");
 const DREGSCAPE_ZOMBIE: &str = record!("be9d1346-4416-4ade-ae84-7a4121e0bd12");
 

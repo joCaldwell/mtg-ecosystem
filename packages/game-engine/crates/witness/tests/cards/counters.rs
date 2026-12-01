@@ -1,4 +1,4 @@
-//! Lane COUNTERS: counter kinds beyond +1/+1 from exact frozen R5 source on
+//! Lane COUNTERS: counter kinds beyond +1/+1 from exact current-cut source on
 //! private boards: -1/-1 counters and their state-based death and
 //! annihilation, proliferate across kinds, and removal costs after
 //! annihilation, keyword counters in layer 6. Every decision is checked for state validity and an exact
@@ -11,11 +11,7 @@ use mtg_core::testkit::*;
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -28,7 +24,7 @@ const SPONTANEOUS_FLIGHT: &str = record!("04da8c46-9703-47f2-974b-c144464ec380")
 // grammar batch R7-1; earlier cuts' rows carry the retired variant.
 const DARING_FIENDBONDER: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../tests/fixtures/phase1-r7/33f7fe92d707c0e03fa5106b6db110bcedfd3446cd7bcb4e3e26944bee90d453/0a746c49-cc44-467a-85b7-3c498559aea7.json"
+    "/../../tests/fixtures/cards/0a746c49-cc44-467a-85b7-3c498559aea7.json"
 ));
 
 /// A two-seat main-phase board whose catalog adds `cards`, each compiled

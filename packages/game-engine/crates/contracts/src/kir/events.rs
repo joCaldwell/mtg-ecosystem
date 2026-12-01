@@ -250,8 +250,6 @@ impl EventPattern {
         }
     }
 
-    /// The turn ordinal this event is counted against, if any.
-
     pub fn reporting_key(&self) -> &'static str {
         match self {
             Self::CounterThreshold { .. } => "counter_threshold",

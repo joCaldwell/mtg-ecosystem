@@ -3,34 +3,23 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
-const R6: &str = include_str!(
-    "../../../../../tests/fixtures/archive-manifest-r6-candidate-6a4226a5e7c5ed8d0044770ac4ededc8c2e5586217b80e53b454dd4a9f952b37.json"
-);
-
 macro_rules! records {
     ($id:literal) => {
-        (
-            include_str!(concat!(
-                "../../../../../tests/fixtures/phase1-r5/",
-                $id,
-                ".json"
-            )),
-            include_str!(concat!(
-                "../../../../../tests/fixtures/phase1-r6/",
-                $id,
-                ".json"
-            )),
-        )
+        include_str!(concat!(
+            "../../../../../tests/fixtures/cards/",
+            $id,
+            ".json"
+        ))
     };
 }
 
-const KROSAN_VERGE: (&str, &str) = records!("d9a10971-f32b-4978-952d-fed0a5bc9e36");
-const LOTUSLIGHT_DANCERS: (&str, &str) = records!("83c8f1ca-194e-4cb6-9d5f-029133c1edbc");
-const SHARED_SUMMONS: (&str, &str) = records!("c2c9dbd0-2062-4ee1-b32e-8eeacd95589c");
-const DEATHBELLOW_WAR_CRY: (&str, &str) = records!("947835a2-a72f-44e2-a183-99dcb019d6ff");
-const THREE_DREAMS: (&str, &str) = records!("b3f9da94-c822-49b8-a1fc-be82189206af");
-const UNCAGE_THE_MENAGERIE: (&str, &str) = records!("d2043685-f091-444f-9c35-d238afa24d7b");
-const DARKSTEEL_MUTATION: &str = records!("05a4f8ff-49da-42af-add5-6248c4b0644b").0;
+const KROSAN_VERGE: &str = records!("d9a10971-f32b-4978-952d-fed0a5bc9e36");
+const LOTUSLIGHT_DANCERS: &str = records!("83c8f1ca-194e-4cb6-9d5f-029133c1edbc");
+const SHARED_SUMMONS: &str = records!("c2c9dbd0-2062-4ee1-b32e-8eeacd95589c");
+const DEATHBELLOW_WAR_CRY: &str = records!("947835a2-a72f-44e2-a183-99dcb019d6ff");
+const THREE_DREAMS: &str = records!("b3f9da94-c822-49b8-a1fc-be82189206af");
+const UNCAGE_THE_MENAGERIE: &str = records!("d2043685-f091-444f-9c35-d238afa24d7b");
+const DARKSTEEL_MUTATION: &str = records!("05a4f8ff-49da-42af-add5-6248c4b0644b");
 
 const TRACE_MODES: [TraceMode; 4] = [
     TraceMode::Off,
@@ -39,22 +28,12 @@ const TRACE_MODES: [TraceMode; 4] = [
     TraceMode::Detailed,
 ];
 
-fn grouped_board((r5, r6): (&str, &str), companions: &[&str]) -> Board {
+fn grouped_board(raw: &str, companions: &[&str]) -> Board {
     let mut catalog = catalog(companions);
-    let legacy = mtg_witness::compile(mtg_witness::R5_MANIFEST, r5);
-    let printed = mtg_witness::compile(R6, r6);
-    let (control, definition) = match (legacy, printed) {
-        (
-            mtg_compiler::CompileResult::Lowered {
-                definition: control,
-            },
-            mtg_compiler::CompileResult::Lowered { definition },
-        ) => (control, definition),
-        (legacy, printed) => {
-            panic!("grouped search did not compile on both cuts: {legacy:?}; {printed:?}");
-        }
+    let result = mtg_witness::compile_pinned(raw);
+    let mtg_compiler::CompileResult::Lowered { definition } = result else {
+        panic!("grouped search did not lower: {result:?}");
     };
-    assert_eq!(definition_tiers(&control), definition_tiers(&definition));
     assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
     catalog.definitions.push(*definition);
     catalog
@@ -294,23 +273,17 @@ fn grouped_search_filters_duplicate_names_and_allows_stopping() {
 #[test]
 fn grouped_search_rejects_unsupported_counts_and_scopes_at_their_source() {
     grouped_board(DEATHBELLOW_WAR_CRY, &[]);
-    let (r5, r6) = UNCAGE_THE_MENAGERIE;
-    for (manifest, record) in [(mtg_witness::R5_MANIFEST, r5), (R6, r6)] {
-        let result = mtg_witness::compile(manifest, record);
-        assert!(
-            matches!(&result, mtg_compiler::CompileResult::Unsupported { path, reason }
-            if !path.is_empty() && !reason.is_empty()),
-            "{result:?}"
-        );
-    }
+    let result = mtg_witness::compile_pinned(UNCAGE_THE_MENAGERIE);
+    assert!(
+        matches!(&result, mtg_compiler::CompileResult::Unsupported { path, reason }
+        if !path.is_empty() && !reason.is_empty()),
+        "{result:?}"
+    );
 }
 
-const MYRIAD_LANDSCAPE: &str = include_str!(
-    "../../../../../tests/fixtures/phase1-r7/2549bc57-9ffb-4053-9f10-f2a5f792b845.json"
-);
-const R7: &str = include_str!(
-    "../../../../../tests/fixtures/archive-manifest-r7-candidate-0afa21ef4e5f422c8594140c27e7c87e4c0680a3301594a47ac285e9c5f90322.json"
-);
+const MYRIAD_LANDSCAPE: &str =
+    include_str!("../../../../../tests/fixtures/cards/2549bc57-9ffb-4053-9f10-f2a5f792b845.json");
+const R7: &str = mtg_witness::CURRENT_MANIFEST;
 
 /// Myriad Landscape: "{2}, {T}, Sacrifice this land: Search your library for
 /// up to two basic land cards that share a land type, put them onto the

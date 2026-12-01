@@ -1,5 +1,5 @@
 //! E2: replacement before commit, first tranche. Token quantity, counter
-//! quantity and fixed counters on entry from exact frozen R5 source on
+//! quantity and fixed counters on entry from exact current-cut source on
 //! private boards. A proposal is matched against the battlefield's static
 //! quantity replacements, ordered by the affected object's controller when
 //! the order matters, transformed once per instance, recorded in lineage and
@@ -213,11 +213,7 @@ fn life_gain_quantity_replacement_settles_mana_ability_gain_once() {
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -259,7 +255,7 @@ const COHORT: [&str; 6] = [
 ];
 
 fn lowered(raw: &str) -> Definition {
-    match mtg_witness::compile(mtg_witness::R5_MANIFEST, raw) {
+    match mtg_witness::compile_pinned(raw) {
         mtg_compiler::CompileResult::Lowered { definition } => *definition,
         other => panic!("frozen replacement witness failed: {other:?}"),
     }
@@ -339,7 +335,7 @@ fn the_six_quantity_candidates_compile() {
 #[test]
 fn vizier_of_remedies_subtraction_rejects_by_name() {
     crate::rejects_at(
-        mtg_witness::R5_MANIFEST,
+        mtg_witness::CURRENT_MANIFEST,
         VIZIER_OF_REMEDIES,
         "static",
         "static:replacement:put-counters:change",
@@ -1629,7 +1625,7 @@ fn entry_and_cost_neighbours_reject_at_a_located_boundary() {
         record!("0c828f10-4775-492f-9224-1e2814ad2cad"),
         SHIMMERDRIFT_VALE,
     ] {
-        let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+        let result = mtg_witness::compile_pinned(raw);
         assert!(
             matches!(result, mtg_compiler::CompileResult::Unsupported { ref path, .. } if !path.is_empty()),
             "{result:?}"

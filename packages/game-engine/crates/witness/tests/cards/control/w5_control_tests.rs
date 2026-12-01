@@ -504,7 +504,7 @@ fn field_research_draws_only_the_selected_amount() {
     const FIELD_RESEARCH: &str =
         include_str!("../../../../../tests/fixtures/bb377cf8-29ee-489e-86a9-93f4dc2ae02e.json");
     let mtg_compiler::CompileResult::Lowered { definition } =
-        mtg_witness::compile(mtg_witness::R5_MANIFEST, FIELD_RESEARCH)
+        mtg_witness::compile_pinned(FIELD_RESEARCH)
     else {
         panic!("frozen Field Research failed to compile");
     };
@@ -587,10 +587,10 @@ fn highborn_announces_a_player_then_offers_its_controller_black_mana_payment() {
 #[test]
 fn avenger_landfall_optional_counter_set() {
     const AVENGER: &str = include_str!(concat!(
-        "../../../../../tests/fixtures/phase1-r5/",
+        "../../../../../tests/fixtures/cards/",
         "4ba5b3f6-503b-43e6-b66e-4f8c55cffed7.json"
     ));
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, AVENGER);
+    let result = mtg_witness::compile_pinned(AVENGER);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
         panic!("Avenger of Zendikar did not lower: {result:?}");
     };
@@ -662,10 +662,10 @@ fn avenger_landfall_optional_counter_set() {
 #[test]
 fn emeria_angel_optional_creation() {
     const ANGEL: &str = include_str!(concat!(
-        "../../../../../tests/fixtures/phase1-r5/",
+        "../../../../../tests/fixtures/cards/",
         "ea6616e4-db8d-4905-80f8-cb0162906850.json"
     ));
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, ANGEL);
+    let result = mtg_witness::compile_pinned(ANGEL);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
         panic!("Emeria Angel did not lower: {result:?}");
     };
@@ -720,10 +720,10 @@ fn emeria_angel_optional_creation() {
 #[test]
 fn alpharael_offers_only_the_filtered_discard_or_decline() {
     const ALPHARAEL: &str = include_str!(concat!(
-        "../../../../../tests/fixtures/phase1-r5/",
+        "../../../../../tests/fixtures/cards/",
         "e4be4071-7910-460f-90f3-6c4d8cc9db65.json"
     ));
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, ALPHARAEL);
+    let result = mtg_witness::compile_pinned(ALPHARAEL);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
         panic!("Alpharael did not lower: {result:?}");
     };

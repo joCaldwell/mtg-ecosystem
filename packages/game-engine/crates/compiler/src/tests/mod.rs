@@ -30,14 +30,9 @@ fn bounded_token_types_preserve_single_type_bytes() {
     assert!(lower_creature_token(&source).is_err());
 }
 
-pub(super) fn changed_source(raw: &str, change: impl FnOnce(&mut serde_json::Value)) -> String {
-    let mut r: serde_json::Value = serde_json::from_str(raw).unwrap();
-    change(&mut r);
-    r["sourceSha256"] = sha256(canonical(&r["source"]).unwrap().as_bytes()).into();
-    let abilities = serde_json::json!([r["faces"][0]["result"]["abilities"]]);
-    r["astSha256"] = sha256(canonical(&abilities).unwrap().as_bytes()).into();
-    canonical(&r).unwrap()
-}
+pub(crate) const CURRENT: &str = include_str!(
+    "../../../../tests/fixtures/archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json"
+);
 
 #[test]
 fn single_record_compile_requires_the_current_cut() {
@@ -72,21 +67,17 @@ fn single_record_compile_requires_the_current_cut() {
         ));
     }
 
-    let r7 = fixture!(
-        "archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json"
-    );
     // Thopter Spy Network, from the newest registered R7 header.
-    let raw = fixture!(
-        "phase1-r7/1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42/49be65fd-3755-410d-b0dc-2e5861ea2552.json"
-    );
-    let current = compile(r7, raw);
+    let raw = fixture!("cards/49be65fd-3755-410d-b0dc-2e5861ea2552.json");
+    let current = compile(CURRENT, raw);
     assert!(matches!(current, CompileResult::Lowered { .. }));
-    assert_eq!(current, compile_frozen_witness(r7, raw));
+    assert_eq!(current, compile_frozen_witness(CURRENT, raw));
 }
 
 #[test]
 fn rejects_hash_version_unknown_field_and_incomplete_face() {
-    let raw = include_str!("../../../../tests/fixtures/phase1-r5/unsummon.json");
+    let raw =
+        include_str!("../../../../tests/fixtures/cards/837182db-1bf3-4a2c-bd01-1af9d9873561.json");
     for bad in [
         raw.replace("\"status\":\"parsed\"", "\"status\":\"unsupported\""),
         raw.replacen(
@@ -98,15 +89,12 @@ fn rejects_hash_version_unknown_field_and_incomplete_face() {
         raw.replace("\"sourceFaceIndex\":0", "\"sourceFaceIndex\":1"),
     ] {
         assert!(!matches!(
-            compile_frozen_witness(fixtures::MANIFEST, &bad),
+            compile(CURRENT, &bad),
             CompileResult::Lowered { .. }
         ));
     }
-    let bad = fixtures::MANIFEST.replace("\"schemaVersion\":4", "\"schemaVersion\":3");
-    assert!(matches!(
-        compile_frozen_witness(&bad, raw),
-        CompileResult::Invalid { .. }
-    ));
+    let bad = CURRENT.replace("\"schemaVersion\":5", "\"schemaVersion\":3");
+    assert!(matches!(compile(&bad, raw), CompileResult::Invalid { .. }));
 }
 
 #[test]
@@ -152,10 +140,7 @@ fn typed_blocks_round_trip(row: &serde_json::Value) -> usize {
 
 #[test]
 fn frozen_typed_blocks_encode_to_their_archived_json() {
-    let directory = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/fixtures/phase1-r5"
-    );
+    let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/cards");
     let mut checked = 0;
     for entry in std::fs::read_dir(directory).unwrap() {
         let row: serde_json::Value =

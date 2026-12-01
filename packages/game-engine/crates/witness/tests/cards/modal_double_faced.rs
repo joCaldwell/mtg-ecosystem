@@ -1,15 +1,10 @@
 //! CR 202.3, 400.7, 712.6–8, 712.11–14, 903.4d.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_core::testkit::*;
-use serde_json::{Value, json};
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -18,20 +13,24 @@ const WITCH: &str = record!("0355249a-8e4e-41db-9cea-1b901faffbe6");
 const ONDU: &str = record!("15fc4e74-300e-4c2d-8ed7-004553b2f7c2");
 const FLORAHEDRON: &str = record!("53542c79-a62a-4d6a-97db-5296e9c68302");
 const BOOMERANG: &str = record!("dc4a4996-108a-4aac-850f-2d9f76403446");
-const BEARS: &str = include_str!("../../../../tests/fixtures/phase1-r5/grizzly-bears.json");
+const BEARS: &str =
+    include_str!("../../../../tests/fixtures/cards/14c8f55d-d177-4c25-a931-ebeb9e6062a0.json");
 const STONE_RAIN: &str = record!("6e880df6-fc00-43d2-a9c8-f575f40b78c6");
 
 fn lower(raw: &str) -> Definition {
-    match mtg_witness::compile(mtg_witness::R5_MANIFEST, raw) {
+    match mtg_witness::compile_pinned(raw) {
         mtg_compiler::CompileResult::Lowered { definition } => *definition,
         outcome => panic!("modal witness did not lower: {outcome:?}"),
     }
 }
 
 fn board(records: &[&str]) -> Board {
+    modal_board(records.iter().map(|raw| lower(raw)))
+}
+
+fn modal_board(definitions: impl IntoIterator<Item = Definition>) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    for record in records {
-        let definition = lower(record);
+    for definition in definitions {
         if catalog
             .definition_by_oracle_id(&definition.oracle_id)
             .is_none()
@@ -284,7 +283,7 @@ fn modal_double_faced_rejects_unreviewed_layouts_by_name() {
     ];
     for (layout, raw) in cases {
         let mtg_compiler::CompileResult::Unsupported { path, reason } =
-            mtg_witness::compile(mtg_witness::R5_MANIFEST, raw)
+            mtg_witness::compile_pinned(raw)
         else {
             panic!("{layout} did not reject");
         };
@@ -293,43 +292,17 @@ fn modal_double_faced_rejects_unreviewed_layouts_by_name() {
     }
 }
 
-/// No frozen MDFC with two spell faces lowers at this checkpoint. This
-/// synthetic layout exercises the generic choice using two exact R5 blocks.
-fn dual_spell_record(back: &str) -> String {
-    let mut front: Value = serde_json::from_str(STONE_RAIN).unwrap();
-    let back: Value = serde_json::from_str(back).unwrap();
-    front["source"]["layout"] = json!("modal_dfc");
-    front["source"]["name"] = json!(format!(
-        "Stone Rain // {}",
-        back["source"]["name"].as_str().unwrap()
-    ));
-    let mut identity = back["source"]["color_identity"].as_array().unwrap().clone();
-    identity.push(json!("R"));
-    front["source"]["color_identity"] = json!(identity);
-    front["source"]["card_faces"] = json!([
-        serde_json::from_str::<Value>(STONE_RAIN).unwrap()["source"],
-        back["source"],
-    ]);
-    let mut back_face = back["faces"][0].clone();
-    back_face["sourceFaceIndex"] = json!(1);
-    front["faces"].as_array_mut().unwrap().push(back_face);
-    let abilities = json!([
-        front["faces"][0]["result"]["abilities"],
-        front["faces"][1]["result"]["abilities"],
-    ]);
-    front["astSha256"] = json!(sha256(abilities.to_string().as_bytes()));
-    front["sourceSha256"] = json!(sha256(front["source"].to_string().as_bytes()));
-    front.to_string()
+/// Pair two checked spells to exercise choosing a face in a private scenario.
+fn dual_spell_definition(back: &str) -> Definition {
+    crate::pair_faces(FaceLayout::ModalDoubleFaced, lower(STONE_RAIN), lower(back))
 }
 
 #[test]
 fn a_graveyard_spell_filter_reads_the_proposed_face() {
-    const LILIANA: &str = include_str!(
-        "../../../../tests/fixtures/phase1-r7/27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/4f66489c-5a19-40ad-9126-461fa8231f1b.json"
-    );
-    const GRAVECRAWLER: &str = include_str!(
-        "../../../../tests/fixtures/phase1-r7/27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/09ff28b1-b6c9-48e6-b12e-2f0e644f709f.json"
-    );
+    const LILIANA: &str =
+        include_str!("../../../../tests/fixtures/cards/4f66489c-5a19-40ad-9126-461fa8231f1b.json");
+    const GRAVECRAWLER: &str =
+        include_str!("../../../../tests/fixtures/cards/09ff28b1-b6c9-48e6-b12e-2f0e644f709f.json");
     let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(LILIANA)
     else {
         panic!("Liliana did not lower");
@@ -337,7 +310,7 @@ fn a_graveyard_spell_filter_reads_the_proposed_face() {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     catalog
         .definitions
-        .extend([*definition, lower(&dual_spell_record(GRAVECRAWLER))]);
+        .extend([*definition, dual_spell_definition(GRAVECRAWLER)]);
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
@@ -378,9 +351,8 @@ fn a_graveyard_spell_filter_reads_the_proposed_face() {
 
 #[test]
 fn modal_double_faced_cast_choice_uses_the_selected_spell_and_cost() {
-    let raw = dual_spell_record(BOOMERANG);
     let mut game = Game::new(
-        board(&[&raw])
+        modal_board([dual_spell_definition(BOOMERANG)])
             .step(TurnStep::Upkeep)
             .permanent_or_hand("Stone Rain", 0, 0, true)
             .permanent_or_hand("Forest", 1, 1, false)
@@ -446,9 +418,8 @@ fn modal_double_faced_cast_choice_uses_the_selected_spell_and_cost() {
 
 #[test]
 fn modal_double_faced_permanent_spell_enters_with_the_cast_face() {
-    let raw = dual_spell_record(BEARS);
     let mut game = Game::new(
-        board(&[&raw])
+        modal_board([dual_spell_definition(BEARS)])
             .permanent_or_hand("Stone Rain", 0, 0, true)
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
@@ -477,9 +448,8 @@ fn modal_double_faced_permanent_spell_enters_with_the_cast_face() {
 
 #[test]
 fn modal_double_faced_snapshot_rejects_impossible_face_state() {
-    let raw = dual_spell_record(BOOMERANG);
     let valid = Game::new(
-        board(&[PATHWAY, &raw])
+        modal_board([lower(PATHWAY), dual_spell_definition(BOOMERANG)])
             .permanent_or_hand("Brightclimb Pathway", 0, 0, true)
             .permanent_or_hand("Forest", 0, 0, false)
             .card("Stone Rain", 0, 0, Zone::Graveyard { owner: PlayerId(0) })

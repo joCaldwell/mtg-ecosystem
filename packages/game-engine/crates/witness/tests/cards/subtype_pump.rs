@@ -5,14 +5,14 @@ use mtg_compiler::CompileResult;
 use mtg_core::testkit::*;
 
 const GHOUL: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/602e421e-afab-4488-8a52-af66b4fdce4b.json");
+    include_str!("../../../../tests/fixtures/cards/602e421e-afab-4488-8a52-af66b4fdce4b.json");
 const DEMON: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/2cee861f-d28c-47e6-baee-2da9b7fa89d8.json");
+    include_str!("../../../../tests/fixtures/cards/2cee861f-d28c-47e6-baee-2da9b7fa89d8.json");
 const CHOSEN: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/e7a7ba65-ad14-41d5-889b-9bbeae9ab3f7.json");
+    include_str!("../../../../tests/fixtures/cards/e7a7ba65-ad14-41d5-889b-9bbeae9ab3f7.json");
 
 fn board(record: &str, name: &str) -> Board {
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, record);
+    let result = mtg_witness::compile_pinned(record);
     let CompileResult::Lowered { definition } = result else {
         panic!("{name} rejected: {result:?}");
     };
@@ -80,7 +80,7 @@ fn subtype_pump_reads_the_demon_subtype_the_aura_granted_on_entry() {
 #[test]
 fn subtype_pump_with_an_unbound_chosen_type_stays_unsupported() {
     crate::rejects_at(
-        mtg_witness::R5_MANIFEST,
+        mtg_witness::CURRENT_MANIFEST,
         CHOSEN,
         "operand",
         "operand:filter:not_chosen_type",

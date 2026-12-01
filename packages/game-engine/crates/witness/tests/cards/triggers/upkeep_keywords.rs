@@ -1,4 +1,4 @@
-//! Upkeep keywords lowered to their defining triggers, from exact frozen R5
+//! Upkeep keywords lowered to their defining triggers, from exact current-cut
 //! source on private boards: CR 702.30a (echo), 603.4, 118.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;

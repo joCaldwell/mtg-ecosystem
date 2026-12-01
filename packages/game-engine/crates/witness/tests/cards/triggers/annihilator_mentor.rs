@@ -1,5 +1,5 @@
 //! Annihilator (CR 702.86) and mentor (CR 702.134), lowered to their
-//! defining attack triggers, from exact frozen R5 source on private boards.
+//! defining attack triggers, from exact current-cut source on private boards.
 //! Mentor's target bound is rechecked on resolution, from the source's last
 //! known information once it has left (CR 608.2b).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
@@ -10,7 +10,7 @@ use mtg_core::QueryResult;
 // grammar batch R7-1; earlier cuts' rows carry the retired variant.
 const ULAMOGS_CRUSHER: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../tests/fixtures/phase1-r7/33f7fe92d707c0e03fa5106b6db110bcedfd3446cd7bcb4e3e26944bee90d453/597bce51-af89-4d13-9a97-667b4f4f4694.json"
+    "/../../tests/fixtures/cards/597bce51-af89-4d13-9a97-667b4f4f4694.json"
 ));
 const PATHRAZER_OF_ULAMOG: &str = record!("4bf95747-4572-49b8-b892-87fe7f910252");
 const HAMMER_DROPPER: &str = record!("088c9fa7-65ec-48c6-90cc-9087bc9df43e");

@@ -1,4 +1,4 @@
-//! Static block and attack restrictions from exact frozen R5 source.
+//! Static block and attack restrictions from exact current-cut source.
 //! Pinned CR 508.1b-d, 509.1b, 613.11, 702.111b:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::evasion::{accepts, attack, checked, game, lowered, offered, refuses, rejected, until};
@@ -10,7 +10,7 @@ macro_rules! record {
     ($id:literal) => {
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/phase1-r5/",
+            "/../../tests/fixtures/cards/",
             $id,
             ".json"
         ))
@@ -26,7 +26,7 @@ const FAMILIAR_GROUND: &str = record!("3b92c4dc-2605-42f4-a374-c3be4de3279e");
 // grammar batch R7-1; earlier cuts' rows carry the retired variant.
 const JUGGERNAUT: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../tests/fixtures/phase1-r7/33f7fe92d707c0e03fa5106b6db110bcedfd3446cd7bcb4e3e26944bee90d453/4ac9116f-36bc-4d71-b696-d6ee064e1d58.json"
+    "/../../tests/fixtures/cards/4ac9116f-36bc-4d71-b696-d6ee064e1d58.json"
 ));
 const ALPHA_AUTHORITY: &str = record!("538fa2e0-d225-4232-b243-38868b695e26");
 const SILHANA_LEDGEWALKER: &str = record!("5b15dcac-38dc-4957-bc01-40153ea07559");
