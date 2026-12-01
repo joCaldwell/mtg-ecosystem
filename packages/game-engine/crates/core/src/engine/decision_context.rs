@@ -204,14 +204,9 @@ impl RulesTxn {
         };
         let mut source = None;
         let text = match candidate {
-            Candidate::CostTerm { order } => format!(
-                "Pay costs in order {}",
-                order
-                    .iter()
-                    .map(|i| (u16::from(*i) + 1).to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
+            Candidate::CostTerm { order } => self
+                .activation_order_label(order)
+                .unwrap_or_else(|| "Choose payment order".into()),
             Candidate::Action { action } => match action {
                 Action::Pass => "Pass priority".into(),
                 Action::PlayLand { .. } => "Play land".into(),
@@ -424,6 +419,7 @@ impl RulesTxn {
                 | Reason::Targets { .. }
                 | Reason::Mana { .. }
                 | Reason::SpendMana { .. }
+                | Reason::OrderCosts
                 | Reason::ChosenObjectCost { .. }
                 | Reason::SacrificeCost,
             ) => self.top().ok()?,

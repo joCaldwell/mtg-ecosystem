@@ -17,6 +17,28 @@ pub use driver::{Driver, JournalCase, assert_recoverable};
 pub use mtg_contracts::kir::{Amount, Context, EventPlayerRole, PlayerExpr, Ref, SetExpr, Verb};
 pub use mtg_contracts::*;
 
+thread_local! {
+    static SACRIFICE_REPLACEMENT_SUBJECT: std::cell::Cell<Option<ObjectId>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Inject a quantity replacement request before this activation sacrifice.
+/// The CR 616 engine handles the request, including suspend and replay.
+pub fn with_sacrifice_replacement<T>(subject: ObjectId, witness: impl FnOnce() -> T) -> T {
+    struct RestoreSubject(Option<ObjectId>);
+    impl Drop for RestoreSubject {
+        fn drop(&mut self) {
+            SACRIFICE_REPLACEMENT_SUBJECT.set(self.0);
+        }
+    }
+    let _restore = RestoreSubject(SACRIFICE_REPLACEMENT_SUBJECT.replace(Some(subject)));
+    witness()
+}
+
+pub(crate) fn sacrifice_replacement_subject(object: ObjectId) -> bool {
+    SACRIFICE_REPLACEMENT_SUBJECT.get() == Some(object)
+}
+
 /// Facts committed for one seat in the current turn, including facts for
 /// seats that have left the game.
 pub fn turn_history(

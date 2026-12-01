@@ -57,7 +57,7 @@ pub struct ManaActivation {
     /// CR 113.10a: the ability is one a battlefield static grants the source.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     granted: bool,
-    ability: ManaAbility,
+    pub(super) ability: ManaAbility,
     /// CR 608.2c: the next rider to perform once the mana is added.
     #[serde(default, skip_serializing_if = "is_zero")]
     rider: u32,
@@ -751,11 +751,28 @@ impl RulesTxn {
         Ok(charge)
     }
 
+    fn activation_settlement_frame<'a>(&'a self, frame: &'a Frame) -> Result<&'a Frame, String> {
+        if let Frame::ReplacementOrder { order } = frame {
+            let resume = self.saved_frame(order.resume)?;
+            if matches!(
+                resume,
+                Frame::Payment {
+                    activation: Some(_),
+                    ..
+                }
+            ) || matches!(resume, Frame::ManaAbility { activation } if activation.stage == ManaStage::Order)
+            {
+                return Ok(resume);
+            }
+        }
+        Ok(frame)
+    }
+
     pub(super) fn underlying_mana_frame<'a>(
         &'a self,
         frame: &'a Frame,
     ) -> Result<&'a Frame, String> {
-        let mut f = frame;
+        let mut f = self.activation_settlement_frame(frame)?;
         loop {
             f = match f {
                 Frame::ManaAbility { activation } => self.saved_frame(activation.resume)?,
@@ -2061,7 +2078,7 @@ impl RulesTxn {
         self.revalidate_resolution_payment_departure()
     }
     pub(crate) fn validate_nested_mana_frame(&self, frame: &Frame) -> Result<(), String> {
-        let mut f = frame;
+        let mut f = self.activation_settlement_frame(frame)?;
         let mut sources = BTreeSet::new();
         if let Frame::ManaSourceChoice {
             player,

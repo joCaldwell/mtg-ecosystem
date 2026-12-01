@@ -994,7 +994,7 @@ fn suspended_proliferate() -> Game {
 /// multiplication suspends on the creature controller's order, keeping the
 /// consumed proliferate input; answering it commits the placement with its
 /// recorded lineage (traced in detail).
-fn suspended_replacement_order() -> [Game; 4] {
+fn quantity_replacement_catalog() -> Catalog {
     use mtg_contracts::QuantityModification;
     use mtg_contracts::kir::{
         CounterKind, CounterRecipients, QuantityEvent, ReplacementOrigin, StaticEffect, StaticRule,
@@ -1030,6 +1030,93 @@ fn suspended_replacement_order() -> [Game; 4] {
         }];
         d.capabilities = d.requirements();
     }
+    catalog
+}
+
+fn suspended_activation_orders() -> Vec<Game> {
+    let mut catalog = quantity_replacement_catalog();
+    let ring = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Sol Ring")
+        .unwrap();
+    ring.source_labels = None;
+    let cost = ActivationCost(vec![
+        CostTerm::TapSource,
+        CostTerm::Object {
+            cost: ObjectCost::Chosen(ChosenObjectCost {
+                minimum_power: None,
+                action: ChosenCostAction::Sacrifice,
+                filter: SacrificeFilter {
+                    types: vec![CardKind::Creature],
+                    ..Default::default()
+                },
+                count: 1,
+                another: false,
+            }),
+        },
+    ]);
+    ring.mana_abilities[0].costs = cost.clone();
+    ring.activated.push(ActivatedAbility {
+        functioning_zone: FunctioningZone::Battlefield,
+        x_mana_cost: false,
+        hybrid_mana: vec![],
+        restriction: None,
+        cost,
+        program: SpellProgram::instructions(SpellTiming::Instant).with_instructions([
+            Instruction::act(
+                Verb::Draw {
+                    player: PlayerExpr::you(Context::Activated),
+                    amount: Amount::fixed(1),
+                },
+                0,
+            ),
+        ]),
+        modal: None,
+        cost_changes: vec![],
+    });
+    ring.capabilities = ring.requirements();
+    let prepared = Board::new(catalog, "snapshot-activation-order")
+        .step(TurnStep::PrecombatMain)
+        .permanent_or_hand("Sol Ring", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .permanent_or_hand("Darksteel Relic", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .prepare();
+    let mut samples = vec![];
+    for mana in [false, true] {
+        let mut game = Game::new(prepared.clone());
+        let object = Driver::object(&game, 0);
+        let bears = Driver::object(&game, 1);
+        with_sacrifice_replacement(bears, || {
+            Driver::action(
+                &mut game,
+                if mana {
+                    Action::ActivateMana { object }
+                } else {
+                    Action::ActivateAbility { object, ability: 0 }
+                },
+            );
+            assert_eq!(Driver::request(&mut game, 1).reason, Reason::SacrificeCost);
+            Driver::pick_object(&mut game, bears);
+            let decision = Driver::request(&mut game, 1);
+            assert_eq!(decision.reason, Reason::OrderCosts);
+            let answer = decision
+                .pick_one(&Candidate::CostTerm { order: vec![1, 0] })
+                .unwrap();
+            game.respond(decision.player, decision.id, answer).unwrap();
+            samples.push(game.fork());
+            let decision = Driver::request(&mut game, 1);
+            assert!(matches!(decision.reason, Reason::Replacement { .. }));
+            Game::restore(game.prepared.as_ref().clone(), &game.snapshot().unwrap()).unwrap();
+            samples.push(game);
+        });
+    }
+    samples
+}
+
+fn suspended_replacement_order() -> [Game; 4] {
+    let mut catalog = quantity_replacement_catalog();
     let spell = catalog
         .definitions
         .iter_mut()
@@ -1838,6 +1925,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             suspended_repeated_mana(),
         ])
         .chain(suspended_replacement_order())
+        .chain(suspended_activation_orders())
         .chain(mana_riders())
         .chain([granted_mana()])
         .chain(chosen_cost_shapes())

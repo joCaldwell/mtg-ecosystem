@@ -585,6 +585,21 @@ impl RulesTxn {
                 {
                     self.validate_activation_order(cast, order)?;
                 }
+                if matches!(
+                    stage,
+                    Frame::Payment {
+                        activation: None,
+                        ..
+                    }
+                ) && cast.origin == AnnouncementOrigin::Activated
+                    && cast.spending.is_some()
+                    && (top.total_cost != zero_mana_cost()
+                        || self
+                            .stack_cost_terms(top)
+                            .is_some_and(|terms| terms.chosen().is_some()))
+                {
+                    return Err("snapshot activation payment lacks its bound order".into());
+                }
             }
             Frame::Resolve { frame } | Frame::ResolutionChoice { frame, .. } => {
                 self.validate_resolving(frame)?

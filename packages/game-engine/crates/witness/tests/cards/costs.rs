@@ -23,6 +23,7 @@ macro_rules! record {
 
 mod activation_conditions;
 mod activation_history;
+mod activation_order;
 mod alternative_costs;
 mod announced_activations;
 mod cast_and_life_keywords;
@@ -627,7 +628,7 @@ fn spike_feeder_removes_its_own_counters_as_a_cost() {
 
 /// Quagmire Druid: "{G}, {T}, Sacrifice a creature: Destroy target
 /// enchantment." The druid taps and the chosen creature is sacrificed after
-/// mana, together (CR 602.2b, 701.21a).
+/// mana (CR 601.2h, 602.2b, 701.21a).
 #[test]
 fn quagmire_druid_taps_and_sacrifices_a_chosen_creature() {
     let prepared = board(&[(QUAGMIRE_DRUID, Some(Tiers::EXECUTES))])

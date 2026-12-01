@@ -2134,7 +2134,16 @@ impl Definition {
                 set.insert(Capability::TapSourceDestroyV1);
             }
             let terms = &ability.cost;
-            if terms.can_order() {
+            if terms.can_order()
+                || (terms
+                    .0
+                    .iter()
+                    .any(|term| !matches!(term, CostTerm::Mana { .. }))
+                    && ability
+                        .hybrid_mana
+                        .iter()
+                        .any(|symbol| symbol.colors.contains(&HybridPayment::PayTwoLife)))
+            {
                 set.insert(Capability::OrderCostsV1);
             }
             // Keep the individual qualification claims as they were before

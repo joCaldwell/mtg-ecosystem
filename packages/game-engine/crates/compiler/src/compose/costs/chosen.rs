@@ -6,6 +6,14 @@ use ChosenCostAction::{Discard, ExileFromGraveyard, Tap};
 pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
     use ast::ObjectFilterCls::{Card, Permanent};
     let (action, what) = match cost {
+        // CR 601.2h: this cost belongs after the other terms. This
+        // activation path only orders terms in the first payment phase.
+        ast::Cost::Discard(discard) if discard.random == Some(true) => {
+            return Err(unsupported(
+                "compose.cost",
+                "random discard requires the later cost-payment phase",
+            ));
+        }
         ast::Cost::Discard(discard) => match (&*discard.what, discard.random) {
             (ast::CostDiscardWhat::ObjectRef(what), None) => (Discard, &**what),
             _ => return Err(gap()),

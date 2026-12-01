@@ -485,7 +485,6 @@ enum BatchAuthority<'a> {
     ResolveManaProduction,
     PlaceCounters,
     PlaceMainPhaseLore,
-    PayCounters,
     ActivationPayment(&'a [Option<activation_payment::BoundCostTerm>]),
     RemoveCounters,
     /// CR 614.1c, 614.12: the entry replacements chosen for each entrant
@@ -1531,7 +1530,7 @@ impl RulesTxn {
         cause: BatchCause,
         group: EventGroup,
     ) -> Result<CommittedBatch, String> {
-        self.commit_batch_inner(cause, group, false, &[], false, None, &[])
+        self.commit_batch_inner(cause, group, false, &[], None, &[])
     }
 
     /// Only a checked retained batch can authorize a transformed occurrence.
@@ -1541,7 +1540,7 @@ impl RulesTxn {
         group: EventGroup,
         settlement: Option<batch_settlement::SettlementAuthority>,
     ) -> Result<CommittedBatch, String> {
-        self.commit_batch_inner(cause, group, false, &[], false, settlement, &[])
+        self.commit_batch_inner(cause, group, false, &[], settlement, &[])
     }
 
     pub(super) fn commit_entry_batch(
@@ -1553,7 +1552,7 @@ impl RulesTxn {
         if entries.is_empty() {
             return Err("an entry batch names its entrants".into());
         }
-        self.commit_batch_inner(cause, group, false, entries, false, None, &[])
+        self.commit_batch_inner(cause, group, false, entries, None, &[])
     }
 
     pub(super) fn commit_activation_payment_batch(
@@ -1563,8 +1562,7 @@ impl RulesTxn {
         payment: &[Option<activation_payment::BoundCostTerm>],
     ) -> Result<CommittedBatch, String> {
         let group = EventGroup::Ordered { children };
-        let counter_cost = payment.iter().flatten().any(|term| term.pays_counters());
-        self.commit_batch_inner(cause, group, false, &[], counter_cost, None, payment)
+        self.commit_batch_inner(cause, group, false, &[], None, payment)
     }
 
     fn commit_batch_inner(
@@ -1573,7 +1571,6 @@ impl RulesTxn {
         group: EventGroup,
         library_append: bool,
         entry_override: &[(ObjectId, EntryOverride)],
-        counter_cost: bool,
         settlement: Option<batch_settlement::SettlementAuthority>,
         payment: &[Option<activation_payment::BoundCostTerm>],
     ) -> Result<CommittedBatch, String> {
@@ -1741,7 +1738,7 @@ impl RulesTxn {
         } else {
             None
         };
-        let authority = if counter_cost {
+        if payment.iter().flatten().any(|term| term.pays_counters()) {
             let (BatchCause::AbilityActivation { source, .. }
             | BatchCause::ManaActivation { source, .. }) = cause
             else {
@@ -1757,12 +1754,8 @@ impl RulesTxn {
             {
                 return Err("counter cost must pay once from the activating source".into());
             }
-            if payment.is_empty() {
-                BatchAuthority::PayCounters
-            } else {
-                BatchAuthority::ActivationPayment(payment)
-            }
-        } else if !payment.is_empty() {
+        }
+        let authority = if !payment.is_empty() {
             BatchAuthority::ActivationPayment(payment)
         } else if !entry_override.is_empty()
             || land.is_some()
@@ -2629,10 +2622,7 @@ impl RulesTxn {
                 EventFacts::default()
             }
             ProposedEvent::PayCounterCost { object, cost } => {
-                if !matches!(
-                    authority,
-                    BatchAuthority::PayCounters | BatchAuthority::ActivationPayment(_)
-                ) {
+                if !matches!(authority, BatchAuthority::ActivationPayment(_)) {
                     return Err("counter cost requires payment authority".into());
                 }
                 self.current(*object)?;
@@ -2832,6 +2822,23 @@ impl RulesTxn {
                     || self.current(*object)?.controller != *player
                 {
                     return Err("invalid sacrifice event".into());
+                }
+                #[cfg(feature = "testkit")]
+                if matches!(authority, BatchAuthority::ActivationPayment(_))
+                    && crate::testkit::sacrifice_replacement_subject(*object)
+                {
+                    let result = self.replace_quantity(
+                        replacement::QuantityMember::Counters {
+                            holder: *object,
+                            controller: *player,
+                            creature: true,
+                            counter: &mtg_contracts::kir::CounterKind::PlusOnePlusOne,
+                            shown: Some(*object),
+                        },
+                        &1.into(),
+                        true,
+                    );
+                    self.defer_replacement(result)?;
                 }
                 let owner = self
                     .state

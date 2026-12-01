@@ -6,6 +6,57 @@ use history_query::{HistoryId, HistoryLedger};
 use payments::{AnnouncementCompleted, AnnouncementPayment};
 
 impl RulesTxn {
+    pub(super) fn activation_order_label(&self, order: &[u8]) -> Option<String> {
+        let terms = match &self.state.rules.frame {
+            Frame::ManaAbility { activation } => &activation.ability.costs,
+            Frame::Payment { .. } => self.stack_cost_terms(self.top().ok()?)?,
+            _ => return None,
+        };
+        let action_label = |action, source| match (action, source) {
+            (ChosenCostAction::Discard, true) => "Discard this card",
+            (ChosenCostAction::Discard, false) => "Discard the chosen cards",
+            (ChosenCostAction::ExileFromGraveyard, true) => "Exile this card",
+            (ChosenCostAction::ExileFromGraveyard, false) => "Exile the chosen cards",
+            (ChosenCostAction::Sacrifice, true) => "Sacrifice this permanent",
+            (ChosenCostAction::Sacrifice, false) => "Sacrifice the chosen permanents",
+            (ChosenCostAction::Tap, _) => "Tap the chosen permanents",
+        };
+        let mut labels = terms
+            .0
+            .iter()
+            .filter_map(|term| {
+                Some(match term {
+                    CostTerm::Mana { .. } => return None,
+                    CostTerm::TapSource => "Tap this permanent".into(),
+                    CostTerm::PayLife { amount } => format!("Pay {amount} life"),
+                    CostTerm::RemoveSourceCounters { .. } => {
+                        "Remove counters from this permanent".into()
+                    }
+                    CostTerm::Loyalty { .. } => "Pay loyalty".into(),
+                    CostTerm::Object {
+                        cost: ObjectCost::Source { action },
+                    } => action_label(*action, true).into(),
+                    CostTerm::Object {
+                        cost: ObjectCost::Chosen(cost),
+                    } => action_label(cost.action, false).into(),
+                })
+            })
+            .collect::<Vec<String>>();
+        if matches!(self.state.rules.frame, Frame::Payment { .. }) {
+            let life = payments::phyrexian_life(&self.top().ok()?.hybrid_colors);
+            if life > Quantity::zero() {
+                labels.push(format!("Pay {life} life"));
+            }
+        }
+        Some(
+            order
+                .iter()
+                .map(|&i| labels.get(i as usize).map(String::as_str))
+                .collect::<Option<Vec<_>>>()?
+                .join(", then "),
+        )
+    }
+
     pub(super) fn check_activation_source_terms(
         &self,
         player: PlayerId,
