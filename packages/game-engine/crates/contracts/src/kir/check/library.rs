@@ -209,51 +209,53 @@ impl Walk<'_, '_> {
     /// mana value comparisons, and alternatives of these (CR 205, 208,
     /// 202.3). Status, control, ownership and keyword atoms reject.
     pub(in crate::kir) fn library_card_filter(filter: &Pred) -> Result<(), KirError> {
-        for atom in &filter.0 {
-            match atom {
-                Atom::Type { .. }
-                | Atom::NotType { .. }
-                | Atom::AnyType { .. }
-                | Atom::Subtype { .. }
-                | Atom::NotSubtype { .. }
-                | Atom::Legendary
-                | Atom::NotLegendary
-                | Atom::Basic
-                | Atom::NotBasic
-                | Atom::Color { .. }
-                | Atom::NotColor { .. } => {}
-                Atom::Power { value, .. }
-                | Atom::Toughness { value, .. }
-                | Atom::ManaValue { value, .. } => {
-                    if value.as_fixed().is_none() {
-                        return unaudited("computed library comparison");
-                    }
+        filter.0.iter().try_for_each(Self::library_card_atom)
+    }
+
+    pub(super) fn library_card_atom(atom: &Atom) -> Result<(), KirError> {
+        match atom {
+            Atom::Type { .. }
+            | Atom::NotType { .. }
+            | Atom::AnyType { .. }
+            | Atom::Subtype { .. }
+            | Atom::NotSubtype { .. }
+            | Atom::Legendary
+            | Atom::NotLegendary
+            | Atom::Basic
+            | Atom::NotBasic
+            | Atom::Color { .. }
+            | Atom::NotColor { .. } => {}
+            Atom::Power { value, .. }
+            | Atom::Toughness { value, .. }
+            | Atom::ManaValue { value, .. } => {
+                if value.as_fixed().is_none() {
+                    return unaudited("computed library comparison");
                 }
-                Atom::AnyOf { alternatives } => {
-                    alternatives
-                        .iter()
-                        .try_for_each(Self::library_card_filter)?;
-                }
-                Atom::Tapped
-                | Atom::Untapped
-                | Atom::Attacking
-                | Atom::Blocking
-                | Atom::Token
-                | Atom::NotToken
-                | Atom::Keyword { .. }
-                | Atom::NotKeyword { .. }
-                | Atom::ControlledBy { .. }
-                | Atom::OwnedBy { .. }
-                | Atom::CommanderOf { .. }
-                | Atom::SharesCreatureTypeWith { .. }
-                | Atom::IsNot { .. }
-                | Atom::Is { .. }
-                | Atom::Counters { .. }
-                | Atom::SourceChosenColor {}
-                | Atom::SourceChosenCreatureType {}
-                | Atom::History { .. } => {
-                    return unaudited("library card filter atom");
-                }
+            }
+            Atom::AnyOf { alternatives } => {
+                alternatives
+                    .iter()
+                    .try_for_each(Self::library_card_filter)?;
+            }
+            Atom::Tapped
+            | Atom::Untapped
+            | Atom::Attacking
+            | Atom::Blocking
+            | Atom::Token
+            | Atom::NotToken
+            | Atom::Keyword { .. }
+            | Atom::NotKeyword { .. }
+            | Atom::ControlledBy { .. }
+            | Atom::OwnedBy { .. }
+            | Atom::CommanderOf { .. }
+            | Atom::SharesCreatureTypeWith { .. }
+            | Atom::IsNot { .. }
+            | Atom::Is { .. }
+            | Atom::Counters { .. }
+            | Atom::SourceChosenColor {}
+            | Atom::SourceChosenCreatureType {}
+            | Atom::History { .. } => {
+                return unaudited("library card filter atom");
             }
         }
         Ok(())

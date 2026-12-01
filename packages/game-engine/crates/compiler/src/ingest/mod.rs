@@ -48,6 +48,8 @@ pub(crate) struct ParseResult {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SourceLine {
+    #[serde(skip)]
+    pub(crate) recorded_costs: std::collections::BTreeMap<usize, std::ops::Range<usize>>,
     pub(crate) text: String,
     pub(crate) ok: bool,
     pub(crate) ability: serde_json::Value,

@@ -2,19 +2,17 @@
 //! 603.2c/10a, 608.2h, 700.4, 701.21a, 101.4, 800.4a and 509.1b.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use mtg_contracts::kir::Pred;
 impl RulesTxn {
-    pub(crate) fn sacrifice_candidates(
-        &self,
-        player: PlayerId,
-        filter: &SacrificeFilter,
-    ) -> Vec<ObjectId> {
+    pub(crate) fn sacrifice_candidates(&self, player: PlayerId, filter: &Pred) -> Vec<ObjectId> {
         self.state
             .rules
             .objects
             .values()
             .filter(|o| {
-                crate::query::matches_sacrifice_filter(&self.object_facts(o), player, filter)
-                    .is_yes()
+                let facts = self.object_facts(o);
+                crate::query::is_controlled_permanent(&facts, player)
+                    && crate::query::matches_battlefield_pred(&facts, player, filter).is_yes()
             })
             .map(|o| o.id)
             .collect()
@@ -24,7 +22,7 @@ impl RulesTxn {
     pub(crate) fn sacrifice_cost_candidates(
         &self,
         player: PlayerId,
-        filter: &SacrificeFilter,
+        filter: &Pred,
         another_than: Option<ObjectId>,
     ) -> Vec<ObjectId> {
         let mut candidates = self.sacrifice_candidates(player, filter);
@@ -36,7 +34,7 @@ impl RulesTxn {
     pub(super) fn invocation_sacrifice<'a>(
         &'a self,
         entry: &'a StackInstance,
-    ) -> Option<(&'a SacrificeFilter, u32, Option<ObjectId>)> {
+    ) -> Option<(&'a Pred, u32, Option<ObjectId>)> {
         match entry.kind {
             StackKind::Spell => self
                 .spell_cost_terms(entry)

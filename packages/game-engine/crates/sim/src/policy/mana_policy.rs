@@ -6,7 +6,7 @@ use mtg_contracts::{
     KeywordAbility, ManaAbility, ManaLandController, ManaProduction, ManaReplacementCondition,
     basic_land_color,
 };
-use mtg_core::{ManaAbilityIdentity, PermittedView};
+use mtg_core::{ManaAbilityIdentity, PermittedView, query};
 use std::collections::BTreeSet;
 
 #[derive(Clone)]
@@ -26,7 +26,7 @@ struct Source<'a> {
     handle: &'a ObjectHandle,
     land: bool,
     taps: bool,
-    tap_other: Option<mtg_contracts::SacrificeFilter>,
+    tap_other: Option<mtg_contracts::ChosenObjectCost>,
     amount: Quantity,
     production: ManaProduction,
     choose_bundle: bool,
@@ -73,23 +73,25 @@ pub(super) fn repeated_amount(
 
 impl Planner<'_> {
     fn tap_helper(&self, source: &Source<'_>) -> Option<usize> {
-        let filter = source.tap_other.as_ref()?;
+        let cost = source.tap_other.as_ref()?;
         self.view
             .objects
             .iter()
             .enumerate()
             .filter(|(index, object)| {
-                *index != source.object_index
+                (*index != source.object_index || !source.taps && !cost.another)
                     && !self.used[*index]
                     && !self.tapped[*index]
                     && !object.tapped
                     && controlled_permanent(self.view, object)
                     && self.exclude != Some(&object.handle)
                     && !self.reserved.contains(&&object.handle)
-                    && object
-                        .characteristics
-                        .as_ref()
-                        .is_some_and(|c| filter.matches(c))
+                    && query::matches_battlefield_pred(
+                        &query::in_view(self.view, object),
+                        self.view.viewer,
+                        &cost.filter,
+                    )
+                    .is_yes()
             })
             // The helper may be summoning sick. Prefer one that cannot pay a tap
             // symbol, then one without a mana source in this payment plan.
@@ -821,7 +823,7 @@ pub(super) fn plan_with_reservations(
                         },
                         land,
                         taps: ability.taps_source(),
-                        tap_other: ability.costs.chosen().map(|cost| cost.filter.clone()),
+                        tap_other: ability.costs.chosen().cloned(),
                         production: production.clone(),
                         choose_bundle,
                         colors: colors.clone(),
@@ -1307,6 +1309,29 @@ mod tests {
         assert_eq!(plan[0].tap_other.as_ref(), Some(helper));
         assert_eq!(plan[0].color, Some(Color::U));
         assert!(plan_with_reservations(&catalog, &view, &cost, None, &[], &[helper]).is_none());
+        // A missing characteristic layer must decline the same object as
+        // the shared permitted-view predicate, even with a visible handle.
+        view.objects[1].characteristics = None;
+        let source = catalog
+            .definitions
+            .iter()
+            .find(|d| d.name == "Holdout Settlement")
+            .unwrap();
+        let predicate = &source
+            .mana_abilities
+            .iter()
+            .find_map(|a| a.costs.chosen())
+            .unwrap()
+            .filter;
+        assert_eq!(
+            query::matches_battlefield_pred(
+                &query::in_view(&view, &view.objects[1]),
+                view.viewer,
+                predicate
+            ),
+            query::Tri::Unknown
+        );
+        assert!(plan_for(&catalog, &view, &cost, None).is_none());
     }
 
     #[test]

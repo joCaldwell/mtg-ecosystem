@@ -434,7 +434,7 @@ pub trait GameTestkit {
 
     fn retain_source_facts(&mut self, fact: &ObjectBefore);
     fn retain_source_lki(&mut self, object: ObjectId) -> Result<(), String>;
-    fn sacrifice_candidates(&self, player: PlayerId, filter: &SacrificeFilter) -> Vec<ObjectId>;
+    fn sacrifice_candidates(&self, player: PlayerId, filter: &kir::Pred) -> Vec<ObjectId>;
 
     fn selected_payment_pool(
         &self,
@@ -1126,7 +1126,7 @@ impl GameTestkit for Game {
     fn retain_source_lki(&mut self, object: ObjectId) -> Result<(), String> {
         RulesTxn::retain_source_lki(self, object)
     }
-    fn sacrifice_candidates(&self, player: PlayerId, filter: &SacrificeFilter) -> Vec<ObjectId> {
+    fn sacrifice_candidates(&self, player: PlayerId, filter: &kir::Pred) -> Vec<ObjectId> {
         RulesTxn::sacrifice_candidates(self, player, filter)
     }
 
