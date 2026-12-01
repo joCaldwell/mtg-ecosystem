@@ -547,9 +547,12 @@ impl Walk<'_, '_, '_> {
                                 query::matches_pred(&txn.object_facts(o), you, filter) == Tri::Yes,
                             ),
                             Err(_) => {
-                                let facts = txn
-                                    .moved_object_facts(*id)?
-                                    .ok_or("target left without a recorded move")?;
+                                let facts = frame
+                                    .target_facts
+                                    .get(*slot as usize)
+                                    .and_then(Option::as_ref)
+                                    .and_then(|facts| facts.object())
+                                    .ok_or("missing last-known target")?;
                                 let facts = triggers::Frozen {
                                     facts,
                                     token: txn.state.rules.tokens.contains_key(&id.card),

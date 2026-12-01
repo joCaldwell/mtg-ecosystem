@@ -24,8 +24,17 @@ pub struct TargetFacts {
     loyalty_counters: Quantity,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     counters: Vec<state::CounterStack>,
+    /// CR 608.2h: the exact object target as last captured, which a
+    /// resolving condition reads once the target has left. A stack target
+    /// has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    object: Option<Box<ObjectBefore>>,
 }
 impl TargetFacts {
+    pub(in crate::engine) fn object(&self) -> Option<&ObjectBefore> {
+        self.object.as_deref()
+    }
+
     pub(in crate::engine) fn controller(&self) -> PlayerId {
         self.controller
     }
@@ -300,21 +309,23 @@ impl RulesTxn {
                         plus_one_counters: Quantity::zero(),
                         loyalty_counters: Quantity::zero(),
                         counters: vec![],
+                        object: None,
                     }))
                 } else {
                     let object = *self
                         .bound_object_target(entry, slot)
                         .ok_or("missing LKI permanent target")?;
-                    let c = self.characteristics(object)?;
-                    let current = self.current(object)?;
+                    let before = self.object_before(object)?;
+                    let c = &before.characteristics;
                     Ok(Some(TargetFacts {
-                        controller: current.controller,
+                        controller: before.controller,
                         mana_value: c.printed_mana_value(),
-                        power: c.power,
-                        toughness: c.toughness,
-                        plus_one_counters: current.plus_one_counters.clone(),
-                        loyalty_counters: current.loyalty_counters.clone(),
-                        counters: current.counters.clone(),
+                        power: c.power.clone(),
+                        toughness: c.toughness.clone(),
+                        plus_one_counters: before.plus_one_counters.clone(),
+                        loyalty_counters: before.loyalty_counters.clone(),
+                        counters: before.counters.clone(),
+                        object: Some(Box::new(before)),
                     }))
                 }
             })
@@ -332,7 +343,11 @@ impl RulesTxn {
                             && Self::tracks_target_slot(&program.targets[slot].domain);
                         fact.is_some() != legal
                             || fact.as_ref().is_some_and(|f| {
-                                f.controller.0 >= 4
+                                f.object.is_some()
+                                    == Self::tracks_stack_target_facts(
+                                        &program.targets[slot].domain,
+                                    )
+                                    || f.controller.0 >= 4
                                     || f.mana_value.is_negative()
                                     || f.plus_one_counters.is_negative()
                                     || f.loyalty_counters.is_negative()

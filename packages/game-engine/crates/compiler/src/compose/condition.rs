@@ -336,17 +336,6 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
                 },
             }
         }
-        // CR 110.5, 506.4, 608.2h: a bound object's tap or combat status as
-        // it last existed ("if it was tapped").
-        C::Status(status) if !is_source(&status.what) => {
-            let (Some(object), Some(atom)) = (site.object, status_atom(&status.status)) else {
-                return Err(reject("status"));
-            };
-            Cond::Satisfies {
-                object: object(&format!("{path}/what"), &status.what, status.time.is_some())?,
-                filter: kir::Pred(vec![atom]),
-            }
-        }
         // CR 110.5, 506.4: the source's tap or combat status.
         C::Status(status) => source(kir::Pred(vec![
             source_status(status).ok_or_else(|| reject("status"))?,
@@ -653,11 +642,7 @@ fn source_status(status: &ast::ConditionStatus) -> Option<Atom> {
     if !is_source(what) {
         return None;
     }
-    status_atom(status)
-}
-
-fn status_atom(status: &str) -> Option<Atom> {
-    match status {
+    match status.as_str() {
         "attacking" => Some(Atom::Attacking),
         "blocking" => Some(Atom::Blocking),
         "tapped" => Some(Atom::Tapped),

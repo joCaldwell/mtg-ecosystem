@@ -457,30 +457,6 @@ impl RulesTxn {
         }
     }
 
-    /// CR 400.7, 608.2h: the last-known information of `object`, an
-    /// incarnation an earlier step of this resolution moved: its facts just
-    /// before that move, as the step recorded them. `None` when no completed
-    /// step moved it.
-    pub(in crate::engine) fn moved_object_facts(
-        &self,
-        object: ObjectId,
-    ) -> Result<Option<&ObjectBefore>, String> {
-        let (completed, _) = self.step_collector()?;
-        let Some(member) = completed
-            .0
-            .values()
-            .flat_map(|result| &result.objects)
-            .find(|member| member.prior == object)
-        else {
-            return Ok(None);
-        };
-        member
-            .last_known
-            .as_deref()
-            .map(Some)
-            .ok_or_else(|| "missing last-known moved object".into())
-    }
-
     /// The object a reference names: the exact incarnation, never a new one
     /// (CR 400.7). An illegal or unchosen target names nothing (CR 608.2b).
     pub(super) fn evaluated_object(
