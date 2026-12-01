@@ -175,7 +175,7 @@ fn cast_funding_projection_matches_shared_quotes() {
     ] {
         for lands in [count - 1, count] {
             let b = board(&[(record, None)])
-                .card(name, 0, 0, zone.clone())
+                .card(name, 0, 0, zone)
                 .permanent_or_hand("Grizzly Bears", 0, 0, false)
                 .permanent_or_hand("Forest", 0, 0, true);
             let b = (0..lands).fold(b, |b, _| b.permanent_or_hand(land, 0, 0, false));
