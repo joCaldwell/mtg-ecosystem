@@ -592,36 +592,6 @@ fn found_and_rest(next: &ast::Sentence, count: u32) -> Option<Option<bool>> {
     }
 }
 
-/// `next` puts the cards `sentence` ends by revealing until it found them.
-fn puts_found(sentence: &ast::Sentence, next: &ast::Sentence) -> bool {
-    sentence
-        .steps
-        .last()
-        .and_then(reveal_until)
-        .is_some_and(|(count, _)| found_and_rest(next, count).is_some())
-}
-
-/// CR 608.2c: in a put [`until_put`] lowers, "that card" at the first move's
-/// object names the reveal's found cards (a selection) and "the rest" at
-/// the second move's object the `remainder` of that move.
-pub(crate) fn names_found(
-    effects: &[ast::Sentence],
-    path: &str,
-    step: &str,
-    remainder: bool,
-) -> bool {
-    effects.windows(2).enumerate().any(|(index, pair)| {
-        let group = format!("/effects/{}/steps/0/steps", index + 1);
-        puts_found(&pair[0], &pair[1])
-            && if remainder {
-                path == format!("{group}/1/what") && step == format!("{group}/1")
-            } else {
-                path == format!("{group}/0/what")
-                    && step == format!("/effects/{index}/steps/{}/until", pair[0].steps.len() - 1)
-            }
-    })
-}
-
 /// CR 701.20a, 401.4, 608.2c: a reveal "until" ending a sentence and the
 /// next sentence's simultaneous put of the found cards and of the rest on
 /// the bottom of the library in a random order, or `None` when they are not

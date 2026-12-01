@@ -26,8 +26,8 @@ const REJECTED: [(&str, &str, &str); 8] = [
     // Ulasht, the Hate Seed: one multiplier per entering counter part.
     (
         frozen!("796f1e1f-7fec-429d-82ae-125f541d6cc7"),
-        "resolution",
-        "ref:controller:entering-controller:static",
+        "composition",
+        "cell:static:entry-counters",
     ),
     // Kydele, Chosen of Kruphix: mana scaled by cards drawn this turn.
     (

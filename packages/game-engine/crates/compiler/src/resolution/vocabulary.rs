@@ -68,21 +68,6 @@ pub enum ControllerRole {
     #[serde(rename = "ability-holder")]
     AbilityHolder,
 }
-impl ControllerRole {
-    /// The archived spelling.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ControllerRole::EnteringController => "entering-controller",
-            ControllerRole::SpellController => "spell-controller",
-            ControllerRole::AbilityController => "ability-controller",
-            ControllerRole::StaticController => "static-controller",
-            ControllerRole::ProspectiveCaster => "prospective-caster",
-            ControllerRole::SpecialActionPlayer => "special-action-player",
-            ControllerRole::CardOwner => "card-owner",
-            ControllerRole::AbilityHolder => "ability-holder",
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -126,19 +111,6 @@ pub enum StepResultRole {
     Quantity,
     #[serde(rename = "remainder")]
     Remainder,
-}
-impl StepResultRole {
-    /// The archived spelling.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            StepResultRole::Player => "player",
-            StepResultRole::Choice => "choice",
-            StepResultRole::Objects => "objects",
-            StepResultRole::Selection => "selection",
-            StepResultRole::Quantity => "quantity",
-            StepResultRole::Remainder => "remainder",
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

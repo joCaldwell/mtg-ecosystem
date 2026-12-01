@@ -2336,12 +2336,21 @@ impl<'a> Walker<'a> {
                     // CR 113.7a, 608.2h, 603.10a: a source that left through
                     // its own trigger event is read by its last known
                     // information, and can still deal damage. An instruction
-                    // acting on it means the object it became (CR 400.7,
-                    // 400.7e), which is not this mention.
-                    if self.left && !in_trigger && acts_on(path) {
-                        return Err(no("source:left"));
+                    // acting on it acts on the object it became, which the
+                    // trigger finds as its event's object (CR 400.7, 400.7e);
+                    // the acting lowerer decides whether it can.
+                    if self.left
+                        && !in_trigger
+                        && acts_on(path)
+                        && let Some(trigger) = self.trigger
+                    {
+                        self.refer(
+                            path.to_owned(),
+                            event_object(crate::resolution::event_tag(trigger)),
+                        );
+                    } else {
+                        self.refer(path.to_owned(), source());
                     }
-                    self.refer(path.to_owned(), source());
                 }
                 // CR 115.4: "any target" is a target.
                 Reference::Object(object @ (ObjectRef::Target(_) | ObjectRef::AnyTarget(_))) => {
@@ -2538,7 +2547,7 @@ impl<'a> Walker<'a> {
                     if self
                         .paths
                         .ability("")
-                        .is_some_and(|block| resolution::affected_source(block, path)) =>
+                        .is_some_and(|block| affected_source(block, path)) =>
                 {
                     self.refer(path.to_owned(), source());
                 }
@@ -3449,6 +3458,41 @@ fn symbol_factor(before_brace: &str) -> Proof<u64> {
         }
         _ => Err(no("symbols:count-word")),
     }
+}
+
+/// CR 614.1a: the affected object of the source's proposed move is the
+/// source itself ("if this would die, exile it instead"). The static
+/// lowerer proves the complete replacement.
+fn affected_source(ability: &ast::Ability, path: &str) -> bool {
+    if path != "/effect/replacement/replace/effects/0/steps/0/what" {
+        return false;
+    }
+    let ast::Ability::Static(block) = ability else {
+        return false;
+    };
+    let ast::StaticEffect::Replacement(replacement) = block.effect.as_ref() else {
+        return false;
+    };
+    let ast::ReplacementEvent::MoveZone(event) = replacement.replacement.event.as_ref() else {
+        return false;
+    };
+    let ast::ReplacementInstructionReplace::Effects(effect) =
+        replacement.replacement.replace.as_ref()
+    else {
+        return false;
+    };
+    matches!(
+        event.what.as_ref(),
+        ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
+    ) && effect
+        .effects
+        .first()
+        .and_then(|sentence| sentence.steps.first())
+        .is_some_and(|step| {
+            matches!(step, ast::Effect::Exile(exile) if matches!(exile.what.as_ref(),
+                ast::ObjectRef::ReplacementEventObject(object)
+                    if object.role == ast::ObjectRefReplacementEventObjectRole::Affected))
+        })
 }
 
 #[cfg(test)]

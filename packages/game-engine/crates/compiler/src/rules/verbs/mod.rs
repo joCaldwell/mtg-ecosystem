@@ -4,9 +4,8 @@
 //! no module, or whose operands a module does not represent, is rejected
 //! under its own code (`verb:<effect>:<detail>` or `operand:<kind>:<shape>`).
 use super::*;
-use crate::step_shape::{Introduced, PlainMove, is_evaluated, plain_move, step_facts};
+use crate::step_shape::{PlainMove, is_evaluated, plain_move, reads_x};
 
-mod antecedent;
 pub(crate) mod card_result;
 mod combat;
 mod continuous;
@@ -17,6 +16,7 @@ mod destroy;
 mod discard;
 mod draw;
 mod exile;
+mod referent;
 pub(crate) use exile::exile_until_cast;
 mod for_each;
 mod gain_abilities;
@@ -49,18 +49,8 @@ pub(crate) struct StepCx<'a> {
     pub player_binding: PlayerBinding,
     /// CR 201.5, 700.7: the trigger's event object is the source itself.
     pub event_is_source: bool,
-    /// The card types the trigger's event object pattern names (bits).
-    pub event_types: u8,
-    /// CR 201.5, 700.7: the trigger condition names the source apart from its
-    /// event object.
-    pub source_named: bool,
     /// CR 700.2: the current mode's first target and instruction.
     pub floor: Floor,
-    /// CR 608.2c: what the block's earlier steps introduced.
-    pub prior: Introduced,
-    /// While a "where X is" binding lowers: what its own sentence's steps
-    /// introduce, which the binding follows in print but precedes in lowering.
-    pub pending: Introduced,
     /// CR 608.2c: the object performing this step ("this creature deals
     /// damage equal to its power"), which its own "its" means.
     pub subject: Option<Ref>,
@@ -164,12 +154,7 @@ pub(crate) fn each_other_player(player: &ast::PlayerRef) -> bool {
 
 fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
     match who {
-        ast::PlayerRef::ThatPlayer(_) if let Some(player) = antecedent::player_target(cx) => {
-            Ok(player)
-        }
-        ast::PlayerRef::ThatPlayer(_)
-            if let Some(player) = antecedent::related_target_player(cx) =>
-        {
+        ast::PlayerRef::ThatPlayer(_) if let Some(player) = referent::player(cx, who)? => {
             Ok(player)
         }
         ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::They(_) => {
@@ -290,7 +275,7 @@ fn pilot_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Fai
         ast::ObjectRef::Target(_) => Ok(Ref::Target {
             slot: bind_permanent_target(cx.program, cx.slots, object)?,
         }),
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => antecedent::resolve(cx, object),
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::resolve(cx, object),
         ast::ObjectRef::Related(related)
             if cx.context == Context::Activated
                 && crate::resolution::sacrifice_cost_object(related) =>
@@ -721,7 +706,6 @@ pub(crate) fn append_spell_effects(
 ) -> Result<(), Failure> {
     let scope = scope.into();
     let player_binding = scope.player;
-    let mut prior = scope.prior;
     if effects.is_empty() {
         return Err(unsupported("abilities.effects", "empty spell effects"));
     }
@@ -757,7 +741,6 @@ pub(crate) fn append_spell_effects(
         if program.optional_target {
             return Err(reject());
         }
-        prior = prior.join(step_facts(action).1);
         sentences.next();
     }
     // CR 608.2d, 701.20e: an optional revealed selection from a private
@@ -783,9 +766,6 @@ pub(crate) fn append_spell_effects(
             program
                 .instructions
                 .push(Instruction::act(verb, source_block));
-            for step in sentence.steps.iter().chain(&next.steps) {
-                prior = prior.join(step_facts(step).1);
-            }
             sentences.next();
             continue;
         }
@@ -836,23 +816,7 @@ pub(crate) fn append_spell_effects(
         if sentence.steps.is_empty() {
             return Err(invalid("effects.steps", "empty instruction group"));
         }
-        // CR 608.2c: "where X is its power" follows the sentence's steps.
-        // X is read by its first reading step, so untargeted objects that
-        // step or a later one introduces (the tokens it creates) do not
-        // exist yet and cannot be what X describes. Its targets and the
-        // source already exist.
-        let (reads_x, introduces): (Vec<_>, Vec<_>) = sentence.steps.iter().map(step_facts).unzip();
-        let first_reader = reads_x
-            .iter()
-            .position(|reads| *reads)
-            .unwrap_or(introduces.len());
-        let pending = introduces
-            .iter()
-            .fold(Introduced::default(), |all, step| all.join(*step));
-        let before_x = Introduced {
-            other: introduces[..first_reader].iter().any(|step| step.other),
-            ..pending
-        };
+        let x_readers: Vec<bool> = sentence.steps.iter().map(reads_x).collect();
         let bound = pilot_x_binding(
             &mut StepCx {
                 program,
@@ -860,11 +824,7 @@ pub(crate) fn append_spell_effects(
                 context,
                 player_binding,
                 event_is_source: scope.event_is_source,
-                event_types: scope.event_types,
-                source_named: scope.source_named,
                 floor: scope.floor,
-                prior,
-                pending: before_x,
                 subject: None,
                 source_block,
                 x: None,
@@ -876,29 +836,22 @@ pub(crate) fn append_spell_effects(
             sentence,
         )?;
         if let Some(x) = &bound {
-            stable_rereads(&sentence.steps, &reads_x, x)?;
+            stable_rereads(&sentence.steps, &x_readers, x)?;
         }
         let reads = |range| {
             bound.is_some()
-                && reads_x
+                && x_readers
                     .get(range)
                     .is_some_and(|r: &[bool]| r.contains(&true))
         };
         let mut at = 0;
         while let Some(s) = sentence.steps.get(at) {
-            let step_prior = introduces[..at]
-                .iter()
-                .fold(prior, |all, step| all.join(*step));
             let mut cx = StepCx {
                 program: &mut *program,
                 slots: &mut *slots,
                 player_binding,
                 event_is_source: scope.event_is_source,
-                event_types: scope.event_types,
-                source_named: scope.source_named,
                 floor: scope.floor,
-                prior: step_prior,
-                pending: Introduced::default(),
                 subject: None,
                 context,
                 source_block,
@@ -1020,7 +973,11 @@ pub(crate) fn append_spell_effects(
             if !reads(at..at + 1)
                 && let Some(instructions) = target_group::lower(&mut cx, s)?
             {
+                let one = instructions.len() == 1;
                 program.instructions.extend(instructions);
+                if one {
+                    crate::references::lowered(s, program.instructions.len() - 1);
+                }
                 at += 1;
                 continue;
             }
@@ -1058,7 +1015,6 @@ pub(crate) fn append_spell_effects(
                 && let Some(instruction) = reveal::until_put(&mut cx, s, next)
             {
                 program.instructions.push(instruction?);
-                prior = prior.join(step_facts(&next.steps[0]).1);
                 sentences.next();
                 at += 1;
                 continue;
@@ -1071,7 +1027,6 @@ pub(crate) fn append_spell_effects(
                 && let Some(instruction) = reveal::top_card_put(&mut cx, s, next)
             {
                 program.instructions.push(instruction?);
-                prior = prior.join(step_facts(&next.steps[0]).1);
                 sentences.next();
                 at += 1;
                 continue;
@@ -1114,8 +1069,7 @@ pub(crate) fn append_spell_effects(
                     },
                     source_block,
                 });
-                if let Some(following) = following {
-                    prior = prior.join(step_facts(&following.steps[0]).1);
+                if following.is_some() {
                     sentences.next();
                 }
                 at += 2;
@@ -1128,12 +1082,13 @@ pub(crate) fn append_spell_effects(
             let result_from = cx.result_from;
             if let Some(from) = result_from {
                 card_result::join_instructions(program, from, instruction);
+                crate::references::joined(from);
             } else {
                 program.instructions.push(instruction);
+                crate::references::lowered(s, program.instructions.len() - 1);
             }
             at += 1;
         }
-        prior = prior.join(pending);
     }
     // A declaration no instruction announced (a measured prefix) leaves its
     // slots unbound; the target proof then rejects the block (CR 601.2c).
@@ -1536,11 +1491,7 @@ mod tests {
             slots: &mut slots,
             player_binding: PlayerBinding::Unbound,
             event_is_source: false,
-            event_types: 0,
-            source_named: false,
             floor: Floor::default(),
-            prior: Introduced::default(),
-            pending: Introduced::default(),
             subject: None,
             context: Context::Spell,
             source_block: 0,

@@ -150,6 +150,12 @@ fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instructio
             to: Destination::Exile,
         }));
     }
+    if let Some(object) = referent::successor(cx, what, &Destination::Exile)? {
+        return Ok(cx.act(Verb::Move {
+            what: SetExpr::One { object },
+            to: Destination::Exile,
+        }));
+    }
     if let Some(object) = attached_host(cx, what, false)? {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::One { object },

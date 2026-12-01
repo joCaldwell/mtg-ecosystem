@@ -231,8 +231,11 @@ impl Walker<'_> {
             }
         }
         // "It deals 3 damage to target opponent and 3 damage to …": a
-        // recipient is not a later instruction's damage source.
+        // recipient is not a later instruction's damage source "it"; "that
+        // creature" restates one ("That creature deals damage equal to its
+        // power to this creature").
         if matches!(named, Named::Target(_) | Named::Selection)
+            && anaphor.it
             && at.ends_with("/to/ref")
             && path.ends_with("/source")
         {
@@ -405,6 +408,16 @@ impl Walker<'_> {
         {
             return false;
         }
+        // CR 201.5: an object's text calls it "this <type>" or by name, so
+        // "that <noun>" names another object, even beside a mention of the
+        // source ("That creature deals damage equal to its power to this
+        // creature").
+        if matches!(named, Named::Source)
+            && !anaphor.it
+            && (anaphor.cls.is_some() || !types.is_empty())
+        {
+            return false;
+        }
         true
     }
 
@@ -514,10 +527,19 @@ impl Walker<'_> {
                 // object. A damage source is not what its instruction acts
                 // on.
                 let sentence = |p: &str| sentence_of(p);
+                // An earlier step of the anaphor's own sentence ("Untap
+                // Grimgrin and put a +1/+1 counter on it") is as near.
+                let earlier_step = step_of(at).is_some_and(|step| {
+                    step_of(path) != Some(step)
+                        && sentence(at) == sentence(path)
+                        && order(at) < order(path)
+                        && !path.starts_with(&format!("{step}/"))
+                });
                 let earlier = direct(at)
                     && !at.ends_with("/source")
-                    && sentence(at) != sentence(path)
-                    && !path.starts_with(&format!("{}/", sentence(at)));
+                    && (earlier_step
+                        || (sentence(at) != sentence(path)
+                            && !path.starts_with(&format!("{}/", sentence(at)))));
                 let named = if self.left {
                     Err("ref:moved")
                 } else {

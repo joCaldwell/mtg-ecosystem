@@ -6,8 +6,9 @@
 //! a single mill addressed to that player, constrained to that destination.
 //! Competing producers, different players, other destinations and
 //! characteristic tests on draws reject.
-//! CR 400.7j, 608.2c: a pronoun immediately following a public move can
-//! name the actual new incarnation. An explicit "exiled this way" names
+//! CR 400.7j, 608.2c: a pronoun immediately following a public move names
+//! the actual new incarnation when the block account resolved it to that
+//! move's result. An explicit "exiled this way" names
 //! the unique earlier exile in its sequence. A singular mention needs a
 //! single-object producer.
 //! CR 608.2c: "that many" after the immediately preceding discard is the
@@ -114,14 +115,14 @@ pub(super) fn movement_result(
     let Some(plural) = movement_mention(object, zone) else {
         return Ok(None);
     };
+    // CR 608.2c: a pronoun names the move's new objects only when the block
+    // account resolved it to that move's result; any other referent is the
+    // account's answer for the operand's own lowering.
+    if !matches!(object, ast::ObjectRef::Related(_)) && !names_result(object, index) {
+        return Ok(None);
+    }
     if single == plural {
         return Err(operand("result", "movement_cardinality"));
-    }
-    // An unqualified pronoun following a move uses that move's named
-    // object. Another target, source mention or untargeted object makes
-    // this inference unsafe unless the result noun spells out exile.
-    if !matches!(object, ast::ObjectRef::Related(_)) && (index != start || cx.source_named) {
-        return Err(operand("result", "ambiguous_movement_antecedent"));
     }
     if cx.result_from.is_some_and(|prior| prior != index) {
         return Err(operand("result", "multiple_projections"));
@@ -135,6 +136,19 @@ pub(super) fn movement_result(
         },
         slot,
     )))
+}
+
+/// The account resolved `object` to the objects the step lowered to
+/// instruction `index` affected.
+fn names_result(object: &ast::ObjectRef, index: usize) -> bool {
+    use crate::resolution::vocabulary::{RefEntry, ResolvedRef, StepResultRole};
+
+    crate::references::object(object).is_some_and(|resolved| match &resolved.entry {
+        RefEntry::Ref(entry) => matches!(&*entry.r#ref, ResolvedRef::StepResult(result)
+            if result.role == StepResultRole::Objects
+                && crate::references::instruction_of(&result.step) == Some(index)),
+        _ => false,
+    })
 }
 
 /// The action whose result a printed "this way" names.
@@ -281,9 +295,18 @@ pub(super) fn linked_count(
         };
         let owner_matches = match &**owner {
             Owner::Your => player.is_you(),
+            // CR 400.3, 701.17a: milled cards go to their owner's graveyard,
+            // the milling player's; "their" names that player when an
+            // announced target player milled in the step just before.
             Owner::Their | Owner::ThatPlayer => {
                 index + 1 == cx.program.instructions.len()
-                    && antecedent::player_target(cx).as_ref() == Some(player)
+                    && cx
+                        .program
+                        .targets
+                        .get(cx.floor.targets..)
+                        .unwrap_or_default()
+                        .iter()
+                        .any(|target| *player == PlayerExpr::target(target.slot))
             }
             _ => false,
         };
