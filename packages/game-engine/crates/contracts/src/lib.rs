@@ -1553,6 +1553,9 @@ pub enum TriggerCondition {
         pattern: kir::EventPattern,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         intervening_if: Option<kir::Cond>,
+        /// CR 603.2: a condition of the triggering occurrence itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        match_if: Option<kir::Cond>,
         /// "This ability triggers only once each turn": each incarnation of
         /// the source triggers this ability at most once per turn (CR 400.7).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1569,6 +1572,7 @@ impl TriggerCondition {
         Self::Event {
             pattern,
             intervening_if: None,
+            match_if: None,
             once_each_turn: false,
             your_turn: false,
         }
@@ -1591,6 +1595,11 @@ impl TriggerCondition {
     pub fn intervening_if(&self) -> Option<&kir::Cond> {
         match self {
             Self::Event { intervening_if, .. } => intervening_if.as_ref(),
+        }
+    }
+    pub fn match_if(&self) -> Option<&kir::Cond> {
+        match self {
+            Self::Event { match_if, .. } => match_if.as_ref(),
         }
     }
     /// Stable reporting vocabulary, independent of the serde representation.
@@ -1629,6 +1638,9 @@ impl TapStatus {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TriggeredAbility {
+    /// CR 714.2d, 714.4: the printed chapter of this ability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chapter: Option<u32>,
     pub functioning_zone: FunctioningZone,
     pub condition: TriggerCondition,
     /// This mandatory stack program is placed by the rules, never cast or
@@ -2274,7 +2286,7 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
     }
     if ability.condition.once_each_turn()
         || ability.condition.your_turn()
-        || pattern.nth().is_some()
+        || ability.condition.match_if().is_some()
     {
         caps.push(Capability::TriggerTurnHistoryV1);
     }
@@ -2340,7 +2352,7 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
         _ => None,
     };
     let event = match pattern {
-        E::SagaChapter { .. } => Capability::SagaV1,
+        E::CounterThreshold { .. } if ability.chapter.is_some() => Capability::SagaV1,
         E::Enters { .. } if *pattern == E::self_enters() => Capability::SelfEntersBattlefieldV1,
         E::Enters { .. } if *pattern == E::other_creature_enters() => {
             Capability::OtherCreatureEntersBattlefieldV1

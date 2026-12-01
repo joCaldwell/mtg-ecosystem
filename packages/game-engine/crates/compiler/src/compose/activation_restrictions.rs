@@ -157,14 +157,14 @@ pub(super) fn condition(
     let you = || PlayerExpr::you(kir::Context::Activated);
     let activator =
         || -> Result<(), Failure> { require(player(&format!("{path}/who"))? == Some(you())) };
-    if let Some(turn_facts::Check { fact, cmp, value }) = turn_facts::lower(clause) {
+    if let Some(turn_facts::Check { query, cmp, value }) = turn_facts::lower(clause) {
         if matches!(
             clause,
             C::Attacked(_) | C::LifeChange(_) | C::PlayerActionHistory(_) | C::CastCount(_)
         ) {
             activator()?;
         }
-        return admitted(Cond::TurnHistory { fact, cmp, value });
+        return admitted(query.compare(cmp, value));
     }
     let cond = match clause {
         // "if you control a [filter]" / "if an opponent controls a [filter]".

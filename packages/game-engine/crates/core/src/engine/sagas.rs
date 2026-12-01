@@ -1,7 +1,7 @@
 //! Saga rules. CR 505.4, 704.5s, 714.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::{CounterKind, EventPattern};
+use mtg_contracts::kir::CounterKind;
 
 impl RulesTxn {
     /// CR 714.2d: only the chapter abilities the Saga currently has count.
@@ -21,10 +21,7 @@ impl RulesTxn {
         Ok(definition
             .triggered
             .iter()
-            .filter_map(|a| match a.condition.pattern() {
-                EventPattern::SagaChapter { number } => Some(*number),
-                _ => None,
-            })
+            .filter_map(|a| a.chapter)
             .max()
             .unwrap_or(0))
     }
@@ -73,34 +70,42 @@ impl RulesTxn {
             return Ok(None);
         }
         let final_chapter = self.final_chapter(object, sources)?;
-        let chapter_waiting = || {
-            self.state.rules.pending_triggers.iter().any(|t| {
-                t.source == Some(object.id)
-                    && matches!(t.witness, TriggerEventWitness::LorePlaced { .. })
-            }) || self.state.rules.stack.iter().any(|entry| {
-                entry.source == Some(object.id)
-                    && matches!(
-                        entry.kind,
-                        StackKind::Triggered {
-                            witness: TriggerEventWitness::LorePlaced { .. },
-                            ..
-                        }
-                    )
-            })
-        };
-        Ok((final_chapter != 0
-            && lore >= Quantity::from(i64::from(final_chapter))
-            && !chapter_waiting())
-        .then_some(ProposedEvent::Sacrifice {
+        if final_chapter == 0 || lore < Quantity::from(i64::from(final_chapter)) {
+            return Ok(None);
+        }
+        let pending = self
+            .state
+            .rules
+            .pending_triggers
+            .iter()
+            .filter_map(|trigger| {
+                (trigger.source == Some(object.id))
+                    .then_some((trigger.source_face, trigger.ability))
+            });
+        let stacked = self
+            .state
+            .rules
+            .stack
+            .iter()
+            .filter_map(|entry| match entry.kind {
+                StackKind::Triggered { ability, .. } if entry.source == Some(object.id) => {
+                    Some((entry.source_face, ability))
+                }
+                _ => None,
+            });
+        for (face, ability) in pending.chain(stacked) {
+            if matches!(ability, EffectiveTriggerAbility::Intrinsic { .. })
+                && self
+                    .effective_trigger(object.id, face, ability)?
+                    .chapter
+                    .is_some()
+            {
+                return Ok(None);
+            }
+        }
+        Ok(Some(ProposedEvent::Sacrifice {
             object: object.id,
             player: object.controller,
         }))
     }
-}
-
-/// CR 714.2b: a chapter's intervening threshold describes the occurrence.
-/// It is not rechecked when the stack invocation resolves.
-pub(super) fn crosses_chapter(previous: &Quantity, current: &Quantity, number: u32) -> bool {
-    let chapter = Quantity::from(i64::from(number));
-    !previous.is_negative() && *previous < chapter && chapter <= *current
 }

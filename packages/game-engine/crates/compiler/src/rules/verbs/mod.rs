@@ -542,10 +542,12 @@ fn pilot_amount_relative(
             {
                 return Err(operand("amount", "cast_count:controller_spells_this_turn"));
             }
-            Ok(Amount::TurnCasts {
-                through_event: false,
-                player: PlayerExpr::you(cx.context),
-            })
+            Ok(kir::HistoryQuery::casts(
+                kir::HistoryWindow::Turn,
+                kir::HistoryPlayer::Controller,
+                kir::HistoryCast::default(),
+            )
+            .amount())
         }
         ast::Amount::CastManaValueSum(sum) => lower_other_casts_mana_value(sum, cx.context),
         ast::Amount::CounterCount(count) => {

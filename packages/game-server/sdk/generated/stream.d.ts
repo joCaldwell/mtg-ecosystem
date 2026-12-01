@@ -443,6 +443,12 @@ export type CreaturePowerFilter =
  */
 export type Atom =
   | {
+      atom: "history";
+      cmp: Cmp;
+      query: HistoryQuery;
+      value: ExactQuantity;
+    }
+  | {
       atom: "type";
       kind: CardKind;
     }
@@ -491,9 +497,6 @@ export type Atom =
   | {
       atom: "controlled_by";
       player: PlayerExpr;
-    }
-  | {
-      atom: "controller_took_source_combat_damage";
     }
   | {
       atom: "owned_by";
@@ -566,6 +569,117 @@ export type Atom =
       alternatives: Pred[];
       atom: "any_of";
     };
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "Cmp".
+ */
+export type Cmp = "at_least" | "at_most" | "exactly";
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "HistoryAggregate".
+ */
+export type HistoryAggregate =
+  | {
+      aggregate: "exists";
+    }
+  | {
+      aggregate: "count";
+    }
+  | {
+      aggregate: "sum";
+      field: HistoryField;
+    }
+  | {
+      aggregate: "distinct_defenders";
+    }
+  | {
+      aggregate: "max_count_per_player";
+    };
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "HistoryField".
+ */
+export type HistoryField =
+  | {
+      field: "amount";
+    }
+  | {
+      field: "mana_value";
+    }
+  | {
+      color: Color;
+      field: "mana_spent";
+    };
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "HistoryEvent".
+ */
+export type HistoryEvent =
+  | {
+      event: "cast";
+      filter: HistoryCast;
+    }
+  | {
+      event: "activate";
+      from: HistoryZone;
+    }
+  | {
+      event: "move";
+      from: HistoryZone;
+      object: Pred;
+      to: HistoryZone;
+    }
+  | {
+      defender: HistoryPlayer | null;
+      event: "combat_declaration";
+      participant: Pred;
+      role: HistoryCombatRole;
+    }
+  | {
+      combat: boolean;
+      event: "damage";
+      source: Pred;
+    }
+  | {
+      event: "life";
+      gain: boolean;
+    }
+  | {
+      event: "draw";
+    }
+  | {
+      cycled: boolean;
+      event: "discard";
+    }
+  | {
+      event: "create_token";
+    };
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "HistoryZone".
+ */
+export type HistoryZone = "any" | "battlefield" | "hand" | "own_hand" | "graveyard" | "exile" | "command";
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "HistoryPhase".
+ */
+export type HistoryPhase = "beginning" | "main" | "precombat_main" | "combat" | "postcombat_main" | "ending";
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "HistoryPlayer".
+ */
+export type HistoryPlayer = "any" | "controller" | "opponents" | "event_player" | "candidate_controller";
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "HistoryCombatRole".
+ */
+export type HistoryCombatRole = "attacker" | "blocker" | "either";
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "HistoryWindow".
+ */
+export type HistoryWindow =
+  "turn" | "previous_turn" | "combat" | "event_prefix" | "cast_in_progress" | "committed_cast" | "game";
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "PlayerExpr".
@@ -821,14 +935,13 @@ export type KeywordAbility =
   | "flanking";
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "Cmp".
- */
-export type Cmp = "at_least" | "at_most" | "exactly";
-/**
- * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "Amount".
  */
 export type Amount =
+  | {
+      amount: "history";
+      query: HistoryQuery;
+    }
   | {
       amount: "fixed";
       value: ExactQuantity;
@@ -884,25 +997,6 @@ export type Amount =
       amount: "blockers_of";
       beyond: number;
       object: Ref;
-    }
-  | {
-      amount: "opponents_attacked";
-    }
-  | {
-      amount: "other_casts_mana_value";
-      caster: PlayerExpr;
-    }
-  | {
-      amount: "command_zone_casts";
-      player: PlayerExpr;
-    }
-  | {
-      amount: "turn_casts";
-      player: PlayerExpr;
-      /**
-       * Read the history through the triggering cast (CR 603.2).
-       */
-      through_event?: boolean;
     }
   | {
       amount: "sum";
@@ -1445,12 +1539,6 @@ export type ChosenCostFilter =
 export type Cond =
   | {
       cmp: Cmp;
-      cond: "turn_history";
-      fact: TurnFact;
-      value: ExactQuantity;
-    }
-  | {
-      cmp: Cmp;
       cond: "compare";
       left: Amount;
       right: Amount;
@@ -1464,17 +1552,8 @@ export type Cond =
       set: SetExpr;
     }
   | {
-      cond: "cost_paid";
-      identity: string;
-    }
-  | {
       cond: "satisfies";
       filter: Pred;
-      object: Ref;
-    }
-  | {
-      caster: PlayerExpr;
-      cond: "cast_by";
       object: Ref;
     }
   | {
@@ -1497,32 +1576,6 @@ export type Cond =
       cond: "all";
       conditions: Cond[];
     };
-/**
- * Exact measurements from the current turn (CR 601.2i, 508.1, 700.4).
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "TurnFact".
- */
-export type TurnFact =
-  | (
-      | "attacked"
-      | "creature_died"
-      | "creature_died_under_your_control"
-      | "permanent_left_under_your_control"
-      | "spells_cast"
-      | "noncreature_spells_cast"
-      | "spells_cast_from_hand"
-      | "spells_cast_from_graveyard"
-      | "abilities_activated_from_graveyard"
-      | "cards_drawn"
-      | "life_gained"
-      | "artifacts_entered_under_your_control"
-      | "creatures_entered_under_your_control"
-      | "creatures_entered_under_opponents_control"
-      | "nonland_permanents_entered_under_your_control"
-    )
-  | "tokens_created"
-  | "instant_or_sorcery_spells_cast";
 /**
  * A measurement read only as an activation begins (CR 602.5); its
  * filters name no controller and contain only
@@ -2350,6 +2403,10 @@ export type TriggerCondition = {
   event: {
     intervening_if?: Cond | null;
     /**
+     * CR 603.2: a condition of the triggering occurrence itself.
+     */
+    match_if?: Cond | null;
+    /**
      * "This ability triggers only once each turn": each incarnation of
      * the source triggers this ability at most once per turn (CR 400.7).
      */
@@ -2369,10 +2426,6 @@ export type TriggerCondition = {
  * via the `definition` "EventPattern".
  */
 export type EventPattern =
-  | {
-      event: "saga_chapter";
-      number: number;
-    }
   | {
       counter: CounterKind;
       event: "counter_threshold";
@@ -2429,7 +2482,6 @@ export type EventPattern =
   | {
       caster: PlayerExpr;
       event: "cast";
-      nth?: TurnOrdinal | null;
       spell: Pred;
       /**
        * CR 115.1, 601.2c: "a spell that targets a [filtered permanent]":
@@ -2455,12 +2507,10 @@ export type EventPattern =
     }
   | {
       event: "draws";
-      nth?: TurnOrdinal | null;
       player: PlayerExpr;
     }
   | {
       event: "gains_life";
-      nth?: TurnOrdinal | null;
       player: PlayerExpr;
     }
   | {
@@ -2472,11 +2522,6 @@ export type EventPattern =
       card?: Pred;
       cycled?: boolean;
       event: "discards";
-      /**
-       * CR 603.2: with `cycled`, "cycle [a card] for the first time each
-       * turn" counts the event player's cycles this turn.
-       */
-      nth?: TurnOrdinal | null;
       player: PlayerExpr;
     }
   | {
@@ -2820,6 +2865,31 @@ export interface PermanentFilter {
    */
   tapped?: boolean;
   types: CardKind[];
+}
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "HistoryQuery".
+ */
+export interface HistoryQuery {
+  aggregate: HistoryAggregate;
+  event: HistoryEvent;
+  /**
+   * The occurrence's actor, or its recipient for damage (CR 120.2a).
+   */
+  player: HistoryPlayer;
+  window: HistoryWindow;
+}
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "HistoryCast".
+ */
+export interface HistoryCast {
+  exclude_invocation?: boolean;
+  from?: HistoryZone | null;
+  own_turn?: boolean;
+  paid_cost?: string | null;
+  phase?: HistoryPhase | null;
+  spell?: Pred;
 }
 /**
  * CR 608.2h: one player's own measure compared with a number read for the
@@ -3291,20 +3361,6 @@ export interface LookSelection {
 export interface RevealUntil {
   filter: Pred;
   found: number;
-}
-/**
- * CR 603.2: "your/their Nth [filtered] spell/card each turn", or with
- * `any_player` "the Nth [filtered] spell of a turn": the event triggers only
- * when it is the `nth` matching event of the current turn, counted from the
- * turn's start whether or not the source was on the battlefield then.
- * Events of the event's player count, or of every player with `any_player`.
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "TurnOrdinal".
- */
-export interface TurnOrdinal {
-  any_player?: boolean;
-  nth: number;
 }
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema

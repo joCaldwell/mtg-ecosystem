@@ -736,7 +736,7 @@ fn event_alternatives_first_life_gain_during_your_turn() {
     );
     let (mine, theirs) = (Driver::object(&g, 0), Driver::object(&g, 2));
     let condition = &g.definition(CardId(0)).unwrap().triggered[1].condition;
-    assert!(condition.your_turn() && condition.pattern().nth().is_some());
+    assert!(condition.your_turn() && condition.match_if().is_some());
     let before = (life(&g, 0), life(&g, 1));
     for (card, lands) in [(4, [6, 7]), (5, [8, 9])] {
         Driver::cast(&mut g, CardId(card));

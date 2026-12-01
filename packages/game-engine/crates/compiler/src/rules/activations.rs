@@ -535,12 +535,14 @@ pub(crate) fn lower_spend_trigger(
     let condition = TriggerCondition::Event {
         pattern: EventPattern::ManaSpent { spell },
         intervening_if: None,
+        match_if: None,
         once_each_turn: false,
         your_turn: false,
     };
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     super::triggered_effects(&condition, None, &rider.effects, block, &mut program)?;
     Ok(TriggeredAbility {
+        chapter: None,
         modal: None,
         functioning_zone: FunctioningZone::Battlefield,
         condition,

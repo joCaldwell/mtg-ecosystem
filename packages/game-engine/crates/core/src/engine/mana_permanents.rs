@@ -406,16 +406,24 @@ impl RulesTxn {
         }
         // Source costs can record a departure or death.
         // The facts still hold and the cost events name published batches.
-        if receipt.ledger.seats.iter().any(|delta| {
-            delta.seat != receipt.player
-                || !receipt.sacrificed && (delta.permanent_left || delta.creature_died)
-                || delta.artifacts_entered != 0
-                || delta.creatures_entered != 0
-                || delta.nonlands_entered != 0
-                || delta.tokens_created != 0
+        if receipt.ledger.records.iter().any(|record| {
+            let history_query::HistoryId::Actual(id) = &record.id else {
+                return true;
+            };
+            record.player != receipt.player
+                || !receipt.cost_events.contains(id)
+                || !match &record.fact {
+                    history_query::HistoryFact::Moved {
+                        from: Some(Zone::Battlefield),
+                        appearance,
+                        ..
+                    } => receipt.sacrificed && appearance.object == Some(receipt.source.object),
+                    history_query::HistoryFact::Life { gain: false, .. } => true,
+                    _ => false,
+                }
         }) || receipt
             .ledger
-            .check_holds(&self.state.rules.cast_history)
+            .check_holds(&self.state.rules.history)
             .is_err()
             || !receipt.cost_events.windows(2).all(|w| w[0] < w[1])
             || receipt
@@ -440,7 +448,12 @@ impl RulesTxn {
             .get(evidence.index as usize)
             .and_then(|a| a.condition.as_ref())
             .ok_or("snapshot activation condition evidence invariant")?;
-        self.validate_activation_condition_check(player, Some(condition), Some(&evidence.check))
+        self.validate_activation_condition_check(
+            player,
+            source,
+            Some(condition),
+            Some(&evidence.check),
+        )
     }
     /// Every permanent receipt's condition evidence in one held list: a
     /// spell's mana window, a resolution payment or a nested mana ability.
@@ -1235,7 +1248,7 @@ impl RulesTxn {
                 cause.clone(),
             )?;
         }
-        let history = self.state.rules.cast_history.clone();
+        let history = self.state.rules.history.clone();
         let ((), journal) = self.with_actual_journal(|txn| {
             if let Some(group) = chosen_payment {
                 txn.commit_batch(cause, group)?;
@@ -1250,8 +1263,8 @@ impl RulesTxn {
         // reversal applies its exact inverse; a reversible cost that changed
         // any turn fact outside that delta has no exact inverse and is refused.
         let mut expected = history;
-        journal.ledger.apply(&mut expected)?;
-        if !receipt.kept && expected != self.state.rules.cast_history {
+        journal.ledger.apply(&mut expected);
+        if !receipt.kept && expected != self.state.rules.history {
             return Err("reversible mana cost changed an unrecorded turn fact".into());
         }
         receipt.ledger = journal.ledger;
@@ -1808,7 +1821,7 @@ impl RulesTxn {
             object.tapped = false;
         }
         // Checked before any write, so a stale receipt changes nothing here.
-        r.ledger.revert(&mut self.rules_mut().cast_history)?;
+        r.ledger.revert(&mut self.rules_mut().history)?;
         if let Some(k) = r.ability_use {
             self.rules_mut().mana_ability_uses.remove(&k);
             if r.previously_used {

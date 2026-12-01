@@ -111,6 +111,76 @@ fn card(kind: CardKind) -> Card<'static> {
 }
 
 #[test]
+fn frozen_temporal_operands_carry_their_exact_window_and_fields() {
+    const MANIFEST: &str = "archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json";
+    let accepted = mtg_contracts::accepted_archives().unwrap();
+    let archive = accepted
+        .iter()
+        .find(|row| row.manifest_file == MANIFEST)
+        .unwrap();
+    let condition = |raw: &str, pointer: &str| {
+        ArchiveEvidence::verify_fixture(archive, raw).unwrap();
+        let row: serde_json::Value = serde_json::from_str(raw).unwrap();
+        ast::Condition::deserialize(row.pointer(pointer).unwrap()).unwrap()
+    };
+    let dragster = condition(
+        include_str!("../../../../tests/fixtures/cards/6aa96a6e-9a88-4662-aa26-b4c16c0ef650.json"),
+        "/faces/0/result/abilities/0/condition",
+    );
+    assert_eq!(
+        turn_facts::lower(&dragster).unwrap().query.event,
+        kir::HistoryEvent::CombatDeclaration {
+            role: kir::HistoryCombatRole::Either,
+            participant: kir::Pred::source(),
+            defender: None,
+        }
+    );
+    assert_eq!(
+        turn_facts::lower(&dragster).unwrap().query.window,
+        kir::HistoryWindow::Combat
+    );
+
+    let phase = condition(
+        include_str!("../../../../tests/fixtures/cards/3029df1d-d02a-4fed-8ab4-000a2096f823.json"),
+        "/faces/0/result/abilities/0/effects/1/condition",
+    );
+    for window in [
+        kir::HistoryWindow::CastInProgress,
+        kir::HistoryWindow::CommittedCast,
+    ] {
+        let query = turn_facts::spell_cast(&phase, window).unwrap().query;
+        assert_eq!(
+            query,
+            kir::HistoryQuery::casts(
+                window,
+                kir::HistoryPlayer::Controller,
+                kir::HistoryCast {
+                    phase: Some(kir::HistoryPhase::Main),
+                    own_turn: true,
+                    ..Default::default()
+                }
+            )
+        );
+        query.check().unwrap();
+    }
+
+    let paid = condition(
+        include_str!("../../../../tests/fixtures/cards/c9cd57f6-1f69-4ea1-9672-ca944759c7e8.json"),
+        "/faces/0/result/abilities/1/effects/0/condition",
+    );
+    let check = turn_facts::spell_cast(&paid, kir::HistoryWindow::CommittedCast).unwrap();
+    check.query.check().unwrap();
+    assert_eq!(
+        check.query.aggregate,
+        kir::HistoryAggregate::Sum {
+            field: kir::HistoryField::ManaSpent { color: Color::C }
+        }
+    );
+    assert_eq!((check.cmp, check.value), (kir::Cmp::AtLeast, 3.into()));
+    assert!(turn_facts::spell_cast(&paid, kir::HistoryWindow::CastInProgress).is_none());
+}
+
+#[test]
 fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operands() {
     let creature = card(CardKind::Creature);
     let source = json!({"ref":"this","noun":"creature"});
@@ -1948,7 +2018,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
     for prowess in &thor.triggered {
         assert!(matches!(
             prowess.condition.pattern(),
-            EventPattern::Cast { caster, spell, nth: None, targets_source: false, .. }
+            EventPattern::Cast { caster, spell, targets_source: false, .. }
                 if caster.is_you() && spell.0 == [kir::Atom::NotType { kind: CardKind::Creature }]
         ));
         assert_eq!(pump(sole_node(prowess)), (fixed(1), fixed(1)));
@@ -2768,7 +2838,7 @@ fn pinned_account(raw: &str) -> serde_json::Value {
 
 #[test]
 fn activation_and_intervening_if_read_the_same_turn_fact() {
-    use kir::{Cmp, Cond, Intervening, TurnFact};
+    use kir::{Cmp, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow, Intervening};
     use serde_json::Value;
 
     let you = |_: &str| Ok(Some(PlayerExpr::you(kir::Context::Activated)));
@@ -2795,11 +2865,17 @@ fn activation_and_intervening_if_read_the_same_turn_fact() {
     let cond = terms.unwrap().condition.unwrap();
     assert_eq!(
         cond,
-        Cond::TurnHistory {
-            fact: TurnFact::NoncreatureSpellsCast,
-            cmp: Cmp::AtLeast,
-            value: 2.into(),
-        }
+        HistoryQuery::casts(
+            HistoryWindow::Turn,
+            HistoryPlayer::Controller,
+            HistoryCast {
+                spell: kir::Pred(vec![kir::Atom::NotType {
+                    kind: CardKind::Creature
+                }]),
+                ..Default::default()
+            },
+        )
+        .compare(Cmp::AtLeast, 2.into())
     );
     assert_eq!(read(&clause).unwrap(), Intervening::of(&cond).unwrap());
 
@@ -3216,9 +3292,27 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
     }
     let plain = |pattern: &str| {
         format!(
-            "Event {{ pattern: {pattern}, intervening_if: None, once_each_turn: false, your_turn: false }}"
+            "Event {{ pattern: {pattern}, intervening_if: None, match_if: None, once_each_turn: false, your_turn: false }}"
         )
     };
+    let casts = |cmp, value| {
+        kir::HistoryQuery::casts(
+            kir::HistoryWindow::Turn,
+            kir::HistoryPlayer::Controller,
+            kir::HistoryCast::default(),
+        )
+        .compare(cmp, value)
+    };
+    let departure = kir::HistoryQuery::count(
+        kir::HistoryWindow::Turn,
+        kir::HistoryEvent::Move {
+            from: kir::HistoryZone::Battlefield,
+            to: kir::HistoryZone::Any,
+            object: kir::Pred::default(),
+        },
+        kir::HistoryPlayer::Controller,
+    )
+    .compare(kir::Cmp::AtLeast, 1.into());
     let source = "Pred([Is { object: Source }])";
     let controller = "Is { who: Controller { role: AbilityController } }";
     let cases = [
@@ -3239,30 +3333,30 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
         (card_fixture!("419f4648-2ace-4bd4-9ae4-8d456688c089"), plain("Dies { object: Pred([Type { kind: Creature }]) }")),
         (
             card_fixture!("322f44f0-e6da-4ee0-b474-e7d5e9a461c5"),
-            "Event { pattern: Dies { object: Pred([Type { kind: Creature }, IsNot { object: Source }]) }, intervening_if: None, once_each_turn: true, your_turn: false }".into(),
+            "Event { pattern: Dies { object: Pred([Type { kind: Creature }, IsNot { object: Source }]) }, intervening_if: None, match_if: None, once_each_turn: true, your_turn: false }".into(),
         ),
         // Player subjects.
-        (card_fixture!("2876e74f-a242-4995-9702-0b737a1ab67a"), plain(&format!("Draws {{ player: {controller}, nth: None }}"))),
-        (card_fixture!("95e94dea-5ac0-4d6f-adec-ca147aee861f"), plain(&format!("GainsLife {{ player: {controller}, nth: None }}"))),
+        (card_fixture!("2876e74f-a242-4995-9702-0b737a1ab67a"), plain(&format!("Draws {{ player: {controller} }}"))),
+        (card_fixture!("95e94dea-5ac0-4d6f-adec-ca147aee861f"), plain(&format!("GainsLife {{ player: {controller} }}"))),
         // Targeting by an opponent's spell or ability, and by your spell.
         (card_fixture!("2b761ce6-4fb1-4f22-b51c-d9f25f62b39a"), plain(&format!("BecomesTarget {{ object: {source}, by: EachOpponent, kind: SpellOrAbility }}"))),
         (card_fixture!("a9530416-d5fb-4ddd-ae6f-0eefb9f276c5"), plain(&format!("BecomesTarget {{ object: {source}, by: {controller}, kind: Spell }}"))),
         // Intervening-if (CR 603.4): control, turn history, source status, negated cast count.
         (
             card_fixture!("60e3ccf2-63f5-4435-a752-1d82fefb55d7"),
-            format!("Event {{ pattern: Enters {{ object: {source} }}, intervening_if: Some(Exists {{ set: Matching {{ zone: Battlefield, filter: Pred([Type {{ kind: Enchantment }}, ControlledBy {{ player: {controller} }}]) }} }}), once_each_turn: false, your_turn: false }}"),
+            format!("Event {{ pattern: Enters {{ object: {source} }}, intervening_if: Some(Exists {{ set: Matching {{ zone: Battlefield, filter: Pred([Type {{ kind: Enchantment }}, ControlledBy {{ player: {controller} }}]) }} }}), match_if: None, once_each_turn: false, your_turn: false }}"),
         ),
         (
             card_fixture!("009a399b-c78e-475b-8bc3-7db2afc9d676"),
-            format!("Event {{ pattern: Enters {{ object: {source} }}, intervening_if: Some(TurnHistory {{ fact: PermanentLeftUnderYourControl, cmp: AtLeast, value: Quantity(1) }}), once_each_turn: false, your_turn: false }}"),
+            format!("Event {{ pattern: Enters {{ object: {source} }}, intervening_if: Some({departure:?}), match_if: None, once_each_turn: false, your_turn: false }}"),
         ),
         (
             card_fixture!("d26b27db-a567-4631-b4b6-7294222fbdd1"),
-            "Event { pattern: StepBegins { step: Draw, active: EachPlayer }, intervening_if: Some(Satisfies { object: Source, filter: Pred([Untapped]) }), once_each_turn: false, your_turn: false }".into(),
+            "Event { pattern: StepBegins { step: Draw, active: EachPlayer }, intervening_if: Some(Satisfies { object: Source, filter: Pred([Untapped]) }), match_if: None, once_each_turn: false, your_turn: false }".into(),
         ),
         (
             card_fixture!("4d67357c-5939-45c8-a656-aaf76728a5a6"),
-            format!("Event {{ pattern: StepBegins {{ step: End, active: {controller} }}, intervening_if: Some(TurnHistory {{ fact: SpellsCast, cmp: Exactly, value: Quantity(0) }}), once_each_turn: false, your_turn: false }}"),
+            format!("Event {{ pattern: StepBegins {{ step: End, active: {controller} }}, intervening_if: Some({:?}), match_if: None, once_each_turn: false, your_turn: false }}", casts(kir::Cmp::Exactly, 0.into())),
         ),
         // "this creature or another creature [you control] dies" is one death
         // matched by either alternative, the source by identity (CR 603.2c, 700.7).
@@ -3343,7 +3437,7 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
     assert_eq!(
         event(&ability(crawler, 1, |a| a["trigger"]["who"] =
             json!({"player": "an-opponent"}))),
-        plain("Draws { player: EachOpponent, nth: None }")
+        plain("Draws { player: EachOpponent }")
     );
     // Without its first-time limit the target trigger lowers.
     assert_eq!(
@@ -3385,13 +3479,14 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
     // Intervening-if: the neighbouring statuses, counts and polarity.
     assert_eq!(
         event(&ability(mine, 0, |a| a["condition"]["status"] = json!("tapped"))),
-        "Event { pattern: StepBegins { step: Draw, active: EachPlayer }, intervening_if: Some(Satisfies { object: Source, filter: Pred([Tapped]) }), once_each_turn: false, your_turn: false }"
+        "Event { pattern: StepBegins { step: Draw, active: EachPlayer }, intervening_if: Some(Satisfies { object: Source, filter: Pred([Tapped]) }), match_if: None, once_each_turn: false, your_turn: false }"
     );
     assert_eq!(
         event(&ability(ambusher, 2, |a| a["condition"] =
             a["condition"]["of"].clone())),
         format!(
-            "Event {{ pattern: StepBegins {{ step: End, active: {controller} }}, intervening_if: Some(TurnHistory {{ fact: SpellsCast, cmp: AtLeast, value: Quantity(1) }}), once_each_turn: false, your_turn: false }}"
+            "Event {{ pattern: StepBegins {{ step: End, active: {controller} }}, intervening_if: Some({:?}), match_if: None, once_each_turn: false, your_turn: false }}",
+            casts(kir::Cmp::AtLeast, 1.into())
         )
     );
     let unsupported = (

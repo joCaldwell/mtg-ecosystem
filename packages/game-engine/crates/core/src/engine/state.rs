@@ -214,7 +214,8 @@ state_layout! {
         monarch: Option<PlayerId>,
         turn: TurnState,
         original_seating: Vec<PlayerId>,
-        cast_history: [triggers::TurnCastHistory; 4],
+        play_permission_uses: [Vec<casting::PlayPermissionUse>; 4],
+        history: history_query::HistoryLedger,
         commanders: CommanderLedger,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         commander_returns: BTreeSet<ObjectId>,

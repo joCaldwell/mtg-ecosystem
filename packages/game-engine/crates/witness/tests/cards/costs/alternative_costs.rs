@@ -193,6 +193,17 @@ fn rejects_forged_entry_casts(g: &Game, slots: EntryCasts) {
         caster: PlayerId(9),
         ..cast
     };
+    let wrong_caster = mtg_core::EntryCast {
+        caster: g
+            .state
+            .rules
+            .original_seating
+            .iter()
+            .copied()
+            .find(|&player| player != cast.caster)
+            .unwrap(),
+        ..cast
+    };
     let unpaid = mtg_core::EntryCast {
         alternative_cost_paid: false,
         ..cast
@@ -201,6 +212,7 @@ fn rejects_forged_entry_casts(g: &Game, slots: EntryCasts) {
         (evoke, Some(next)),
         (evoke, Some(moved)),
         (evoke, Some(seatless)),
+        (evoke, Some(wrong_caster)),
         (evoke, Some(unpaid)),
         (evoke, None),
         (draw, Some(cast)),

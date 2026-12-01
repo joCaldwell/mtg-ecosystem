@@ -29,11 +29,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "f8bfe663d938257f5ca480489e8c4be11d113c31969aa1a0bea6b46e56177fdc",
+    "fa0b1d773aa0da4448eff935349ca1b6d32d954ab5a3f525cefb52ed5815c00d",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "44133bd89ef93858e828ea812a07d27bfd0b12ba34fa25a80f7ea1cbd49a3358",
+    "ea61f8cf693f4059b270b5078805ce8866b42072c6685b42bb3ebe2fe99b8f94",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -41,7 +41,7 @@ const WORK_PIN: (u32, &str) = (
 );
 const CAPTURE_PIN: (u32, &str) = (
     3,
-    "f59fd064d1dd00a2a1963495bcac068eb0a7c68556936a91549bb96f3ef41dec",
+    "9d6c197bb2c0d7008571e4ce700babe35a5e892b198ec504697259efe32c1e4f",
 );
 
 #[test]
@@ -316,17 +316,10 @@ fn sacrificed_mana_receipt() -> String {
                 );
                 map.insert(
                     "ledger".into(),
-                    serde_json::json!({ "seats": [{
-                        "seat": PlayerId(0),
-                        "permanent_left": true,
-                        "creature_died": true,
-                        "artifacts_entered": 1,
-                        "creatures_entered": 1,
-                        "nonlands_entered": 1,
-                        "tokens_created": 1,
-                        "life_gains": 1,
-                        "life_gained": Quantity::from(2),
-                        "cycles": 1,
+                    serde_json::json!({ "records": [{
+                        "id": {"actual": {"occurrence": {"batch": 1, "path": [0]}, "member": 0}},
+                        "turn": 1, "combat": null, "player": PlayerId(0),
+                        "fact": {"fact": "life", "gain": false, "amount": Quantity::from(2)}
                     }] }),
                 );
                 true
@@ -352,7 +345,7 @@ fn sacrificed_mana_receipt() -> String {
         }
     }
     find(&sample["state"], &mut receipt);
-    assert_eq!(receipt.unwrap().ledger.seats.len(), 1);
+    assert_eq!(receipt.unwrap().ledger.records.len(), 1);
     serde_json::to_string(&sample).unwrap()
 }
 
@@ -1293,7 +1286,7 @@ fn saga_chapter() -> Game {
             matches!(
                 &entry.kind,
                 StackKind::Triggered {
-                    witness: TriggerEventWitness::LorePlaced { .. },
+                    witness: TriggerEventWitness::CounterChanged { .. },
                     ..
                 }
             )
@@ -1843,21 +1836,19 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
                     event: Box::new(event)
                 },
             }]);
-            let history = &mut sample["state"]["cast_history"][0];
-            history["attacked"] = true.into();
-            history["creature_died"] = true.into();
-            history["permanent_left"] = true.into();
-            history["hand_casts"] = 1.into();
-            history["tokens_created"] = 1.into();
-            for field in ["artifacts_entered", "creatures_entered", "nonlands_entered"] {
-                history[field] = serde_json::to_value(Quantity::from(1)).unwrap();
-            }
-            history["life_gained"] = serde_json::to_value(Quantity::from(2)).unwrap();
-            history["life_lost"] = serde_json::to_value(Quantity::from(3)).unwrap();
-            history["play_permission_uses"] = serde_json::json!([{
-                "permission": {"static": Driver::object(&mid_resolution(), 0)},
-                "count": 1
-            }]);
+            sample["state"]["history"]["records"] = serde_json::json!([
+                {
+                    "id": {"actual": {"occurrence": {"batch": 0, "path": []}, "member": 0}},
+                    "turn": 1, "combat": null, "player": 0, "fact": {"fact": "life", "gain": true, "amount": Quantity::from(2)}
+                },
+                {
+                    "id": {"actual": {"occurrence": {"batch": 1, "path": []}, "member": 0}},
+                    "turn": 1, "combat": null, "player": 0, "fact": {"fact": "created_token"}
+                }
+            ]);
+            sample["state"]["play_permission_uses"] = serde_json::json!([[{
+                "permission": {"static": Driver::object(&mid_resolution(), 0)}, "count": 1
+            }], [], [], []]);
             sample["state"]["monarch"] = serde_json::json!(PlayerId(0));
             sample["state"]["frames"][0]["frame"]["condition_check"] =
                 serde_json::to_value(ConditionEvidence {
@@ -1909,27 +1900,32 @@ fn suspended_copy_targets() -> Game {
             node: Node::Do(mtg_contracts::kir::Verb::CopySpell {
                 what: mtg_contracts::kir::Ref::Source,
                 count: mtg_contracts::kir::Amount::Difference {
-                    minuend: Box::new(mtg_contracts::kir::Amount::TurnCasts {
-                        player: PlayerExpr::EachPlayer,
-                        through_event: true,
-                    }),
+                    minuend: Box::new(
+                        mtg_contracts::kir::HistoryQuery::casts(
+                            mtg_contracts::kir::HistoryWindow::EventPrefix,
+                            mtg_contracts::kir::HistoryPlayer::Any,
+                            mtg_contracts::kir::HistoryCast::default(),
+                        )
+                        .amount(),
+                    ),
                     subtrahend: Box::new(mtg_contracts::kir::Amount::fixed(1)),
                 },
                 may_retarget: true,
             }),
         });
     copy_source.triggered.push(mtg_contracts::TriggeredAbility {
+        chapter: None,
         modal: None,
         functioning_zone: mtg_contracts::FunctioningZone::Stack,
         condition: TriggerCondition::Event {
             pattern: EventPattern::Cast {
                 caster: PlayerExpr::you(Context::Triggered),
                 spell: Pred::source(),
-                nth: None,
                 targets_source: false,
                 target: Pred::default(),
             },
             intervening_if: None,
+            match_if: None,
             once_each_turn: false,
             your_turn: false,
         },

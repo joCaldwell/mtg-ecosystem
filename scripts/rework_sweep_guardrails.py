@@ -369,7 +369,8 @@ def sampled_world_shortcuts(sources):
         r'|\bcontrol_upkeeps:\s*\(row\.zone'
         r'|\brestricted_mana\s*=\s*row\.restricted_mana'
         r'|\.allocate_timestamp\(None\)'
-        r'|\bRulesTxn::with_trace\(prepared, TraceMode::Off\)(?![\s\S]*?\.cast_history\s*=)'
+        r'|\bRulesTxn::with_trace\(prepared, TraceMode::Off\)'
+        r'(?![\s\S]*?(?:\.cast_history\s*=|\.install_history\(&mut self\.game, &self\.mapping\)\?))'
     )
     sites = sorted({f'{name}:{code.count(chr(10), 0, m.start()) + 1}'
                     for m in pattern.finditer(code)})

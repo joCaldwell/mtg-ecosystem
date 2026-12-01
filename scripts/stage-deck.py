@@ -6,8 +6,11 @@
 SIM admits the four rosters through its dynamic headless pod template. A deck
 snapshot or decklist provides Oracle IDs, quantities and commander roles.
 OUTPUT is new and holds the frozen bulk bundle, the pod input and its pins.
+If the pod rejects the deck, read OUTPUT.gaps.json for its issues and the
+matching compile outcomes. Stderr names the report, including on a retry.
 """
 import argparse
+from collections import defaultdict
 import ctypes
 import errno
 import hashlib
@@ -95,9 +98,56 @@ def frozen_inputs(scratch, archive):
     return inputs, cache
 
 
-def native(binary, *args):
-    result = subprocess.run([binary, *args], check=True, stdout=subprocess.PIPE)
+def native(binary, *args, capture_stderr=False):
+    result = subprocess.run([binary, *args], check=True, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE if capture_stderr else None)
+    if result.stderr:
+        print(result.stderr.decode(errors="replace"), end="", file=sys.stderr)
     return json.loads(result.stdout)
+
+
+def deck_gaps(stderr):
+    # Rust's main prints the serialized admission error inside a debug string.
+    # Rust uses \u{...} for some Unicode characters that JSON escapes differently.
+    line = stderr.strip().rpartition(b"\n")[2]
+    if not line.startswith(b"Error: "):
+        return None
+    payload = re.sub(rb'\\\\|\\u\{([0-9a-f]+)\}', lambda m: (
+        json.dumps(chr(int(m[1], 16)))[1:-1].encode() if m[1] else m[0]
+    ), line.removeprefix(b"Error: "))
+    try:
+        error = json.loads(json.loads(payload))
+    except (ValueError, TypeError):
+        return None
+    if isinstance(error, dict) and error.get("reason") == "deck_gaps":
+        return error
+    return None
+
+
+def publish_gaps(error, bundle, output, deck_name, pin, scratch):
+    gaps_by_id = defaultdict(list)
+    for deck in error["decks"]:
+        for gap in deck["card_gaps"]:
+            gap["outcome"] = None
+            # An invalid ID can be truncated to a valid ID in native diagnostics.
+            if not any(issue["code"] == "invalid_oracle_id" for issue in gap["issues"]):
+                gaps_by_id[gap["oracle_id"]].append(gap)
+    if gaps_by_id:
+        with (bundle / "outcomes.jsonl").open("rb") as records:
+            for line in records:
+                outcome = json.loads(line)
+                for gap in gaps_by_id.get(outcome["oracle_id"], ()):
+                    gap["outcome"] = outcome
+
+    staged = scratch / "gaps.json"
+    write(staged, {**error, "deck": deck_name, "bulk_manifest_sha256": pin})
+    report = output.with_name(f"{output.name}.gaps.json")
+    try:
+        publish(staged, report)
+    except FileExistsError:
+        report = output.with_name(f"{output.name}.{scratch.name}.gaps.json")
+        publish(staged, report)
+    return report
 
 
 def stage(binary, output, deck, archive):
@@ -119,8 +169,20 @@ def stage(binary, output, deck, archive):
         pin = report["compile_manifest"]["files"]["manifest.json"]["sha256"]
         decks = out / "pod-decks.json"
         write(decks, {"decks": [roster] * 4})
-        admission = native(binary, "pod-match", "--bulk-artifact", bundle, "--manifest-sha", pin,
-                           "--pod-decks", decks, "admit", seed_domain)
+        try:
+            admission = native(binary, "pod-match", "--bulk-artifact", bundle, "--manifest-sha", pin,
+                               "--pod-decks", decks, "admit", seed_domain, capture_stderr=True)
+        except subprocess.CalledProcessError as error:
+            if error.stderr:
+                print(error.stderr.decode(errors="replace"), end="", file=sys.stderr)
+                try:
+                    gaps = deck_gaps(error.stderr)
+                    if gaps is not None:
+                        path = publish_gaps(gaps, bundle, output, deck["name"], pin, scratch)
+                        print(f"stage-deck: admission gaps written to {path}", file=sys.stderr)
+                except (KeyError, TypeError, ValueError, OSError) as failure:
+                    print(f"stage-deck: could not write admission gaps: {failure}", file=sys.stderr)
+            raise
         if labels:
             for row in read(bundle / "index.json")["rows"]:
                 label = labels.get(row["oracle_id"])

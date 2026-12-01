@@ -418,7 +418,7 @@ impl RulesTxn {
             | Atom::Keyword { .. }
             | Atom::NotKeyword { .. }
             | Atom::Is { .. }
-            | Atom::ControllerTookSourceCombatDamage {}
+            | Atom::History { .. }
             | Atom::SharesCreatureTypeWith { .. }
             | Atom::Counters { counter: None, .. } => false,
         }
@@ -600,12 +600,10 @@ impl RulesTxn {
     ) -> Result<Option<Quantity>, String> {
         Ok(match amount {
             Amount::Fixed { value } => Some(value.clone()),
-            Amount::CommandZoneCasts { player } if *player == PlayerExpr::static_controller() => {
-                Some(
-                    self.commander_ledger()
-                        .casts_from_command(source.controller),
-                )
-            }
+            Amount::History { query } if query.command_zone_casts() => Some(self.read_history(
+                query,
+                history_query::HistoryContext::for_controller(source.controller),
+            )?),
             Amount::Count { set } => Some((self.static_count(source, set)? as i64).into()),
             // CR 122.1: counters of one kind on the source; a count of all
             // kinds is rejected at validation (`kir::statics`).
@@ -1210,10 +1208,10 @@ impl RulesTxn {
     fn characteristic_amount(&self, source: &Object, amount: &Amount) -> Result<Quantity, String> {
         Ok(match amount {
             Amount::Fixed { value } => value.clone(),
-            Amount::CommandZoneCasts { player } if *player == PlayerExpr::static_controller() => {
-                self.commander_ledger()
-                    .casts_from_command(source.controller)
-            }
+            Amount::History { query } if query.command_zone_casts() => self.read_history(
+                query,
+                history_query::HistoryContext::for_controller(source.controller),
+            )?,
             Amount::Count { set } => {
                 let count = self.characteristic_set(source, set)?.len();
                 Quantity::from(i64::try_from(count).map_err(|_| "CDA count exceeds object limit")?)
