@@ -439,9 +439,9 @@ impl Resolution {
 
     /// CR 201.5: a printed `{"ref":"self"}` the account resolved, unscoped,
     /// to this exact source becomes the lowerer's typed `this` with the
-    /// face's noun. A damage source's `self` keeps its encoding; its
-    /// operator lowers it to this incarnation. A carrier with no `this`
-    /// form elsewhere declines at its path.
+    /// face's noun, a damage source's included. A `self` inside a quoted
+    /// ability names the grantor, not the holder its `this` names, so it
+    /// declines at its path, as does a carrier with no `this` form.
     pub(super) fn canonical_blocks(
         &self,
         typed: &[ast::Ability],
@@ -454,9 +454,6 @@ impl Resolution {
                 unsupported("resolution", "resolution does not cover the AST blocks")
             })?;
             ability.rewrite_self_references(|path, carrier| {
-                if path.ends_with("/source") {
-                    return Ok(());
-                }
                 let source = block.refs.iter().any(|entry| {
                     matches!(entry, RefEntry::Ref(r) if r.path == path && r.scope.is_none()
                         && matches!(&*r.r#ref, ResolvedRef::Source(_)))
@@ -1459,11 +1456,9 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
     }
     // Rows every operand word shares: a printed selection is an announced
     // target, a bare "you" the block's controller, and a pronoun an
-    // announced target or an earlier step's result (CR 601.2c, 608.2c).
+    // announced target, an earlier step's result, the source or its host
+    // (CR 601.2c, 608.2c, 201.5, 301.5f, 303.4m).
     let word = at.word();
-    if word == Some(Word::Attached) && !matches!(resolved, Some(ResolvedRef::AttachedTo(_))) {
-        return false;
-    }
     if at.selection() && !matches!(resolved, Some(ResolvedRef::Target(_))) {
         return false;
     }
@@ -1540,19 +1535,22 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
     if word.is_some_and(Word::pronoun)
         && !matches!(
             resolved,
-            Some(ResolvedRef::Target(_) | ResolvedRef::StepResult(_))
+            Some(
+                ResolvedRef::Target(_)
+                    | ResolvedRef::StepResult(_)
+                    | ResolvedRef::Source(_)
+                    | ResolvedRef::AttachedTo(_)
+            )
         )
     {
         return false;
     }
     match resolved {
         None => word_row(word, at, |at| at.effects_operand()),
-        Some(ResolvedRef::Source(_)) => match word {
-            None => true,
-            Some(Word::This) => at.scope.is_none(),
-            Some(Word::Target) => false,
-            _ => shared_word(word, at),
-        },
+        // CR 109.5, 113.7, 201.5, 301.5f, 303.4m: the account resolves the
+        // source and its host as mentions, a quoted ability's to its holder,
+        // so every operand of every block reads them.
+        Some(ResolvedRef::Source(_) | ResolvedRef::AttachedTo(_)) => true,
         Some(ResolvedRef::Target(_)) => match word {
             None => true,
             Some(Word::This) => false,
@@ -1562,7 +1560,7 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
                         && at.scope == Some("/effects/1/steps/0")
                         && at.path.starts_with("/effects/1/steps/0/effects/"))
             }
-            _ if shared_word(word, at) => true,
+            _ if shared_word(word) => true,
             _ => at.scope.is_none_or(|s| s.starts_with("/effects/")),
         },
         // CR 608.2c: "the rest" names exactly a remainder.
@@ -1607,13 +1605,6 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
                     && at.trigger() == Some(trigger)
             }) && word_row(word, at, |_| false)
         }
-        // CR 301.5 and 303.4: only host scopes and host event subjects bind here.
-        Some(ResolvedRef::AttachedTo(_)) => {
-            (at.kind == BlockKind::Static
-                || (at.kind == BlockKind::Triggered && at.path == "/trigger/what"))
-                && at.scope.is_none()
-                && word == Some(Word::Attached)
-        }
         Some(ResolvedRef::EventObject(_) | ResolvedRef::AnnouncedX(_)) => {
             word_row(word, at, |_| false)
         }
@@ -1631,10 +1622,9 @@ fn controller_row(resolved: Option<&ResolvedRef>, at: &Site<'_>) -> bool {
     }
 }
 
-/// Words every role reads the same way: a set, filter or self operand, and
-/// the source operand of a damage step.
-fn shared_word(word: Option<Word>, at: &Site<'_>) -> bool {
-    matches!(word, Some(Word::SelfObject | Word::Set)) || at.path.ends_with("/source")
+/// Words every role reads the same way: a set, filter or self operand.
+fn shared_word(word: Option<Word>) -> bool {
+    matches!(word, Some(Word::SelfObject | Word::Set))
 }
 
 /// A role read through its operand word: no word, or a shared word, is
@@ -1644,7 +1634,7 @@ fn word_row(word: Option<Word>, at: &Site<'_>, rest: impl Fn(&Site<'_>) -> bool)
     match word {
         None => true,
         Some(Word::This | Word::Target) => false,
-        _ if shared_word(word, at) => true,
+        _ if shared_word(word) => true,
         _ => rest(at),
     }
 }

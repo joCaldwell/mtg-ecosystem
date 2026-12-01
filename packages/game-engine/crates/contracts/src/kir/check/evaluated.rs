@@ -562,6 +562,7 @@ impl Walk<'_, '_> {
             // the player who acted, or the one object a cost sacrificed;
             // an amount or a step's object set names no recipient.
             Ref::Source
+            | Ref::AttachedTo
             | Ref::Controller { .. }
             | Ref::EventPlayer { .. }
             | Ref::EventObject { .. }
@@ -591,6 +592,7 @@ impl Walk<'_, '_> {
         match on {
             SetExpr::One { object } => match object {
                 Ref::Source
+                | Ref::AttachedTo
                 | Ref::EventObject { .. }
                 | Ref::BoundVar { .. }
                 | Ref::CostResult { .. } => {}

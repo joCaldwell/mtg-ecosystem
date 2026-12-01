@@ -438,6 +438,10 @@ impl RulesTxn {
         let entry = self.entry(frame.stack_id)?;
         Ok(Resolved::Present(match object {
             Ref::Source => entry.source_id()?,
+            Ref::AttachedTo => match self.source_host(entry)? {
+                Some(host) => host,
+                None => return Ok(Resolved::Absent(AbsentReason::Unattached)),
+            },
             Ref::CostResult {
                 role: StepRole::Objects,
             } => {

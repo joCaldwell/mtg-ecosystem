@@ -291,8 +291,8 @@ fn union_triggers_read_the_one_entering_creature() {
 
 /// Neighbours stay rejected: "each opponent ... that player" needs a
 /// per-player binding (Treacherous Terrain). Kappa Cannoneer's "it" names
-/// its source, which the account proves; a triggered ability's source
-/// reference is still rejected where it is lowered.
+/// its source, which the account proves; the combat restriction still
+/// rejects that pronoun as its recipient.
 #[test]
 fn players_and_objects_without_one_antecedent_still_reject() {
     crate::account_rejects_in(
@@ -300,5 +300,5 @@ fn players_and_objects_without_one_antecedent_still_reject() {
         TREACHEROUS_TERRAIN,
         "account:player:that-player:ambiguous",
     );
-    crate::rejects_at(R7, KAPPA_CANNONEER, "resolution", "ref:source:triggered");
+    crate::rejects_at(R7, KAPPA_CANNONEER, "operand", "operand:cant_recipient:it");
 }

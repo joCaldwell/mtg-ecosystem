@@ -150,6 +150,12 @@ fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instructio
             to: Destination::Exile,
         }));
     }
+    if let Some(object) = attached_host(cx, what, false)? {
+        return Ok(cx.act(Verb::Move {
+            what: SetExpr::One { object },
+            to: Destination::Exile,
+        }));
+    }
     let slot = if matches!(what, ast::ObjectRef::Target(t) if t.filter.zone.is_some()) {
         bind_graveyard_target(cx.program, cx.slots, what, false)?
     } else {

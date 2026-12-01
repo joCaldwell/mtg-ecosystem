@@ -526,8 +526,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                     StepRole::Amount => RefKind::Number,
                 }
             }
-            // Trigger predicates can read an attachment. Resolving verbs cannot.
-            Ref::AttachedTo => return unaudited("attached-to reference"),
+            // CR 301.5f, 303.4m: a permanent's ability names the object its
+            // source is attached to; a spell has no host.
+            Ref::AttachedTo if self.env.context == Context::Spell => {
+                return unaudited("spell host as an object operand");
+            }
+            Ref::AttachedTo => RefKind::Object,
             Ref::EventObject { role } => {
                 if self.env.event.is_none() || self.env.context != Context::Triggered {
                     return scope("event object outside a triggered ability");

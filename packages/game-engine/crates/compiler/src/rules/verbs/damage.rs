@@ -184,7 +184,10 @@ fn recipient_object(
             slot: bind_damage_object_target(cx.program, cx.slots, object)?,
         },
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => antecedent::permanent(cx, object)?,
-        _ => pilot_object(cx, object)?,
+        _ => match attached_host(cx, object, false)? {
+            Some(host) => host,
+            None => pilot_object(cx, object)?,
+        },
     };
     Ok(kir::DamageTo::Ref { who })
 }

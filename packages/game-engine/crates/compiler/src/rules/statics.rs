@@ -782,7 +782,10 @@ fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure> {
                 filter: Pred(atoms),
             })
         }
-        R::Variant29(_) | R::Fortified(_) => Err(unsupported("static", "ref:attached-to:static")),
+        // CR 301.5f: a spell is attached to nothing; no attachment scope
+        // names a fortified land.
+        R::Variant29(_) => Err(gap("scope:attached:spell")),
+        R::Fortified(_) => Err(gap("scope:fortified")),
         other => Err(gap(&format!("scope:{}", variant(other)))),
     }
 }

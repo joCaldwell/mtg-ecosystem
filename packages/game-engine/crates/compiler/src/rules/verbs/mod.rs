@@ -254,6 +254,36 @@ fn check_optional_chooser(
     Ok(())
 }
 
+/// CR 301.5f, 303.4m: "equipped <noun>", "enchanted <noun>" and "fortified
+/// land" in a permanent's ability name the object its source is attached
+/// to. The block account proved the mention, including the source's
+/// last-known host once its trigger event or a cost moved it (CR 113.7a,
+/// 608.2h). A spell is attached to nothing. `creature`: the operand
+/// admits only a creature, so the printed noun must say one (an Aura whose
+/// enchant restriction fails is gone before resolution, CR 704.5m).
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+pub(super) fn attached_host(
+    cx: &StepCx<'_>,
+    object: &ast::ObjectRef,
+    creature: bool,
+) -> Result<Option<Ref>, Failure> {
+    let noun = match object {
+        ast::ObjectRef::Variant29(host) => host.noun.as_str(),
+        ast::ObjectRef::Fortified(_) => "land",
+        _ => return Ok(None),
+    };
+    if cx.context == Context::Spell {
+        return Err(operand("object", "attached:spell"));
+    }
+    if creature && noun != "creature" {
+        return Err(operand("object", "attached:noun"));
+    }
+    Ok(Some(Ref::AttachedTo))
+}
+
+/// An object an operand reads (its controller, owner, counters or a
+/// characteristic). The source's last-known facts are kept; its host's are
+/// not, so a host read rejects at `operand:object:variant29`.
 fn pilot_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
     match object {
         ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_) => Ok(Ref::Source),

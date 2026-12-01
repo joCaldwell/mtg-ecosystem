@@ -117,10 +117,11 @@ fn reference_table_rows_name_the_role_and_block_they_reject() {
         code(you("entering-controller")),
         Some("ref:controller:entering-controller:activated".into())
     );
-    // An attachment host must be printed as enchanted/equipped. A pronoun cannot stand in.
+    // CR 301.5f, 303.4m: no row restricts the host to a block kind or a
+    // word; the block account proves which mention a pronoun names.
     let attached = reference_block("/effect/what", json!({"ref":"attached-to"}))
         .references(&pump(json!({"ref":"it"})));
-    assert_eq!(code(attached), Some("ref:attached-to:static".into()));
+    assert_eq!(code(attached), None);
     // CR 201.5: "this" is the source, never a target.
     let this = |resolved: Value| {
         reference_block("/effect/what", resolved)
@@ -297,7 +298,7 @@ fn every_printed_operand_needs_an_entry_and_the_first_missing_names_its_path() {
 }
 
 #[test]
-fn only_an_unscoped_source_self_becomes_this_and_a_damage_source_keeps_self() {
+fn only_an_unscoped_source_self_becomes_this_a_damage_source_included() {
     // CR 201.5: "this creature" is its own source.
     let pump = typed(
         json!([{"kind":"static","effect":{"static":"modify","what":{"ref":"self"},"modifiers":[]}}]),
@@ -323,15 +324,29 @@ fn only_an_unscoped_source_self_becomes_this_and_a_damage_source_keeps_self() {
     ] {
         assert_eq!(canonical(entry, &pump), unbound);
     }
-    // The operator lowers a damage source's self to this incarnation.
-    let damage = json!([{"kind":"spell","effects":[{"steps":[{"effect":"damage","source":{"ref":"self"},
-        "amount":{"amount":"fixed","value":3},"to":{"to":"player","ref":{"player":"you"}}}]}]}]);
+    // CR 120.3, 608.2h: a damage source's self is a source mention like
+    // any other operand; without the account's entry it declines.
+    let damage = |source: Value| {
+        json!([{"kind":"spell","effects":[{"steps":[{"effect":"damage","source":source,
+        "amount":{"amount":"fixed","value":3},"to":{"to":"player","ref":{"player":"you"}}}]}]}])
+    };
+    let damage_self = typed(damage(json!({"ref":"self"})));
+    assert_eq!(
+        canonical(
+            json!({"path":"/effects/0/steps/0/source","ref":{"ref":"source"}}),
+            &damage_self
+        ),
+        Ok(damage(json!({"ref":"this","noun":"creature"})))
+    );
     assert_eq!(
         canonical(
             json!({"path":"/effects/0/steps/0/to/ref","ref":{"ref":"source"}}),
-            &typed(damage.clone())
+            &damage_self
         ),
-        Ok(damage)
+        Err((
+            "/effects/0/steps/0/source".into(),
+            "ref:self:unbound_source".into()
+        ))
     );
     // A pregame choice carrier has no typed `this`; it declines at its path.
     let pregame = typed(

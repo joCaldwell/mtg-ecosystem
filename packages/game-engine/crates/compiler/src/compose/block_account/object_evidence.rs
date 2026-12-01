@@ -94,15 +94,16 @@ pub(super) fn departure(trigger: &Trigger) -> bool {
     is_source(what)
 }
 
-/// The root trigger describes the event. Only instructions, costs and other
-/// triggers constrain whether an attachment can be read during resolution.
-pub(super) fn moves_source(paths: &AbilityPaths<'_>) -> bool {
+/// The root trigger describes the event. Only instructions, costs (when
+/// `costs`) and other triggers move the source during resolution. A quoted
+/// ability's "this" is its holder (CR 113.10), so its moves are its own.
+pub(super) fn moves_source(paths: &AbilityPaths<'_>, costs: bool) -> bool {
     paths.nodes().any(|(path, node)| {
-        if path == "/trigger" || path.starts_with("/trigger/") {
+        if path == "/trigger" || path.starts_with("/trigger/") || path.contains("/abilities/") {
             return false;
         }
         match node {
-            ast::AbilityNode::Cost(cost) => cost_moves_source(cost),
+            ast::AbilityNode::Cost(cost) => costs && cost_moves_source(cost),
             ast::AbilityNode::Effect(effect) => effect_moves_source(effect),
             ast::AbilityNode::Trigger(trigger) => departure(trigger),
             _ => false,

@@ -2380,8 +2380,10 @@ impl RulesTxn {
                                 SetExpr::One {
                                     object: Ref::Source,
                                 } => *target == e.origin.source,
+                                // CR 301.5f, 608.2h: the source's host, or its
+                                // last known host, at resolution.
                                 SetExpr::One {
-                                    object: Ref::Target { .. },
+                                    object: Ref::Target { .. } | Ref::AttachedTo,
                                 } => true,
                                 _ => false,
                             }
@@ -2613,7 +2615,7 @@ impl RulesTxn {
                             && match (affects, saved_scope) {
                                 (
                                     S::Target {
-                                        target: Ref::Target { .. },
+                                        target: Ref::Target { .. } | Ref::AttachedTo,
                                     },
                                     S::Target { target },
                                 ) => {
@@ -2694,7 +2696,7 @@ impl RulesTxn {
                                         && *target == e.origin.source
                                 }
                                 SetExpr::One {
-                                    object: Ref::Target { .. },
+                                    object: Ref::Target { .. } | Ref::AttachedTo,
                                 } => self.object_creature_possible(*target)?,
                                 _ => false,
                             }
@@ -2724,7 +2726,7 @@ impl RulesTxn {
                     }
 
                     (
-                        kernel!(ModifyUntil { what: target_object!(_) | event_object!(), change: mtg_contracts::kir::Change::PowerToughness { power: fixed!(power), toughness: fixed!(toughness) }, until: mtg_contracts::kir::Until::EndOfTurn, .. } @ source_block),
+                        kernel!(ModifyUntil { what: target_object!(_) | event_object!() | SetExpr::One { object: Ref::AttachedTo }, change: mtg_contracts::kir::Change::PowerToughness { power: fixed!(power), toughness: fixed!(toughness) }, until: mtg_contracts::kir::Until::EndOfTurn, .. } @ source_block),
                         ResolvedEffectKind::ModifyPowerToughness {
                             target,
                             power: p,
@@ -2805,7 +2807,7 @@ impl RulesTxn {
                 // CR 603.2, 608.2c: the one object a trigger's event
                 // names ("whenever a creature attacks, it gets ...").
                 SetExpr::One {
-                    object: Ref::Target { .. } | Ref::EventObject { .. },
+                    object: Ref::Target { .. } | Ref::EventObject { .. } | Ref::AttachedTo,
                 } => targets.len() == 1,
                 SetExpr::Pool {
                     pool: Ref::BoundVar { .. },

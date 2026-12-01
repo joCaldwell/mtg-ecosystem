@@ -26,19 +26,31 @@ pub(super) fn lower(
             cx.source_block,
         ));
     }
-    let slot = bind_permanent_target(cx.program, cx.slots, what)?;
+    // CR 301.5f, 303.4m: "destroy enchanted creature".
+    let what = match attached_host(cx, what, false)? {
+        Some(object) => SetExpr::One { object },
+        None => SetExpr::target(bind_permanent_target(cx.program, cx.slots, what)?),
+    };
     match (optional, regeneration_forbidden) {
-        (false, forbidden) => Ok(Instruction::destroy_target(
-            slot,
-            forbidden,
-            cx.source_block,
-        )),
+        (false, forbidden) => match what {
+            SetExpr::One {
+                object: Ref::Target { slot },
+            } => Ok(Instruction::destroy_target(
+                slot,
+                forbidden,
+                cx.source_block,
+            )),
+            what => Ok(cx.act(Verb::Destroy {
+                what,
+                regeneration_forbidden: forbidden,
+            })),
+        },
         // CR 608.2d: "you may destroy target permanent".
         (true, false) => Ok(Instruction::Kernel {
             node: kir::Node::Optional {
                 chooser: PlayerExpr::you(cx.context),
                 node: Box::new(kir::Node::Do(Verb::Destroy {
-                    what: SetExpr::target(slot),
+                    what,
                     regeneration_forbidden: false,
                 })),
             },
