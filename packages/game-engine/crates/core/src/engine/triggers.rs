@@ -2,6 +2,7 @@
 //! binding owns the captured object, its frozen facts and its seat handles.
 use super::*;
 use crate::query::{self, ObjectFacts, Tri};
+use history_query::{HistoryContext, HistoryFact, HistoryId};
 use mtg_contracts::kir::{self, Atom, EventPattern, PlayerExpr, Pred, Ref};
 use std::borrow::Cow;
 
@@ -124,122 +125,6 @@ struct TriggerOccurrences<'a> {
 /// successful casts, draws, life gains, attacks and departures this turn, whether
 /// or not any observer was on the battlefield (CR 603.2). Original physical
 /// seats never compact on departure (CR 601.2i/800.4).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TurnCastHistory {
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub attacked: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub creature_died: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub permanent_left: bool,
-    #[serde(default, skip_serializing_if = "TurnCastHistory::is_zero")]
-    pub hand_casts: u32,
-    #[serde(default, skip_serializing_if = "TurnCastHistory::is_zero")]
-    pub graveyard_casts: u32,
-    #[serde(default, skip_serializing_if = "TurnCastHistory::is_zero")]
-    pub graveyard_activations: u32,
-    /// CR 601.2i: successfully exercised limited permissions this turn.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(in crate::engine) play_permission_uses: Vec<casting::PlayPermissionUse>,
-    /// Combat damage actually dealt to this seat, keyed by source incarnation.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub combat_damage_sources: BTreeSet<ObjectId>,
-    #[serde(default, skip_serializing_if = "TurnCastHistory::quantity_is_zero")]
-    pub life_gained: Quantity,
-    #[serde(default, skip_serializing_if = "TurnCastHistory::quantity_is_zero")]
-    pub life_lost: Quantity,
-    /// CR 603.6a: each entry counts by its controller and resulting types.
-    #[serde(default, skip_serializing_if = "TurnCastHistory::quantity_is_zero")]
-    pub artifacts_entered: Quantity,
-    #[serde(default, skip_serializing_if = "TurnCastHistory::quantity_is_zero")]
-    pub creatures_entered: Quantity,
-    #[serde(default, skip_serializing_if = "TurnCastHistory::quantity_is_zero")]
-    pub nonlands_entered: Quantity,
-    pub any_cast: bool,
-    pub exile_cast: bool,
-    pub mana_value: Quantity,
-    /// CR 601.2i: each spell this player cast this turn, frozen on the stack
-    /// as it became cast, in order ("your Nth [filtered] spell").
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub spells: Vec<ObjectBefore>,
-    /// CR 121.2: cards this player drew this turn.
-    #[serde(default, skip_serializing_if = "TurnCastHistory::is_zero")]
-    pub draws: u32,
-    /// CR 119.9: life-gain events of this player this turn.
-    #[serde(default, skip_serializing_if = "TurnCastHistory::is_zero")]
-    pub life_gains: u32,
-    /// CR 111.2: tokens this player created this turn.
-    #[serde(default, skip_serializing_if = "TurnCastHistory::is_zero")]
-    pub tokens_created: u32,
-    /// CR 702.29a: cards this player cycled this turn.
-    #[serde(default, skip_serializing_if = "TurnCastHistory::is_zero")]
-    pub cycles: u32,
-}
-impl TurnCastHistory {
-    /// CR 500, 601.2i: the exact measurement of `fact` for `player`; the
-    /// one reading shared by intervening "if" clauses and activation
-    /// conditions. "A creature died" reads every seat.
-    pub(super) fn measure(
-        history: &[TurnCastHistory; 4],
-        player: PlayerId,
-        fact: mtg_contracts::kir::TurnFact,
-    ) -> Result<Quantity, String> {
-        use mtg_contracts::kir::TurnFact::*;
-        let row = history
-            .get(player.0 as usize)
-            .ok_or("invalid turn history seat")?;
-        let quantity = |n: u32| Quantity::from(i64::from(n));
-        let spells = |keep: &dyn Fn(&Characteristics) -> bool| {
-            u32::try_from(
-                row.spells
-                    .iter()
-                    .filter(|spell| keep(&spell.characteristics))
-                    .count(),
-            )
-            .map(quantity)
-            .map_err(|_| "turn history count limit".to_string())
-        };
-        Ok(match fact {
-            Attacked => quantity(u32::from(row.attacked)),
-            CreatureDied => quantity(u32::from(history.iter().any(|seat| seat.creature_died))),
-            CreatureDiedUnderYourControl => quantity(u32::from(row.creature_died)),
-            PermanentLeftUnderYourControl => quantity(u32::from(row.permanent_left)),
-            SpellsCast => spells(&|_| true)?,
-            NoncreatureSpellsCast => spells(&|c| !c.has_type(CardKind::Creature))?,
-            // CR 304.1, 307.1: a spell with either card type counts once.
-            InstantOrSorcerySpellsCast => {
-                spells(&|c| c.has_type(CardKind::Instant) || c.has_type(CardKind::Sorcery))?
-            }
-            SpellsCastFromHand => quantity(row.hand_casts),
-            SpellsCastFromGraveyard => quantity(row.graveyard_casts),
-            AbilitiesActivatedFromGraveyard => quantity(row.graveyard_activations),
-            CardsDrawn => quantity(row.draws),
-            LifeGained => row.life_gained.clone(),
-            TokensCreated => quantity(row.tokens_created),
-            ArtifactsEnteredUnderYourControl => row.artifacts_entered.clone(),
-            CreaturesEnteredUnderYourControl => row.creatures_entered.clone(),
-            NonlandPermanentsEnteredUnderYourControl => row.nonlands_entered.clone(),
-            CreaturesEnteredUnderOpponentsControl => {
-                let mut total = Quantity::zero();
-                // CR 102.3: this is turn history, including a physical
-                // opponent seat whose player has since left the game.
-                for (seat, row) in history.iter().enumerate() {
-                    if seat != player.0 as usize {
-                        total.add(&row.creatures_entered);
-                    }
-                }
-                total
-            }
-        })
-    }
-    fn quantity_is_zero(value: &Quantity) -> bool {
-        *value == Quantity::zero()
-    }
-    fn is_zero(value: &u32) -> bool {
-        *value == 0
-    }
-}
 /// CR 400.7: "This ability triggers only once each turn" was used this turn
 /// by this incarnation's intrinsic ability on this face.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -250,19 +135,11 @@ pub struct TriggerUse {
     pub face: CardFace,
     pub ability: u32,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CastHistoryFacts {
-    pub turn_number: u64,
-    pub first_overall: bool,
-    pub first_from_exile: bool,
-}
 testkit_fields! {
     /// Frozen CR 601.2i event facts. The caster is not the active player.
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct CastOccurrence {
-        pub history: CastHistoryFacts,
         pub x: Option<Quantity>,
         pub stack_id: StackId,
         pub caster: PlayerId,
@@ -270,13 +147,6 @@ testkit_fields! {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pub(crate) priority_paid_exile: bool,
         pub spell: ObjectBefore,
-        /// CR 603.2: the spell's count among the matching spells of the
-        /// observer's turn ordinal, recorded only for such an observer.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub nth: Option<u32>,
-        /// CR 702.40a: number of spells already cast when this spell was cast.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub(super) turn_casts_through_event: Option<[u32; 4]>,
         /// CR 707.10c: the exact target and its handles survive removal
         /// of the original spell, and even removal of the target.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -517,11 +387,6 @@ pub enum TriggerEventWitness {
         change: Box<CounterChange>,
         holder: Box<ObjectBefore>,
     },
-    /// CR 122.6, 714.2b: actual count change on the same incarnation.
-    LorePlaced {
-        member: EventId,
-        change: Box<CounterChange>,
-    },
     /// CR 603.6a, 603.10: an entry whose pattern read the entering
     /// permanent's characteristics, with the facts it was matched on.
     Entered {
@@ -577,16 +442,14 @@ pub enum TriggerEventWitness {
         player: PlayerId,
         controller_at_match: PlayerId,
         /// The draw's count this turn, recorded for a turn-ordinal observer.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        nth: Option<u32>,
+        member: EventId,
     },
     /// CR 119.9: one source's positive life gain for one player.
     LifeGained {
         player: PlayerId,
         amount: Quantity,
         controller_at_match: PlayerId,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        nth: Option<u32>,
+        member: EventId,
     },
     /// CR 701.9a: a completed discard from hand to graveyard.
     Discarded {
@@ -602,8 +465,7 @@ pub enum TriggerEventWitness {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         card: Option<Box<ObjectBefore>>,
         /// The cycle's count this turn, recorded for a turn-ordinal observer.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        nth: Option<u32>,
+        member: EventId,
     },
     /// CR 509.3a: a declared blocker, as it was before the declaration.
     Blocked {
@@ -708,9 +570,19 @@ struct ActualTriggerContext<'a> {
 }
 
 impl TriggerEventWitness {
+    pub(super) fn history_id(&self) -> Option<HistoryId> {
+        match self {
+            Self::SpellCast { cast } => Some(HistoryId::Cast(cast.stack_id)),
+            Self::CardDrawn { member, .. }
+            | Self::LifeGained { member, .. }
+            | Self::Discarded { member, .. } => Some(HistoryId::Actual(member.clone())),
+            _ => None,
+        }
+    }
+
     fn committed_member(&self, members: &[Actual]) -> Option<WitnessMember> {
         match self {
-            Self::CounterChanged { member, change, .. } | Self::LorePlaced { member, change } => {
+            Self::CounterChanged { member, change, .. } => {
                 Some(WitnessMember::Actual(
                     change.with_entry.as_ref().unwrap_or(member).clone(),
                 ))
@@ -762,10 +634,6 @@ impl TriggerEventWitness {
             } else {
                 m.previous
             }),
-            Self::LorePlaced { change, .. } => match change.holder {
-                CounterHolder::Permanent { object, .. } => Some(object),
-                CounterHolder::Player { .. } => None,
-            },
             Self::TokenEntered { object }
             | Self::Tapped { object, .. }
             | Self::TurnedFaceUp { object, .. }
@@ -1029,9 +897,6 @@ fn attack_declaration_holds<'a>(
 
 /// CR 603.2: an ordinal pattern's witness records the count it matched at,
 /// and only such a witness does. Replay proves the count itself.
-fn ordinal_evidence(pattern: &EventPattern, nth: Option<u32>) -> bool {
-    pattern.nth().map(|ordinal| ordinal.nth) == nth
-}
 
 fn step_matches(step: BeginningStep, turn: &TurnState) -> bool {
     matches!(
@@ -1250,24 +1115,6 @@ impl RulesTxn {
         if occurrences.len() != actuals.len() {
             return Err("trigger collection actual invariant".into());
         }
-        let mut gains_so_far = before
-            .state
-            .rules
-            .cast_history
-            .each_ref()
-            .map(|row| row.life_gains);
-        let mut cycles_so_far = before
-            .state
-            .rules
-            .cast_history
-            .each_ref()
-            .map(|row| row.cycles);
-        let mut draws_so_far = before
-            .state
-            .rules
-            .cast_history
-            .each_ref()
-            .map(|row| row.draws);
         for (occurrence, members) in occurrences.iter().zip(actuals) {
             let mut taps = members
                 .iter()
@@ -1419,14 +1266,10 @@ impl RulesTxn {
                     status: DrawStatus::Completed,
                 }) = member.facet(FacetKind::Draw)
                 {
-                    let count = draws_so_far
-                        .get_mut(player.0 as usize)
-                        .ok_or("invalid turn history seat")?;
-                    *count = count.checked_add(1).ok_or("turn history count limit")?;
                     witnesses.push(TriggerEventWitness::CardDrawn {
                         player: *player,
                         controller_at_match: *player,
-                        nth: Some(*count),
+                        member: member.id.clone(),
                     });
                 }
             }
@@ -1443,15 +1286,11 @@ impl RulesTxn {
                     continue;
                 };
                 if change.current > change.previous {
-                    let count = gains_so_far
-                        .get_mut(change.player.0 as usize)
-                        .ok_or("invalid turn history seat")?;
-                    *count = count.checked_add(1).ok_or("turn history count limit")?;
                     witnesses.push(TriggerEventWitness::LifeGained {
                         player: change.player,
                         amount: change.amount(),
                         controller_at_match: change.player,
-                        nth: Some(*count),
+                        member: member.id.clone(),
                     });
                 }
             }
@@ -1544,15 +1383,6 @@ impl RulesTxn {
                         });
                     }
                     Some(Facet::ZoneAction(ZoneAction::Discard { player, cycled })) => {
-                        let nth = if *cycled {
-                            let count = cycles_so_far
-                                .get_mut(player.0 as usize)
-                                .ok_or("invalid turn history seat")?;
-                            *count = count.checked_add(1).ok_or("turn history count limit")?;
-                            Some(*count)
-                        } else {
-                            None
-                        };
                         witnesses.push(TriggerEventWitness::Discarded {
                             player: *player,
                             movement: member
@@ -1562,24 +1392,12 @@ impl RulesTxn {
                             controller_at_match: *player,
                             cycled: *cycled,
                             card: None,
-                            nth,
+                            member: member.id.clone(),
                         });
                     }
                     _ => {}
                 }
             }
-            // CR 122.6, 714.2b: entry and ordinary placement share the
-            // same lore facet. Chapters cross upward, never on a removal.
-            witnesses.extend(members.iter().filter_map(|actual| {
-                let change = actual.counters()?;
-                (change.counter == kir::CounterKind::Lore
-                    && change.current > change.previous
-                    && matches!(change.holder, CounterHolder::Permanent { .. }))
-                .then(|| TriggerEventWitness::LorePlaced {
-                    member: actual.id.clone(),
-                    change: Box::new(change.clone()),
-                })
-            }));
             for member in members {
                 if let Some(change) = member.counters()
                     && let CounterHolder::Permanent { object, .. } = change.holder
@@ -1620,7 +1438,6 @@ impl RulesTxn {
                             | TriggerEventWitness::BlockedByCreature { .. }
                             | TriggerEventWitness::BecameBlocked { .. }
                             | TriggerEventWitness::PermanentDamaged { .. }
-                            | TriggerEventWitness::LorePlaced { .. }
                             | TriggerEventWitness::CounterChanged { .. }
                     )
                     || witness.leaves()
@@ -1651,46 +1468,19 @@ impl RulesTxn {
             .iter()
             .filter_map(|t| self.current(*t).ok().filter(|o| o.present_on_battlefield()))
     }
-    pub(crate) fn collect_cast_triggers(
-        &mut self,
-        entry: &StackInstance,
-        spent: &[RestrictedMana],
-    ) -> Result<(), String> {
+    pub(crate) fn collect_cast_triggers(&mut self, entry: &StackInstance) -> Result<(), String> {
         let completed = self.top()?;
         if completed.id != entry.id || !completed.kind.is_spell() || completed.paid.is_none() {
             return Err("cast occurrence requires a completed paid spell".into());
         }
-        let prior = self
-            .state
-            .rules
-            .cast_history
-            .get(entry.controller.0 as usize)
-            .ok_or("invalid cast history seat")?;
-        // CR 601.2i, 603.2: freeze one count through this cast for all
-        // observers. The staged collector will append the cast to the ledger.
-        let mut counts = [0; 4];
-        for (count, history) in counts.iter_mut().zip(&self.state.rules.cast_history) {
-            *count = u32::try_from(history.spells.len()).map_err(|_| "turn history count limit")?;
-        }
-        let caster_count = &mut counts[entry.controller.0 as usize];
-        *caster_count = caster_count
-            .checked_add(1)
-            .ok_or("turn history count limit")?;
         let witness = TriggerEventWitness::SpellCast {
             cast: Box::new(CastOccurrence {
-                history: CastHistoryFacts {
-                    turn_number: self.state.rules.turn.number,
-                    first_overall: !prior.any_cast,
-                    first_from_exile: entry.cast_from == Zone::Exile && !prior.exile_cast,
-                },
                 x: entry.x.clone(),
                 stack_id: entry.id,
                 caster: entry.controller,
                 cast_from: entry.cast_from,
                 priority_paid_exile: entry.cast_from == Zone::Exile,
                 spell: self.object_before(entry.source_id()?)?,
-                nth: None,
-                turn_casts_through_event: Some(counts),
                 copy_target: None,
                 targets: Self::targeted_permanents(entry).into_iter().collect(),
                 target_facts: vec![],
@@ -1708,7 +1498,7 @@ impl RulesTxn {
         )?;
         let mut staged = self.fork();
         staged.in_rule_step = self.in_rule_step;
-        match staged.collect_mana_spent_triggers(*cast, spent) {
+        match staged.collect_mana_spent_triggers(*cast) {
             Ok(()) => {
                 self.commit_staged_state(staged);
                 Ok(())
@@ -1724,21 +1514,21 @@ impl RulesTxn {
     /// a delayed trigger triggers it when its spell matches, controlled by
     /// that ability's controller, the caster whose pool held the unit. Its
     /// source is the producer, read now or as it last existed (CR 608.2h).
-    fn collect_mana_spent_triggers(
-        &mut self,
-        cast: CastOccurrence,
-        spent: &[RestrictedMana],
-    ) -> Result<(), String> {
-        let mut unit = 0u32;
-        for spent in spent {
-            let Some((ability, origin)) = spent.restriction.spend_trigger() else {
-                continue;
-            };
-            let source = ObjectId {
-                card: CardId(origin.card),
-                incarnation: origin.incarnation,
-                face: origin.face,
-            };
+    fn collect_mana_spent_triggers(&mut self, cast: CastOccurrence) -> Result<(), String> {
+        let groups = self
+            .state
+            .rules
+            .history
+            .cast(cast.stack_id)
+            .ok_or("missing committed cast")?
+            .spend_triggers
+            .clone();
+        let mut start = 0;
+        for group in groups {
+            let source = group.source;
+            let ability = group.ability;
+            let units = start..group.end;
+            start = group.end;
             let definition = self
                 .face_definition(source.card, source.face)?
                 .triggered
@@ -1753,16 +1543,14 @@ impl RulesTxn {
                 .map(|set| self.set_creature_types(cast.caster, set))
                 .collect::<Result<_, _>>()?;
             let matched = spent_on(spell, &cast, cast.caster);
-            let count = spent.amount.to_u32().ok_or("mana-spent unit count limit")?;
-            for _ in 0..count {
+            if !matched {
+                continue;
+            }
+            for unit in units {
                 let occurrence = TriggerOccurrenceId::ManaSpent(ManaSpentOccurrenceId {
                     cast: cast.stack_id,
                     unit,
                 });
-                unit = unit.checked_add(1).ok_or("mana-spent unit count limit")?;
-                if !matched {
-                    continue;
-                }
                 let ledger = &self.state.rules.mana_origin_facts;
                 let facts = match ledger.binary_search_by_key(&source, |fact| fact.object) {
                     Ok(at) => ledger[at].clone(),
@@ -1834,30 +1622,6 @@ impl RulesTxn {
         event: TriggerOccurrenceId,
         witness: TriggerEventWitness,
     ) -> Result<(), String> {
-        // Inside the full collector transaction, including the zero-match case.
-        // Never consume on proposal, failed payment or a failed sibling batch.
-        if let TriggerEventWitness::SpellCast { cast } = &witness {
-            // CR 202.3e, 608.2i: measure mana value on the stack with paid X,
-            // independently of costs and the card's later zone.
-            let mana_value = self.stack_mana_value(self.top()?)?;
-            let row = self
-                .rules_mut()
-                .cast_history
-                .get_mut(cast.caster.0 as usize)
-                .ok_or("invalid cast history seat")?;
-            row.any_cast = true;
-            row.exile_cast |= cast.cast_from == Zone::Exile;
-            row.mana_value.add(&mana_value);
-            row.spells.push(cast.spell.clone());
-            let zone_count = match cast.cast_from {
-                Zone::Hand { owner } if owner == cast.caster => Some(&mut row.hand_casts),
-                Zone::Graveyard { .. } => Some(&mut row.graveyard_casts),
-                _ => None,
-            };
-            if let Some(count) = zone_count {
-                *count = count.checked_add(1).ok_or("turn history count limit")?;
-            }
-        }
         let dies = witness.dies();
         let enters = witness.enters();
 
@@ -1921,9 +1685,7 @@ impl RulesTxn {
             .filter(|o| {
                 !matches!(
                     &witness,
-                    TriggerEventWitness::Tapped { .. }
-                        | TriggerEventWitness::TurnedFaceUp { .. }
-                        | TriggerEventWitness::LorePlaced { .. }
+                    TriggerEventWitness::Tapped { .. } | TriggerEventWitness::TurnedFaceUp { .. }
                 ) || Some(o.id) == subject
             })
         // CR 113.10, 603.10: an object without its abilities, read when
@@ -1952,12 +1714,6 @@ impl RulesTxn {
                     let matches = match pattern {
                         // CR 106.6, 603.7a: only spending the unit raises it.
                         EventPattern::ManaSpent { .. } => false,
-                        EventPattern::SagaChapter { number } => matches!(
-                            &witness,
-                            TriggerEventWitness::LorePlaced { change, .. }
-                                if subject == Some(object.id)
-                                    && sagas::crosses_chapter(&change.previous, &change.current, *number)
-                        ),
                         EventPattern::CounterThreshold {
                             object: pred,
                             counter,
@@ -2264,14 +2020,6 @@ impl RulesTxn {
                         }
                         EventPattern::BecomesTarget { .. } | EventPattern::AnyOf { .. } => false,
                     };
-                    // CR 603.2: an ordinal event triggers only as the turn's Nth
-                    // matching event, counted from the ledger it already joined.
-                    let nth = match pattern.nth() {
-                        Some(ordinal) if matches => self
-                            .turn_count(pattern, &witness, you)?
-                            .filter(|count| *count == ordinal.nth),
-                        _ => None,
-                    };
                     // "Triggers only once each turn": this incarnation's use, read
                     // from the live ledger so simultaneous occurrences see it.
                     let use_key = definition.condition.once_each_turn().then(|| TriggerUse {
@@ -2280,7 +2028,7 @@ impl RulesTxn {
                         ability: ability as u32,
                     });
                     if matches
-                    && (pattern.nth().is_none() || nth.is_some())
+                    && self.trigger_history_matches(&definition.condition, &witness, you, object.id)?
                     && use_key.is_none_or(|key| !self.state.rules.trigger_uses.contains(&key))
                     // CR 102.1, 500.1: "during your turn".
                     && (!definition.condition.your_turn() || self.state.rules.active == Some(you))
@@ -2336,18 +2084,11 @@ impl RulesTxn {
                         {
                             *controller_at_match = you;
                         }
-                        match &mut matched_witness {
-                            TriggerEventWitness::CardDrawn { nth: slot, .. }
-                            | TriggerEventWitness::LifeGained { nth: slot, .. }
-                            | TriggerEventWitness::Discarded { nth: slot, .. } => *slot = nth,
-                            TriggerEventWitness::SpellCast { cast } => {
-                                cast.nth = nth;
-                                if spell_copy::program_copies_spell(&definition.program) {
-                                    cast.copy_target =
-                                        observers.copy_target_from_entry(observers.top()?)?;
-                                }
-                            }
-                            _ => {}
+                        if let TriggerEventWitness::SpellCast { cast } = &mut matched_witness
+                            && spell_copy::program_copies_spell(&definition.program)
+                        {
+                            cast.copy_target =
+                                observers.copy_target_from_entry(observers.top()?)?;
                         }
                         if let TriggerEventWitness::SpellCast { cast } = &mut matched_witness
                             && matches!(pattern, EventPattern::Cast { target, .. } if !target.is_empty())
@@ -2419,7 +2160,6 @@ impl RulesTxn {
                             .map(|condition| {
                                 observers.check_intervening(
                                     condition,
-                                    &self.state.rules.cast_history,
                                     you,
                                     object.id,
                                     &source_facts,
@@ -2427,8 +2167,8 @@ impl RulesTxn {
                                         &matched_witness,
                                         if matches!(
                                             condition,
-                                            kir::Intervening::SourceCastByController
-                                                | kir::Intervening::SourceCostPaid { .. }
+                                            kir::Intervening::History { query, .. }
+                                                if query.window == kir::HistoryWindow::CommittedCast
                                         ) {
                                             before.as_ref().and_then(|context| {
                                                 context
@@ -2535,31 +2275,25 @@ impl RulesTxn {
     /// seat; a limited trigger's use names a card of this game. Replay
     /// proves the counts and uses themselves.
     pub(super) fn validate_turn_history(&self) -> Result<(), String> {
-        for (seat, row) in self.state.rules.cast_history.iter().enumerate() {
-            if row.attacked && seat != self.state.rules.turn_owner.0 as usize
-                || u64::from(row.hand_casts) + u64::from(row.graveyard_casts)
-                    > row.spells.len() as u64
-                || row.creature_died && !row.permanent_left
-                || row.artifacts_entered.is_negative()
-                || row.creatures_entered.is_negative()
-                || row.nonlands_entered.is_negative()
-                || row.life_lost.is_negative()
-                || row.life_gained < Quantity::from(i64::from(row.life_gains))
-                || (row.life_gained == Quantity::zero()) != (row.life_gains == 0)
-            {
-                return Err("snapshot turn history invariant".into());
-            }
-            if row
-                .play_permission_uses
+        self.validate_history()?;
+        for (seat, uses) in self.state.rules.play_permission_uses.iter().enumerate() {
+            let casts = self
+                .state
+                .rules
+                .history
+                .records
+                .iter()
+                .filter(|record| {
+                    record.turn == self.state.rules.turn.number
+                        && record.player.0 as usize == seat
+                        && matches!(record.fact, HistoryFact::Cast { .. })
+                })
+                .count();
+            if uses
                 .windows(2)
                 .any(|pair| pair[0].permission >= pair[1].permission)
-                || row
-                    .play_permission_uses
-                    .iter()
-                    .map(|used| u64::from(used.count))
-                    .sum::<u64>()
-                    > row.spells.len() as u64
-                || !row.play_permission_uses.iter().all(|used| {
+                || uses.iter().map(|used| u64::from(used.count)).sum::<u64>() > casts as u64
+                || !uses.iter().all(|used| {
                     self.play_permission_limit(used.permission)
                         .is_some_and(|limit| {
                             used.count > 0
@@ -2570,20 +2304,6 @@ impl RulesTxn {
                 })
             {
                 return Err("snapshot play permission use invariant".into());
-            }
-            for spell in &row.spells {
-                self.validate_fact_identity(spell)?;
-                if spell.controller.0 as usize != seat
-                    || spell.zone != Zone::Stack
-                    || self
-                        .state
-                        .rules
-                        .cards
-                        .get(&spell.object.card)
-                        .is_none_or(|c| c.owner != spell.owner)
-                {
-                    return Err("snapshot turn cast history invariant".into());
-                }
             }
         }
         if self.state.rules.trigger_uses.iter().any(|key| {
@@ -2598,66 +2318,35 @@ impl RulesTxn {
         }
         Ok(())
     }
-    /// CR 603.2: the event's count among the current turn's events that
-    /// match an ordinal pattern, from the turn ledger the event has joined.
-    /// "Your/their Nth" counts the event player's events; `any_player`
-    /// counts every player's spells. A filtered spell ordinal counts only
-    /// spells that matched the filter as they were cast.
-    fn turn_count(
+    fn trigger_history_matches(
         &self,
-        pattern: &EventPattern,
+        condition: &TriggerCondition,
         witness: &TriggerEventWitness,
-        you: PlayerId,
-    ) -> Result<Option<u32>, String> {
-        let rows = &self.state.rules.cast_history;
-        let row = |player: PlayerId| {
-            rows.get(player.0 as usize)
-                .ok_or_else(|| "invalid turn history seat".to_string())
+        controller: PlayerId,
+        source: ObjectId,
+    ) -> Result<bool, String> {
+        let Some(condition) = condition.match_if() else {
+            return Ok(true);
         };
-        Ok(match (pattern, witness) {
-            (
-                EventPattern::Cast {
-                    spell,
-                    nth: Some(ordinal),
-                    ..
-                },
-                TriggerEventWitness::SpellCast { cast },
-            ) => {
-                let seats: Vec<&TurnCastHistory> = if ordinal.any_player {
-                    rows.iter().collect()
-                } else {
-                    vec![row(cast.caster)?]
-                };
-                let count = seats
-                    .into_iter()
-                    .flat_map(|r| &r.spells)
-                    .filter(|facts| {
-                        holds(
-                            spell,
-                            Some(&Frozen {
-                                facts,
-                                token: false,
-                                live: self.is_live(facts.controller),
-                            }),
-                            you,
-                            facts.object,
-                            &|_: &Ref| None,
-                        )
-                    })
-                    .count();
-                Some(u32::try_from(count).map_err(|_| "turn history count limit")?)
-            }
-            (EventPattern::Draws { .. }, TriggerEventWitness::CardDrawn { nth, .. }) => *nth,
-            (EventPattern::GainsLife { .. }, TriggerEventWitness::LifeGained { nth, .. }) => *nth,
-            (
-                EventPattern::Discards { cycled: true, .. },
-                TriggerEventWitness::Discarded {
-                    cycled: true, nth, ..
-                },
-            ) => *nth,
-            _ => None,
-        })
+        let (query, cmp, value) =
+            kir::HistoryQuery::compared(condition).ok_or("invalid trigger history comparison")?;
+        let event = witness.history_id();
+        let observed = self.read_history(
+            query,
+            HistoryContext {
+                source: Some(source),
+                event_player: witness.event_player().or_else(|| match witness {
+                    TriggerEventWitness::LifeGained { player, .. }
+                    | TriggerEventWitness::Discarded { player, .. } => Some(*player),
+                    _ => None,
+                }),
+                event: event.as_ref(),
+                ..HistoryContext::for_controller(controller)
+            },
+        )?;
+        Ok(choices::compare(&observed, cmp, value))
     }
+
     pub(super) fn followup_event_binding(
         &self,
         witness: &TriggerEventWitness,
@@ -3256,12 +2945,12 @@ impl RulesTxn {
     }
     fn valid_cast_facts(&self, cast: &CastOccurrence) -> Result<bool, String> {
         self.validate_fact_identity(&cast.spell)?;
-        Ok(cast.history.turn_number > 0
-            && cast.history.turn_number <= self.state.rules.turn.number
-            && (!cast.history.first_from_exile || cast.cast_from == Zone::Exile)
-            && (!cast.history.first_overall
-                || cast.cast_from != Zone::Exile
-                || cast.history.first_from_exile)
+        Ok(self
+            .state
+            .rules
+            .history
+            .cast(cast.stack_id)
+            .is_some_and(|row| row.spell.as_ref() == &cast.spell && row.from == cast.cast_from)
             && cast.stack_id.0 < self.state.rules.next_stack_id
             && cast.caster.0 < 4
             && cast.spell.controller == cast.caster
@@ -3408,23 +3097,6 @@ impl RulesTxn {
                             && change.crosses(*threshold, *increasing)
                             && holds(pred, Some(&frozen(holder)), controller, holder.object,
                                 &identity(holder.object)))
-            }
-            TriggerEventWitness::LorePlaced { member, change } => {
-                witness.subject() == Some(source)
-                    && matches!(change.holder, CounterHolder::Permanent { controller, .. }
-                        if controller.0 < 4)
-                    && change.counter == kir::CounterKind::Lore
-                    && change.placed_by.is_some_and(|player| player.0 < 4)
-                    && change
-                        .timestamp
-                        .is_some_and(|ts| ts < self.state.rules.next_batch_id)
-                    && change.with_entry.as_ref().is_none_or(|entry| {
-                        change.previous == Quantity::zero()
-                            && entry.occurrence == member.occurrence
-                            && entry.member < member.member
-                    })
-                    && matches!(pattern, EventPattern::SagaChapter { number }
-                        if sagas::crosses_chapter(&change.previous, &change.current, *number))
             }
             TriggerEventWitness::ResolutionPaid { .. }
             | TriggerEventWitness::ResolutionMoved { .. } => false,
@@ -3647,11 +3319,10 @@ impl RulesTxn {
             TriggerEventWitness::CardDrawn {
                 player,
                 controller_at_match,
-                nth,
+                ..
             } => {
                 *controller_at_match == controller
                     && self.state.rules.original_seating.contains(player)
-                    && ordinal_evidence(pattern, *nth)
                     && matches!(pattern, EventPattern::Draws { player: expected, .. }
                         if player_in(expected, Some(*player), controller))
             }
@@ -3660,12 +3331,11 @@ impl RulesTxn {
                 player,
                 amount,
                 controller_at_match,
-                nth,
+                ..
             } => {
                 *controller_at_match == controller
                     && *amount > Quantity::zero()
                     && self.state.rules.original_seating.contains(player)
-                    && ordinal_evidence(pattern, *nth)
                     && matches!(pattern, EventPattern::GainsLife { player: expected, .. }
                         if player_in(expected, Some(*player), controller))
                     && death_controller.is_none()
@@ -3676,7 +3346,7 @@ impl RulesTxn {
                 controller_at_match,
                 cycled,
                 card,
-                nth,
+                ..
             } => {
                 if let Some(facts) = card {
                     self.validate_fact_identity(facts)?;
@@ -3685,8 +3355,6 @@ impl RulesTxn {
                     && self.state.rules.original_seating.contains(player)
                     && movement.from == (Zone::Hand { owner: *player })
                     && matches!(movement.destination, Zone::Graveyard { .. })
-                    && ordinal_evidence(pattern, *nth)
-                    && (nth.is_none() || *cycled)
                     && matches!(pattern, EventPattern::Discards { player: expected, card: pred, cycled: cycle, .. }
                     if player_in(expected, Some(*player), controller)
                         && (!*cycle || *cycled)
@@ -3884,30 +3552,10 @@ impl RulesTxn {
                     matches!(pattern, EventPattern::Cast { target, .. } if !target.is_empty());
                 let mut announced = cast.targets.iter();
                 self.valid_cast_facts(cast)?
-                    && ordinal_evidence(pattern, cast.nth)
                     && self.validate_cast_copy_target(
                         cast,
                         spell_copy::program_copies_spell(&definition.program),
                     )?
-                    && cast.turn_casts_through_event.is_some_and(|counts| {
-                        cast.history.turn_number == self.state.rules.turn.number
-                            && counts
-                                .get(cast.caster.0 as usize)
-                                .and_then(|count| count.checked_sub(1))
-                                .and_then(|index| {
-                                    self.state
-                                        .rules
-                                        .cast_history
-                                        .get(cast.caster.0 as usize)?
-                                        .spells
-                                        .get(index as usize)
-                                })
-                                .is_some_and(|fact| fact.object == cast.spell.object)
-                            && counts
-                                .iter()
-                                .zip(&self.state.rules.cast_history)
-                                .all(|(&count, history)| count as usize <= history.spells.len())
-                    })
                     && (reads_targets || cast.target_facts.is_empty())
                     && cast
                         .target_facts
@@ -4042,7 +3690,9 @@ impl RulesTxn {
                     })
             }
         };
-        if !valid {
+        if !valid
+            || !self.trigger_history_matches(&definition.condition, witness, controller, source)?
+        {
             return Err("snapshot trigger event witness invariant".into());
         }
         Ok(())
@@ -4051,13 +3701,28 @@ impl RulesTxn {
         &self,
         event: &TriggerOccurrenceId,
         witness: &TriggerEventWitness,
+        source: Option<ObjectId>,
+        ability: EffectiveTriggerAbility,
     ) -> bool {
         match (event, witness) {
             (TriggerOccurrenceId::Cast(id), TriggerEventWitness::SpellCast { cast }) => {
                 id.cast == cast.stack_id && id.cast.0 < self.state.rules.next_stack_id
             }
             (TriggerOccurrenceId::ManaSpent(id), TriggerEventWitness::SpellCast { cast }) => {
-                id.cast == cast.stack_id && id.cast.0 < self.state.rules.next_stack_id
+                id.cast == cast.stack_id
+                    && self
+                        .state
+                        .rules
+                        .history
+                        .cast(id.cast)
+                        .and_then(|row| row.spend_trigger(id.unit))
+                        .is_some_and(|unit| {
+                            Some(unit.source) == source
+                                && ability
+                                    == (EffectiveTriggerAbility::Intrinsic {
+                                        index: unit.ability,
+                                    })
+                        })
             }
             (
                 TriggerOccurrenceId::Target(id),
@@ -4078,7 +3743,9 @@ impl RulesTxn {
             }
             (
                 TriggerOccurrenceId::Batch(id),
-                TriggerEventWitness::LorePlaced { member, .. }
+                TriggerEventWitness::CardDrawn { member, .. }
+                | TriggerEventWitness::LifeGained { member, .. }
+                | TriggerEventWitness::Discarded { member, .. }
                 | TriggerEventWitness::CounterChanged { member, .. }
                 | TriggerEventWitness::ZoneChange { member, .. },
             ) => member.occurrence == *id && id.batch < self.state.rules.next_batch_id,
@@ -4183,7 +3850,12 @@ impl RulesTxn {
                 || !entry.total_cost.colored.is_empty()
                 || entry.paid.as_ref() != Some(&entry.total_cost)
                 || trigger_id.0 >= self.state.rules.next_trigger_id
-                || !self.valid_trigger_occurrence(event, witness)
+                || !self.valid_trigger_occurrence(
+                    event,
+                    witness,
+                    entry.source,
+                    EffectiveTriggerAbility::Rule { ability },
+                )
             {
                 return Err("snapshot source-independent trigger invariant".into());
             }
@@ -4231,7 +3903,7 @@ impl RulesTxn {
             )?;
         }
         if trigger_id.0 >= self.state.rules.next_trigger_id
-            || !self.valid_trigger_occurrence(event, witness)
+            || !self.valid_trigger_occurrence(event, witness, entry.source, *ability)
             || entry.cast_from
                 != entry
                     .source_facts
@@ -4275,7 +3947,12 @@ impl RulesTxn {
             if !self.is_live(trigger.controller)
                 || trigger.id.0 >= self.state.rules.next_trigger_id
                 || !ids.insert(trigger.id)
-                || !self.valid_trigger_occurrence(&trigger.event, &trigger.witness)
+                || !self.valid_trigger_occurrence(
+                    &trigger.event,
+                    &trigger.witness,
+                    trigger.source,
+                    trigger.ability,
+                )
             {
                 return Err("snapshot pending trigger identity invariant".into());
             }
@@ -4558,19 +4235,9 @@ impl RulesTxn {
     }
 }
 
-fn trigger_history_charge(witness: &TriggerEventWitness) -> usize {
-    match witness {
-        TriggerEventWitness::SpellCast { cast } => stored_history::payload_charge(&cast.history),
-        _ => 0,
-    }
-}
 pub fn entry_history_charge(entry: &StackInstance) -> usize {
     match &entry.kind {
-        StackKind::Triggered {
-            witness, binding, ..
-        } => {
-            trigger_history_charge(witness).saturating_add(stored_history::payload_charge(binding))
-        }
+        StackKind::Triggered { binding, .. } => stored_history::payload_charge(binding),
         _ => 0,
     }
 }
@@ -4579,9 +4246,7 @@ impl RulesTxn {
         let mut charge = self.resolution_trigger_history_charge();
         // Cascade/owned-child frames already charge their complete payload.
         for t in &self.state.rules.pending_triggers {
-            charge = charge
-                .saturating_add(trigger_history_charge(&t.witness))
-                .saturating_add(stored_history::payload_charge(&t.binding));
+            charge = charge.saturating_add(stored_history::payload_charge(&t.binding));
         }
         let rules = &self.state.rules;
         for s in rules.stack.iter().chain(rules.detached.values()) {

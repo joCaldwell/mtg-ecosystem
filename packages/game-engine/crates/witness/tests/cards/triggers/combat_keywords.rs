@@ -5,6 +5,7 @@
 //! (flanking).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use mtg_core::HistoryFact;
 
 const IGNOBLE_HIERARCH: &str = record!("c8de43a3-ebd3-4000-b343-a6ffed11d34d");
 const NOBLE_HIERARCH: &str = record!("98aa9424-5912-4bd6-9300-b3972a31d8af");
@@ -270,7 +271,16 @@ fn check_combat_actuals(doubled: bool) {
         (speaker, &1.into(), nighthawk, &2.into())
     );
     assert_eq!(
-        g.state.rules.cast_history[defender.0 as usize].combat_damage_sources,
+        turn_history(&g, usize::from(defender.0))
+            .filter_map(|fact| match fact {
+                HistoryFact::Damaged {
+                    combat: true,
+                    source,
+                    ..
+                } => Some(source.object),
+                _ => None,
+            })
+            .collect::<std::collections::BTreeSet<_>>(),
         std::collections::BTreeSet::from([speaker, nighthawk])
     );
     let taps: Vec<_> = journal
@@ -320,16 +330,18 @@ fn check_combat_actuals(doubled: bool) {
         ),
         (player, Some(nighthawk), (2 * factor).into())
     );
-    let ledger = journal
+    let gains: Vec<_> = journal
         .ledger
-        .seats
+        .records
         .iter()
-        .find(|row| row.seat == player)
-        .unwrap();
-    assert_eq!(
-        (ledger.life_gains, &ledger.life_gained),
-        (2, &(3 * factor).into())
-    );
+        .filter_map(|row| match &row.fact {
+            HistoryFact::Life { gain: true, amount } if row.player == player => {
+                Some(amount.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(gains, [factor.into(), (2 * factor).into()]);
     assert_eq!(
         g.trace()
             .diagnostics()

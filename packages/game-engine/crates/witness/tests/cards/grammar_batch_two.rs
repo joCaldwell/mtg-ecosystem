@@ -1,6 +1,7 @@
 //! Whole-card witnesses for the additive grammar cut (CR 107.3m, 120.2a,
 //! 202.3, 400.7, 601.2i, 602.2b, 603.4, 608.2c, 608.2h, 614.12).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use history_query::HistoryFact;
 use mtg_compiler::CompileResult;
 use mtg_contracts::kir::definition_tiers;
 use mtg_core::testkit::*;
@@ -107,7 +108,15 @@ fn grammar_batch_two_hydra_enters_with_announced_x_and_uses_last_known_power() {
         Some(Zone::Graveyard { owner: PlayerId(0) })
     );
     assert_eq!(game.state.rules.players[0].life, 43.into());
-    assert_eq!(game.state.rules.cast_history[0].draws, 3);
+    assert_eq!(
+        u32::try_from(
+            turn_history(&game, 0)
+                .filter(|fact| matches!(fact, HistoryFact::Drew {}))
+                .count()
+        )
+        .unwrap(),
+        3
+    );
     assert_recoverable((&game).into());
 }
 
@@ -135,7 +144,15 @@ fn grammar_batch_two_hydra_that_was_not_a_resolving_spell_uses_zero() {
     assert_eq!(new.incarnation, old.incarnation + 2);
     assert_eq!(game.zone(new), Some(Zone::Graveyard { owner: PlayerId(0) }));
     assert_eq!(game.state.rules.players[0].life, 40.into());
-    assert_eq!(game.state.rules.cast_history[0].draws, 0);
+    assert_eq!(
+        u32::try_from(
+            turn_history(&game, 0)
+                .filter(|fact| matches!(fact, HistoryFact::Drew {}))
+                .count()
+        )
+        .unwrap(),
+        0
+    );
     assert_recoverable((&game).into());
 }
 
@@ -308,7 +325,12 @@ fn grammar_batch_two_padeem_checks_tied_mana_value_twice() {
         }
         resolve(&mut game);
         assert_eq!(
-            game.state.rules.cast_history[0].draws,
+            u32::try_from(
+                turn_history(&game, 0)
+                    .filter(|fact| matches!(fact, HistoryFact::Drew {}))
+                    .count()
+            )
+            .unwrap(),
             u32::from(!remove_in_response)
         );
         assert_recoverable((&game).into());

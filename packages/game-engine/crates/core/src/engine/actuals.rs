@@ -10,9 +10,9 @@
 //! 603.10a, 700.4, 701.9, 701.17, 701.21, 701.26, 702.29, 733.1:
 //! <https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt>
 use super::*;
+use history_query::{HistoryFact, HistoryId, HistoryLedger, HistoryRecord};
 use mtg_contracts::kir::CounterKind;
 use tokens::TokenTemplate;
-use triggers::TurnCastHistory;
 
 /// One semantic member of an occurrence. Member indices carry no public
 /// order; they only distinguish simultaneous members of one occurrence.
@@ -375,208 +375,46 @@ impl ActualRef {
     }
 }
 
-/// One seat's change to the per-turn ledger: counts added, and flags this
-/// change first set relative to the ledger before it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SeatDelta {
-    pub seat: PlayerId,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub permanent_left: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub creature_died: bool,
-    #[serde(default, skip_serializing_if = "state::is_zero_count")]
-    pub artifacts_entered: u32,
-    #[serde(default, skip_serializing_if = "state::is_zero_count")]
-    pub creatures_entered: u32,
-    #[serde(default, skip_serializing_if = "state::is_zero_count")]
-    pub nonlands_entered: u32,
-    #[serde(default, skip_serializing_if = "state::is_zero_count")]
-    pub tokens_created: u32,
-    #[serde(default, skip_serializing_if = "state::is_zero_count")]
-    pub life_gains: u32,
-    #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
-    pub life_gained: Quantity,
-    #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
-    pub life_lost: Quantity,
-    #[serde(default, skip_serializing_if = "state::is_zero_count")]
-    pub cycles: u32,
-    #[serde(default, skip_serializing_if = "state::is_zero_count")]
-    pub draws: u32,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub combat_damage_sources: BTreeSet<ObjectId>,
-}
-impl SeatDelta {
-    fn new(seat: PlayerId) -> Self {
-        Self {
-            seat,
-            permanent_left: false,
-            creature_died: false,
-            artifacts_entered: 0,
-            creatures_entered: 0,
-            nonlands_entered: 0,
-            tokens_created: 0,
-            life_gains: 0,
-            life_gained: Quantity::zero(),
-            life_lost: Quantity::zero(),
-            cycles: 0,
-            draws: 0,
-            combat_damage_sources: BTreeSet::new(),
-        }
-    }
-    fn is_empty(&self) -> bool {
-        *self == Self::new(self.seat)
-    }
-}
-
-fn q(n: u32) -> Quantity {
-    Quantity::from(i64::from(n))
-}
-
-/// The history reducer's result for one publication, or the fold of
-/// several. Its exact inverse undoes it (CR 733.1).
+/// Exact history rows produced by committed actuals, also used by CR 733.1
+/// to remove only the history made by a reversed payment.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LedgerDelta {
-    /// One row per changed seat, in seat order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub seats: Vec<SeatDelta>,
+    pub records: Vec<HistoryRecord>,
 }
+
 impl LedgerDelta {
     pub fn is_empty(&self) -> bool {
-        self.seats.is_empty()
+        self.records.is_empty()
     }
-    fn seat(&mut self, seat: PlayerId) -> &mut SeatDelta {
-        let at = match self.seats.binary_search_by_key(&seat, |row| row.seat) {
-            Ok(at) => at,
-            Err(at) => {
-                self.seats.insert(at, SeatDelta::new(seat));
-                at
-            }
-        };
-        &mut self.seats[at]
+
+    fn merge(&mut self, later: &Self) {
+        self.records.extend_from_slice(&later.records);
     }
-    fn count(n: &mut u32) -> Result<(), String> {
-        *n = n.checked_add(1).ok_or("turn history count limit")?;
-        Ok(())
+
+    pub(super) fn apply(&self, history: &mut HistoryLedger) {
+        history.records.extend_from_slice(&self.records);
     }
-    /// Fold a later delta into this one.
-    pub(super) fn merge(&mut self, later: &LedgerDelta) -> Result<(), String> {
-        for row in &later.seats {
-            let into = self.seat(row.seat);
-            into.permanent_left |= row.permanent_left;
-            into.creature_died |= row.creature_died;
-            for (a, b) in [
-                (&mut into.artifacts_entered, row.artifacts_entered),
-                (&mut into.creatures_entered, row.creatures_entered),
-                (&mut into.nonlands_entered, row.nonlands_entered),
-                (&mut into.tokens_created, row.tokens_created),
-                (&mut into.life_gains, row.life_gains),
-                (&mut into.cycles, row.cycles),
-                (&mut into.draws, row.draws),
-            ] {
-                *a = a.checked_add(b).ok_or("turn history count limit")?;
-            }
-            into.life_gained.add(&row.life_gained);
-            into.life_lost.add(&row.life_lost);
-            into.combat_damage_sources
-                .extend(row.combat_damage_sources.iter().copied());
+
+    pub(super) fn check_holds(&self, history: &HistoryLedger) -> Result<(), String> {
+        let mut after = 0;
+        for expected in &self.records {
+            let offset = history.records[after..]
+                .iter()
+                .position(|actual| actual == expected)
+                .ok_or("history delta names an absent row")?;
+            after += offset + 1;
         }
         Ok(())
     }
-    pub(super) fn apply(&self, history: &mut [TurnCastHistory; 4]) -> Result<(), String> {
-        for row in &self.seats {
-            let h = history
-                .get_mut(row.seat.0 as usize)
-                .ok_or("invalid turn history seat")?;
-            h.permanent_left |= row.permanent_left;
-            h.creature_died |= row.creature_died;
-            h.artifacts_entered.add(&q(row.artifacts_entered));
-            h.creatures_entered.add(&q(row.creatures_entered));
-            h.nonlands_entered.add(&q(row.nonlands_entered));
-            h.tokens_created = h
-                .tokens_created
-                .checked_add(row.tokens_created)
-                .ok_or("token history count limit")?;
-            h.life_gains = h
-                .life_gains
-                .checked_add(row.life_gains)
-                .ok_or("turn history count limit")?;
-            h.life_gained.add(&row.life_gained);
-            h.life_lost.add(&row.life_lost);
-            h.cycles = h
-                .cycles
-                .checked_add(row.cycles)
-                .ok_or("turn history count limit")?;
-            h.draws = h
-                .draws
-                .checked_add(row.draws)
-                .ok_or("turn history count limit")?;
-            h.combat_damage_sources
-                .extend(row.combat_damage_sources.iter().copied());
-        }
-        Ok(())
-    }
-    /// CR 733.1: the exact inverse. Every fact this delta recorded must
-    /// still hold.
-    pub(super) fn revert(&self, history: &mut [TurnCastHistory; 4]) -> Result<(), String> {
+
+    pub(super) fn revert(&self, history: &mut HistoryLedger) -> Result<(), String> {
         self.check_holds(history)?;
-        for row in &self.seats {
-            let h = &mut history[row.seat.0 as usize];
-            h.permanent_left &= !row.permanent_left;
-            h.creature_died &= !row.creature_died;
-            h.artifacts_entered.subtract(&q(row.artifacts_entered));
-            h.creatures_entered.subtract(&q(row.creatures_entered));
-            h.nonlands_entered.subtract(&q(row.nonlands_entered));
-            h.tokens_created -= row.tokens_created;
-            h.life_gains -= row.life_gains;
-            h.life_gained.subtract(&row.life_gained);
-            h.life_lost.subtract(&row.life_lost);
-            h.cycles -= row.cycles;
-            h.draws -= row.draws;
-            h.combat_damage_sources
-                .retain(|source| !row.combat_damage_sources.contains(source));
-        }
-        Ok(())
-    }
-    /// Seats are distinct, rows non-empty and every recorded fact holds.
-    pub(super) fn check_holds(&self, history: &[TurnCastHistory; 4]) -> Result<(), String> {
-        let le = |n: u32, have: &Quantity| q(n) <= *have;
-        if !self.seats.windows(2).all(|w| w[0].seat < w[1].seat) {
-            return Err("invalid ledger delta seats".into());
-        }
-        for row in &self.seats {
-            let h = history
-                .get(row.seat.0 as usize)
-                .ok_or("invalid ledger delta seat")?;
-            if row.is_empty()
-                || row.permanent_left && !h.permanent_left
-                || row.creature_died && !h.creature_died
-                || !le(row.artifacts_entered, &h.artifacts_entered)
-                || !le(row.creatures_entered, &h.creatures_entered)
-                || !le(row.nonlands_entered, &h.nonlands_entered)
-                || row.tokens_created > h.tokens_created
-                || row.life_gains > h.life_gains
-                || row.life_gained > h.life_gained
-                || row.life_lost.is_negative()
-                || row.life_lost > h.life_lost
-                || row.life_gained < q(row.life_gains)
-                || (row.life_gains == 0) != (row.life_gained == Quantity::zero())
-                || row.cycles > h.cycles
-                || row.draws > h.draws
-                || !row
-                    .combat_damage_sources
-                    .is_subset(&h.combat_damage_sources)
-            {
-                return Err("invalid ledger delta".into());
-            }
-        }
+        history.records.retain(|row| !self.records.contains(row));
         Ok(())
     }
 }
 
-/// A recorder for the actuals one bounded procedure publishes (a mana
-/// ability's costs), never state: the receipt keeps what it needs.
 #[derive(Clone, Debug, Default)]
 pub struct ActualJournal {
     /// Every published member, and one member-0 identity for each occurrence
@@ -1196,89 +1034,84 @@ impl RulesTxn {
         }))
     }
 
-    /// The single history reducer: the ledger change these actuals make,
-    /// against the ledger before them. Entries count by the resulting
-    /// controller and types (CR 603.6a), departures by the prior row (CR
-    /// 603.10a, 700.4) and creations by the creating player (CR 111.2).
+    /// CR 119.9, 603.6a, 603.10a, 700.4: keep the actual action and its
+    /// appropriate pre- or post-event appearance exactly once.
     pub(crate) fn reduce_history<'a>(
         &self,
         actuals: impl IntoIterator<Item = &'a Actual>,
     ) -> Result<LedgerDelta, String> {
         let mut delta = LedgerDelta::default();
-        let history = &self.state.rules.cast_history;
         for actual in actuals {
+            let mut push = |player, fact| {
+                delta.records.push(self.history_record(
+                    HistoryId::Actual(actual.id.clone()),
+                    player,
+                    fact,
+                ));
+            };
             if let Some(entrant) = actual.entrant() {
-                let controller = self.current(entrant)?.controller;
-                let types = self.characteristics(entrant)?;
-                let row = delta.seat(controller);
-                if types.has_type(CardKind::Artifact) {
-                    LedgerDelta::count(&mut row.artifacts_entered)?;
-                }
-                if types.has_type(CardKind::Creature) {
-                    LedgerDelta::count(&mut row.creatures_entered)?;
-                }
-                if !types.has_type(CardKind::Land) {
-                    LedgerDelta::count(&mut row.nonlands_entered)?;
-                }
+                let appearance = self.object_before(entrant)?;
+                push(
+                    appearance.controller,
+                    HistoryFact::Moved {
+                        from: actual.zone_change().map(|change| change.from),
+                        to: Some(Zone::Battlefield),
+                        appearance: Box::new(appearance),
+                    },
+                );
             }
-            if let Some((prior, to_graveyard)) = actual.departure() {
-                let was = history
-                    .get(prior.controller.0 as usize)
-                    .ok_or("invalid turn history seat")?;
-                let row = delta.seat(prior.controller);
-                row.permanent_left |= !was.permanent_left;
-                row.creature_died |= to_graveyard
-                    && !was.creature_died
-                    && prior.characteristics.has_type(CardKind::Creature);
+            if let Some((prior, _)) = actual.departure() {
+                push(
+                    prior.controller,
+                    HistoryFact::Moved {
+                        from: Some(Zone::Battlefield),
+                        to: actual.zone_change().map(|change| change.destination),
+                        appearance: Box::new(prior.clone()),
+                    },
+                );
             }
             if let Some(Facet::Created { creator, .. }) = actual.facet(FacetKind::Created) {
-                LedgerDelta::count(&mut delta.seat(*creator).tokens_created)?;
+                push(*creator, HistoryFact::CreatedToken {});
             }
-            if let Some(Facet::Life(change)) = actual.facet(FacetKind::Life) {
-                let row = delta.seat(change.player);
-                if change.current > change.previous {
-                    LedgerDelta::count(&mut row.life_gains)?;
-                    row.life_gained.add(&change.amount());
-                } else if change.current < change.previous {
-                    row.life_lost.add(&change.amount());
-                }
-            }
-            if let Some(Facet::ZoneAction(ZoneAction::Discard {
-                player,
-                cycled: true,
-            })) = actual.facet(FacetKind::ZoneAction)
+            if let Some(Facet::Life(change)) = actual.facet(FacetKind::Life)
+                && change.current != change.previous
             {
-                LedgerDelta::count(&mut delta.seat(*player).cycles)?;
+                push(
+                    change.player,
+                    HistoryFact::Life {
+                        gain: change.current > change.previous,
+                        amount: change.amount(),
+                    },
+                );
+            }
+            if let Some(Facet::ZoneAction(ZoneAction::Discard { player, cycled })) =
+                actual.facet(FacetKind::ZoneAction)
+            {
+                push(*player, HistoryFact::Discarded { cycled: *cycled });
             }
             if let Some(Facet::Draw {
                 player,
                 status: DrawStatus::Completed,
             }) = actual.facet(FacetKind::Draw)
             {
-                LedgerDelta::count(&mut delta.seat(*player).draws)?;
+                push(*player, HistoryFact::Drew {});
             }
-            if let Some(Facet::Damage {
-                kind: DamageKind::Combat,
-                hit,
-                ..
-            }) = actual.facet(FacetKind::Damage)
+            if let Some(Facet::Damage { kind, hit, .. }) = actual.facet(FacetKind::Damage)
                 && let DamageRecipient::Player { player } = hit.recipient
             {
-                // CR 400.7, 701.27: a new incarnation is a new source.
-                // Turning the same permanent over is not.
-                let source = ObjectId {
-                    face: CardFace::Front,
-                    ..hit.source.object
-                };
-                if !history[player.0 as usize]
-                    .combat_damage_sources
-                    .contains(&source)
-                {
-                    delta.seat(player).combat_damage_sources.insert(source);
-                }
+                let source = self
+                    .settled_damage_source(hit)?
+                    .unwrap_or_else(|| Box::new(hit.source.clone()));
+                push(
+                    player,
+                    HistoryFact::Damaged {
+                        source,
+                        combat: *kind == DamageKind::Combat,
+                        amount: hit.amount.clone(),
+                    },
+                );
             }
         }
-        delta.seats.retain(|row| !row.is_empty());
         Ok(delta)
     }
 
@@ -1314,10 +1147,54 @@ impl RulesTxn {
                 }
             }
         }
-        // 2. One reducer over every member against the pre-group ledger.
-        let delta = self.reduce_history(actuals.iter().flatten())?;
+        // 2. Declaration facts share the settlement identity. Each attack
+        // and distinct blocker is one member of its declaration (CR 508–509).
+        let mut delta = LedgerDelta::default();
+        for (occurrence, members) in occurrences.iter().zip(&actuals) {
+            if occurrence.actual.turn.as_ref().is_some_and(|change| {
+                change.current.step == TurnStep::BeginningCombat
+                    && change.previous.step != TurnStep::BeginningCombat
+            }) || (self.state.rules.history.combat.is_none()
+                && (!occurrence.actual.attacks.is_empty() || !occurrence.actual.blocks.is_empty()))
+            {
+                self.rules_mut().history.combat = Some(occurrence.id.batch);
+            }
+            delta.merge(&self.reduce_history(members)?);
+            let mut declaration =
+                |role, participant: ObjectBefore, defender| -> Result<(), String> {
+                    let member = u32::try_from(delta.records.len())
+                        .map_err(|_| "history declaration member limit")?;
+                    delta.records.push(self.history_record(
+                        HistoryId::Declaration(EventId {
+                            occurrence: occurrence.id.clone(),
+                            member,
+                        }),
+                        participant.controller,
+                        HistoryFact::Declared {
+                            role,
+                            participant: Box::new(participant),
+                            defender,
+                        },
+                    ));
+                    Ok(())
+                };
+            use mtg_contracts::kir::HistoryCombatRole::{Attacker, Blocker};
+            for (attacker, defender, planeswalker) in &occurrence.actual.attacks {
+                declaration(
+                    Attacker,
+                    before.object_before(*attacker)?,
+                    planeswalker.is_none().then_some(*defender),
+                )?;
+            }
+            let mut seen = BTreeSet::new();
+            for (blocker, _) in &occurrence.actual.blocks {
+                if seen.insert(*blocker) {
+                    declaration(Blocker, before.object_before(*blocker)?, None)?;
+                }
+            }
+        }
         if !delta.is_empty() {
-            delta.apply(&mut self.rules_mut().cast_history)?;
+            delta.apply(&mut self.rules_mut().history);
         }
         for member in actuals.iter().flatten() {
             if let Some(Facet::Damage {
@@ -1369,7 +1246,7 @@ impl RulesTxn {
                 journal.events.extend(members.iter().map(|a| a.id.clone()));
                 journal.actuals.extend(members.iter().cloned());
             }
-            journal.ledger.merge(&delta)?;
+            journal.ledger.merge(&delta);
         }
         if matches!(&self.state.rules.frame, Frame::CounterPlacement { transaction }
             if &transaction.cause == cause)
@@ -1394,7 +1271,7 @@ impl RulesTxn {
         if let Some(outer) = self.actual_journal.as_deref_mut() {
             outer.events.extend(inner.events.iter().cloned());
             outer.actuals.extend(inner.actuals.iter().cloned());
-            outer.ledger.merge(&inner.ledger)?;
+            outer.ledger.merge(&inner.ledger);
         }
         Ok((result, *inner))
     }

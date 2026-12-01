@@ -10,11 +10,6 @@ use crate::{ManaCost, SpellProgram};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "cond", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Cond {
-    TurnHistory {
-        fact: super::TurnFact,
-        cmp: Cmp,
-        value: Quantity,
-    },
     Compare {
         left: Amount,
         cmp: Cmp,
@@ -27,21 +22,11 @@ pub enum Cond {
     Exists {
         set: SetExpr,
     },
-    /// CR 601.2b, 702.33d: an optional additional cost was paid.
-    CostPaid {
-        identity: String,
-    },
     /// CR 608.2h: the referenced object satisfies `filter`, using its last
     /// known information once it has left its zone.
     Satisfies {
         object: Ref,
         filter: Pred,
-    },
-    /// CR 603.4, 400.7: the referenced permanent entered the battlefield
-    /// from a spell `caster` cast.
-    CastBy {
-        object: Ref,
-        caster: PlayerExpr,
     },
     /// CR 102.2-102.3: some member of a player domain satisfies the
     /// condition, with `var` referring to that individual player.

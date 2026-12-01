@@ -14,7 +14,8 @@ pub(super) fn capabilities(to: &DamageTo, amount: &Amount, out: &mut BTreeSet<Ca
         }
         _ => {
             out.insert(Capability::BoardWipesV1);
-            if matches!(amount, Amount::OtherCastsManaValue { .. }) {
+            if matches!(amount, Amount::History { query } if matches!(query.aggregate, HistoryAggregate::Sum { field: HistoryField::ManaValue {} }))
+            {
                 out.extend([Capability::CastManaValueSweepV1, Capability::CastHistoryV1]);
             }
         }

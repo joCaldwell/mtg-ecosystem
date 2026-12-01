@@ -31,6 +31,7 @@ pub mod testkit;
 // external test binaries need them; they stay unreachable unless `testkit`
 // re-exports them (see testkit.rs).
 pub use engine::ControllerMeasurement;
+pub use engine::history_query::{HistoryFact, HistoryId, HistoryRecord};
 #[allow(unused_imports)]
 pub(crate) use engine::*;
 pub use engine::{
@@ -63,7 +64,7 @@ pub use engine::{
     ResolvedEffectKind, Root, RootHandleMap, RuleFault, Rules, SEARCH_INFORMATION,
     SEARCH_RECONSTRUCTION, SEARCH_SAMPLER, SampleBuildOutcome, SampleBuildWork,
     SampleRestoreOutcome, SampleRestoreWork, SampledGame, SampledWorldProjection, ScenarioConfig,
-    ScenarioInitial, SearchCapture, SearchCaptureData, SearchContext, SearchRejection, SeatDelta,
+    ScenarioInitial, SearchCapture, SearchCaptureData, SearchContext, SearchRejection,
     SeatHypothesis, SetupAction, SetupOutcome, SetupPhase, Shape, Slot, SlotRole, Snapshot,
     SnapshotVerifier, SnapshotWriteInfo, SourceInformation, Space, StackBefore, StackHandle,
     StackId, StepRef, TOKEN_CAPACITY, TargetEntity, TraceEvidence, TraceMode, TraceRecord,

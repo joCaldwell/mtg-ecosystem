@@ -7,6 +7,7 @@
 //! CR 111.1, 111.13, 122.6, 122.6a, 306.5b, 614.1a, 614.1c, 614.5, 614.6,
 //! 614.12, 614.16, 616.1, 616.1e-f, 616.2, 714.3a:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use history_query::HistoryFact;
 use mtg_contracts::kir::{self, StaticEffect, StaticRule};
 use mtg_core::testkit::*;
 
@@ -134,7 +135,15 @@ fn draw_instruction_settles_before_individual_draw_attempts() {
                 (i >= completed && skip_empty).then_some(1)
             );
         }
-        assert_eq!(game.state.rules.cast_history[0].draws, completed as u32);
+        assert_eq!(
+            u32::try_from(
+                turn_history(&game, 0)
+                    .filter(|fact| matches!(fact, HistoryFact::Drew {}))
+                    .count()
+            )
+            .unwrap(),
+            completed as u32
+        );
         assert_eq!(game.is_live(p), completed == expected_count || skip_empty);
         assert_recoverable((&game).into());
     }
@@ -180,8 +189,21 @@ fn life_gain_quantity_replacement_settles_mana_ability_gain_once() {
         );
         assert_eq!(
             (
-                g.state.rules.cast_history[0].life_gains,
-                &g.state.rules.cast_history[0].life_gained
+                u32::try_from(
+                    turn_history(&g, 0)
+                        .filter(|fact| matches!(fact, HistoryFact::Life { gain: true, .. }))
+                        .count()
+                )
+                .unwrap(),
+                &turn_history(&g, 0)
+                    .filter_map(|fact| match fact {
+                        HistoryFact::Life { gain: true, amount } => Some(amount.clone()),
+                        _ => None,
+                    })
+                    .fold(Quantity::zero(), |mut total, amount| {
+                        total.add(&amount);
+                        total
+                    })
             ),
             (1, &expected.into())
         );
@@ -741,7 +763,16 @@ fn doubled_token_cohorts_are_per_invocation() {
             vec![(second, 8, applied.clone()), (first, 8, applied)],
             "{mode:?}"
         );
-        assert_eq!(g.state.rules.cast_history[0].tokens_created, 16, "{mode:?}");
+        assert_eq!(
+            u32::try_from(
+                turn_history(&g, 0)
+                    .filter(|fact| matches!(fact, HistoryFact::CreatedToken {}))
+                    .count()
+            )
+            .unwrap(),
+            16,
+            "{mode:?}"
+        );
         checked(&g);
         assert_recoverable((&g).into());
     }

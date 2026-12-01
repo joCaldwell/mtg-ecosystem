@@ -73,7 +73,21 @@ fn destroy_set(what: &ast::ObjectRef, context: Context) -> Result<SetExpr, Failu
     let SetExpr::Matching { zone, mut filter } = lower_board_set(&ordinary, context)? else {
         unreachable!("board set lowering always matches the battlefield");
     };
-    filter.0.push(Atom::ControllerTookSourceCombatDamage {});
+    filter.0.push(Atom::History {
+        query: Box::new(kir::HistoryQuery {
+            aggregate: kir::HistoryAggregate::Exists {},
+            ..kir::HistoryQuery::count(
+                kir::HistoryWindow::Turn,
+                kir::HistoryEvent::Damage {
+                    source: Pred::source(),
+                    combat: true,
+                },
+                kir::HistoryPlayer::CandidateController,
+            )
+        }),
+        cmp: kir::Cmp::AtLeast,
+        value: Quantity::from(1),
+    });
     Ok(SetExpr::Matching { zone, filter })
 }
 

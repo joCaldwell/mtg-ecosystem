@@ -25,27 +25,6 @@ impl RulesTxn {
         }
         Ok(q)
     }
-    pub(super) fn other_casts_mana_value(&self, spell: &StackInstance) -> Result<Quantity, String> {
-        // CR 601.2i, 608.2i: this paid spell was cast in the current turn.
-        // Cast history also includes spells cast above it, such as cascade casts.
-        // This sorcery-only instruction counts the other casts by its caster.
-        if !spell.kind.is_spell() || spell.paid.is_none() {
-            return Err("cast mana value sum requires a paid spell".into());
-        }
-        let mut total = self
-            .state
-            .rules
-            .cast_history
-            .get(spell.controller.0 as usize)
-            .ok_or("invalid cast history seat")?
-            .mana_value
-            .clone();
-        total.subtract(&self.stack_mana_value(spell)?);
-        if total.is_negative() {
-            return Err("cast mana value sum is missing this spell".into());
-        }
-        Ok(total)
-    }
     // Before X is bound, the shared legality check evaluates all the
     // printed criteria except its upper bound (CR 601.2b-c).
     pub(super) fn x_target_selection_minimum(&self) -> Result<Quantity, String> {

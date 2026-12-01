@@ -29,29 +29,28 @@ impl Walk<'_, '_> {
                 zone: ZoneExpr::Battlefield,
                 filter,
             } => {
-                let history = Atom::ControllerTookSourceCombatDamage {};
-                let ordinary;
-                let checked = if filter.0.contains(&history) {
-                    if self.env.context != Context::Activated || regeneration_forbidden {
-                        return unaudited(
-                            "source combat-damage history outside activated destruction",
-                        );
+                for atom in &filter.0 {
+                    if let Atom::History { query, value, .. } = atom {
+                        if value.is_negative() || query.player != HistoryPlayer::CandidateController
+                        {
+                            return unaudited(
+                                "history requires a candidate controller and nonnegative threshold",
+                            );
+                        }
+                        self.history_query(query, true)?;
                     }
-                    ordinary = Pred(
-                        filter
-                            .0
-                            .iter()
-                            .filter(|atom| **atom != history)
-                            .cloned()
-                            .collect(),
-                    );
-                    &ordinary
-                } else {
+                }
+                let ordinary = Pred(
                     filter
-                };
+                        .0
+                        .iter()
+                        .filter(|atom| !matches!(atom, Atom::History { .. }))
+                        .cloned()
+                        .collect(),
+                );
                 Self::audit_set_filter(
                     &ZoneExpr::Battlefield,
-                    &self.without_source_exclusion(checked)?,
+                    &self.without_source_exclusion(&ordinary)?,
                     true,
                     &self.bound,
                 )?;

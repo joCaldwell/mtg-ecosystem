@@ -272,7 +272,7 @@ impl Walk<'_, '_> {
                 self.audit_quantity(minuend)?;
                 self.audit_quantity(subtrahend)
             }
-            Amount::OtherCastsManaValue { caster } if caster.is_you() => Ok(()),
+            Amount::History { .. } => Ok(()),
             // CR 102.2-102.3, 608.2h: the live players of the controller's
             // relative set that pass a comparison of their own measure.
             Amount::CountPlayers {
@@ -297,7 +297,6 @@ impl Walk<'_, '_> {
                     },
                 such_that: None,
             } => Ok(()),
-            Amount::TurnCasts { player, .. } if player.is_you() => Ok(()),
             amount => self.audit_verb_amount(amount),
         }
     }

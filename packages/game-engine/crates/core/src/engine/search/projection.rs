@@ -1,7 +1,7 @@
 //! Supplemental search permissions at an empty precombat priority window.
 //! The projection has no authoritative object IDs or unpublished card facts.
 use super::*;
-use crate::engine::triggers::TurnCastHistory;
+use crate::engine::history_query::{HistoryFact, HistoryId, HistoryLedger, HistoryRecord};
 use mtg_contracts::mana_spend::RestrictedMana;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -9,10 +9,100 @@ use mtg_contracts::mana_spend::RestrictedMana;
 pub struct SampledWorldProjection {
     pub(super) battlefield: BTreeMap<String, BattlefieldHistory>,
     pub(super) players: [PlayerHistory; 4],
-    pub(super) cast_history: [TurnCastHistory; 4],
+    pub(super) history: Vec<ProjectedHistoryRow>,
     pub(super) timestamp_count: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) monarch: Option<PlayerId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ProjectedHistoryRow {
+    turn: u64,
+    player: PlayerId,
+    fact: ProjectedHistoryFact,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "fact", rename_all = "snake_case", deny_unknown_fields)]
+enum ProjectedHistoryFact {
+    Life {
+        gain: bool,
+        amount: Quantity,
+    },
+    Drew {},
+    Discarded {
+        cycled: bool,
+    },
+    CreatedToken {},
+    Entered {
+        object: String,
+        from: Option<Zone>,
+        characteristics: Box<Characteristics>,
+    },
+}
+
+impl SampledWorldProjection {
+    pub(super) fn install_history(
+        &self,
+        game: &mut RulesTxn,
+        objects: &BTreeMap<String, ObjectId>,
+    ) -> Result<(), SearchRejection> {
+        let mut records = Vec::with_capacity(self.history.len());
+        for row in &self.history {
+            let fact = match &row.fact {
+                ProjectedHistoryFact::Life { gain, amount } => HistoryFact::Life {
+                    gain: *gain,
+                    amount: amount.clone(),
+                },
+                ProjectedHistoryFact::Drew {} => HistoryFact::Drew {},
+                ProjectedHistoryFact::Discarded { cycled } => {
+                    HistoryFact::Discarded { cycled: *cycled }
+                }
+                ProjectedHistoryFact::CreatedToken {} => HistoryFact::CreatedToken {},
+                ProjectedHistoryFact::Entered {
+                    object,
+                    from,
+                    characteristics,
+                } => {
+                    let id = objects
+                        .get(object)
+                        .ok_or_else(|| invariant("history entry missing from map"))?;
+                    let mut appearance = game.object_before(*id).map_err(invariant)?;
+                    appearance.controller = row.player;
+                    appearance.characteristics = characteristics.as_ref().clone();
+                    HistoryFact::Moved {
+                        from: *from,
+                        to: Some(Zone::Battlefield),
+                        appearance: Box::new(appearance),
+                    }
+                }
+            };
+            // Only the selected facts and their relative order survive the
+            // empty-stack boundary. A new world uses its own occurrence IDs.
+            let batch = records.len() as u64;
+            records.push(HistoryRecord {
+                id: HistoryId::Actual(EventId {
+                    occurrence: OccurrenceId {
+                        batch,
+                        path: vec![],
+                    },
+                    member: 0,
+                }),
+                turn: row.turn,
+                combat: None,
+                player: row.player,
+                fact,
+            });
+        }
+        let rules = game.rules_mut();
+        rules.next_batch_id = records.len() as u64;
+        rules.history = HistoryLedger {
+            records: records.into(),
+            combat: None,
+        };
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,17 +142,13 @@ impl RulesTxn {
     ) -> Result<SampledWorldProjection, SearchRejection> {
         let rules = &self.state.rules;
         let view = &observation.view;
-        for (i, history) in rules.cast_history.iter().enumerate() {
-            // The filtered ledger retains the entire stack object, including
-            // face-down spell facts and internal incarnation IDs. Read no rows.
-            if !history.spells.is_empty() {
-                return Err(history_rejection(format!("cast_history[{i}].spells")));
-            }
-            if !history.combat_damage_sources.is_empty() {
-                return Err(history_rejection(format!(
-                    "cast_history[{i}].combat_damage_sources"
-                )));
-            }
+        if rules.history.combat.is_some()
+            || rules
+                .play_permission_uses
+                .iter()
+                .any(|uses| !uses.is_empty())
+        {
+            return Err(history_rejection("history"));
         }
         for (populated, path) in [
             (!rules.activation_uses.is_empty(), "activation_uses"),
@@ -190,12 +276,58 @@ impl RulesTxn {
             .collect::<Vec<_>>()
             .try_into()
             .map_err(|_| invariant("projection seat count"))?;
+        let known_entries: BTreeMap<_, _> = visible
+            .iter()
+            .filter_map(|(handle, object)| {
+                battlefield
+                    .contains_key(handle)
+                    .then_some((object.id, handle))
+            })
+            .collect();
+        let history = rules
+            .history
+            .records
+            .iter()
+            .map(|row| {
+                let reject = || history_rejection("history");
+                if row.combat.is_some() {
+                    return Err(reject());
+                }
+                let fact = match &row.fact {
+                    HistoryFact::Life { gain, amount } => ProjectedHistoryFact::Life {
+                        gain: *gain,
+                        amount: amount.clone(),
+                    },
+                    HistoryFact::Drew {} => ProjectedHistoryFact::Drew {},
+                    HistoryFact::Discarded { cycled } => {
+                        ProjectedHistoryFact::Discarded { cycled: *cycled }
+                    }
+                    HistoryFact::CreatedToken {} => ProjectedHistoryFact::CreatedToken {},
+                    HistoryFact::Moved {
+                        from,
+                        to: Some(Zone::Battlefield),
+                        appearance,
+                    } if !appearance.face_down && appearance.transforms == 0 => {
+                        let handle = known_entries.get(&appearance.object).ok_or_else(reject)?;
+                        ProjectedHistoryFact::Entered {
+                            object: (*handle).clone(),
+                            from: *from,
+                            characteristics: Box::new(appearance.characteristics.clone()),
+                        }
+                    }
+                    _ => return Err(reject()),
+                };
+                Ok(ProjectedHistoryRow {
+                    turn: row.turn,
+                    player: row.player,
+                    fact,
+                })
+            })
+            .collect::<Result<_, SearchRejection>>()?;
         Ok(SampledWorldProjection {
             battlefield,
             players,
-            // Spells and combat sources were rejected above. The remaining
-            // ledger records public actions and totals, never drawn card IDs.
-            cast_history: rules.cast_history.clone(),
+            history,
             timestamp_count: ranks.len() as u64,
             monarch: view
                 .players

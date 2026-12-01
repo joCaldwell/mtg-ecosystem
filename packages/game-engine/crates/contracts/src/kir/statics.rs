@@ -648,7 +648,7 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         | Atom::NotKeyword { .. }
         | Atom::Is { .. }
         | Atom::SharesCreatureTypeWith { .. }
-        | Atom::ControllerTookSourceCombatDamage {} => false,
+        | Atom::History { .. } => false,
     })
 }
 
@@ -686,7 +686,7 @@ fn graveyard_other(set: &SetExpr) -> bool {
 fn condition_amount(amount: &Amount) -> bool {
     match amount {
         Amount::Fixed { .. } => true,
-        Amount::CommandZoneCasts { player } => *player == PlayerExpr::static_controller(),
+        Amount::History { query } => query.command_zone_casts(),
         // CR 122.1: counters of one kind on the source are public. A count of
         // all kinds is rejected first by `counts_all_counter_kinds`.
         Amount::CountersOn {
@@ -739,7 +739,7 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         | Atom::SourceChosenCreatureType {}
         | Atom::CommanderOf { .. }
         | Atom::SharesCreatureTypeWith { .. }
-        | Atom::ControllerTookSourceCombatDamage {} => false,
+        | Atom::History { .. } => false,
     })
 }
 
@@ -781,8 +781,7 @@ fn cda_amount(amount: &Amount) -> bool {
             matches!(set, SetExpr::Matching { zone, .. } if !zone.hidden()) && cda_set(set)
         }
         Amount::CountPlayers { .. }
-        | Amount::CommandZoneCasts { .. }
-        | Amount::TurnCasts { .. }
+        | Amount::History { .. }
         | Amount::CountChosenCreatureType { .. }
         | Amount::Var { .. }
         | Amount::StatOf { .. }
@@ -791,17 +790,15 @@ fn cda_amount(amount: &Amount) -> bool {
         | Amount::Greatest { .. }
         | Amount::LifeOf { .. }
         | Amount::BlockersOf { .. }
-        | Amount::OpponentsAttacked {}
         | Amount::Difference { .. }
         | Amount::Half { .. }
-        | Amount::UpkeepsInControl { .. }
-        | Amount::OtherCastsManaValue { .. } => false,
+        | Amount::UpkeepsInControl { .. } => false,
     }
 }
 
 fn pt_modifier_amount(amount: &Amount) -> bool {
     match amount {
-        Amount::CommandZoneCasts { player } => *player == PlayerExpr::static_controller(),
+        Amount::History { query } => query.command_zone_casts(),
         Amount::Times { factor, of } => *factor > Quantity::zero() && pt_modifier_amount(of),
         other => cda_amount(other),
     }
@@ -883,12 +880,7 @@ fn condition_supported(condition: &Cond) -> bool {
         Cond::All { conditions } => {
             !conditions.is_empty() && conditions.iter().all(condition_supported)
         }
-        Cond::CostPaid { .. }
-        | Cond::Satisfies { .. }
-        | Cond::CastBy { .. }
-        | Cond::TurnHistory { .. }
-        | Cond::AnyPlayer { .. }
-        | Cond::Measured { .. } => false,
+        Cond::Satisfies { .. } | Cond::AnyPlayer { .. } | Cond::Measured { .. } => false,
     }
 }
 
@@ -929,7 +921,7 @@ fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::SourceChosenCreatureType {}
         | Atom::CommanderOf { .. }
         | Atom::SharesCreatureTypeWith { .. }
-        | Atom::ControllerTookSourceCombatDamage {} => false,
+        | Atom::History { .. } => false,
     })
 }
 

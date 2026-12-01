@@ -1,6 +1,10 @@
 //! Frozen R5 witnesses for CR 603.4's two checkpoints.
 use super::*;
-use mtg_contracts::kir::{Intervening, TurnFact};
+use mtg_contracts::kir::{
+    HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryEvent, HistoryField, HistoryPlayer,
+    HistoryWindow, HistoryZone, Intervening, Pred,
+};
+use mtg_core::HistoryFact;
 
 const AMBUSHER: &str = record!("4d67357c-5939-45c8-a656-aaf76728a5a6");
 const JEM: &str = record!("5802aa98-a9b7-4b0d-9d7c-c3938701870d");
@@ -8,31 +12,68 @@ const BULETTE: &str = record!("4e690b82-9877-41f2-9dcd-cffdb6e3cd64");
 
 #[test]
 fn intervening_history_frozen_conditions_lower() {
-    for (record, expected) in [
-        (BULETTE, TurnFact::CreatureDied),
+    let creature = || {
+        Pred(vec![mtg_contracts::kir::Atom::Type {
+            kind: CardKind::Creature,
+        }])
+    };
+    let death = || HistoryEvent::Move {
+        from: HistoryZone::Battlefield,
+        to: HistoryZone::Graveyard,
+        object: creature(),
+    };
+    use HistoryPlayer::{Any, Controller};
+    for (record, player, expected) in [
+        (BULETTE, Any, death()),
         (
             record!("1b82312c-f748-4c36-8934-ecbcfc10cc7d"),
-            TurnFact::CreatureDiedUnderYourControl,
+            Controller,
+            death(),
         ),
         (
             record!("009a399b-c78e-475b-8bc3-7db2afc9d676"),
-            TurnFact::PermanentLeftUnderYourControl,
+            Controller,
+            HistoryEvent::Move {
+                from: HistoryZone::Battlefield,
+                to: HistoryZone::Any,
+                object: Pred::default(),
+            },
         ),
         (
             record!("f9ea5b9e-a23d-48cf-8601-56e79ca844f9"),
-            TurnFact::Attacked,
+            Controller,
+            HistoryEvent::CombatDeclaration {
+                role: HistoryCombatRole::Attacker,
+                participant: Pred::default(),
+                defender: None,
+            },
         ),
         (
             record!("a177295e-3b58-4e46-a1cb-fc003a7a0848"),
-            TurnFact::LifeGained,
+            Controller,
+            HistoryEvent::Life { gain: true },
         ),
         (
-            record!("5802aa98-a9b7-4b0d-9d7c-c3938701870d"),
-            TurnFact::SpellsCastFromHand,
+            JEM,
+            Controller,
+            HistoryEvent::Cast {
+                filter: HistoryCast {
+                    from: Some(HistoryZone::OwnHand),
+                    ..Default::default()
+                },
+            },
         ),
         (
             record!("064a2f4a-ff3f-4622-8727-24b22965416d"),
-            TurnFact::NoncreatureSpellsCast,
+            Controller,
+            HistoryEvent::Cast {
+                filter: HistoryCast {
+                    spell: Pred(vec![mtg_contracts::kir::Atom::NotType {
+                        kind: CardKind::Creature,
+                    }]),
+                    ..Default::default()
+                },
+            },
         ),
     ] {
         let definitions = compiled(&[record], false);
@@ -41,7 +82,10 @@ fn intervening_history_frozen_conditions_lower() {
             .intervening_if()
             .unwrap();
         assert!(matches!(Intervening::of(condition),
-            Ok(Intervening::TurnHistory { fact, .. }) if fact == expected));
+            Ok(Intervening::History { query, .. })
+                if query.window == HistoryWindow::Turn && query.player == player && query.event == expected
+                    && (!matches!(expected, HistoryEvent::Life { .. })
+                        || query.aggregate == (HistoryAggregate::Sum { field: HistoryField::Amount {} }))));
     }
 }
 
@@ -72,10 +116,18 @@ fn intervening_history_cast_can_prevent_collection_or_resolution() {
         if !cast_before_trigger {
             checked(&game);
             cast(&mut game);
-            assert_eq!(game.state.rules.cast_history[0].hand_casts, 1);
+            assert_eq!(u32::try_from(turn_history(&game, 0).filter(|fact| matches!(fact, HistoryFact::Cast { cast } if matches!(cast.from, Zone::Hand { .. }))).count()).unwrap(), 1);
             settle(&mut game);
         }
-        assert_eq!(game.state.rules.cast_history[0].draws, 0);
+        assert_eq!(
+            u32::try_from(
+                turn_history(&game, 0)
+                    .filter(|fact| matches!(fact, HistoryFact::Drew {}))
+                    .count()
+            )
+            .unwrap(),
+            0
+        );
         checked(&game);
     }
 }
@@ -97,9 +149,15 @@ fn intervening_history_creature_death_uses_its_pre_move_controller() {
     Driver::pick_object(&mut game, victim);
     Driver::pay(&mut game, &[3]);
     settle(&mut game);
-    assert!(!game.state.rules.cast_history[0].creature_died);
-    assert!(game.state.rules.cast_history[1].creature_died);
-    assert!(game.state.rules.cast_history[1].permanent_left);
+    assert!(!turn_history(&game, 0).any(|fact| matches!(fact, HistoryFact::Moved { to: Some(Zone::Graveyard { .. }), appearance, .. } if appearance.characteristics.has_type(CardKind::Creature))));
+    assert!(turn_history(&game, 1).any(|fact| matches!(fact, HistoryFact::Moved { to: Some(Zone::Graveyard { .. }), appearance, .. } if appearance.characteristics.has_type(CardKind::Creature))));
+    assert!(turn_history(&game, 1).any(|fact| matches!(
+        fact,
+        HistoryFact::Moved {
+            from: Some(Zone::Battlefield),
+            ..
+        }
+    )));
     checked(&game);
     drive(&mut game, &[], triggered);
     settle(&mut game);
@@ -154,17 +212,23 @@ fn intervening_history_attack_is_attributed_and_resets() {
     drive(&mut game, &[attacker], |g| {
         g.state.rules.turn.step == TurnStep::EndCombat
     });
-    assert!(game.state.rules.cast_history[0].attacked);
-    assert!(!game.state.rules.cast_history[1].attacked);
+    assert!(turn_history(&game, 0).any(|fact| matches!(
+        fact,
+        HistoryFact::Declared {
+            role: mtg_contracts::kir::HistoryCombatRole::Attacker,
+            ..
+        }
+    )));
+    assert!(!turn_history(&game, 1).any(|fact| matches!(
+        fact,
+        HistoryFact::Declared {
+            role: mtg_contracts::kir::HistoryCombatRole::Attacker,
+            ..
+        }
+    )));
     checked(&game);
     drive(&mut game, &[], |g| g.state.rules.turn.number == 2);
-    assert!(
-        game.state
-            .rules
-            .cast_history
-            .iter()
-            .all(|row| !row.attacked)
-    );
+    assert!(!turn_history(&game, 0).any(|fact| matches!(fact, HistoryFact::Declared { .. })));
     checked(&game);
 }
 
@@ -195,14 +259,19 @@ fn intervening_history_entries_count_current_types_through_turn_boundary() {
     Driver::pay(&mut game, &[3, 4, 5]);
     settle(&mut game);
 
-    let row = &game.state.rules.cast_history[0];
-    assert_eq!(row.artifacts_entered, 1.into());
-    assert_eq!(row.creatures_entered, 2.into());
-    assert_eq!(row.nonlands_entered, 2.into());
+    let entries = |game: &Game, rule: fn(&Characteristics) -> bool| {
+        turn_history(game, 0).filter(|fact| matches!(fact,
+            HistoryFact::Moved { to: Some(Zone::Battlefield), appearance, .. } if rule(&appearance.characteristics)
+        )).count()
+    };
+    assert_eq!(entries(&game, |c| c.has_type(CardKind::Artifact)), 1);
+    assert_eq!(entries(&game, |c| c.has_type(CardKind::Creature)), 2);
+    assert_eq!(entries(&game, |c| !c.has_type(CardKind::Land)), 2);
     checked(&game);
     let mut forged: Snapshot = strict_read(&game.snapshot().unwrap()).unwrap();
-    forged.state.rules.cast_history[0].artifacts_entered = Quantity::from(-1);
-    assert_forgery_rejected(&game, forged, "snapshot turn history invariant");
+    let duplicate = forged.state.rules.history.records.last().unwrap().clone();
+    forged.state.rules.history.records.push(duplicate);
+    assert_forgery_rejected(&game, forged, "snapshot history occurrence invariant");
     let malcator = Driver::object(&game, 0);
     let lady = Driver::object(&game, 1);
     let gargoyles = Driver::object(&game, 2);
@@ -211,14 +280,19 @@ fn intervening_history_entries_count_current_types_through_turn_boundary() {
     assert_eq!(intervening(&game, malcator), [(true, false)]);
     assert_eq!(intervening(&game, lady), [(true, true), (false, true)]);
     assert_eq!(intervening(&game, gargoyles), [(true, true), (false, true)]);
-    assert_eq!(game.state.rules.cast_history[0].draws, 1);
+    assert_eq!(
+        u32::try_from(
+            turn_history(&game, 0)
+                .filter(|fact| matches!(fact, HistoryFact::Drew {}))
+                .count()
+        )
+        .unwrap(),
+        1
+    );
 
     let turn = game.state.rules.turn.number;
     drive(&mut game, &[], |g| g.state.rules.turn.number > turn);
-    let row = &game.state.rules.cast_history[0];
-    assert_eq!(row.artifacts_entered, Quantity::zero());
-    assert_eq!(row.creatures_entered, Quantity::zero());
-    assert_eq!(row.nonlands_entered, Quantity::zero());
+    assert_eq!(entries(&game, |_| true), 0);
     checked(&game);
 }
 
@@ -284,8 +358,24 @@ fn intervening_history_tokens_belong_to_the_ability_controller() {
         Driver::cast(&mut game, CardId(1));
         Driver::pay(&mut game, &[2, 3]);
         settle(&mut game);
-        assert_eq!(game.state.rules.cast_history[0].tokens_created, 2);
-        assert_eq!(game.state.rules.cast_history[1].tokens_created, 0);
+        assert_eq!(
+            u32::try_from(
+                turn_history(&game, 0)
+                    .filter(|fact| matches!(fact, HistoryFact::CreatedToken {}))
+                    .count()
+            )
+            .unwrap(),
+            2
+        );
+        assert_eq!(
+            u32::try_from(
+                turn_history(&game, 1)
+                    .filter(|fact| matches!(fact, HistoryFact::CreatedToken {}))
+                    .count()
+            )
+            .unwrap(),
+            0
+        );
 
         drive(&mut game, &[], |g| g.state.rules.turn.step == TurnStep::End);
         assert_eq!(triggered(&game), controller == 0);

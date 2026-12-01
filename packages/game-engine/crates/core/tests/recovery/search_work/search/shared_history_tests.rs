@@ -262,7 +262,7 @@ fn sampled_world_and_restore_retain_nonzero_turn_history() {
     let viewer = PlayerId(0);
     let capture = complete(&root);
     let rules = &root.state.rules;
-    assert!(rules.cast_history[0].draws > 0);
+    assert!(turn_history(&root, 0).any(|fact| matches!(fact, history_query::HistoryFact::Drew {})));
     assert!(rules.players.iter().all(|player| player.upkeeps > 0));
     let stamps = capture
         .data()
@@ -289,7 +289,14 @@ fn sampled_world_and_restore_retain_nonzero_turn_history() {
         let restored = sample_restore(&capture, &sample.snapshot().unwrap(), quantum).unwrap();
         for world in [&sample, &restored] {
             let game = world.test_game();
-            assert_eq!(game.state.rules.cast_history, rules.cast_history);
+            assert_eq!(
+                turn_history(game, 0)
+                    .filter(|fact| matches!(fact, history_query::HistoryFact::Drew {}))
+                    .count(),
+                turn_history(&root, 0)
+                    .filter(|fact| matches!(fact, history_query::HistoryFact::Drew {}))
+                    .count(),
+            );
             for (actual, expected) in game.state.rules.players.iter().zip(&rules.players) {
                 assert_eq!(actual.upkeeps, expected.upkeeps);
             }
@@ -313,14 +320,34 @@ fn combat_source_history_rejects_at_the_ledger_row() {
         .find(|object| object.zone == Zone::Battlefield)
         .unwrap()
         .id;
-    game.state.rules.cast_history[1]
-        .combat_damage_sources
-        .insert(id);
+    let source = Box::new(game.object_before(id).unwrap());
+    let turn = game.state.rules.turn.number;
+    game.state
+        .rules
+        .history
+        .records
+        .push(history_query::HistoryRecord {
+            id: history_query::HistoryId::Actual(EventId {
+                occurrence: OccurrenceId {
+                    batch: 0,
+                    path: vec![],
+                },
+                member: 0,
+            }),
+            turn,
+            combat: None,
+            player: PlayerId(1),
+            fact: history_query::HistoryFact::Damaged {
+                source,
+                combat: true,
+                amount: 1.into(),
+            },
+        });
     let outcome = game.capture_search(PlayerId(0), Budget::unlimited());
     let CaptureOutcome::Rejected(SearchRejection::UnsupportedHistory(path)) = outcome else {
         panic!("combat source identities should reject at capture");
     };
-    assert_eq!(path, "cast_history[1].combat_damage_sources");
+    assert_eq!(path, "history");
 }
 
 #[test]

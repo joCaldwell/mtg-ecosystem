@@ -111,7 +111,7 @@ fn chapter(g: &Game, source: ObjectId, index: u32, previous: i64, current: i64) 
     assert_eq!(entry.source, Some(source));
     assert!(matches!(&entry.kind, StackKind::Triggered {
         ability: EffectiveTriggerAbility::Intrinsic { index: i },
-        witness: TriggerEventWitness::LorePlaced { change, .. },
+        witness: TriggerEventWitness::CounterChanged { change, .. },
         ..
     } if *i == index
         && matches!(change.holder, CounterHolder::Permanent { object, .. } if object == source)
@@ -559,14 +559,20 @@ fn saga_rejects_unsupported_printed_rules_and_keeps_every_chapter() {
     let chapters: Vec<_> = history
         .triggered
         .iter()
-        .map(|a| a.condition.pattern())
+        .map(|a| (a.chapter, a.condition.pattern().clone()))
         .collect();
     assert_eq!(
         chapters,
         (1..=3)
-            .map(|number| EventPattern::SagaChapter { number })
-            .collect::<Vec<_>>()
-            .iter()
+            .map(|number| (
+                Some(number),
+                EventPattern::CounterThreshold {
+                    object: mtg_contracts::kir::Pred::source(),
+                    counter: CounterKind::Lore,
+                    threshold: number,
+                    increasing: true,
+                }
+            ))
             .collect::<Vec<_>>()
     );
     assert_eq!(history.triggered[0].program, history.triggered[1].program);

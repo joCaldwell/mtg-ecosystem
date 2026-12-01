@@ -583,37 +583,9 @@ impl RulesTxn {
                                 .is_ok_and(|d| d.characteristics.has_type(CardKind::Creature))
                         })
             }
-            Cond::TurnHistory {
-                fact:
-                    fact @ (mtg_contracts::kir::TurnFact::SpellsCastFromGraveyard
-                    | mtg_contracts::kir::TurnFact::AbilitiesActivatedFromGraveyard),
-                cmp,
-                value,
-            } => {
-                let controller = self.entry(self.kernel_root()?.stack_id)?.controller;
-                let observed = crate::engine::triggers::TurnCastHistory::measure(
-                    &self.state.rules.cast_history,
-                    controller,
-                    *fact,
-                )?;
-                match cmp {
-                    Cmp::Exactly => observed == *value,
-                    Cmp::AtLeast => observed >= *value,
-                    Cmp::AtMost => observed <= *value,
-                }
-            }
-            Cond::Satisfies { .. }
-            | Cond::CastBy { .. }
-            | Cond::TurnHistory { .. }
-            | Cond::AnyPlayer { .. }
-            | Cond::Measured { .. } => {
+            Cond::Satisfies { .. } | Cond::AnyPlayer { .. } | Cond::Measured { .. } => {
                 return Err("intervening condition in a resolving node".into());
             }
-            Cond::CostPaid { identity } => self
-                .entry(self.kernel_root()?.stack_id)?
-                .selected_additional_costs
-                .as_ref()
-                .is_some_and(|paid| paid.contains(identity)),
             Cond::Not { condition } => !self.condition(task, condition)?,
             Cond::All { conditions } => {
                 for cond in conditions {

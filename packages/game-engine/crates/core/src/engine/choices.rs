@@ -3,7 +3,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use crate::query::{self, Tri};
+use history_query::HistoryContext;
 use mtg_contracts::kir::{Atom, Cmp, ComparedPlayer, ControllerMeasure, Intervening, Pred, Stat};
+use mtg_contracts::kir::{HistoryAggregate, HistoryWindow};
 #[cfg(feature = "testkit")]
 pub const SEEDS: &str = "dd3d4d96-1e88-49e1-8276-7f62c22ad91a";
 
@@ -176,41 +178,46 @@ impl InterveningCheck {
     ) -> bool {
         match (condition, self) {
             (
-                Intervening::TurnHistory { fact, cmp, value },
+                Intervening::History { query, cmp, value },
                 Self::TurnHistory {
                     controller: checked,
                     observed,
                     passed,
                 },
             ) => {
-                use mtg_contracts::kir::TurnFact::*;
-                *checked == controller
+                query.window != HistoryWindow::CommittedCast
+                    && *checked == controller
                     && !observed.is_negative()
-                    && (!matches!(
-                        fact,
-                        Attacked
-                            | CreatureDied
-                            | CreatureDiedUnderYourControl
-                            | PermanentLeftUnderYourControl
-                    ) || *observed <= Quantity::from(1))
+                    && (!matches!(query.aggregate, HistoryAggregate::Exists {})
+                        || *observed <= Quantity::from(1))
                     && *passed == compare(observed, *cmp, value)
             }
             (
-                Intervening::SourceCastByController,
+                Intervening::History { query, .. },
                 Self::SourceCastByController {
                     entrant,
                     controller: checked,
                     cast,
                 },
-            )
-            | (
-                Intervening::SourceCostPaid { .. },
+            ) if query.window == HistoryWindow::CommittedCast
+                && query.paid_identity().is_none() =>
+            {
+                *checked == controller
+                    && *entrant == source
+                    && cast.is_none_or(|c| {
+                        c.caster.0 < 4
+                            && c.spell.card == entrant.card
+                            && c.spell.incarnation.checked_add(1) == Some(entrant.incarnation)
+                    })
+            }
+            (
+                Intervening::History { query, .. },
                 Self::SourceCostPaid {
                     entrant,
                     controller: checked,
                     cast,
                 },
-            ) => {
+            ) if query.paid_identity().is_some() => {
                 *checked == controller
                     && *entrant == source
                     && cast.is_none_or(|c| {
@@ -335,7 +342,7 @@ pub(super) fn intervening(definition: &TriggeredAbility) -> Result<Option<Interv
         .transpose()
         .map_err(|e| format!("unaudited intervening condition: {e}"))
 }
-fn compare(observed: &Quantity, cmp: Cmp, value: &Quantity) -> bool {
+pub(super) fn compare(observed: &Quantity, cmp: Cmp, value: &Quantity) -> bool {
     match cmp {
         Cmp::AtLeast => observed >= value,
         Cmp::AtMost => observed <= value,
@@ -435,21 +442,19 @@ impl RulesTxn {
         };
         let source = &change.previous;
         let spell = self.state.rules.stack.last()?;
+        let facts = self.state.rules.history.cast(*stack_id)?;
         let alternative_cost_paid = self
             .offered_alternative_cost(spell)
             .ok()
             .flatten()
-            .is_some_and(|cost| {
-                spell
-                    .selected_additional_costs
-                    .as_ref()
-                    .is_some_and(|selected| selected.contains(&cost.identity))
-            });
+            .is_some_and(|cost| facts.paid_costs.contains(&cost.identity));
         (change.from == Zone::Stack
             && change.destination == Zone::Battlefield
             && change.successor.card == source.card
             && source.incarnation.checked_add(1) == Some(change.successor.incarnation)
             && matches!(&self.state.rules.frame, Frame::Resolve { frame } if frame.stack_id == *stack_id && self.entry(frame.stack_id).is_ok_and(|entry| entry.source == Some(*source)))
+            && facts.spell.object == *source
+            && facts.spell.controller == *player
             && spell.source == Some(*source)
             && spell.id == *stack_id
             && spell.controller == *player
@@ -471,7 +476,6 @@ impl RulesTxn {
     pub(super) fn check_intervening(
         &self,
         condition: &Intervening,
-        history: &[super::triggers::TurnCastHistory; 4],
         controller: PlayerId,
         source: ObjectId,
         last_known: &ObjectBefore,
@@ -482,26 +486,44 @@ impl RulesTxn {
         }
         let (witness, cast) = event;
         Ok(match condition {
-            Intervening::TurnHistory { fact, cmp, value } => {
-                let observed =
-                    super::triggers::TurnCastHistory::measure(history, controller, *fact)?;
+            Intervening::History { query, cmp, value } => {
+                let observed = self.read_history(
+                    query,
+                    HistoryContext {
+                        source: Some(source),
+                        cast: cast.map(|cast| cast.stack_id),
+                        ..HistoryContext::for_controller(controller)
+                    },
+                )?;
                 let passed = compare(&observed, *cmp, value);
-                InterveningCheck::TurnHistory {
-                    controller,
-                    observed,
-                    passed,
+                if query.window != HistoryWindow::CommittedCast {
+                    InterveningCheck::TurnHistory {
+                        controller,
+                        observed,
+                        passed,
+                    }
+                } else if query.paid_identity().is_some() {
+                    let check = InterveningCheck::SourceCostPaid {
+                        entrant: source,
+                        controller,
+                        cast,
+                    };
+                    if check.passed() != passed {
+                        return Err("cast evidence differs from committed history".into());
+                    }
+                    check
+                } else {
+                    let check = InterveningCheck::SourceCastByController {
+                        entrant: source,
+                        controller,
+                        cast,
+                    };
+                    if check.passed() != passed {
+                        return Err("cast evidence differs from committed history".into());
+                    }
+                    check
                 }
             }
-            Intervening::SourceCastByController => InterveningCheck::SourceCastByController {
-                entrant: source,
-                controller,
-                cast,
-            },
-            Intervening::SourceCostPaid { .. } => InterveningCheck::SourceCostPaid {
-                entrant: source,
-                controller,
-                cast,
-            },
             Intervening::BoardCountComparison(comparison) => {
                 let actor = match comparison.player {
                     ComparedPlayer::Opponents { .. } => None,
@@ -754,7 +776,6 @@ impl RulesTxn {
         };
         let check = self.check_intervening(
             &condition,
-            &self.state.rules.cast_history,
             stack.controller,
             stack.source_id()?,
             stack
@@ -804,7 +825,7 @@ impl RulesTxn {
         };
         if matches!(
             expected,
-            Some(Intervening::SourceCastByController | Intervening::SourceCostPaid { .. })
+            Some(Intervening::History { ref query, .. }) if query.window == HistoryWindow::CommittedCast
         ) && !matches!(&entry.kind, StackKind::Triggered { match_condition, .. }
                 if match_condition == &frame.condition_check)
         {
@@ -912,6 +933,20 @@ impl RulesTxn {
         ) = check
             && (cast.stack_id.0 >= self.state.rules.next_stack_id
                 || self.state.rules.tokens.contains_key(&cast.spell.card)
+                || self
+                    .state
+                    .rules
+                    .history
+                    .cast(cast.stack_id)
+                    .is_none_or(|row| {
+                        row.spell.object != cast.spell
+                            || row.spell.controller != cast.caster
+                            || row
+                                .paid_costs
+                                .iter()
+                                .any(|cost| cost == mtg_contracts::EVOKE_COST)
+                                != cast.alternative_cost_paid
+                    })
                 || !matches!(witness, TriggerEventWitness::ZoneChange { change: movement, .. } if movement.from == Zone::Stack
                     && movement.destination == Zone::Battlefield && movement.previous == cast.spell
                     && movement.successor == *entrant))

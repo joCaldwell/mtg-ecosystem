@@ -1953,7 +1953,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
     for prowess in &thor.triggered {
         assert!(matches!(
             prowess.condition.pattern(),
-            EventPattern::Cast { caster, spell, nth: None, targets_source: false, .. }
+            EventPattern::Cast { caster, spell, targets_source: false, .. }
                 if caster.is_you() && spell.0 == [kir::Atom::NotType { kind: CardKind::Creature }]
         ));
         assert_eq!(pump(sole_node(prowess)), (fixed(1), fixed(1)));
@@ -2821,7 +2821,7 @@ fn pinned_account(raw: &str) -> serde_json::Value {
 
 #[test]
 fn activation_and_intervening_if_read_the_same_turn_fact() {
-    use kir::{Cmp, Cond, Intervening, TurnFact};
+    use kir::{Cmp, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow, Intervening};
     use serde_json::Value;
 
     let you = |_: &str| Ok(Some(PlayerExpr::you(kir::Context::Activated)));
@@ -2848,11 +2848,17 @@ fn activation_and_intervening_if_read_the_same_turn_fact() {
     let cond = terms.unwrap().condition.unwrap();
     assert_eq!(
         cond,
-        Cond::TurnHistory {
-            fact: TurnFact::NoncreatureSpellsCast,
-            cmp: Cmp::AtLeast,
-            value: 2.into(),
-        }
+        HistoryQuery::casts(
+            HistoryWindow::Turn,
+            HistoryPlayer::Controller,
+            HistoryCast {
+                spell: kir::Pred(vec![kir::Atom::NotType {
+                    kind: CardKind::Creature
+                }]),
+                ..Default::default()
+            },
+        )
+        .compare(Cmp::AtLeast, 2.into())
     );
     assert_eq!(read(&clause).unwrap(), Intervening::of(&cond).unwrap());
 
@@ -3304,8 +3310,8 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
             "Event { pattern: Dies { object: Pred([Type { kind: Creature }, IsNot { object: Source }]) }, intervening_if: None, once_each_turn: true, your_turn: false }".into(),
         ),
         // Player subjects.
-        (both_cuts!("2876e74f-a242-4995-9702-0b737a1ab67a"), plain(&format!("Draws {{ player: {controller}, nth: None }}"))),
-        (both_cuts!("95e94dea-5ac0-4d6f-adec-ca147aee861f"), plain(&format!("GainsLife {{ player: {controller}, nth: None }}"))),
+        (both_cuts!("2876e74f-a242-4995-9702-0b737a1ab67a"), plain(&format!("Draws {{ player: {controller} }}"))),
+        (both_cuts!("95e94dea-5ac0-4d6f-adec-ca147aee861f"), plain(&format!("GainsLife {{ player: {controller} }}"))),
         // Targeting by an opponent's spell or ability, and by your spell.
         (both_cuts!("2b761ce6-4fb1-4f22-b51c-d9f25f62b39a"), plain(&format!("BecomesTarget {{ object: {source}, by: EachOpponent, kind: SpellOrAbility }}"))),
         (both_cuts!("a9530416-d5fb-4ddd-ae6f-0eefb9f276c5"), plain(&format!("BecomesTarget {{ object: {source}, by: {controller}, kind: Spell }}"))),
@@ -3420,7 +3426,7 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
     assert_eq!(
         event(&ability(crawler, 1, |a| a["trigger"]["who"] =
             json!({"player": "an-opponent"}))),
-        plain("Draws { player: EachOpponent, nth: None }")
+        plain("Draws { player: EachOpponent }")
     );
     // Without its first-time limit the target trigger lowers.
     assert_eq!(

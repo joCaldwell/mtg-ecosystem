@@ -1,5 +1,6 @@
 use super::*;
 use crate::query::{self, ObjectFacts, Tri};
+use history_query::{HistoryContext, HistoryFact, HistoryId};
 use mtg_contracts::kir::{ActivationCondition, Cond as KirCond};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,11 +112,13 @@ impl RulesTxn {
             // CR 500: the activator's turn facts. A clamped amount compares
             // exactly: `ActivationCondition::of` admits only thresholds
             // within `u32` and "at least" for the clamped measures.
-            C::TurnHistory { fact, .. } => {
-                let observed = triggers::TurnCastHistory::measure(
-                    &self.state.rules.cast_history,
-                    player,
-                    *fact,
+            C::History { query, .. } => {
+                let observed = self.read_history(
+                    query,
+                    HistoryContext {
+                        source: Some(source),
+                        ..HistoryContext::for_controller(player)
+                    },
                 )?;
                 return Ok(saturate(&observed));
             }
@@ -213,6 +216,7 @@ impl RulesTxn {
     pub(super) fn validate_activation_condition_check(
         &self,
         player: PlayerId,
+        source: ObjectId,
         condition: Option<&KirCond>,
         check: Option<&ActivationConditionCheck>,
     ) -> Result<(), String> {
@@ -243,11 +247,13 @@ impl RulesTxn {
                     C::GraveyardCardTypes { .. } => CardKind::CARD_TYPES.len(),
                     // CR 500.2: an activation still on the stack began this
                     // turn, and each turn fact only grows during a turn.
-                    C::TurnHistory { fact, .. } => {
-                        match triggers::TurnCastHistory::measure(
-                            &self.state.rules.cast_history,
-                            player,
-                            *fact,
+                    C::History { query, .. } => {
+                        match self.read_history(
+                            query,
+                            HistoryContext {
+                                source: Some(source),
+                                ..HistoryContext::for_controller(player)
+                            },
                         ) {
                             Ok(now) => now.to_u32().map_or(usize::MAX, |n| n as usize),
                             Err(_) => return false,
@@ -384,7 +390,7 @@ impl RulesTxn {
         // The activated face, fixed as the ability was put on the stack.
         let entry = self.entry(stack_id)?;
         let face = entry.source_face;
-        let from_graveyard = matches!(entry.cast_from, Zone::Graveyard { .. });
+        let from = entry.cast_from;
         if let Some(limit) = self.activation_limit(source, face, ability)?
             && self.current(source).is_ok()
         {
@@ -402,10 +408,12 @@ impl RulesTxn {
         }
         // CR 602.2b: count completed activations, even if a cost moved the
         // card out of the graveyard. The announcement pins the original zone.
-        if from_graveyard {
-            let count = &mut self.rules_mut().cast_history[player.0 as usize].graveyard_activations;
-            *count = count.checked_add(1).ok_or("turn history count limit")?;
-        }
+        let record = self.history_record(
+            HistoryId::Activation(stack_id),
+            player,
+            HistoryFact::Activated { from },
+        );
+        self.rules_mut().history.records.push(record);
         self.record_event(Event::AbilityActivated {
             stack_id,
             source,

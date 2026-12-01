@@ -3,6 +3,7 @@
 //! (CR 119.9, 121.2, 400.7, 601.2i, 603.2, 603.2c, 603.10a, 701.21a).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use mtg_core::HistoryFact;
 
 const MONK: &str = record!("2d3998fc-a68a-4923-a456-b3e43ab6decb");
 const MORBID_OPPORTUNIST: &str = record!("322f44f0-e6da-4ee0-b474-e7d5e9a461c5");
@@ -26,7 +27,9 @@ fn grow(g: &mut Game, card: u32, target: ObjectId, land: u32) {
 }
 
 fn spells_this_turn(g: &Game, seat: usize) -> usize {
-    g.state.rules.cast_history[seat].spells.len()
+    turn_history(g, seat)
+        .filter(|fact| matches!(fact, HistoryFact::Cast { .. }))
+        .count()
 }
 
 /// Monk of the Open Hand: "Whenever you cast your second spell each turn,
@@ -49,10 +52,14 @@ fn turn_history_second_spell_triggers_once_and_survives_restore() {
         TraceMode::Detailed,
     );
     let monk = Driver::object(&g, 0);
-    assert!(matches!(
-        g.definition(CardId(0)).unwrap().triggered[0].condition.pattern(),
-        EventPattern::Cast { nth: Some(ordinal), .. } if ordinal.nth == 2 && !ordinal.any_player
-    ));
+    let condition = &g.definition(CardId(0)).unwrap().triggered[0].condition;
+    let expected = mtg_contracts::kir::HistoryQuery::event_prefix(
+        condition.pattern(),
+        mtg_contracts::kir::HistoryPlayer::EventPlayer,
+    )
+    .unwrap()
+    .compare(mtg_contracts::kir::Cmp::Exactly, 2.into());
+    assert_eq!(condition.match_if(), Some(&expected));
     grow(&mut g, 1, monk, 4);
     assert_eq!(counters(&g, monk), 0.into());
     assert_eq!(spells_this_turn(&g, 0), 1);
@@ -60,7 +67,12 @@ fn turn_history_second_spell_triggers_once_and_survives_restore() {
     // A mid-turn snapshot keeps the ledger; one that drops it is rejected.
     checked(&g);
     let mut forged: Snapshot = strict_read(&g.snapshot().unwrap()).unwrap();
-    forged.state.rules.cast_history[0].spells.clear();
+    forged
+        .state
+        .rules
+        .history
+        .records
+        .retain(|row| row.player != PlayerId(0) || !matches!(row.fact, HistoryFact::Cast { .. }));
     assert_forgery_rejected(&g, forged, "seating/table invariant");
     let snapshot = g.snapshot().unwrap();
     let mut g = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
@@ -217,8 +229,18 @@ fn turn_history_life_gain_event_triggers() {
     settle(&mut g);
     assert_eq!(life(&g, 0), plus(&before, 1));
     assert_eq!(counters(&g, pridemate), 1.into());
-    assert_eq!(g.state.rules.cast_history[0].life_gains, 1);
-    assert_eq!(g.state.rules.cast_history[0].life_gained, 1.into());
+    assert_eq!(
+        u32::try_from(
+            turn_history(&g, 0)
+                .filter(|fact| matches!(fact, HistoryFact::Life { gain: true, .. }))
+                .count()
+        )
+        .unwrap(),
+        1
+    );
+    assert!(turn_history(&g, 0).any(
+        |fact| matches!(fact, HistoryFact::Life { gain: true, amount } if *amount == 1.into())
+    ));
     assert_recoverable((&g).into());
 }
 
@@ -251,8 +273,24 @@ fn turn_history_opponent_second_draw_triggers() {
     settle(&mut g);
     assert_eq!(hand(&g, 1), theirs + 2);
     assert_eq!(hand(&g, 0), mine);
-    assert_eq!(g.state.rules.cast_history[1].draws, 2);
-    assert_eq!(g.state.rules.cast_history[0].draws, 1);
+    assert_eq!(
+        u32::try_from(
+            turn_history(&g, 1)
+                .filter(|fact| matches!(fact, HistoryFact::Drew {}))
+                .count()
+        )
+        .unwrap(),
+        2
+    );
+    assert_eq!(
+        u32::try_from(
+            turn_history(&g, 0)
+                .filter(|fact| matches!(fact, HistoryFact::Drew {}))
+                .count()
+        )
+        .unwrap(),
+        1
+    );
     assert_recoverable((&g).into());
 }
 

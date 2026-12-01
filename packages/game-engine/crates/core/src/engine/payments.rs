@@ -814,7 +814,14 @@ impl RulesTxn {
                 stack_id: cast.stack_id,
             })?;
             self.finish_target_triggers(stack.id)?;
-            self.collect_cast_triggers(&stack, &cast.spending_restricted)?;
+            self.record_cast_history(
+                &stack,
+                cast.spending
+                    .as_ref()
+                    .ok_or("missing committed mana spending")?,
+                &cast.spending_restricted,
+            )?;
+            self.collect_cast_triggers(&stack)?;
             self.consume_play_permission(&stack)?;
             self.rules_mut().commanders.record_cast(
                 stack.source_id()?.card,

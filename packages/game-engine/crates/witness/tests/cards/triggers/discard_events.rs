@@ -2,6 +2,7 @@
 //! 701.9a, 702.29a, 702.29d).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use mtg_core::HistoryFact;
 
 const STOIC_CHAMPION: &str = record!("1203a80f-11ac-46ed-aa2a-5a6782b6303d");
 const FLOURISHING_FOX: &str = record!("44add927-4e6b-408e-907f-6a665add8b16");
@@ -80,10 +81,10 @@ fn discard_events_cycling_triggers_cycle_observers_once() {
     assert_eq!(
         journal
             .ledger
-            .seats
+            .records
             .iter()
-            .map(|row| row.cycles)
-            .sum::<u32>(),
+            .filter(|row| matches!(row.fact, HistoryFact::Discarded { cycled: true }))
+            .count(),
         1
     );
     assert_recoverable((&g).into());
@@ -257,10 +258,18 @@ fn discard_events_first_cycle_each_turn_triggers_once() {
         TraceMode::Detailed,
     );
     let rescuer = Driver::object(&g, 0);
+    let condition = &g.definition(CardId(0)).unwrap().triggered[0].condition;
     assert!(matches!(
-        g.definition(CardId(0)).unwrap().triggered[0].condition.pattern(),
-        EventPattern::Discards { cycled: true, nth: Some(ordinal), .. } if ordinal.nth == 1
+        condition.pattern(),
+        EventPattern::Discards { cycled: true, .. }
     ));
+    let expected = mtg_contracts::kir::HistoryQuery::event_prefix(
+        condition.pattern(),
+        mtg_contracts::kir::HistoryPlayer::EventPlayer,
+    )
+    .unwrap()
+    .compare(mtg_contracts::kir::Cmp::Exactly, 1.into());
+    assert_eq!(condition.match_if(), Some(&expected));
     for (card, land) in [(1, 3), (2, 4)] {
         let object = Driver::object(&g, card);
         Driver::action(&mut g, Action::ActivateAbility { object, ability: 0 });
@@ -268,7 +277,15 @@ fn discard_events_first_cycle_each_turn_triggers_once() {
         checked(&g);
         settle(&mut g);
     }
-    assert_eq!(g.state.rules.cast_history[0].cycles, 2);
+    assert_eq!(
+        u32::try_from(
+            turn_history(&g, 0)
+                .filter(|fact| matches!(fact, HistoryFact::Discarded { cycled: true }))
+                .count()
+        )
+        .unwrap(),
+        2
+    );
     assert_eq!(collected(&g, rescuer), 1);
     let tokens = g
         .state
@@ -325,7 +342,15 @@ fn discard_events_first_cycle_counts_per_player_and_turn() {
     // A mid-turn restore keeps the turn's cycle count.
     let snapshot = g.snapshot().unwrap();
     let mut g = Game::restore(prepared, &snapshot).unwrap();
-    assert_eq!(g.state.rules.cast_history[0].cycles, 1);
+    assert_eq!(
+        u32::try_from(
+            turn_history(&g, 0)
+                .filter(|fact| matches!(fact, HistoryFact::Discarded { cycled: true }))
+                .count()
+        )
+        .unwrap(),
+        1
+    );
     cycle(&mut g, 2, 10);
     assert_eq!(soldiers(&g, 0), 0);
     drive(&mut g, &[], |g| g.state.rules.priority == PlayerId(1));
@@ -334,7 +359,15 @@ fn discard_events_first_cycle_counts_per_player_and_turn() {
     drive(&mut g, &[], |g| {
         g.state.rules.turn.number == 2 && g.state.rules.priority == PlayerId(0)
     });
-    assert_eq!(g.state.rules.cast_history[0].cycles, 0);
+    assert_eq!(
+        u32::try_from(
+            turn_history(&g, 0)
+                .filter(|fact| matches!(fact, HistoryFact::Discarded { cycled: true }))
+                .count()
+        )
+        .unwrap(),
+        0
+    );
     cycle(&mut g, 3, 11);
     assert_eq!((soldiers(&g, 0), soldiers(&g, 1)), (1, 1));
     assert_recoverable((&g).into());

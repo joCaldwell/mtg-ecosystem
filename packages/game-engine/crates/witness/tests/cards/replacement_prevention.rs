@@ -4,6 +4,7 @@
 //! CR 120.4b, 120.8, 609.7a, 614.1a, 615.1, 615.7, 615.10, 615.12, 616.1e-f.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{Tiers, definition_tiers};
+use mtg_core::HistoryFact;
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -226,9 +227,7 @@ fn replacement_prevention_fog_prevents_combat_damage_this_turn() {
             .all(|member| member.facet(FacetKind::Damage).is_none())
     );
     assert!(
-        g.state.rules.cast_history[1]
-            .combat_damage_sources
-            .is_empty()
+        !turn_history(&g, 1).any(|fact| matches!(fact, HistoryFact::Damaged { combat: true, .. }))
     );
     // The effect survives combat and is removed in this turn's cleanup.
     assert_eq!(g.state.rules.effects.len(), 1);

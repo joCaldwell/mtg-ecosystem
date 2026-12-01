@@ -1100,9 +1100,15 @@ fn command_zone_casts(n: &ast::AmountCastCount) -> Result<Amount, Failure> {
     {
         return Err(gap("amount:cast-count:game-command-zone"));
     }
-    Ok(Amount::CommandZoneCasts {
-        player: PlayerExpr::static_controller(),
-    })
+    Ok(kir::HistoryQuery::casts(
+        kir::HistoryWindow::Game,
+        kir::HistoryPlayer::Controller,
+        kir::HistoryCast {
+            from: Some(kir::HistoryZone::Command),
+            ..kir::HistoryCast::default()
+        },
+    )
+    .amount())
 }
 
 fn condition(value: &ast::Condition) -> Result<Cond, Failure> {

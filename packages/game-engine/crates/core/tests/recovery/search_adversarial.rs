@@ -1244,7 +1244,7 @@ fn completed_command_cast_rejects_at_filtered_spell_history() {
                     outcome = g.resume_search_capture(work, Budget::new(quantum));
                 }
                 CaptureOutcome::Rejected(SearchRejection::UnsupportedHistory(path)) => {
-                    assert_eq!(path, "cast_history[0].spells");
+                    assert_eq!(path, "history");
                     break;
                 }
                 _ => panic!("expected located history rejection"),

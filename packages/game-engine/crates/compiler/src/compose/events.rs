@@ -467,7 +467,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                     ast::PlayerRef::APlayer(_) => Ok(PlayerExpr::EachPlayer),
                     _ => Err(unsupported("trigger.who", "unsupported drawing player")),
                 }
-                .map(|player| EventPattern::Draws { player, nth: None }),
+                .map(|player| EventPattern::Draws { player }),
             };
             tiers(None, typed, &none)
         }
@@ -877,7 +877,7 @@ fn gains_life(gains: &ast::TriggerGainsLife, only: bool) -> Option<EventPattern>
         return None;
     }
     let player = event_player(&gains.who)?;
-    Some(EventPattern::GainsLife { player, nth: None })
+    Some(EventPattern::GainsLife { player })
 }
 
 /// CR 701.21a: a player's sacrifice of one object, matched on the
@@ -1026,7 +1026,6 @@ fn discard_event(
         player,
         card,
         cycled,
-        nth: None,
     }))
 }
 
@@ -1128,7 +1127,11 @@ pub(super) fn intervening(
                 not_from: None,
                 when: None,
             } if matches!(**what, ast::ObjectRef::It(_)) && you(by) => {
-                Some(kir::Intervening::SourceCastByController)
+                Some(kir::Intervening::History {
+                    query: Box::new(kir::HistoryQuery::own_cast()),
+                    cmp: kir::Cmp::AtLeast,
+                    value: Quantity::from(1),
+                })
             }
             _ => None,
         },
@@ -1182,8 +1185,12 @@ pub(super) fn intervening(
     if let Some(reviewed) = reviewed {
         return Ok(reviewed);
     }
-    if let Some(turn_facts::Check { fact, cmp, value }) = turn_facts::lower(clause) {
-        let history = kir::Intervening::TurnHistory { fact, cmp, value };
+    if let Some(turn_facts::Check { query, cmp, value }) = turn_facts::lower(clause) {
+        let history = kir::Intervening::History {
+            query: Box::new(query),
+            cmp,
+            value,
+        };
         return history
             .admits(pattern)
             .then_some(history)

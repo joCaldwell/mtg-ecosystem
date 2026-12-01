@@ -165,7 +165,6 @@ impl SampleBuildWork {
         // battlefield and turn facts that remain live after that boundary.
         game.rules_mut().objects.clear();
         game.rules_mut().libraries.clear();
-        game.rules_mut().cast_history = projection.cast_history.clone();
         game.rules_mut().monarch = projection.monarch;
         game.rules_mut().timestamps =
             TimestampAllocator::after_projection(projection.timestamp_count);
@@ -467,6 +466,10 @@ impl SampleBuildWork {
                 .entry(player.player)
                 .or_default();
         }
+        self.capture
+            .data()
+            .projection
+            .install_history(&mut self.game, &self.mapping)?;
         self.game.refresh_visibility().map_err(invariant)?;
         self.game.validate_state().map_err(invariant)?;
         let viewer = self.capture.data().context.observation.view.viewer;

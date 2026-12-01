@@ -18,6 +18,11 @@ pub enum Cmp {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "atom", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Atom {
+    History {
+        query: Box<HistoryQuery>,
+        cmp: Cmp,
+        value: Quantity,
+    },
     Type {
         kind: CardKind,
     },
@@ -55,8 +60,6 @@ pub enum Atom {
     ControlledBy {
         player: PlayerExpr,
     },
-    /// CR 120.2a, 400.7: its current controller took combat damage from the source this turn.
-    ControllerTookSourceCombatDamage {},
     OwnedBy {
         player: PlayerExpr,
     },

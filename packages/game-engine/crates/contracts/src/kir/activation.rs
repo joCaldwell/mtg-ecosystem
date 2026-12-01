@@ -33,8 +33,8 @@ pub enum ActivationCondition {
     Source { filter: Pred },
     /// "if you created a token this turn" / "if a creature died this turn"
     /// (CR 500, 601.2i, 111.2): one of the activator's turn facts.
-    TurnHistory {
-        fact: TurnFact,
+    History {
+        query: Box<HistoryQuery>,
         cmp: Cmp,
         value: Quantity,
     },
@@ -203,11 +203,9 @@ impl ActivationCondition {
                 object: Ref::Source,
                 filter: filter.clone(),
             },
-            Self::TurnHistory { fact, cmp, value } => Cond::TurnHistory {
-                fact: *fact,
-                cmp: *cmp,
-                value: value.clone(),
-            },
+            Self::History { query, cmp, value } => {
+                query.as_ref().clone().compare(*cmp, value.clone())
+            }
             Self::BoardCountComparison(comparison) => comparison.condition(Context::Activated),
             Self::OpponentControls { filter, value } => Cond::Measured {
                 measure: Measure::OpponentControls {
@@ -315,12 +313,27 @@ impl ActivationCondition {
             } if !value.is_negative() && *value != Quantity::zero() => Self::GraveyardCardTypes {
                 value: value.clone(),
             },
-            // CR 500: the activator's own facts this turn.
-            Cond::TurnHistory { fact, cmp, value } if !value.is_negative() => Self::TurnHistory {
-                fact: *fact,
-                cmp: *cmp,
-                value: value.clone(),
-            },
+            Cond::Compare {
+                left: Amount::History { query },
+                cmp,
+                right: Amount::Fixed { value },
+            } if !value.is_negative()
+                && matches!(
+                    query.window,
+                    HistoryWindow::Turn | HistoryWindow::PreviousTurn | HistoryWindow::Combat
+                )
+                && !matches!(
+                    query.player,
+                    HistoryPlayer::CandidateController | HistoryPlayer::EventPlayer
+                ) =>
+            {
+                query.check()?;
+                Self::History {
+                    query: query.clone(),
+                    cmp: *cmp,
+                    value: value.clone(),
+                }
+            }
             Cond::AnyPlayer { .. } => Self::BoardCountComparison(
                 BoardCountComparison::of(condition, Context::Activated).ok_or_else(unaudited)?,
             ),
@@ -403,15 +416,16 @@ impl ActivationCondition {
     /// measure is an exact count.
     fn exact(&self) -> bool {
         let value = match self {
-            Self::TurnHistory {
-                fact: TurnFact::LifeGained,
-                cmp,
-                ..
-            } if *cmp != Cmp::AtLeast => return false,
+            Self::History { query, cmp, .. }
+                if matches!(query.aggregate, HistoryAggregate::Sum { .. })
+                    && *cmp != Cmp::AtLeast =>
+            {
+                return false;
+            }
             Self::Controlled { value, .. }
             | Self::GraveyardCards { value, .. }
             | Self::HandCards { value, .. }
-            | Self::TurnHistory { value, .. }
+            | Self::History { value, .. }
             | Self::OpponentControls { value, .. }
             | Self::SharedName { value, .. }
             | Self::GraveyardCardTypes { value }
@@ -446,7 +460,7 @@ impl ActivationCondition {
             Self::Controlled { cmp, value, .. }
             | Self::GraveyardCards { cmp, value, .. }
             | Self::HandCards { cmp, value }
-            | Self::TurnHistory { cmp, value, .. } => {
+            | Self::History { cmp, value, .. } => {
                 let (first, rest) = counts.split_first()?;
                 *counts = rest;
                 holds(*first, *cmp, value)

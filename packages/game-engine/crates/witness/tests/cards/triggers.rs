@@ -5,6 +5,7 @@
 //! Pinned CR 507.1, 508.3a, 603.2, 603.3b, 603.4, 603.6a, 603.10a, 700.4,
 //! 704.5m: https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{EventPattern, Tiers, definition_tiers};
+use mtg_core::HistoryFact;
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -742,9 +743,7 @@ fn another_sources_spell_damage_triggers_an_identity_observer() {
     assert_eq!(*assigned, 3.into());
     assert!(replacements.is_empty());
     assert!(
-        g.state.rules.cast_history[1]
-            .combat_damage_sources
-            .is_empty()
+        !turn_history(&g, 1).any(|fact| matches!(fact, HistoryFact::Damaged { combat: true, .. }))
     );
     // Bolt left the hand; the observer drew one card.
     assert_eq!(hand(&g, 0), before);
