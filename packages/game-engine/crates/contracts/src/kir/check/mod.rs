@@ -1893,11 +1893,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                         ChosenCostAction::Discard
                             if payer.is_you()
                                 && matches!(
-                                filter.0.as_slice(),
-                                [Atom::Type {
-                                    kind: CardKind::Artifact
-                                }]
-                            ) => {}
+                                    filter.0.as_slice(),
+                                    [Atom::Type {
+                                        kind: CardKind::Artifact
+                                    }]
+                                ) => {}
                         _ => return unaudited("unsupported resolution object payment"),
                     },
                     _ => return unaudited("unsupported resolution payment"),
