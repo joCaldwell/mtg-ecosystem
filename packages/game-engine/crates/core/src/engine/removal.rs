@@ -57,14 +57,11 @@ impl TargetFacts {
     }
 }
 impl RulesTxn {
-    fn tracks_stack_target_facts(domain: TargetDomain) -> bool {
-        matches!(
-            domain,
-            TargetDomain::StackSpell | TargetDomain::ControlledCreatureSpell
-        )
+    fn tracks_stack_target_facts(domain: &TargetDomain) -> bool {
+        domain.stack_allows(mtg_contracts::StackTargetClass::Spell)
     }
 
-    fn tracks_target_slot(domain: TargetDomain) -> bool {
+    fn tracks_target_slot(domain: &TargetDomain) -> bool {
         Self::tracks_stack_target_facts(domain)
             || matches!(
                 domain,
@@ -84,7 +81,7 @@ impl RulesTxn {
         program
             .targets
             .iter()
-            .any(|spec| Self::tracks_target_slot(spec.domain))
+            .any(|spec| Self::tracks_target_slot(&spec.domain))
     }
 
     fn target_information_frame(&mut self) -> Option<&mut Resolving> {
@@ -156,7 +153,7 @@ impl RulesTxn {
             .enumerate()
             .map(|(slot, spec)| {
                 legal.get(slot) == Some(&true)
-                    && if Self::tracks_stack_target_facts(spec.domain) {
+                    && if Self::tracks_stack_target_facts(&spec.domain) {
                         self.bound_stack_target(entry, slot).is_some_and(|id| {
                             self.state.rules.stack.iter().any(|entry| entry.id == *id)
                         })
@@ -221,37 +218,45 @@ impl RulesTxn {
         controller: PlayerId,
         exclude: Option<StackId>,
     ) -> Vec<StackId> {
-        let controlled_creature = spec.domain == TargetDomain::ControlledCreatureSpell;
-        let domain = if controlled_creature {
-            TargetDomain::StackSpell
-        } else {
-            spec.domain
+        self.state
+            .rules
+            .stack
+            .iter()
+            .filter(|entry| {
+                Some(entry.id) != exclude
+                    && self.stack_target_legal(entry, controller, &spec.domain)
+            })
+            .map(|entry| entry.id)
+            .collect()
+    }
+
+    /// CR 115.1, 601.2c, 605.3b, 608.2b: only complete on-stack
+    /// invocations satisfy a stack domain. Spell predicates do not read abilities.
+    pub(super) fn stack_target_legal(
+        &self,
+        entry: &StackInstance,
+        chooser: PlayerId,
+        domain: &TargetDomain,
+    ) -> bool {
+        let TargetDomain::Stack { classes, predicate } = domain else {
+            return false;
         };
-        self.eligible_stack_targets(domain, exclude)
-            .into_iter()
-            .filter(|id| {
-                if !controlled_creature && spec.filter.is_none() {
-                    return true;
-                }
-                self.state
-                    .rules
-                    .stack
-                    .iter()
-                    .find(|e| e.id == *id)
-                    .is_some_and(|entry| {
-                        self.targeting_characteristics(entry).is_ok_and(|c| {
-                            (!controlled_creature
-                                || (entry.controller == controller
-                                    && c.has_type(CardKind::Creature)))
-                                && spec.filter.as_ref().is_none_or(|f| {
-                                    self.stack_mana_value(entry).is_ok_and(|mana_value| {
-                                        crate::query::spell_matches_filter(&c, &mana_value, f)
-                                    })
-                                })
+        self.stack_entry_complete(entry)
+            && classes.contains(&entry.kind.target_class())
+            && (!entry.kind.is_spell()
+                || predicate.as_ref().is_none_or(|predicate| {
+                    self.targeting_characteristics(entry).is_ok_and(|spell| {
+                        self.stack_mana_value(entry).is_ok_and(|mana_value| {
+                            crate::query::spell_matches_predicate(
+                                &spell,
+                                &mana_value,
+                                entry.controller,
+                                chooser,
+                                predicate,
+                            )
                         })
                     })
-            })
-            .collect()
+                }))
     }
 
     pub(super) fn capture_target_facts(
@@ -267,10 +272,10 @@ impl RulesTxn {
             .iter()
             .enumerate()
             .map(|(slot, t)| {
-                if legal.get(slot) != Some(&true) || !Self::tracks_target_slot(t.domain) {
+                if legal.get(slot) != Some(&true) || !Self::tracks_target_slot(&t.domain) {
                     return Ok(None);
                 }
-                if Self::tracks_stack_target_facts(t.domain) {
+                if Self::tracks_stack_target_facts(&t.domain) {
                     let e = self
                         .state
                         .rules
@@ -278,16 +283,19 @@ impl RulesTxn {
                         .iter()
                         .find(|e| Some(&e.id) == self.bound_stack_target(entry, slot))
                         .ok_or("missing LKI stack target")?;
+                    // CR 604.3, 613.4a: a creature spell's CDA defines its
+                    // power on the stack. An ability supplies its controller.
+                    let (power, mana_value) = if e.kind.is_spell() {
+                        let mut c = self.targeting_characteristics(e)?.into_owned();
+                        self.characteristic_power_toughness(e.source_id()?, &mut c)?;
+                        (c.power, self.stack_mana_value(e)?)
+                    } else {
+                        (None, Quantity::zero())
+                    };
                     Ok(Some(TargetFacts {
                         controller: e.controller,
-                        // CR 604.3, 613.4a: a creature spell's CDA defines
-                        // its power on the stack too.
-                        power: {
-                            let mut c = self.targeting_characteristics(e)?.into_owned();
-                            self.characteristic_power_toughness(e.source_id()?, &mut c)?;
-                            c.power
-                        },
-                        mana_value: self.stack_mana_value(e)?,
+                        power,
+                        mana_value,
                         toughness: None,
                         plus_one_counters: Quantity::zero(),
                         loyalty_counters: Quantity::zero(),
@@ -321,7 +329,7 @@ impl RulesTxn {
                 && (frame.target_facts.len() != program.targets.len()
                     || frame.target_facts.iter().enumerate().any(|(slot, fact)| {
                         let legal = frame.legal_targets.get(slot) == Some(&true)
-                            && Self::tracks_target_slot(program.targets[slot].domain);
+                            && Self::tracks_target_slot(&program.targets[slot].domain);
                         fact.is_some() != legal
                             || fact.as_ref().is_some_and(|f| {
                                 f.controller.0 >= 4

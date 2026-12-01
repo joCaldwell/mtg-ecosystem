@@ -1347,7 +1347,7 @@ fn tap_and_untap_check_the_same_live_permanent_operand() {
 }
 
 #[test]
-fn event_stack_counter_requires_no_announced_targets() {
+fn event_stack_counter_can_coexist_with_an_independent_announced_target() {
     let event = TriggerCondition::on(EventPattern::BecomesTarget {
         object: Pred::source(),
         by: PlayerExpr::EachOpponent,
@@ -1366,9 +1366,21 @@ fn event_stack_counter_requires_no_announced_targets() {
 
     let node = Node::Seq(vec![counter, gain(PlayerExpr::target(0), Amount::fixed(1))]);
     let targets = player_target();
+    let bound = Env {
+        targets: &targets,
+        ..env
+    };
+    let checked = check(&node, &bound).unwrap();
+    assert_eq!(checked.target_slots, BTreeSet::from([0]));
     assert!(matches!(
-        check(&node, &Env { targets: &targets, ..env }),
-        Err(KirError::Unaudited(reason)) if reason == "event stack counter with announced targets"
+        check(
+            &node,
+            &Env {
+                event: None,
+                ..bound
+            }
+        ),
+        Err(KirError::Scope(_) | KirError::Unaudited(_))
     ));
 }
 
@@ -1510,7 +1522,6 @@ fn a_definition_earns_the_meet_over_its_surfaces_and_execution() {
             timing: crate::SpellTiming::Instant,
             resolution: crate::SpellResolution::Instructions,
             functioning_zone: crate::FunctioningZone::Stack,
-            optional_target: false,
             variable_target_count: None,
             targets: vec![],
             instructions: vec![crate::Instruction::act(

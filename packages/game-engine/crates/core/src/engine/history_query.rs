@@ -71,6 +71,9 @@ pub enum HistoryFact {
         from: Option<Zone>,
         to: Option<Zone>,
         appearance: Box<HistoryAppearance>,
+        /// CR 400.7c, 608.3: the cast of the spell that became this permanent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        completed_cast: Option<StackId>,
     },
     Declared {
         role: HistoryCombatRole,
@@ -103,6 +106,9 @@ pub struct HistoryCastFacts {
     pub mana_value: Quantity,
     pub spent: BTreeMap<Color, Quantity>,
     pub paid_costs: Vec<String>,
+    /// The canonical announcement owned by a pending or resolving cast trigger.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub announcement_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spend_triggers: Vec<SpendTriggerUnits>,
 }
@@ -150,6 +156,40 @@ impl HistoryLedger {
                 }
                 _ => None,
             })
+    }
+
+    pub(super) fn cast_mut(&mut self, id: StackId) -> Option<&mut HistoryCastFacts> {
+        let row = self
+            .records
+            .iter_mut()
+            .rev()
+            .find(|row| row.id == HistoryId::Cast(id))?;
+        match &mut row.fact {
+            HistoryFact::Cast { cast } => Some(cast),
+            _ => None,
+        }
+    }
+
+    /// The committed cast identified by this exact battlefield entry.
+    pub(super) fn completed_cast(&self, member: &EventId, change: &MoveOutcome) -> Option<StackId> {
+        if change.from != Zone::Stack || change.destination != Zone::Battlefield {
+            return None;
+        }
+        self.records.iter().rev().find_map(|row| {
+            let HistoryFact::Moved {
+                from: Some(Zone::Stack),
+                to: Some(Zone::Battlefield),
+                appearance,
+                completed_cast: Some(stack_id),
+            } = &row.fact
+            else {
+                return None;
+            };
+            (matches!(&row.id, HistoryId::Actual(id) if id == member)
+                && appearance.object == Some(change.successor)
+                && self.cast(*stack_id)?.spell.object == Some(change.previous))
+            .then_some(*stack_id)
+        })
     }
 
     pub(super) fn charge(&self) -> usize {
@@ -236,6 +276,8 @@ impl RulesTxn {
         }
         let mut previous_turn = turn.saturating_sub(1);
         let mut seen = BTreeSet::new();
+        let mut casts = BTreeMap::new();
+        let mut completed = BTreeSet::new();
         for record in history.records.iter() {
             if record.turn < previous_turn || record.turn > turn || !valid_player(record.player) {
                 return Err(invalid());
@@ -258,10 +300,13 @@ impl RulesTxn {
                             );
                         }
                     }
+                    casts.insert(*id, (record.turn, cast.spell.object));
                     id.0 < rules.next_stack_id
                         && cast.spell.zone == Zone::Stack
                         && cast.spell.controller == record.player
+                        && rules.original_seating.contains(&record.player)
                         && valid_player(cast.active)
+                        && (cast.announcement_sha256.is_none() || self.has_frozen_cast(*id))
                         && !cast.mana_value.is_negative()
                         && cast.spent.values().all(|value| !value.is_negative())
                         && {
@@ -314,12 +359,33 @@ impl RulesTxn {
                             from,
                             to,
                             appearance,
+                            completed_cast,
                         } if (from == &Some(Zone::Battlefield))
                             != (to == &Some(Zone::Battlefield))
                             && appearance.zone == Zone::Battlefield
                             && appearance.controller == record.player =>
                         {
                             self.validate_history_appearance(appearance, record.turn)?;
+                            if let Some(stack_id) = completed_cast {
+                                let valid = *from == Some(Zone::Stack)
+                                    && *to == Some(Zone::Battlefield)
+                                    && casts.get(stack_id).is_some_and(|&(cast_turn, spell)| {
+                                        cast_turn == record.turn
+                                            && spell.zip(appearance.object).is_some_and(
+                                                |(spell, entrant)| {
+                                                    spell.card == entrant.card
+                                                        && spell.incarnation.checked_add(1)
+                                                            == Some(entrant.incarnation)
+                                                },
+                                            )
+                                    })
+                                    && completed.insert(*stack_id);
+                                if !valid {
+                                    return Err(
+                                        "snapshot history completed cast movement invariant".into(),
+                                    );
+                                }
+                            }
                             0
                         }
                         HistoryFact::Damaged { source, amount, .. } if positive(amount) => {
@@ -450,6 +516,7 @@ impl RulesTxn {
             } else {
                 vec![]
             },
+            announcement_sha256: None,
             spend_triggers: vec![],
         })
     }
@@ -466,6 +533,23 @@ impl RulesTxn {
             }
             // CR 903.8: the game summary and the tax use the same keyed facts.
             return Ok(rules.commanders.casts_from_command(context.controller));
+        }
+
+        // CR 702.33d, 707.10: a copy inherits the decisions about
+        // additional and alternative costs. This lookup answers only a
+        // cost-choice query. No copy has a cast or actual mana receipt.
+        if let Some(identity) = query.paid_identity()
+            && *query == HistoryQuery::paid_cost(identity)
+            && let Some(entry) = context.cast.and_then(|id| self.entry(id).ok())
+            && self.is_spell_copy(entry)
+        {
+            return Ok(i64::from(
+                entry
+                    .selected_additional_costs
+                    .as_ref()
+                    .is_some_and(|costs| costs.iter().any(|cost| cost == identity)),
+            )
+            .into());
         }
 
         let staged;
@@ -615,6 +699,7 @@ impl RulesTxn {
                     from: prior,
                     to: current,
                     appearance,
+                    ..
                 },
             ) => {
                 zone_matches(*from, *prior, actor)

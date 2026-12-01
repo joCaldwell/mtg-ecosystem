@@ -916,7 +916,7 @@ fn resolved_continuous_bolt_policy_targets_an_animated_land() {
     };
     assert!(decision.index(&offered).is_some());
     assert_eq!(
-        query::matches_target_domain(&query::in_view(view, forest), view.viewer, specs[0].domain),
+        query::matches_target_domain(&query::in_view(view, forest), view.viewer, &specs[0].domain),
         Tri::Yes
     );
     let answer = Strategy::new(&g.prepared.catalog, Policy::Develop, [0; 4])

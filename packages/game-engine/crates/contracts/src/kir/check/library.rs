@@ -49,7 +49,7 @@ impl Walk<'_, '_> {
             target.filter.is_some()
                 && matches!(
                     target.domain,
-                    TargetDomain::BattlefieldPermanent | TargetDomain::StackSpell
+                    TargetDomain::BattlefieldPermanent | TargetDomain::Stack { .. }
                 )
         })
     }

@@ -181,12 +181,12 @@ impl RulesTxn {
     }
     pub(crate) fn eligible_players(
         &self,
-        domain: TargetDomain,
+        domain: &TargetDomain,
         controller: PlayerId,
     ) -> Vec<PlayerId> {
         self.live_players()
             .into_iter()
-            .filter(|p| domain == TargetDomain::AnyPlayer || *p != controller)
+            .filter(|p| domain == &TargetDomain::AnyPlayer || *p != controller)
             .collect()
     }
     pub(super) fn player_target_legal(
@@ -201,7 +201,7 @@ impl RulesTxn {
                     spec.domain,
                     TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
                 ) && self
-                    .eligible_players(spec.domain, entry.controller)
+                    .eligible_players(&spec.domain, entry.controller)
                     .contains(&player)
             })
         })
@@ -532,7 +532,7 @@ impl RulesTxn {
     ) -> Result<TargetEntity, String> {
         let index = slot as usize;
         let spec = self.program_for(spell)?.targets.get(index);
-        let target = match spec.map(|spec| spec.domain) {
+        let target = match spec.map(|spec| &spec.domain) {
             Some(TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker) => *self
                 .bound_damage_target(spell, index)
                 .ok_or("missing damage binding")?,
@@ -541,7 +541,7 @@ impl RulesTxn {
                     .player_targets
                     .get(index)
                     .ok_or("missing opponent damage binding")?;
-                if (domain == TargetDomain::OpponentPlayer && player == spell.controller)
+                if (domain == &TargetDomain::OpponentPlayer && player == spell.controller)
                     || player.0 >= 4
                 {
                     return Err("invalid announced opponent damage binding".into());

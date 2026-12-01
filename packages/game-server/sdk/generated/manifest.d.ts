@@ -969,6 +969,7 @@ export type Node =
  */
 export type Verb =
   | {
+      copier: PlayerExpr;
       count: Amount;
       may_retarget: boolean;
       verb: "copy_spell";
@@ -2063,9 +2064,6 @@ export type TargetDomain =
       | "own_graveyard_creature_card"
       | "own_graveyard_card"
       | "opponent_player"
-      | "stack_spell"
-      | "controlled_creature_spell"
-      | "stack_activated_or_triggered_ability"
       | "player_or_planeswalker"
       | "any_player"
     )
@@ -2081,7 +2079,25 @@ export type TargetDomain =
         opponents_only: boolean;
       };
     }
+  | {
+      stack: {
+        classes: StackTargetClass[];
+        /**
+         * A restriction on the spell alternative (CR 115.1, 202.3).
+         * Ability alternatives have no spell characteristics.
+         */
+        predicate?: Pred | null;
+      };
+    }
   | "any_damage_target";
+/**
+ * CR 112.1, 113.1c, 115.1: the sorts of objects that may be targets on the
+ * stack. An activated mana ability never becomes a stack object (CR 605.3b).
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "StackTargetClass".
+ */
+export type StackTargetClass = "spell" | "activated_ability" | "triggered_ability";
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "CreaturePowerFilter".
@@ -2975,10 +2991,6 @@ export interface SpellProgram {
   functioning_zone: FunctioningZone;
   instructions: Instruction[];
   optional_additional_costs?: OptionalAdditionalManaCost[];
-  /**
-   * CR 115.1d, 601.2c: the sole announced battlefield occurrence may be omitted.
-   */
-  optional_target?: boolean;
   resolution: SpellResolution;
   targets: TargetSpec[];
   timing: SpellTiming;
@@ -3206,12 +3218,29 @@ export interface PermanentCompletion {
  * via the `definition` "TargetSpec".
  */
 export interface TargetSpec {
+  announcement?: TargetAnnouncement;
   chooser: Chooser;
   domain: TargetDomain;
   filter?: PermanentFilter | null;
   selection_id: string;
   slot: number;
   stage: EvaluationStage;
+}
+/**
+ * Additional constraints on the choice ordered by CR 601.2c (CR 115.3).
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "TargetAnnouncement".
+ */
+export interface TargetAnnouncement {
+  /**
+   * Earlier slots that "other" requires to name distinct objects (CR 115.3).
+   */
+  distinct_from?: number[];
+  /**
+   * "Up to one" allows the slot to be left empty (CR 601.2c).
+   */
+  optional?: boolean;
 }
 /**
  * Finite CR 115 filters; an empty type set means any permanent. Types are

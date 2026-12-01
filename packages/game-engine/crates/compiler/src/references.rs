@@ -34,6 +34,8 @@ struct Held {
     path: String,
     /// The account's answer, for an object or player node it resolved.
     answer: Option<Resolved>,
+    /// CR 115.3: the account slot an "another target" qualifier excludes.
+    distinct_target: Option<i64>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -108,12 +110,23 @@ pub(crate) fn install(ability: &ast::Ability, refs: &[RefEntry]) -> Installed {
             }),
             Node::Amount(_) => None,
         };
+        let distinct_target = if let Node::Object(ast::ObjectRef::Target(target)) = node
+            && target.selection_id.is_some()
+            && target.filter.other == Some(true)
+            && let Some(RefEntry::Ref(entry)) = by_path.get(format!("{path}/filter/other").as_str())
+            && let ResolvedRef::Target(prior) = entry.r#ref.as_ref()
+        {
+            Some(prior.slot)
+        } else {
+            None
+        };
         table.nodes.insert(
             node.address(),
             Held {
                 node: node.owned(),
                 path: path.to_owned(),
                 answer,
+                distinct_target,
             },
         );
     });
@@ -134,6 +147,15 @@ pub(crate) fn install(ability: &ast::Ability, refs: &[RefEntry]) -> Installed {
 /// The account's entry for an object node of the block lowering now.
 pub(crate) fn object(node: &ast::ObjectRef) -> Option<Resolved> {
     lookup(Node::Object(node))
+}
+
+pub(crate) fn distinct_target(node: &ast::ObjectRef) -> Option<String> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let table = block.as_ref()?;
+        let slot = table.held(Node::Object(node))?.distinct_target?;
+        table.selections.get(&slot).cloned()
+    })
 }
 
 /// The account's entry for a player node of the block lowering now.
@@ -170,10 +192,12 @@ pub(crate) fn copied(original: &ast::Effect, copy: &ast::Effect) {
             let Some(held) = table.held(*from) else {
                 return;
             };
+            let unchanged = from.equals(at);
             let held = Held {
                 node: at.owned(),
                 path: held.path.clone(),
-                answer: held.answer.clone().filter(|_| from.equals(at)),
+                answer: held.answer.clone().filter(|_| unchanged),
+                distinct_target: held.distinct_target.filter(|_| unchanged),
             };
             table.nodes.insert(at.address(), held);
         });

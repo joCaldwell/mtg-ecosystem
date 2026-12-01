@@ -376,12 +376,7 @@ impl Walk<'_, '_> {
                 | Ref::BoundVar { .. }
                 | Ref::CostResult { .. } => {}
                 Ref::Target { slot }
-                    if !matches!(
-                        self.domain(*slot)?,
-                        TargetDomain::StackSpell
-                            | TargetDomain::ControlledCreatureSpell
-                            | TargetDomain::StackActivatedOrTriggeredAbility
-                    ) => {}
+                    if !matches!(self.domain(*slot)?, TargetDomain::Stack { .. }) => {}
                 _ => return unaudited("player relation without object facts"),
             }
         }
@@ -397,7 +392,7 @@ impl Walk<'_, '_> {
         // CR 121.2: the old lowering emitted two single draws for a fixed
         // count of two. The sequence still commits each attempt on its own.
         if let Some(fixed) = amount.as_fixed() {
-            let target = self.player_target(player)? == Some(TargetDomain::AnyPlayer);
+            let target = self.player_target(player)? == Some(&TargetDomain::AnyPlayer);
             match verb {
                 EvaluatedVerb::Draw if amount.is_reviewed_fixed_draw() => {
                     if player.is_you() {
@@ -434,7 +429,7 @@ impl Walk<'_, '_> {
             Ref::Source | Ref::BoundVar { .. } => {}
             Ref::Target { slot } if self.creature_target(*slot)? => {}
             Ref::Target { slot }
-                if self.domain(*slot)? == TargetDomain::ControlledBattlefieldCreature => {}
+                if self.domain(*slot)? == &TargetDomain::ControlledBattlefieldCreature => {}
             Ref::EventObject { .. } => {
                 // An entry can name a noncreature. Only a creature predicate
                 // proves a power read of the entering object.
@@ -649,7 +644,7 @@ impl Walk<'_, '_> {
             if let SetExpr::One {
                 object: Ref::Target { slot },
             } = on
-                && (self.domain(*slot)? == TargetDomain::ControlledBattlefieldCreature
+                && (self.domain(*slot)? == &TargetDomain::ControlledBattlefieldCreature
                     || self.creature_target(*slot)?)
             {
                 return Ok(Tiers::HOSTING);

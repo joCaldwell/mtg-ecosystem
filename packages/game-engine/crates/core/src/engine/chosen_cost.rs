@@ -540,7 +540,7 @@ impl RulesTxn {
         cost: &ChosenObjectCost,
         stage: &Frame,
     ) -> Result<(), String> {
-        let target = self.program_for(entry)?.targets.first().map(|t| t.domain);
+        let target = self.program_for(entry)?.targets.first().map(|t| &t.domain);
         let valid = match stage {
             Frame::Targets { cast } => {
                 cast.spending.is_none()
@@ -555,7 +555,7 @@ impl RulesTxn {
                     )
             }
             Frame::EntityTargets { cast } => {
-                cast.spending.is_none() && target == Some(TargetDomain::AnyDamageTarget)
+                cast.spending.is_none() && target == Some(&TargetDomain::AnyDamageTarget)
             }
             Frame::Mana { cast } | Frame::SpendMana { cast } => {
                 cost.mana.is_some() && cast.spending.is_none()

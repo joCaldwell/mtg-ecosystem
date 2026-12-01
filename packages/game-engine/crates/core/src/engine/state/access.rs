@@ -2,6 +2,30 @@
 //! the stack top and its program, and the retained-history charge.
 use crate::engine::*;
 
+pub(in crate::engine) fn spell_program<'a>(
+    definition: &'a Definition,
+    mode_mask: Option<u8>,
+    costs: Option<&[String]>,
+) -> Result<&'a SpellProgram, String> {
+    if let Some(mask) = mode_mask {
+        return definition
+            .modal_spell
+            .as_ref()
+            .and_then(|modal| modal.selections.get(&mask))
+            .ok_or_else(|| "missing selected spell program".into());
+    }
+    if let Some(alternate) = &definition.alternative_spell
+        && let Some(cost) = &definition.alternative_cost
+        && costs.is_some_and(|selected| selected.contains(&cost.identity))
+    {
+        return Ok(alternate);
+    }
+    definition
+        .spell
+        .as_ref()
+        .ok_or_else(|| "missing spell program".into())
+}
+
 impl RulesTxn {
     pub(crate) fn history_charge(&self) -> Result<usize, String> {
         // Charge actual retained allocations, independently of trace mode.
@@ -133,25 +157,11 @@ impl RulesTxn {
         }
         let definition = self.stack_definition(stack)?;
         match &stack.kind {
-            StackKind::Spell => {
-                if let Some(mask) = stack.mode_mask {
-                    return definition
-                        .modal_spell
-                        .as_ref()
-                        .and_then(|modal| modal.selections.get(&mask))
-                        .ok_or_else(|| "missing selected spell program".into());
-                }
-                if let Some(alternate) = &definition.alternative_spell
-                    && let Some(cost) = &definition.alternative_cost
-                    && stack
-                        .selected_additional_costs
-                        .as_ref()
-                        .is_some_and(|selected| selected.contains(&cost.identity))
-                {
-                    return Ok(alternate);
-                }
-                Ok(definition.spell.as_ref().ok_or("missing spell program")?)
-            }
+            StackKind::Spell => Ok(spell_program(
+                definition,
+                stack.mode_mask,
+                stack.selected_additional_costs.as_deref(),
+            )?),
             StackKind::Triggered { ability, .. } => match *ability {
                 EffectiveTriggerAbility::Followup { creator } => {
                     Ok(self.resolution_trigger_program(creator)?)

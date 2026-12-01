@@ -4,6 +4,7 @@
 use super::*;
 
 mod access;
+pub(in crate::engine) use access::spell_program;
 mod error;
 mod model;
 mod objects;

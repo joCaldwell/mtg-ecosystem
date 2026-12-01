@@ -245,11 +245,15 @@ impl RulesTxn {
                             return Ok(());
                         }
                     }
-                    if skipped_leaf
-                        || (program.optional_target
-                            && frame.legal_targets.is_empty()
-                            && !mtg_contracts::kir::target_slots(node).is_empty())
-                    {
+                    let skipped_optional = program.target_group().is_none()
+                        && mtg_contracts::kir::target_slots(node).iter().any(|&slot| {
+                            program
+                                .targets
+                                .get(slot as usize)
+                                .is_some_and(|spec| spec.announcement.optional)
+                                && frame.legal_targets.get(slot as usize) != Some(&true)
+                        });
+                    if skipped_leaf || skipped_optional {
                         self.finish_instruction(
                             frame,
                             InstructionOutcome::Effect { actual: None },

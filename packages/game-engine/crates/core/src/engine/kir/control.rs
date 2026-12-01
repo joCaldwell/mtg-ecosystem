@@ -863,9 +863,11 @@ impl RulesTxn {
                     && depth < self.state.rules.frames.len() =>
             {
                 self.validate_step_results(task)?;
+                let instruction = &self.program_for(self.entry(root.stack_id)?)?.instructions
+                    [root.cursor as usize];
                 for outcome in outcomes {
-                    self.validate_library_reorder_outcome(self.kernel_root()?, None, outcome)?;
-                    self.validate_counter_outcome(root, outcome)?;
+                    self.validate_library_reorder_outcome(root, None, outcome)?;
+                    self.validate_counter_outcome(root, instruction, outcome)?;
                 }
                 Ok(())
             }
@@ -1417,6 +1419,10 @@ impl RulesTxn {
                     }
                 }
             }
+            Node::Do(Verb::CopySpell { .. }) => {
+                let frame = self.begin_evaluated_procedure(task)?;
+                self.begin_spell_copies(frame)?;
+            }
             Node::Do(verb) if verb.is_evaluated() => {
                 self.evaluate_step(task, verb, block)?;
             }
@@ -1484,6 +1490,12 @@ impl RulesTxn {
                 what: SetExpr::LiveResult { .. },
                 ..
             }) => false,
+            Node::Do(Verb::CopySpell { what, copier, .. }) => {
+                self.control_players(task, copier)?
+                    .into_iter()
+                    .any(|player| self.is_live(player))
+                    && self.copy_operand_present(self.kernel_root()?, *what)?
+            }
             Node::Do(verb) if verb.is_evaluated() => self.evaluated_performable(task, verb)?,
             // Composition admits optional bodies of the verbs above only
             // (`compose::control::decided`); nested control decides its own

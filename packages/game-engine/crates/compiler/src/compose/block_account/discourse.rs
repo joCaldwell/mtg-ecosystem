@@ -741,9 +741,52 @@ impl Walker<'_> {
         Ok(())
     }
 
-    /// CR 201.5: "other"/"another" in a permanent's ability excludes the
-    /// permanent itself.
+    /// CR 115.3: "another target" can exclude an earlier target occurrence.
+    /// CR 201.5: in a permanent's ability "another" can exclude the source.
     pub(super) fn other(&mut self, parent: &str, path: &str) -> Proof<()> {
+        if let Some(object) = parent.strip_suffix("/filter")
+            && matches!(self.paths.object(object), Some(ast::ObjectRef::Target(_)))
+            && let Some(own) = self.paths.selection_id(object)
+        {
+            let mut prior: Vec<_> = self
+                .out
+                .iter()
+                .filter_map(|entry| {
+                    let RefEntry::Ref(row) = entry else {
+                        return None;
+                    };
+                    let at = &row.path;
+                    match row.r#ref.as_ref() {
+                        ResolvedRef::Target(target)
+                            if self.permanent_targets.contains(&target.slot)
+                                && matches!(
+                                    self.paths.object(at),
+                                    Some(ast::ObjectRef::Target(_))
+                                )
+                                && self.paths.selection_id(at).is_some_and(|id| id != own)
+                                && in_scope(at, path)
+                                && step_of(at).is_some_and(|step| {
+                                    after(step, path)
+                                        && (step_of(path) != Some(step) || self.unordered == 0)
+                                }) =>
+                        {
+                            Some(target.slot)
+                        }
+                        _ => None,
+                    }
+                })
+                .collect();
+            prior.sort_unstable();
+            prior.dedup();
+            match prior.as_slice() {
+                [slot] => {
+                    self.refer(path.to_owned(), target_ref(*slot));
+                    return Ok(());
+                }
+                [] => {}
+                _ => return Err(no("other:ambiguous-target")),
+            }
+        }
         if self.kind == "spell"
             || !self.permanent
             || self.mentioned

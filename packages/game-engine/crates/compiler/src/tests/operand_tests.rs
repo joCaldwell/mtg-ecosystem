@@ -116,7 +116,7 @@ fn target_occurrences_name_their_qualifier() {
         &target(json!({"upTo":true})),
     )
     .unwrap();
-    assert!(optional.optional_target);
+    assert!(optional.has_optional_targets());
     let mut controlled = program();
     bind_creature_target(
         &mut controlled,
@@ -327,7 +327,7 @@ fn counted_target_groups_lower_one_leaf_per_member_and_step() {
     )
     .unwrap();
     assert_eq!(p.target_group(), Some(2));
-    assert!(!p.optional_target);
+    assert!(!p.has_optional_targets());
     let slots: Vec<_> = p
         .instructions
         .iter()

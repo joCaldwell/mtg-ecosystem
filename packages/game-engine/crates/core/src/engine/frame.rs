@@ -423,9 +423,17 @@ impl RulesTxn {
             return;
         }
         let frame = &rules.frame;
-        rules
-            .detached
-            .retain(|id, _| frame.holds(&rules.frames, *id));
+        let mut frozen_casts = Vec::new();
+        rules.detached.retain(|id, entry| {
+            if frame.holds(&rules.frames, *id) {
+                return true;
+            }
+            frozen_casts.extend(entry.kind.frozen_cast());
+            false
+        });
+        for cast in frozen_casts {
+            self.retire_frozen_cast(cast);
+        }
     }
 }
 

@@ -342,7 +342,7 @@ pub(super) fn shuffle_into(
                 }
                 _ => return Err(reject()),
             };
-            if cx.program.optional_target {
+            if cx.program.has_optional_targets() {
                 return Err(reject());
             }
             SetExpr::target(slot)

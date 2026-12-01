@@ -84,17 +84,9 @@ pub(super) fn fight(
 
 fn fighter(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<kir::Ref, Failure> {
     match object {
-        ast::ObjectRef::Target(target) => {
-            // CR 102.3: in these free-for-all profiles every other player is
-            // an opponent. Both forms use the same live controller predicate.
-            let mut target = target.clone();
-            if target.filter.control == Some(ast::ObjectFilterControl::NotYou) {
-                target.filter.control = Some(ast::ObjectFilterControl::Opponent);
-            }
-            Ok(kir::Ref::Target {
-                slot: bind_creature_target(cx.program, cx.slots, &ast::ObjectRef::Target(target))?,
-            })
-        }
+        ast::ObjectRef::Target(_) => Ok(kir::Ref::Target {
+            slot: bind_creature_target(cx.program, cx.slots, object)?,
+        }),
         ast::ObjectRef::SelfObject(_) if cx.context != Context::Spell => Ok(kir::Ref::Source),
         ast::ObjectRef::This(this) if this.noun == "creature" && cx.context != Context::Spell => {
             Ok(kir::Ref::Source)

@@ -158,7 +158,7 @@ impl RulesTxn {
                     draft.controller,
                     Some(*draft.source),
                     None,
-                    (None, None),
+                    None,
                     (
                         TriggerOccurrenceId::Target(TargetOccurrenceId { targeting: id }),
                         draft.witness,

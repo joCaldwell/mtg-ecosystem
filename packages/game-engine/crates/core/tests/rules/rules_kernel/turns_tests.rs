@@ -1102,7 +1102,6 @@ fn flash_end_step_draw() {
             timing: SpellTiming::Instant,
             resolution: SpellResolution::Instructions,
             functioning_zone: FunctioningZone::Stack,
-            optional_target: false,
             variable_target_count: None,
             targets: vec![],
             instructions: vec![Instruction::act(

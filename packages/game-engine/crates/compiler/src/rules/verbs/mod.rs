@@ -9,6 +9,7 @@ use crate::step_shape::{PlainMove, is_evaluated, plain_move, reads_x};
 pub(crate) mod card_result;
 mod combat;
 mod continuous;
+mod copy_spell;
 mod counter;
 mod counters;
 mod damage;
@@ -747,7 +748,7 @@ pub(crate) fn append_spell_effects(
         } else {
             bind_permanent_target(program, slots, object)?;
         }
-        if program.optional_target {
+        if program.has_optional_targets() {
             return Err(reject());
         }
         sentences.next();
@@ -1318,6 +1319,13 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             reads_only(s, &["prevention", "duration"])?;
             prevention::lower(cx, &e.prevention, required(name, &e.duration)?)
         }
+        E::CopyStackObject(e) => {
+            reads_only(
+                s,
+                &["what", "who", "count", "retarget", "optional", "decidedBy"],
+            )?;
+            copy_spell::lower(cx, e)
+        }
         E::Counter(e) => {
             reads_only(s, &["what"])?;
             counter::lower(cx, &e.what)
@@ -1420,7 +1428,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::LookTopMayRevealForMana(_)
         | E::FightEachOther(_)
         | E::Modal(_)
-        | E::CopyStackObject(_)
         | E::CopyCard(_)
         | E::ChooseNewTargets(_)
         | E::ChangeTargets(_)

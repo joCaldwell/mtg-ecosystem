@@ -397,6 +397,17 @@ pub(super) fn verify(
             }
             _ => targets,
         };
+        // CR 115.3: a relative target qualifier is bound through the
+        // excluding slot's announcement rule.
+        if let Some(subject) = path.strip_suffix("/filter/other")
+            && u32::try_from(target.slot).is_ok_and(|prior| {
+                paths
+                    .announced(subject, targets)
+                    .is_some_and(|slot| slot.announcement.distinct_from.contains(&prior))
+            })
+        {
+            continue;
+        }
         // CR 608.2c: an anaphor the account resolved to its slot `k` names
         // the occurrence the account announced as `k` in the same scope;
         // that occurrence's selection must be announced at `k`.
@@ -474,6 +485,7 @@ mod tests {
             chooser: Chooser::Controller,
             stage: EvaluationStage::Announcement,
             domain: TargetDomain::AnyDamageTarget,
+            announcement: Default::default(),
             filter: None,
         };
         let outer_target = [slot("line:0:6")];
@@ -532,6 +544,7 @@ mod tests {
             chooser: Chooser::Controller,
             stage: EvaluationStage::Announcement,
             domain: TargetDomain::AnyPlayer,
+            announcement: Default::default(),
             filter: None,
         };
         let owner = "/effects/0/bindings/0/value/of/zone/owner";

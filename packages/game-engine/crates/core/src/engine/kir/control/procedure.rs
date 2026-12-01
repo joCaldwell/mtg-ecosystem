@@ -64,6 +64,14 @@ impl RulesTxn {
         self.return_kernel(resume)
     }
 
+    pub(in crate::engine) fn procedure_player(
+        &self,
+        link: FrameLink,
+        expression: &PlayerExpr,
+    ) -> Result<Option<PlayerId>, String> {
+        self.chooser(self.procedure_task(link)?, expression)
+    }
+
     pub(super) fn procedure_child(&self, depth: usize, verb: &Verb) -> bool {
         let next = self
             .state
@@ -72,6 +80,13 @@ impl RulesTxn {
             .get(depth + 1)
             .unwrap_or(&self.state.rules.frame);
         let frame = match (next, verb) {
+            (
+                Frame::ResolutionChoice {
+                    frame,
+                    choice: ResolutionChoice::CopyTargets { .. },
+                },
+                Verb::CopySpell { .. },
+            ) => frame,
             (Frame::SettleBatch { batch }, Verb::Destroy { .. }) => {
                 let BatchCompletion::Instruction { frame } = &batch.completion else {
                     return false;

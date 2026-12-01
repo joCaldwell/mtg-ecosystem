@@ -897,13 +897,9 @@ impl RulesTxn {
             return self.spell_announcement_frame(cast);
         }
         let program = self.program_for(stack)?;
-        Ok(match program.targets.first().map(|target| target.domain) {
+        Ok(match program.targets.first().map(|target| &target.domain) {
             None => self.announcement_mana_frame(cast)?,
-            Some(
-                TargetDomain::StackSpell
-                | TargetDomain::ControlledCreatureSpell
-                | TargetDomain::StackActivatedOrTriggeredAbility,
-            ) => Frame::StackTargets { cast },
+            Some(TargetDomain::Stack { .. }) => Frame::StackTargets { cast },
 
             Some(TargetDomain::PlayerGraveyardCards { .. }) => {
                 return Err("dependent targets need their player".into());
