@@ -14,7 +14,7 @@ static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
     source_labels: None,
     x_mana_cost: false,
     flashback: None,
-    graveyard_payment: None,
+    graveyard_costs: vec![],
     alternative_cost: None,
     alternative_spell: None,
     face_down: None,

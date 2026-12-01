@@ -1134,10 +1134,7 @@ fn abort_after_counter_payment_discards_publication() {
         ));
         assert!(matches!(
             ready.state.rules.frame,
-            Frame::Payment {
-                activation: None,
-                ..
-            }
+            Frame::Payment { order: None, .. }
         ));
         assert_recoverable((&ready).into());
 

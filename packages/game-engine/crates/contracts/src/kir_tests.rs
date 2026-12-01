@@ -1542,7 +1542,7 @@ fn a_definition_earns_the_meet_over_its_surfaces_and_execution() {
         condition: TriggerCondition::on(EventPattern::self_enters()),
         program: crate::SpellProgram {
             optional_additional_costs: vec![],
-            additional_sacrifice: None,
+            additional_costs: vec![],
             timing: crate::SpellTiming::Instant,
             resolution: crate::SpellResolution::Instructions,
             functioning_zone: crate::FunctioningZone::Stack,

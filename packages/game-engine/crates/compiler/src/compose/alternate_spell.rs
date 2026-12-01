@@ -17,7 +17,7 @@ pub(super) fn replace_target_with_each(definition: &Definition) -> Result<SpellP
                 && definition.characteristics.hybrid_mana.is_empty()
                 && !program.has_optional_targets()
                 && program.variable_target_count().is_none()
-                && program.additional_sacrifice.is_none()
+                && program.additional_costs.is_empty()
         })
         .ok_or_else(gap)?;
     let [target] = base.targets.as_slice() else {

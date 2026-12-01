@@ -40,13 +40,16 @@ impl RulesTxn {
 }
 impl Game {
     pub(crate) fn read_snapshot(prepared: Prepared, json: &str) -> Result<(Self, String), String> {
-        Self::admit_decoded_snapshot(prepared, strict_read(json)?)
+        Self::admit_decoded_snapshot(prepared, strict_read_for_build(json, build_id())?)
     }
     pub(crate) fn read_snapshot_from_reader<R: std::io::Read + std::io::Seek>(
         prepared: Prepared,
         source: &mut R,
     ) -> Result<(Self, String), String> {
-        Self::admit_decoded_snapshot(prepared, strict_read_seekable(source)?)
+        Self::admit_decoded_snapshot(
+            prepared,
+            strict_read_seekable_for_build(source, build_id())?,
+        )
     }
     // Exactly one typed verification body for string and seekable input. No
     // RulesTxn is returned before unchanged identity/hash/invariant checks pass.

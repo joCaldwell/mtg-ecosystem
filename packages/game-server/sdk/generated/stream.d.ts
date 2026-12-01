@@ -3540,7 +3540,10 @@ export interface ManaRequirement {
  * via the `definition` "SpellProgram".
  */
 export interface SpellProgram {
-  additional_sacrifice?: SacrificeFilter | null;
+  /**
+   * CR 601.2f–h: required printed additional costs on every cast.
+   */
+  additional_costs?: CostTerm[];
   functioning_zone: FunctioningZone;
   instructions: Instruction[];
   optional_additional_costs?: OptionalAdditionalManaCost[];

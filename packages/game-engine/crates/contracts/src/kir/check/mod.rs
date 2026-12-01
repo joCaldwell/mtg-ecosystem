@@ -296,7 +296,7 @@ fn resolution_trigger_body(program: &SpellProgram) -> Result<&Node, KirError> {
         || program.functioning_zone != FunctioningZone::Stack
         || !program.optional_additional_costs.is_empty()
         || program.has_optional_targets()
-        || program.additional_sacrifice.is_some()
+        || !program.additional_costs.is_empty()
     {
         return unaudited("resolution trigger program shell");
     }

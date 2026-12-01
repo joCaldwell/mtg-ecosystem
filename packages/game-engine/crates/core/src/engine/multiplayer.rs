@@ -547,7 +547,7 @@ impl RulesTxn {
         }
         self.revalidate_sacrifice_departure()?;
         self.revalidate_chosen_cost_departure()?;
-        self.revalidate_activation_order_departure()?;
+        self.revalidate_payment_order_departure()?;
         self.revalidate_face_up_departure()?;
         self.revalidate_attack_payment_departure()?;
         // A departure can invalidate a pending mode, priority cast or mana
@@ -562,10 +562,7 @@ impl RulesTxn {
                 | Frame::Mana { .. }
                 | Frame::SacrificeCost { .. }
                 | Frame::ChosenObjectCost { .. }
-                | Frame::Payment {
-                    activation: Some(_),
-                    ..
-                }
+                | Frame::Payment { order: Some(_), .. }
                 | Frame::SpendMana { .. }
                 | Frame::ManaAbility { .. }
                 | Frame::ManaSourceChoice { .. }

@@ -1,0 +1,13 @@
+{
+  "native_source": "624c6d33eecb3b6da3443f4a9da85195cf6617d9",
+  "sdk_source": "624c6d33eecb3b6da3443f4a9da85195cf6617d9",
+  "fixture_protocol_schema_sha256": "04eeca3a0325465089ec04b1819ce8c39bd14455b4a28a981b177f3f699a8d63",
+  "integration_native_source": "c0071d87ca460fdb64c316c98829d6859a87b436",
+  "protocol_schema_sha256": "3139c5758424e6a70e4d490494330755bea1ada6a3b93a902b818ca63995d23e",
+  "presentation_schema_sha256": "a7045da3459cd5b6a126ca804ea22716062c63ce3127017bb5f3637c840231a6",
+  "presentation_declaration_sha256": "42220896dbbfad808e3ec897621257d3481fc70cd30863ff25e07572aa6187e7",
+  "generator": "json-schema-to-typescript@16.0.0",
+  "observation_version": 119,
+  "shape": "pick",
+  "sdk_browser_manifest_sha256": "47446c7f144a5d93b5ded51734c6e185552596d9800247c870be2c0db9fa8d46"
+}

@@ -160,6 +160,34 @@ fn flashback_sacrifice_selects_three_controlled_creatures_after_its_target() {
 }
 
 #[test]
+fn dread_return_rejects_when_only_two_controlled_creatures_can_pay() {
+    let mut g = Game::new(
+        fixture(&[RETURN])
+            .card("Dread Return", 0, 0, graveyard(0))
+            .card("Colossal Dreadmaw", 0, 0, graveyard(0))
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .prepare(),
+    );
+    let card = Driver::object(&g, 0);
+    assert!(!actions(&mut g).contains(&Action::Cast { card }));
+    assert_recoverable((&g).into());
+}
+
+#[test]
+fn jump_start_discard_cannot_be_declared_on_a_flashback_route() {
+    let mtg_compiler::CompileResult::Lowered { mut definition } = mtg_witness::compile_pinned(IDEA)
+    else {
+        panic!("Radical Idea lowers");
+    };
+    assert!(definition.has_graveyard_discard());
+    definition.flashback = Some(definition.characteristics.mana_cost.clone());
+    assert!(!definition.has_graveyard_discard());
+    assert!(definition_tiers(&definition).is_err());
+}
+
+#[test]
 fn flashback_sacrifice_uses_the_printed_land_subtype_without_paying_printed_mana() {
     let b = fixture(&[DART])
         .card("Lava Dart", 0, 0, graveyard(0))
@@ -182,6 +210,11 @@ fn flashback_sacrifice_uses_the_printed_land_subtype_without_paying_printed_mana
     let d = expect(&mut g, 0, Reason::SacrificeCost);
     assert_eq!(offered_objects(&d), [mountain]);
     Driver::pick_object(&mut g, mountain);
+    expect(&mut g, 0, Reason::Priority);
+    let paid = g.state.rules.stack.last().unwrap();
+    assert!(paid.sacrificed.is_none());
+    assert_eq!(paid.sacrificed_set, [mountain]);
+    checked(&g);
     let opponent = life(&g, 1);
     settle(&mut g);
     assert_eq!(zone(&g, 0), Some(Zone::Exile));

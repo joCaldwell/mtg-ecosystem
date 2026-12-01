@@ -193,7 +193,7 @@ fn removal_target(i: &I) -> Option<u32> {
 }
 fn reactive_program(p: &SpellProgram) -> bool {
     blocking_pump_program(p)
-        || p.additional_sacrifice.is_some()
+        || !p.additional_costs.is_empty()
         || p.instructions.iter().any(|i| {
             matches!(scored_wipe(i), Some(SetExpr::Matching {
                 zone: kir::ZoneExpr::Battlefield,
@@ -215,7 +215,7 @@ fn tapped_destroy_program(d: &Definition, p: &SpellProgram) -> bool {
         CardKind::Instant | CardKind::Sorcery
     ) && d.spell.as_ref() == Some(p)
         && p.resolution == SpellResolution::Instructions
-        && p.additional_sacrifice.is_none()
+        && p.additional_costs.is_empty()
         && !p.targets.is_empty()
         && p.targets.iter().all(|t| {
             t.domain == TargetDomain::BattlefieldPermanent
@@ -237,7 +237,7 @@ fn defensive_untap_spell(d: &Definition, p: &SpellProgram) -> bool {
         && d.spell.as_ref() == Some(p)
         && p.timing == SpellTiming::Instant
         && p.resolution == SpellResolution::Instructions
-        && p.additional_sacrifice.is_none()
+        && p.additional_costs.is_empty()
         && matches!(
             p.instructions.as_slice(),
             [kernel!(Untap {
@@ -261,7 +261,7 @@ fn tap_source_creature_untap(d: &Definition, p: &SpellProgram) -> bool {
         && p.timing == SpellTiming::Instant
         && p.functioning_zone == FunctioningZone::Stack
         && p.resolution == SpellResolution::Instructions
-        && p.additional_sacrifice.is_none()
+        && p.additional_costs.is_empty()
         && matches!(
             p.instructions.as_slice(),
             [kernel!(Untap {
@@ -299,7 +299,7 @@ fn contains_untap(p: &SpellProgram) -> bool {
 }
 fn activated_permanent_tap_program(d: &Definition, p: &SpellProgram) -> bool {
     d.characteristics.kind == CardKind::Artifact
-        && p.additional_sacrifice.is_none()
+        && p.additional_costs.is_empty()
         && p.timing == SpellTiming::Instant
         && p.resolution == SpellResolution::Instructions
         && p.targets.len() == 1
@@ -1414,9 +1414,9 @@ impl Strategy<'_> {
         {
             return false;
         }
-        if let Some(f) = &p.additional_sacrifice
+        if let Some(cost) = p.printed_sacrifice()
             && !self
-                .sacrifice_objects(v, f)
+                .sacrifice_objects(v, &cost.filter)
                 .iter()
                 .any(|o| self.sacrifice_worthwhile(v, p, o))
         {
@@ -1542,7 +1542,7 @@ impl Strategy<'_> {
                 .ok(),
             // CR 601.2f: use an engine quote for a graveyard cast with
             // nonmana payments, which the engine checks along with the mana.
-            None if graveyard && (d.flashback.is_none() || d.graveyard_payment.is_some()) => {
+            None if graveyard && (d.flashback.is_none() || !d.graveyard_costs.is_empty()) => {
                 return None;
             }
             None if d.static_abilities.iter().any(|a| {
@@ -1590,7 +1590,7 @@ impl Strategy<'_> {
         let unchanged_cost = d.characteristics.hybrid_mana.is_empty()
             && d.spell
                 .as_ref()
-                .is_none_or(|p| p.additional_sacrifice.is_none());
+                .is_none_or(|p| p.additional_costs.is_empty());
         let mut selected_cost = None;
         let (mut cost, choices, mut plan) = match ordinary_cost.and_then(|cost| {
             let (choices, plan) = self.casting_mana_plan(

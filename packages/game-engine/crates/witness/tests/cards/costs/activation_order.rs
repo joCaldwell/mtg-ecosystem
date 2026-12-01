@@ -199,14 +199,14 @@ fn restore_rejects_a_rehashed_order_outside_the_offered_representatives() {
 
     let mut snapshot: Snapshot = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
     let mut frame = serde_json::to_value(&snapshot.state.rules.frame).unwrap();
-    assert_eq!(frame["activation"]["order"], serde_json::json!([0, 1]));
-    frame["activation"]["order"] = serde_json::json!([0, 0]);
+    assert_eq!(frame["order"]["order"], serde_json::json!([0, 1]));
+    frame["order"]["order"] = serde_json::json!([0, 0]);
     snapshot.state.rules.frame = serde_json::from_value(frame).unwrap();
     snapshot.state_sha256 = mtg_contracts::digest(&snapshot.state).unwrap();
     let raw = mtg_contracts::canonical(&snapshot).unwrap();
     assert!(matches!(
         Game::restore(g.prepared.as_ref().clone(), &raw),
-        Err(error) if error.contains("activation cost order was not offered")
+        Err(error) if error.contains("cost order was not offered")
     ));
 }
 
@@ -332,7 +332,7 @@ fn exact_blood_terms_coalesce_equivalent_orders() {
             timing: SpellTiming::Instant,
             resolution: SpellResolution::Instructions,
             optional_additional_costs: vec![],
-            additional_sacrifice: None,
+            additional_costs: vec![],
             variable_target_count: None,
             targets: vec![],
             instructions: vec![Instruction::act(

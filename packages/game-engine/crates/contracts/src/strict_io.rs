@@ -1,6 +1,7 @@
 //! Strict two-pass JSON decoding without retaining an input String or Value.
 use super::*;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
+use std::marker::PhantomData;
 
 const BUFFER: usize = 64 * 1024;
 
@@ -47,9 +48,10 @@ impl<R: Read> Read for CheckedRead<R> {
         Ok(count)
     }
 }
-fn pass<T: de::DeserializeOwned>(
+fn pass<T>(
     source: &mut impl Read,
     max_bytes: u64,
+    seed: impl for<'de> de::DeserializeSeed<'de, Value = T>,
 ) -> Result<(T, JsonByteProof), String> {
     let checked = CheckedRead {
         source,
@@ -60,7 +62,9 @@ fn pass<T: de::DeserializeOwned>(
     let mut buffered = BufReader::with_capacity(BUFFER, checked);
     let value = {
         let mut decoder = serde_json::Deserializer::from_reader(&mut buffered);
-        let value = T::deserialize(&mut decoder).map_err(|error| error.to_string())?;
+        let value = seed
+            .deserialize(&mut decoder)
+            .map_err(|error| error.to_string())?;
         // Includes trailing whitespace to EOF. A second JSON value or any
         // nonwhitespace suffix is rejected rather than left for a caller.
         decoder.end().map_err(|error| error.to_string())?;
@@ -95,10 +99,26 @@ pub fn strict_read_seekable_verified<T: de::DeserializeOwned, R: Read + Seek>(
     source: &mut R,
     max_bytes: u64,
 ) -> Result<(T, JsonByteProof), String> {
+    read_seekable(source, max_bytes, PhantomData::<UniqueJson>)
+}
+
+/// Verify the root build ID during the raw-byte proof, before typed decode.
+pub fn strict_read_seekable_for_build<T: de::DeserializeOwned, R: Read + Seek>(
+    source: &mut R,
+    build: &str,
+) -> Result<T, String> {
+    read_seekable(source, u64::MAX, UniqueJsonVisitor(Some(build))).map(|(typed, _)| typed)
+}
+
+fn read_seekable<T: de::DeserializeOwned>(
+    source: &mut (impl Read + Seek),
+    max_bytes: u64,
+    scan: impl for<'de> de::DeserializeSeed<'de, Value = UniqueJson>,
+) -> Result<(T, JsonByteProof), String> {
     let start = source
         .stream_position()
         .map_err(|error| error.to_string())?;
-    let (_, scanned) = pass::<UniqueJson>(source, max_bytes)?;
+    let (_, scanned) = pass(source, max_bytes, scan)?;
     if source
         .seek(SeekFrom::Start(start))
         .map_err(|error| error.to_string())?
@@ -106,7 +126,7 @@ pub fn strict_read_seekable_verified<T: de::DeserializeOwned, R: Read + Seek>(
     {
         return Err("JSON reader failed to return to its original position".into());
     }
-    let (typed, decoded) = pass::<T>(source, max_bytes)?;
+    let (typed, decoded) = pass(source, max_bytes, PhantomData::<T>)?;
     if scanned != decoded {
         return Err("JSON input changed between duplicate scan and typed decode".into());
     }

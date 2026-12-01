@@ -14,7 +14,6 @@
 //! read shared by more than one instruction, and a cost of more than one
 //! term keep their located rejection.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::GraveyardPayment;
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
@@ -186,6 +185,51 @@ fn fling_deals_the_sacrificed_creatures_last_known_power() {
         resolve(&mut g, quantum, &[]);
         assert_eq!(life(&g, P1), Quantity::from(37));
     }
+}
+
+/// CR 707.10: Twincast inherits the original Fling's paid fact. Its copy
+/// deals 3 damage despite the creature's departure.
+#[test]
+fn copied_fling_keeps_its_original_paid_object() {
+    let twincast = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
+    let mut g = Game::new(
+        board(&[FLING, twincast])
+            .permanent_or_hand("Fling", 0, 0, true)
+            .permanent_or_hand("Twincast", 0, 0, true)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Glorious Anthem", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .prepare(),
+    );
+    let bears = Driver::object(&g, 2);
+    cast_sacrificing(&mut g, 0, Candidate::Player { player: P1 }, &[4, 5], bears);
+    let original = g.state.rules.stack.last().unwrap();
+    let original_id = original.id;
+    let original_fact = original.sacrificed.clone().unwrap();
+    assert_eq!(original_fact.characteristics.power, Some(3.into()));
+
+    cast(&mut g, 1, Candidate::Stack { stack: original_id }, &[6, 7]);
+    for _ in 0..g.live_players().len() {
+        Driver::pass(&mut g);
+    }
+    let retarget = Driver::request(&mut g, 1);
+    assert_eq!(retarget.reason, Reason::ResolveEntityChoice);
+    let answer = retarget
+        .pick_one(&Candidate::Player { player: P0 })
+        .unwrap();
+    g.respond(retarget.player, retarget.id, answer).unwrap();
+    assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
+    let copy = g.state.rules.stack.last().unwrap();
+    assert_ne!(copy.id, original_id);
+    assert!(copy.paid.is_none());
+    assert_eq!(copy.sacrificed.as_ref(), Some(&original_fact));
+    checked(&g);
+    resolve(&mut g, 1, &[]);
+    assert_eq!(life(&g, P0), 37.into());
+    assert_eq!(life(&g, P1), 37.into());
 }
 
 /// Life's Legacy sacrifices Colossal Dreadmaw and draws six cards: the same
@@ -384,13 +428,7 @@ fn a_graveyard_sacrifice_payment_records_no_single_cost_object() {
     };
     let mut fling = *definition;
     assert_eq!(definition_tiers(&fling).unwrap(), Tiers::EXECUTES);
-    let filter = fling
-        .spell
-        .as_ref()
-        .unwrap()
-        .additional_sacrifice
-        .clone()
-        .unwrap();
-    fling.graveyard_payment = Some(GraveyardPayment::Sacrifice { filter, count: 1 });
+    fling.graveyard_costs = fling.spell.as_ref().unwrap().additional_costs.clone();
+    fling.flashback = Some(fling.characteristics.mana_cost.clone());
     assert!(definition_tiers(&fling).is_err());
 }
