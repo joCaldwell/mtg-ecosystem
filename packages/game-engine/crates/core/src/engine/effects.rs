@@ -3214,8 +3214,22 @@ impl RulesTxn {
         })
     }
 
+    /// Every change a continuous static ability of the catalog can make.
+    fn static_change_vocabulary(&self) -> impl Iterator<Item = &Change> {
+        self.prepared
+            .catalog
+            .definitions
+            .iter()
+            .flat_map(|d| &d.static_abilities)
+            .filter_map(|a| match &a.effect {
+                StaticEffect::Continuous { changes, .. } => Some(changes),
+                _ => None,
+            })
+            .flatten()
+    }
+
     /// Every change a resolving continuous effect of the catalog can make.
-    fn continuous_change_vocabulary(&self) -> impl Iterator<Item = &Change> {
+    fn resolved_change_vocabulary(&self) -> impl Iterator<Item = &Change> {
         self.catalog_verbs()
             .filter_map(|verb| match verb {
                 Verb::Continuous { changes, .. } => Some(changes),
@@ -3224,18 +3238,18 @@ impl RulesTxn {
             .flatten()
     }
 
+    /// Every change a static or resolving continuous effect can make.
+    fn continuous_change_vocabulary(&self) -> impl Iterator<Item = &Change> {
+        self.static_change_vocabulary()
+            .chain(self.resolved_change_vocabulary())
+    }
+
     // CR 510.2, 613.1f: the captured keywords include resolved and static
     // grants. A static grant can disappear after capture. Admission bounds
     // the historical vocabulary, and restore replays the actual capture.
     fn historical_granted_keyword(&self, keyword: KeywordAbility) -> bool {
         self.continuous_change_vocabulary().any(|change| {
             matches!(change, Change::AddKeywords { keywords } if keywords.contains(&keyword))
-        }) || self.prepared.catalog.definitions.iter().any(|d| {
-            d.static_abilities.iter().any(|a| match &a.effect {
-                StaticEffect::Continuous { changes, .. } => changes.iter().any(|change|
-                    matches!(change, Change::AddKeywords { keywords } if keywords.contains(&keyword))),
-                _ => false,
-            })
         })
     }
 
@@ -3324,19 +3338,7 @@ impl RulesTxn {
         // Replay authenticates which provider existed at the original capture.
         base.power = c.power.clone();
         base.toughness = c.toughness.clone();
-        let vocabulary = || {
-            self.prepared
-                .catalog
-                .definitions
-                .iter()
-                .flat_map(|d| &d.static_abilities)
-                .filter_map(|a| match &a.effect {
-                    StaticEffect::Continuous { changes, .. } => Some(changes),
-                    _ => None,
-                })
-                .flatten()
-                .chain(self.continuous_change_vocabulary())
-        };
+        let vocabulary = || self.continuous_change_vocabulary();
         let creature_subtypes_set = || {
             vocabulary().any(|change| {
                 matches!(
@@ -3593,17 +3595,20 @@ impl RulesTxn {
             // CR 113.10, 305.7: an admitted static or resolved effect can
             // remove printed keywords.
             let removable = d.source.zone == Zone::Battlefield
-                && (self.prepared.catalog.definitions.iter().any(|d| {
-                    d.static_abilities.iter().any(|a| {
-                        matches!(&a.effect, StaticEffect::Continuous { changes, .. }
-                            if changes.iter().any(|c| matches!(c,
-                                Change::RemoveAllAbilities { .. }
-                                | Change::RemoveKeywords { .. }
-                                | Change::ForbidKeywords { .. }
-                                | Change::Subtypes { op: SubtypeOp::Set, family: SubtypeFamily::Land, .. })))
-                    })
+                && (self.static_change_vocabulary().any(|c| {
+                    matches!(
+                        c,
+                        Change::RemoveAllAbilities { .. }
+                            | Change::RemoveKeywords { .. }
+                            | Change::ForbidKeywords { .. }
+                            | Change::Subtypes {
+                                op: SubtypeOp::Set,
+                                family: SubtypeFamily::Land,
+                                ..
+                            }
+                    )
                 }) || self
-                    .continuous_change_vocabulary()
+                    .resolved_change_vocabulary()
                     .any(|c| matches!(c, Change::RemoveAllAbilities { .. })));
             let keywords_valid = expected_keywords
                 .iter()
