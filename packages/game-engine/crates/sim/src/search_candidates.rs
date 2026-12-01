@@ -246,8 +246,8 @@ fn target_plans(
     if program.targets.is_empty() {
         return Ok(vec![TargetPlan::None]);
     }
-    let domain = program.targets[0].domain;
-    if program.targets.iter().any(|s| s.domain != domain) {
+    let domain = &program.targets[0].domain;
+    if program.targets.iter().any(|s| &s.domain != domain) {
         return Err("candidate adapter does not admit mixed target domains".into());
     }
     let view = &observation.view;
@@ -273,7 +273,7 @@ fn target_plans(
         .iter()
         .filter(|p| {
             p.status == mtg_core::PlayerStatus::Live
-                && (domain != TargetDomain::OpponentPlayer || p.player != view.viewer)
+                && (domain != &TargetDomain::OpponentPlayer || p.player != view.viewer)
         })
         .map(|p| p.player)
         .collect::<Vec<_>>();
@@ -310,10 +310,7 @@ fn target_plans(
                 }],
             }))
             .collect(),
-        TargetDomain::BattlefieldPermanent
-        | TargetDomain::StackSpell
-        | TargetDomain::ControlledCreatureSpell
-        | TargetDomain::StackActivatedOrTriggeredAbility => vec![],
+        TargetDomain::BattlefieldPermanent | TargetDomain::Stack { .. } => vec![],
     };
     let mut plans = vec![TargetPlan::None];
     for _ in &program.targets {

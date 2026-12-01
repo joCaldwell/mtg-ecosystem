@@ -513,13 +513,11 @@ impl RulesTxn {
                     })
                     .collect(),
                 TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => self
-                    .eligible_players(spec.domain, entry.controller)
+                    .eligible_players(&spec.domain, entry.controller)
                     .into_iter()
                     .map(|player| candidate_index(&mut candidates, Candidate::Player { player }))
                     .collect(),
-                TargetDomain::StackSpell
-                | TargetDomain::ControlledCreatureSpell
-                | TargetDomain::StackActivatedOrTriggeredAbility => self
+                TargetDomain::Stack { .. } => self
                     .eligible_stack_targets_for(spec, entry.controller, Some(entry.id))
                     .into_iter()
                     .map(|stack| candidate_index(&mut candidates, Candidate::Stack { stack }))

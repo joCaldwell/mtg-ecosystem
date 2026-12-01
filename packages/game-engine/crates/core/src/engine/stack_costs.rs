@@ -346,12 +346,10 @@ impl RulesTxn {
     }
     /// CR 602.2b, 601.2c: the announcement stage for an activation's first
     /// target domain.
-    pub(super) fn activation_target_frame(domain: TargetDomain, cast: Casting) -> Frame {
+    pub(super) fn activation_target_frame(domain: &TargetDomain, cast: Casting) -> Frame {
         match domain {
             TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => Frame::PlayerTargets { cast },
-            TargetDomain::StackSpell
-            | TargetDomain::ControlledCreatureSpell
-            | TargetDomain::StackActivatedOrTriggeredAbility => Frame::StackTargets { cast },
+            TargetDomain::Stack { .. } => Frame::StackTargets { cast },
             TargetDomain::ControlledBattlefieldCreature
             | TargetDomain::ControlledBattlefieldPermanent
             | TargetDomain::BattlefieldCreature
@@ -632,7 +630,7 @@ impl RulesTxn {
                 Frame::ChooseModes { cast }
             } else {
                 Self::activation_target_frame(
-                    self.copiable_definition(object)?.activated[ability as usize]
+                    &self.copiable_definition(object)?.activated[ability as usize]
                         .program
                         .targets[0]
                         .domain,
@@ -792,7 +790,7 @@ impl RulesTxn {
             } else if activated.x_mana_cost && entry.x.is_none() {
                 Frame::AnnounceX { cast }
             } else if let Some(target) = activated.program.targets.first() {
-                Self::activation_target_frame(target.domain, cast)
+                Self::activation_target_frame(&target.domain, cast)
             } else if self.announced_without_mana(entry)? {
                 let mut cast = cast;
                 cast.spending = Some(BTreeMap::new());
@@ -940,14 +938,10 @@ impl RulesTxn {
                     || !matches!(entry.player_targets.as_slice(), [p] if p.0 < 4)))
             || (entry.paid.is_some() && player_target_domain && entry.player_targets.len() != 1)
             || (!entry.stack_targets.is_empty()
-                && program.targets.first().is_none_or(|t| {
-                    !matches!(
-                        t.domain,
-                        TargetDomain::StackSpell
-                            | TargetDomain::ControlledCreatureSpell
-                            | TargetDomain::StackActivatedOrTriggeredAbility
-                    )
-                }))
+                && program
+                    .targets
+                    .first()
+                    .is_none_or(|t| !matches!(t.domain, TargetDomain::Stack { .. })))
             || entry.total_cost != expected
             || entry.cast_from
                 != match activated.functioning_zone {
@@ -1147,14 +1141,10 @@ impl RulesTxn {
             return Err("snapshot X/death LKI binding invariant".into());
         }
         let program = self.program_for(entry)?;
-        let stack_domain = program.targets.first().is_some_and(|target| {
-            matches!(
-                target.domain,
-                TargetDomain::StackSpell
-                    | TargetDomain::ControlledCreatureSpell
-                    | TargetDomain::StackActivatedOrTriggeredAbility
-            )
-        });
+        let stack_domain = program
+            .targets
+            .first()
+            .is_some_and(|target| matches!(target.domain, TargetDomain::Stack { .. }));
         if !entry.stack_targets.is_empty() {
             if !stack_domain
                 || !entry.targets.is_empty()
@@ -1176,27 +1166,6 @@ impl RulesTxn {
             return Err("snapshot wrong target binding domain".into());
         }
         Ok(())
-    }
-    pub(super) fn eligible_stack_targets(
-        &self,
-        domain: TargetDomain,
-        exclude: Option<StackId>,
-    ) -> Vec<StackId> {
-        self.state
-            .rules
-            .stack
-            .iter()
-            .filter(|entry| {
-                Some(entry.id) != exclude
-                    && self.stack_entry_complete(entry)
-                    && match domain {
-                        TargetDomain::StackSpell => entry.kind.is_spell(),
-                        TargetDomain::StackActivatedOrTriggeredAbility => !entry.kind.is_spell(),
-                        _ => false,
-                    }
-            })
-            .map(|entry| entry.id)
-            .collect()
     }
     // CR 101.2/101.3, 113.6 and 608.2b: protection applies when countering
     // the source spell. Its stack target legality is evaluated separately.

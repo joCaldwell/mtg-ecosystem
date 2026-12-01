@@ -201,7 +201,7 @@ const CONTROLLED: [Slots; 4] = [
 
 // The domain inhabitants `object_target_legal_for` selects, without the
 // hexproof, shroud, protection and own-source restrictions it adds.
-fn core_domain(g: &Game, o: &Object, you: PlayerId, domain: TargetDomain) -> bool {
+fn core_domain(g: &Game, o: &Object, you: PlayerId, domain: &TargetDomain) -> bool {
     match domain {
         TargetDomain::BattlefieldPermanent => o.present_on_battlefield(),
         TargetDomain::ControlledBattlefieldPermanent => {
@@ -209,7 +209,9 @@ fn core_domain(g: &Game, o: &Object, you: PlayerId, domain: TargetDomain) -> boo
         }
         TargetDomain::GraveyardCard { .. }
         | TargetDomain::OwnGraveyardCard
-        | TargetDomain::OwnGraveyardCreatureCard => g.graveyard_target_legal(o, you, domain),
+        | TargetDomain::OwnGraveyardCreatureCard => {
+            g.graveyard_target_legal(o, you, domain.clone())
+        }
         TargetDomain::CreatureOrPlaneswalker => g.creature_or_planeswalker(o.id),
         TargetDomain::ControlledBattlefieldCreature => {
             g.is_battlefield_creature(o.id) && o.controller == you
@@ -334,27 +336,29 @@ fn sets(own: Slots) -> [(ZoneExpr, Pred, Slots); 12] {
         ),
     ]
 }
-const DOMAINS: [TargetDomain; 15] = [
-    TargetDomain::CreatureOrPlaneswalker,
-    TargetDomain::BattlefieldPermanent,
-    TargetDomain::ControlledBattlefieldPermanent,
-    TargetDomain::ControlledBattlefieldCreature,
-    TargetDomain::BattlefieldCreature,
-    TargetDomain::BlockingBattlefieldCreature,
-    TargetDomain::GraveyardCard {
-        opponents_only: false,
-    },
-    TargetDomain::GraveyardCard {
-        opponents_only: true,
-    },
-    TargetDomain::OwnGraveyardCreatureCard,
-    TargetDomain::OwnGraveyardCard,
-    TargetDomain::AnyDamageTarget,
-    TargetDomain::OpponentPlayer,
-    TargetDomain::StackSpell,
-    TargetDomain::PlayerOrPlaneswalker,
-    TargetDomain::AnyPlayer,
-];
+fn domains() -> [TargetDomain; 15] {
+    [
+        TargetDomain::CreatureOrPlaneswalker,
+        TargetDomain::BattlefieldPermanent,
+        TargetDomain::ControlledBattlefieldPermanent,
+        TargetDomain::ControlledBattlefieldCreature,
+        TargetDomain::BattlefieldCreature,
+        TargetDomain::BlockingBattlefieldCreature,
+        TargetDomain::GraveyardCard {
+            opponents_only: false,
+        },
+        TargetDomain::GraveyardCard {
+            opponents_only: true,
+        },
+        TargetDomain::OwnGraveyardCreatureCard,
+        TargetDomain::OwnGraveyardCard,
+        TargetDomain::AnyDamageTarget,
+        TargetDomain::OpponentPlayer,
+        TargetDomain::stack_spells(),
+        TargetDomain::PlayerOrPlaneswalker,
+        TargetDomain::AnyPlayer,
+    ]
+}
 
 fn views(g: &Game) -> Vec<PermittedView> {
     (0..4)
@@ -538,10 +542,10 @@ fn query_matches_expected_board_sets_on_derived_and_permitted_facts() {
                     &|| format!("sacrifice {filter:?} for {you:?}"),
                 );
             }
-            for domain in DOMAINS {
+            for domain in &domains() {
                 counted[2] += 1;
                 // Only attacker links prove a blocker to a permitted reader.
-                let complete = domain != TargetDomain::BlockingBattlefieldCreature;
+                let complete = domain != &TargetDomain::BlockingBattlefieldCreature;
                 check(
                     core_domain(&g, o, you, domain),
                     query::matches_target_domain(&derived, you, domain),
@@ -639,7 +643,11 @@ fn query_matches_expected_board_sets_on_derived_and_permitted_facts() {
     assert_eq!(seen(blocker).blocking(), Tri::Yes);
     assert_eq!(seen(grown).blocking(), Tri::Unknown);
     assert_eq!(
-        query::matches_target_domain(&seen(grown), you, TargetDomain::BlockingBattlefieldCreature),
+        query::matches_target_domain(
+            &seen(grown),
+            you,
+            &TargetDomain::BlockingBattlefieldCreature
+        ),
         Tri::Unknown
     );
     // A hidden object's unpublished characteristics are unknown, never guessed.
@@ -681,11 +689,11 @@ fn query_matches_expected_board_sets_on_derived_and_permitted_facts() {
         maximum: 2,
     };
     assert_eq!(
-        query::matches_target_domain(buried, you, group),
+        query::matches_target_domain(buried, you, &group),
         Tri::Unknown
     );
     assert_eq!(
-        query::matches_target_domain(&seen(attacker), you, group),
+        query::matches_target_domain(&seen(attacker), you, &group),
         Tri::No
     );
 }

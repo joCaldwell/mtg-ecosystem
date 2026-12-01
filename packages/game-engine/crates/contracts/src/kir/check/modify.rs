@@ -221,7 +221,7 @@ impl Walk<'_, '_> {
                     target: Ref::Target { slot },
                 },
                 R::CantAttack | R::CantBlock | R::CantAttackOrBlock | R::CantBeBlocked,
-            ) if self.domain(*slot)? == TargetDomain::BattlefieldCreature => Ok(()),
+            ) if self.domain(*slot)? == &TargetDomain::BattlefieldCreature => Ok(()),
             // CR 508.1d, 609.4: "attacks this turn if able" and "can attack
             // this turn as though it didn't have defender" on one announced
             // creature or the ability's own source.
@@ -230,7 +230,7 @@ impl Walk<'_, '_> {
                     target: Ref::Target { slot },
                 },
                 R::AttackEachCombat,
-            ) if self.domain(*slot)? == TargetDomain::BattlefieldCreature => Ok(()),
+            ) if self.domain(*slot)? == &TargetDomain::BattlefieldCreature => Ok(()),
             (
                 CombatProhibitionScope::Target {
                     target: Ref::Target { slot },

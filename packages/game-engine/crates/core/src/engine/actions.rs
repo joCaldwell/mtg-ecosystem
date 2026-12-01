@@ -27,6 +27,15 @@ pub enum StackKind {
     },
 }
 impl StackKind {
+    pub(super) fn target_class(&self) -> mtg_contracts::StackTargetClass {
+        use mtg_contracts::StackTargetClass;
+        match self {
+            Self::Spell => StackTargetClass::Spell,
+            Self::Activated { .. } => StackTargetClass::ActivatedAbility,
+            Self::Triggered { .. } => StackTargetClass::TriggeredAbility,
+        }
+    }
+
     pub(super) fn activated_index(&self) -> Option<u32> {
         match self {
             Self::Activated { ability, .. } => Some(*ability),
@@ -140,7 +149,7 @@ impl RulesTxn {
             return Ok(eligible >= count);
         }
         for spec in &program.targets {
-            let present = match spec.domain {
+            let present = match &spec.domain {
                 TargetDomain::PlayerGraveyardCards { .. } => false,
                 TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => {
                     !self.live_players().is_empty() || legal_object(spec)?
@@ -148,9 +157,7 @@ impl RulesTxn {
                 domain @ (TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer) => {
                     !self.eligible_players(domain, player).is_empty()
                 }
-                TargetDomain::StackSpell
-                | TargetDomain::ControlledCreatureSpell
-                | TargetDomain::StackActivatedOrTriggeredAbility => !self
+                TargetDomain::Stack { .. } => !self
                     .eligible_stack_targets_for(spec, player, None)
                     .is_empty(),
                 _ => legal_object(spec)?,
@@ -172,17 +179,18 @@ impl RulesTxn {
                 .map(|t| self.entity_target_legal(*t, entry))
                 .collect()
         } else if !entry.stack_targets.is_empty() {
+            let program = self.program_for(entry)?;
             Ok(entry
                 .stack_targets
                 .iter()
                 .enumerate()
                 .map(|(slot, target)| {
-                    self.program_for(entry).is_ok_and(|program| {
-                        program.targets.get(slot).is_some_and(|spec| {
-                            self.eligible_stack_targets_for(spec, entry.controller, Some(entry.id))
-                                .contains(target)
+                    *target != entry.id
+                        && program.targets.get(slot).is_some_and(|spec| {
+                            self.entry(*target).is_ok_and(|target| {
+                                self.stack_target_legal(target, entry.controller, &spec.domain)
+                            })
                         })
-                    })
                 })
                 .collect())
         } else if !entry.player_targets.is_empty() {

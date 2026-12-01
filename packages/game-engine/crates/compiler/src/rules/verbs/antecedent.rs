@@ -94,7 +94,7 @@ fn target_class(target: &TargetSpec) -> TargetClass {
                 .map_or(default, |filter| filter.types.clone()),
         )
     };
-    match target.domain {
+    match &target.domain {
         TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent => {
             TargetClass::Object(filtered(vec![]))
         }
@@ -109,13 +109,16 @@ fn target_class(target: &TargetSpec) -> TargetClass {
         TargetDomain::OwnGraveyardCreatureCard
         | TargetDomain::OwnGraveyardCard
         | TargetDomain::GraveyardCard { .. } => TargetClass::Object(Kind::Card),
-        TargetDomain::StackSpell | TargetDomain::ControlledCreatureSpell => {
+        TargetDomain::Stack { classes, .. }
+            if classes.as_slice() == [mtg_contracts::StackTargetClass::Spell] =>
+        {
             TargetClass::Object(Kind::Spell)
         }
         TargetDomain::OpponentPlayer | TargetDomain::AnyPlayer => TargetClass::Player,
         TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => TargetClass::Mixed,
-        TargetDomain::PlayerGraveyardCards { .. }
-        | TargetDomain::StackActivatedOrTriggeredAbility => TargetClass::Other,
+        TargetDomain::PlayerGraveyardCards { .. } | TargetDomain::Stack { .. } => {
+            TargetClass::Other
+        }
     }
 }
 
@@ -333,7 +336,7 @@ pub(super) fn related_target_player(cx: &StepCx<'_>) -> Option<PlayerExpr> {
         return None;
     };
     let object = Ref::Target { slot: target.slot };
-    match target.domain {
+    match &target.domain {
         TargetDomain::GraveyardCard {
             opponents_only: true,
         } => Some(PlayerExpr::OwnerOf { object }),

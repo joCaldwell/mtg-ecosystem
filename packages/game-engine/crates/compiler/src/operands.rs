@@ -500,7 +500,7 @@ pub(crate) fn bind_target(
     id: &str,
     domain: TargetDomain,
 ) -> Result<u32, Failure> {
-    let battlefield_creature_route = |domain| {
+    let battlefield_creature_route = |domain: &TargetDomain| {
         matches!(
             domain,
             TargetDomain::BattlefieldCreature
@@ -514,8 +514,8 @@ pub(crate) fn bind_target(
     if id.is_empty()
         || program.targets.iter().any(|target| {
             target.domain != domain
-                && !(battlefield_creature_route(domain)
-                    && battlefield_creature_route(target.domain))
+                && !(battlefield_creature_route(&domain)
+                    && battlefield_creature_route(&target.domain))
         })
     {
         return Err(unsupported(
@@ -1833,7 +1833,7 @@ pub(crate) fn bind_optional_target_group(
         } else {
             format!("{selection}/{index}")
         };
-        let slot = bind_target(program, slots, &identity, domain)?;
+        let slot = bind_target(program, slots, &identity, domain.clone())?;
         program.targets[slot as usize].filter = Some(filter.clone());
     }
     program.optional_target = true;

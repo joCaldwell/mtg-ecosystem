@@ -2,6 +2,7 @@
 //! costs and cast history intact. CR 702.34a still applies to stack departure.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use mtg_contracts::StackTargetClass;
 use mtg_contracts::kir::{Node, Ref, Verb};
 
 impl RulesTxn {
@@ -11,7 +12,20 @@ impl RulesTxn {
             .pending
             .take()
             .ok_or("missing stack targets")?;
-        let targets = input.stack_targets()?;
+        self.store_stack_targets(self.top()?.id, input.stack_targets()?)?;
+        if cast.origin.is_spell() {
+            self.rules_mut().frame = self.announcement_mana_frame(cast)?;
+        } else {
+            self.continue_activation_after_targets(cast, input.decision_id)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn store_stack_targets(
+        &mut self,
+        invocation: StackId,
+        targets: Vec<StackId>,
+    ) -> Result<(), String> {
         let announced = if targets.is_empty() {
             vec![]
         } else {
@@ -28,14 +42,10 @@ impl RulesTxn {
             .rules_mut()
             .stack
             .last_mut()
+            .filter(|entry| entry.id == invocation)
             .ok_or("missing stack-targeting invocation")?;
         top.stack_targets = targets;
         top.announced_stack_targets = announced;
-        if cast.origin.is_spell() {
-            self.rules_mut().frame = self.announcement_mana_frame(cast)?;
-        } else {
-            self.continue_activation_after_targets(cast, input.decision_id)?;
-        }
         Ok(())
     }
 
@@ -53,7 +63,7 @@ impl RulesTxn {
             .targets
             .get(slot as usize)
             .ok_or("missing counter target spec")?;
-        Ok((target, spec.domain))
+        Ok((target, spec.domain.clone()))
     }
 
     /// CR 115.1, 603.2, 702.21a: the stack object whose announcement made a
@@ -75,9 +85,9 @@ impl RulesTxn {
             return Err("event stack object requires a targeting trigger".into());
         };
         let domain = if *is_spell {
-            TargetDomain::StackSpell
+            TargetDomain::stack_spells()
         } else {
-            TargetDomain::StackActivatedOrTriggeredAbility
+            TargetDomain::stack_abilities()
         };
         Ok((occurrence.targeting, domain, *actor))
     }
@@ -191,7 +201,7 @@ impl RulesTxn {
             return Err("counter requires a counter instruction".into());
         };
         if *countering != frame.stack_id
-            || self.counter_binding(frame, *what)? != (*target, *domain, true)
+            || self.counter_binding(frame, *what)? != (*target, domain.clone(), true)
             || *cause != self.instruction_cause(frame, block)?
         {
             return Err("counter occurrence does not match resolution".into());
@@ -250,20 +260,32 @@ impl RulesTxn {
                     Ref::Target { slot: 0 }
                 };
                 let (bound, domain, legal) = self.counter_binding(frame, what)?;
+                let rules = &self.state.rules;
+                // CR 701.6a, 707.10: a spell (including a copy) leaves a
+                // movement. An ability only leaves the stack. Use the
+                // bound invocation's identity when the slot admits both.
+                let spell = rules.history.cast(*target).and_then(|cast| cast.spell.object)
+                    .or_else(|| rules.tokens.iter().find_map(|(&card, token)| {
+                        matches!(token.spec, tokens::TokenTemplate::SpellCopy { stack_id, .. } if stack_id == *target)
+                            .then_some(ObjectId { card, face: CardFace::Front, incarnation: 0 })
+                    }));
+                let class_matches = match movement {
+                    Some(m) => {
+                        domain.stack_allows(StackTargetClass::Spell)
+                            && spell == Some(m.previous)
+                            && m.from == Zone::Stack
+                            && matches!(m.destination, Zone::Graveyard { .. } | Zone::Exile)
+                    }
+                    None => {
+                        spell.is_none()
+                            && (domain.stack_allows(StackTargetClass::ActivatedAbility)
+                                || domain.stack_allows(StackTargetClass::TriggeredAbility))
+                    }
+                };
                 if *target != bound
                     || !legal
-                    || self
-                        .state
-                        .rules
-                        .stack
-                        .iter()
-                        .any(|entry| entry.id == *target)
-                    || (movement.is_some()
-                        == (domain == TargetDomain::StackActivatedOrTriggeredAbility))
-                    || movement.as_ref().is_some_and(|m| {
-                        m.from != Zone::Stack
-                            || !matches!(m.destination, Zone::Graveyard { .. } | Zone::Exile)
-                    })
+                    || rules.stack.iter().any(|entry| entry.id == *target)
+                    || !class_matches
                 {
                     return Err("snapshot counter outcome invariant".into());
                 }

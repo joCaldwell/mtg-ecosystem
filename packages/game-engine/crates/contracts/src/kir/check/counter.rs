@@ -16,12 +16,7 @@ impl Walk<'_, '_> {
         }
         if self.env.targets.len() == 1
             && *what == (Ref::Target { slot: 0 })
-            && matches!(
-                self.domain(0)?,
-                TargetDomain::StackSpell
-                    | TargetDomain::ControlledCreatureSpell
-                    | TargetDomain::StackActivatedOrTriggeredAbility
-            )
+            && matches!(self.domain(0)?, TargetDomain::Stack { .. })
         {
             Ok(())
         } else {
@@ -68,10 +63,9 @@ impl Walk<'_, '_> {
                 Node::Do(Verb::Counter { what }))
                 if object == what && !value.is_negative()
         ) && (self.scan
-            || matches!(
-                self.domain(0),
-                Ok(TargetDomain::StackSpell | TargetDomain::ControlledCreatureSpell)
-            ))
+            || self
+                .domain(0)
+                .is_ok_and(|domain| domain.stack_allows(crate::StackTargetClass::Spell)))
     }
 
     pub(super) fn audit_regenerate(&self, what: &SetExpr) -> Result<(), KirError> {

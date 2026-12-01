@@ -386,9 +386,9 @@ impl<'a, 'e> Walk<'a, 'e> {
         })
     }
 
-    fn domain(&self, slot: u32) -> Result<TargetDomain, KirError> {
+    fn domain(&self, slot: u32) -> Result<&'e TargetDomain, KirError> {
         match self.env.targets.get(slot as usize) {
-            Some(target) if target.slot == slot => Ok(target.domain),
+            Some(target) if target.slot == slot => Ok(&target.domain),
             _ => scope(format!("target slot {slot} is not announced")),
         }
     }
@@ -397,7 +397,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     // 608.2b). A disjunction that includes another type cannot prove creature.
     fn creature_target(&self, slot: u32) -> Result<bool, KirError> {
         let domain = self.domain(slot)?;
-        Ok(domain == TargetDomain::BattlefieldCreature
+        Ok(domain == &TargetDomain::BattlefieldCreature
             || (matches!(
                 domain,
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
@@ -453,9 +453,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         RefKind::Entity
                     }
                     TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => RefKind::Player,
-                    TargetDomain::StackSpell
-                    | TargetDomain::ControlledCreatureSpell
-                    | TargetDomain::StackActivatedOrTriggeredAbility => RefKind::StackObject,
+                    TargetDomain::Stack { .. } => RefKind::StackObject,
                     TargetDomain::PlayerGraveyardCards { .. } => RefKind::Pool,
                 }
             }
@@ -936,10 +934,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 object: Ref::Target { slot },
             } if !matches!(
                 self.domain(*slot)?,
-                TargetDomain::AnyDamageTarget
-                    | TargetDomain::StackSpell
-                    | TargetDomain::ControlledCreatureSpell
-                    | TargetDomain::StackActivatedOrTriggeredAbility
+                TargetDomain::AnyDamageTarget | TargetDomain::Stack { .. }
             ) =>
             {
                 Ok(())
@@ -1964,7 +1959,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     /// The target domain of a player expression that names one target.
-    fn player_target(&self, player: &PlayerExpr) -> Result<Option<TargetDomain>, KirError> {
+    fn player_target(&self, player: &PlayerExpr) -> Result<Option<&'e TargetDomain>, KirError> {
         player
             .target_slot()
             .map(|slot| self.domain(slot))
@@ -2164,7 +2159,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 what: Ref::Source,
                 to: Ref::Target { slot: 0 },
             } if self.env.context == Context::Activated
-                && self.domain(0)? == TargetDomain::ControlledBattlefieldCreature =>
+                && self.domain(0)? == &TargetDomain::ControlledBattlefieldCreature =>
             {
                 Ok(())
             }

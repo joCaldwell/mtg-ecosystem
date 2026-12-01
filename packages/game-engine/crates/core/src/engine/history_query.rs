@@ -289,6 +289,7 @@ impl RulesTxn {
                     id.0 < rules.next_stack_id
                         && cast.spell.zone == Zone::Stack
                         && cast.spell.controller == record.player
+                        && rules.original_seating.contains(&record.player)
                         && valid_player(cast.active)
                         && !cast.mana_value.is_negative()
                         && cast.spent.values().all(|value| !value.is_negative())

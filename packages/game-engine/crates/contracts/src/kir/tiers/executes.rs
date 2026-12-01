@@ -53,7 +53,7 @@ enum Route {
 /// The target row: each domain's announcement route and the contexts whose
 /// announcement, resolution recheck and recovery all support it
 /// (CR 115.1, 603.3d, 608.2b).
-fn domain(domain: TargetDomain) -> Option<(Route, u8)> {
+fn domain(domain: &TargetDomain) -> Option<(Route, u8)> {
     Some(match domain {
         TargetDomain::BattlefieldPermanent
         | TargetDomain::ControlledBattlefieldPermanent
@@ -63,9 +63,7 @@ fn domain(domain: TargetDomain) -> Option<(Route, u8)> {
         TargetDomain::GraveyardCard { .. }
         | TargetDomain::OwnGraveyardCreatureCard
         | TargetDomain::OwnGraveyardCard => (Route::Object, ANY),
-        TargetDomain::StackSpell
-        | TargetDomain::ControlledCreatureSpell
-        | TargetDomain::StackActivatedOrTriggeredAbility => (Route::Stack, SPELL | ACTIVATED),
+        TargetDomain::Stack { .. } => (Route::Stack, ANY),
         TargetDomain::PlayerOrPlaneswalker => (Route::Entity, ANY),
         TargetDomain::ControlledBattlefieldCreature => (Route::Object, ACTIVATED),
         TargetDomain::CreatureOrPlaneswalker
@@ -213,7 +211,7 @@ fn validate_program(
         Context::Triggered => TRIGGERED,
     };
     if let Some(t) = p.targets.iter().find(|t| {
-        domain(t.domain).is_none_or(|(_, contexts)| contexts & bit == 0)
+        domain(&t.domain).is_none_or(|(_, contexts)| contexts & bit == 0)
             || t.chooser != Chooser::Controller
             || t.stage != EvaluationStage::Announcement
     }) {
@@ -716,7 +714,7 @@ fn validate_target_bindings(
     let independent_objects = p
         .targets
         .iter()
-        .all(|t| domain(t.domain).is_some_and(|(route, _)| route == Route::Object));
+        .all(|t| domain(&t.domain).is_some_and(|(route, _)| route == Route::Object));
     if !independent_objects
         && p.targets
             .windows(2)
@@ -725,57 +723,71 @@ fn validate_target_bindings(
         return Err("mixed target domains or filters are unsupported".into());
     }
     for t in &p.targets {
+        if let TargetDomain::Stack { classes, predicate } = &t.domain {
+            use crate::StackTargetClass::Spell;
+            if classes.is_empty()
+                || classes.windows(2).any(|pair| pair[0] >= pair[1])
+                || predicate.as_ref().is_some_and(|pred| {
+                    !classes.contains(&Spell)
+                        || pred.0.is_empty()
+                        || pred.0.iter().any(|atom| match atom {
+                            kir::Atom::Type { .. } | kir::Atom::NotType { .. } => false,
+                            kir::Atom::AnyType { kinds } => {
+                                kinds.len() < 2
+                                    || kinds
+                                        .iter()
+                                        .enumerate()
+                                        .any(|(i, kind)| kinds[..i].contains(kind))
+                            }
+                            kir::Atom::ManaValue { value, .. } => {
+                                value.as_fixed().is_none_or(Quantity::is_negative)
+                            }
+                            kir::Atom::ControlledBy { player } => !player.is_you(),
+                            _ => true,
+                        })
+                })
+            {
+                return cell("program", "stack_target_classes_or_predicate");
+            }
+        }
         if let Some(f) = &t.filter {
             if !matches!(
                 t.domain,
                 TargetDomain::BattlefieldPermanent
                     | TargetDomain::ControlledBattlefieldPermanent
                     | TargetDomain::ControlledBattlefieldCreature
-                    | TargetDomain::StackSpell
                     | TargetDomain::GraveyardCard { .. }
                     | TargetDomain::OwnGraveyardCard
                     | TargetDomain::OwnGraveyardCreatureCard
-            ) || (t.domain == TargetDomain::StackSpell
-                && (f.types.is_empty() && f.non_types.is_empty() && f.predicate.is_none()
-                    || !f.non_colors.is_empty()
-                    || f.opponent
-                    || f.power.is_some()
-                    || f.tapped))
-                || (matches!(
-                    t.domain,
-                    TargetDomain::GraveyardCard { .. }
-                        | TargetDomain::OwnGraveyardCard
-                        | TargetDomain::OwnGraveyardCreatureCard
-                ) && ((f.types.is_empty() && f.predicate.is_none())
-                    || !f.non_types.is_empty()
-                    || !f.non_colors.is_empty()
-                    || f.opponent
-                    || f.power.is_some()
-                    || f.tapped))
+            ) || (matches!(
+                t.domain,
+                TargetDomain::GraveyardCard { .. }
+                    | TargetDomain::OwnGraveyardCard
+                    | TargetDomain::OwnGraveyardCreatureCard
+            ) && ((f.types.is_empty() && f.predicate.is_none())
+                || !f.non_types.is_empty()
+                || !f.non_colors.is_empty()
+                || f.opponent
+                || f.power.is_some()
+                || f.tapped))
                 || (matches!(t.domain, TargetDomain::OwnGraveyardCreatureCard)
                     && (!f.types.is_empty() || f.predicate.is_none()))
                 || f.predicate.as_ref().is_some_and(|predicate| {
-                    if t.domain == TargetDomain::StackSpell {
-                        !matches!(predicate.0.as_slice(),
-                            [kir::Atom::ManaValue { value: kir::Amount::Fixed { value }, .. }]
-                                if !value.is_negative())
-                    } else {
-                        // CR 702.134a: a source-relative power bound is
-                        // independent of the predicate's fixed terms.
-                        f.power
-                            .as_ref()
-                            .is_some_and(|power| *power != CreaturePowerFilter::LessThanSource {})
-                            || kir::audit_target_predicate(
-                                predicate,
-                                matches!(
-                                    t.domain,
-                                    TargetDomain::GraveyardCard { .. }
-                                        | TargetDomain::OwnGraveyardCard
-                                        | TargetDomain::OwnGraveyardCreatureCard
-                                ),
-                            )
-                            .is_err()
-                    }
+                    // CR 702.134a: a source-relative power bound is
+                    // independent of the predicate's fixed terms.
+                    f.power
+                        .as_ref()
+                        .is_some_and(|power| *power != CreaturePowerFilter::LessThanSource {})
+                        || kir::audit_target_predicate(
+                            predicate,
+                            matches!(
+                                t.domain,
+                                TargetDomain::GraveyardCard { .. }
+                                    | TargetDomain::OwnGraveyardCard
+                                    | TargetDomain::OwnGraveyardCreatureCard
+                            ),
+                        )
+                        .is_err()
                 })
                 || f.types
                     .iter()
@@ -854,7 +866,7 @@ fn cost(d: &Definition, a: &ActivatedAbility, p: &SpellProgram) -> Result<(), St
     let route = p
         .targets
         .first()
-        .and_then(|t| domain(t.domain))
+        .and_then(|t| domain(&t.domain))
         .map(|(route, _)| route);
     let mana_ok = |m: &ManaCost| !m.generic.is_negative() && !m.colored.contains(&Color::C);
     let payable = match &a.cost {
@@ -2443,7 +2455,7 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
                     || variant
                         .targets
                         .iter()
-                        .any(|t| domain(t.domain).is_none_or(|(route, _)| route != Route::Object))))
+                        .any(|t| domain(&t.domain).is_none_or(|(route, _)| route != Route::Object))))
             || (variant.targets.len() > 1
                 && variant.target_group().is_none()
                 && variant.instructions.iter().any(|instruction| {
@@ -2758,7 +2770,7 @@ mod tests {
                             },
                             0,
                         )],
-                        vec![target(TargetDomain::StackSpell)],
+                        vec![target(TargetDomain::stack_spells())],
                     ),
                 ))
             })
@@ -2766,7 +2778,7 @@ mod tests {
         counter(mana).validate().unwrap();
         assert!(counter(ActivationCost::TapSource).validate().is_err());
 
-        // Target row: a triggered ability cannot announce a stack target.
+        // CR 603.3d: a triggered ability announces its stack target as it is placed.
         let trigger = |domain: TargetDomain, instruction: Instruction| {
             with(|d| {
                 d.triggered.push(TriggeredAbility {
@@ -2781,19 +2793,17 @@ mod tests {
         trigger(TargetDomain::AnyDamageTarget, damage())
             .validate()
             .unwrap();
-        assert!(
-            trigger(
-                TargetDomain::StackSpell,
-                Instruction::act(
-                    Verb::Counter {
-                        what: kir::Ref::Target { slot: 0 }
-                    },
-                    0
-                )
-            )
-            .validate()
-            .is_err()
-        );
+        trigger(
+            TargetDomain::stack_spells(),
+            Instruction::act(
+                Verb::Counter {
+                    what: kir::Ref::Target { slot: 0 },
+                },
+                0,
+            ),
+        )
+        .validate()
+        .unwrap();
 
         // Shell: an Aura on the wrong type, snow, hybrid and basic nonland cards reject.
         let aura = with(|d| {
@@ -2975,7 +2985,7 @@ mod tests {
         let group = |domain: TargetDomain, n: u32| -> Vec<TargetSpec> {
             (0..n)
                 .map(|slot| {
-                    let mut t = target(domain);
+                    let mut t = target(domain.clone());
                     t.slot = slot;
                     t.selection_id = if slot == 0 {
                         "line:0:1".into()

@@ -1,9 +1,20 @@
 //! CR 115.1, 202.3, 601.2c, 701.6: counter one announced stack object.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use mtg_contracts::StackTargetClass;
 
 pub(super) fn lower(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
     uncounted(cx)?;
+    let slot = bind_stack_target(cx, what)?;
+    Ok(cx.act(Verb::Counter {
+        what: kir::Ref::Target { slot },
+    }))
+}
+
+pub(super) fn bind_stack_target(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+) -> Result<u32, Failure> {
     let occurrence = || step("counter", "target occurrence");
     let ast::ObjectRef::Target(target) = what else {
         return Err(occurrence());
@@ -23,27 +34,39 @@ pub(super) fn lower(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
     if fixed_count(count) != Some(1) {
         return Err(occurrence());
     }
-    let filter: &ast::ObjectFilter = filter;
+    let domain = stack_domain(filter)?;
+    bind_target(cx.program, cx.slots, selection_id, domain)
+}
+
+fn type_predicate(types: Vec<CardKind>) -> Option<Atom> {
+    match types.as_slice() {
+        [] => None,
+        [kind] => Some(Atom::Type { kind: *kind }),
+        _ => Some(Atom::AnyType { kinds: types }),
+    }
+}
+
+// CR 112.1, 113.1c, 115.1: heterogeneous stack alternatives share one slot.
+fn stack_domain(filter: &ast::ObjectFilter) -> Result<TargetDomain, Failure> {
+    use StackTargetClass::{ActivatedAbility, Spell, TriggeredAbility};
+    use ast::{ObjectFilterAbilityKind, ObjectFilterCls};
+
+    let invalid = || step("stack-target", "object classes or spell characteristics");
     let fields = present_fields(filter);
     let only = |allowed: &[&str]| fields.iter().all(|field| allowed.contains(field));
-    // CR 115.1: a target spell narrowed by its types, excluded types and mana value.
-    let spell = filter.cls == Some(ast::ObjectFilterCls::Spell)
-        && only(&["cls", "all_of", "types", "non_types", "properties"]);
-    // CR 113.1a, 602.1, 603.1: an activated or triggered ability on the stack.
-    let ability = |kind| {
-        filter.any_of.iter().flatten().any(|alternative| {
-            present_fields(alternative) == ["ability_kind"]
-                && alternative.ability_kind == Some(kind)
-        })
-    };
-    let (domain, filter) = match filter {
+    let mut classes = BTreeSet::new();
+    let mut atoms = vec![];
+    match filter {
         ast::ObjectFilter {
             all_of,
             types,
             non_types,
             properties,
             ..
-        } if spell => {
+        } if filter.cls == Some(ObjectFilterCls::Spell)
+            && only(&["cls", "all_of", "types", "non_types", "properties"]) =>
+        {
+            classes.insert(Spell);
             let types = match (all_of, types) {
                 (None, None) => vec![],
                 (None, Some(types)) if types.len() == 1 => {
@@ -52,52 +75,75 @@ pub(super) fn lower(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
                 (Some(group), None) => type_alternatives(group, "counter")?,
                 _ => return Err(step("counter", "spell type conjunction")),
             };
-            let non_types = listed(non_types, "nonTypes")?
-                .iter()
-                .map(|kind| card_kind(kind, "counter"))
-                .collect::<Result<Vec<_>, _>>()?;
-            let predicate = match properties.as_deref() {
-                None => None,
+            atoms.extend(type_predicate(types));
+            for kind in listed(non_types, "nonTypes")? {
+                atoms.push(Atom::NotType {
+                    kind: card_kind(kind, "stack-target")?,
+                });
+            }
+            match properties.as_deref() {
+                None => {}
                 Some([property])
                     if property.property == ast::PropertyConstraintProperty::ManaValue =>
                 {
-                    Some(Pred(vec![lower_fixed_property(property)?]))
+                    atoms.push(lower_fixed_property(property)?);
                 }
-                _ => return Err(step("counter", "spell property")),
-            };
-            let filter = (!types.is_empty() || !non_types.is_empty() || predicate.is_some())
-                .then_some(PermanentFilter {
-                    types,
-                    non_types,
-                    non_colors: vec![],
-                    opponent: false,
-                    tapped: false,
-                    power: None,
-                    predicate,
-                });
-            (TargetDomain::StackSpell, filter)
+                _ => return Err(invalid()),
+            }
         }
         ast::ObjectFilter {
-            cls: Some(ast::ObjectFilterCls::Ability),
-            any_of: Some(any_of),
+            any_of: Some(alternatives),
             ..
-        } if fields == ["any_of", "cls"]
-            && any_of.len() == 2
-            && ability(ast::ObjectFilterAbilityKind::Activated)
-            && ability(ast::ObjectFilterAbilityKind::Triggered) =>
+        } if only(&["any_of", "cls"])
+            && matches!(filter.cls, None | Some(ObjectFilterCls::Ability)) =>
         {
-            (TargetDomain::StackActivatedOrTriggeredAbility, None)
+            let mut types = Vec::new();
+            let mut unrestricted_spell = false;
+            for alternative in alternatives {
+                let fields = present_fields(alternative);
+                match (alternative.cls, alternative.ability_kind) {
+                    (None | Some(ObjectFilterCls::Ability), Some(kind))
+                        if fields
+                            .iter()
+                            .all(|field| ["cls", "ability_kind"].contains(field)) =>
+                    {
+                        let class = match kind {
+                            ObjectFilterAbilityKind::Activated => ActivatedAbility,
+                            ObjectFilterAbilityKind::Triggered => TriggeredAbility,
+                            _ => return Err(invalid()),
+                        };
+                        classes.insert(class);
+                    }
+                    (Some(ObjectFilterCls::Spell), None) if filter.cls.is_none() => {
+                        if fields.iter().any(|field| !["cls", "types"].contains(field)) {
+                            return Err(invalid());
+                        }
+                        match alternative.types.as_deref() {
+                            None => unrestricted_spell = true,
+                            Some([kind]) => {
+                                let kind = card_kind(kind, "stack-target")?;
+                                if !types.contains(&kind) {
+                                    types.push(kind);
+                                }
+                            }
+                            _ => return Err(invalid()),
+                        }
+                        classes.insert(Spell);
+                    }
+                    _ => return Err(invalid()),
+                }
+            }
+            if !unrestricted_spell {
+                atoms.extend(type_predicate(types));
+            }
         }
-        _ => return Err(step("counter", "ability kind")),
-    };
-    let was_bound = cx.slots.contains_key(selection_id);
-    let slot = bind_target(cx.program, cx.slots, selection_id, domain)?;
-    let target = &mut cx.program.targets[slot as usize];
-    if was_bound && target.filter != filter {
-        return Err(step("counter", "conflicting spell filter"));
+        _ => return Err(invalid()),
     }
-    target.filter = filter;
-    Ok(cx.act(Verb::Counter {
-        what: kir::Ref::Target { slot },
-    }))
+    if classes.is_empty() {
+        return Err(invalid());
+    }
+    Ok(TargetDomain::Stack {
+        classes: classes.into_iter().collect(),
+        predicate: (!atoms.is_empty()).then_some(Pred(atoms)),
+    })
 }

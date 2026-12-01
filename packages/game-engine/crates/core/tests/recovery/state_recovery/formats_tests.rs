@@ -29,15 +29,15 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "fa0b1d773aa0da4448eff935349ca1b6d32d954ab5a3f525cefb52ed5815c00d",
+    "1e4840b330fb0d932089f6cb4d16f521cb71b884f9375c90940b1c8c7e96e4e5",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "518cbb6a7135e2d5fdc2512de108941a9ff02ce8c2465e73995a1892dc7a8a8c",
+    "36967098b2e9545397fb530579ab8b00b8805b5acc38afd7cc37784e544b8e99",
 );
 const WORK_PIN: (u32, &str) = (
     71,
-    "5f071e11dd1a310b17ad5138750df874ff9213dfe6ff6cd4a1efde04714ffd82",
+    "ad182535ccbed0b121884746455e556e452289cf7527547aff36ec7174815176",
 );
 const CAPTURE_PIN: (u32, &str) = (
     3,
@@ -1122,7 +1122,7 @@ fn stack_target_and_shields() -> Game {
         ),
         (
             "Giant Growth",
-            TargetDomain::StackSpell,
+            TargetDomain::stack_spells(),
             Verb::Counter {
                 what: Ref::Target { slot: 0 },
             },
@@ -2419,6 +2419,24 @@ fn settled_action_shapes() -> String {
                 ProposedEvent::DrawAttempt {
                     player,
                     to_command: false
+                },
+                EventFacts::default(),
+            ),
+            (
+                ProposedEvent::CounterStackObject {
+                    target: StackId(0),
+                    countering: StackId(1),
+                    domain: TargetDomain::Stack {
+                        classes: vec![
+                            mtg_contracts::StackTargetClass::Spell,
+                            mtg_contracts::StackTargetClass::ActivatedAbility,
+                        ],
+                        predicate: Some(mtg_contracts::kir::Pred(vec![
+                            mtg_contracts::kir::Atom::NotType {
+                                kind: mtg_contracts::CardKind::Creature,
+                            },
+                        ])),
+                    },
                 },
                 EventFacts::default(),
             ),

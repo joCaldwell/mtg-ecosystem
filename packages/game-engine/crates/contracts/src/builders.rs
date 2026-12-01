@@ -482,7 +482,7 @@ mod tests {
                 ..literal.clone()
             },
         );
-        let target = TargetSpec::new(0, "line:0:0", TargetDomain::StackSpell);
+        let target = TargetSpec::new(0, "line:0:0", TargetDomain::stack_spells());
         let instruction = Instruction::Kernel {
             node: kir::Node::Do(kir::Verb::Counter {
                 what: kir::Ref::Target { slot: 0 },

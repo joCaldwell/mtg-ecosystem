@@ -2753,7 +2753,17 @@ impl RulesTxn {
                     .pending
                     .take()
                     .ok_or("missing trigger target input")?;
-                let players = input.players()?;
+                let stack_slots = self
+                    .program()?
+                    .targets
+                    .first()
+                    .is_some_and(|spec| matches!(spec.domain, TargetDomain::Stack { .. }));
+                let players = if stack_slots {
+                    self.store_stack_targets(stack_id, input.stack_targets()?)?;
+                    Vec::new()
+                } else {
+                    input.players()?
+                };
                 let top = self
                     .rules_mut()
                     .stack
@@ -3947,7 +3957,6 @@ impl RulesTxn {
                             | TargetDomain::OwnGraveyardCard
                     )
                 }))
-            || !entry.stack_targets.is_empty()
             || entry.total_cost
                 != (ManaCost {
                     generic: Quantity::zero(),
