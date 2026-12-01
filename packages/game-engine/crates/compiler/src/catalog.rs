@@ -967,7 +967,7 @@ mod guard_tests {
             extraction_case(&["Island".into(), id.into()], false, ISLAND);
         let report = result.unwrap();
         assert_eq!(report["extracted"][0]["archive_line"], 2);
-        let file = format!("phase1-r7/{id}.json");
+        let file = format!("phase1-r7/{}/{id}.json", accepted.manifest_sha256);
         assert_eq!(report["extracted"][0]["file"], file);
         assert_eq!(fs::read(scratch.0.join(&file)).unwrap(), raw);
         let p: FixtureProvenance =
