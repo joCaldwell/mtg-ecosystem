@@ -11,7 +11,6 @@
 //! CR 603.1-603.3: a triggered ability is its event, condition and effect.
 //! CR 608.2: a resolving spell or ability follows its instructions in order.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use crate::activation_cost::sacrifice_filter;
 use crate::*;
 
 /// The snake-case name of a variant, for a cell code.
@@ -78,9 +77,17 @@ fn domain(domain: &TargetDomain) -> Option<(Route, u8)> {
 /// distinct identities (CR 702.33a). No ability declares either.
 fn spell_costs(p: &SpellProgram, context: Context) -> bool {
     let mana_ok = |m: &ManaCost| !m.generic.is_negative() && !m.colored.contains(&Color::C);
-    (p.additional_sacrifice.is_none() && p.optional_additional_costs.is_empty())
+    (p.additional_costs.is_empty() && p.optional_additional_costs.is_empty())
         || (context == Context::Spell
-            && p.additional_sacrifice.as_ref().is_none_or(sacrifice_filter)
+            && matches!(p.additional_costs.as_slice(), [] | [_])
+            && p.additional_costs.iter().all(|term| {
+                term.chosen_object().is_some_and(|cost| {
+                    cost.action == ChosenCostAction::Sacrifice
+                        && cost.count == 1
+                        && !cost.another
+                        && cost.valid()
+                })
+            })
             && p.optional_additional_costs
                 .iter()
                 .enumerate()
@@ -1523,7 +1530,7 @@ pub(crate) fn validate<T>(
             source["name"] != face.name
                 || face.source_labels.is_none()
                 || face.flashback.is_some()
-                || face.graveyard_payment.is_some()
+                || !face.graveyard_costs.is_empty()
                 || face.retrace
                 || face.escape.is_some()
         })
@@ -1954,23 +1961,36 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     {
         return cell("keyword", "flashback");
     }
-    if let Some(payment) = &d.graveyard_payment {
-        let valid = match payment {
-            GraveyardPayment::Life { amount } => {
-                d.flashback.is_some() && *amount > Quantity::zero()
-            }
-            GraveyardPayment::Sacrifice { filter, count } => {
-                d.flashback.is_some() && *count > 0 && sacrifice_filter(filter)
-            }
-            GraveyardPayment::DiscardCard => d.flashback.is_none(),
+    // The announcement binds one chosen cohort. No admitted term may
+    // choose an object created or moved by an earlier term (CR 400.7).
+    let chosen_graveyard_cost = d.retrace
+        || d.escape.is_some()
+        || d.graveyard_costs
+            .iter()
+            .any(|term| term.chosen_object().is_some());
+    if chosen_graveyard_cost && d.spell_programs().any(|p| p.printed_sacrifice().is_some()) {
+        return cell("keyword", "graveyard-cast-payment");
+    }
+    if !d.graveyard_costs.is_empty() {
+        let valid = match d.graveyard_costs.as_slice() {
+            [CostTerm::PayLife { amount }] => d.flashback.is_some() && *amount > Quantity::zero(),
+            [term] => term.chosen_object().is_some_and(|cost| {
+                !cost.another
+                    && cost.minimum_power.is_none()
+                    && cost.valid()
+                    && match cost.action {
+                        ChosenCostAction::Sacrifice => d.flashback.is_some(),
+                        ChosenCostAction::Discard => {
+                            d.has_graveyard_discard()
+                                && cost.count == 1
+                                && cost.filter == SacrificeFilter::default()
+                        }
+                        _ => false,
+                    }
+            }),
+            _ => false,
         };
-        let competes_for_objects = !matches!(payment, GraveyardPayment::Life { .. })
-            && d.spell
-                .iter()
-                .chain(d.modal_spell.iter().flat_map(|p| p.selections.values()))
-                .any(|p| p.additional_sacrifice.is_some());
         if !valid
-            || competes_for_objects
             || !matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
             || d.retrace
             || d.escape.is_some()
@@ -2095,7 +2115,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                             && alternate.variable_target_count().is_none()
                             && alternate.timing == base.timing
                             && alternate.resolution == base.resolution
-                            && alternate.additional_sacrifice == base.additional_sacrifice
+                            && alternate.additional_costs == base.additional_costs
                             && alternate.optional_additional_costs == base.optional_additional_costs
                     }) => {}
         Some(cost)
@@ -2175,7 +2195,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     None,
                     d.x_mana_cost,
                     d.modal_spell.is_some(),
-                    super::spell_cost_object(d, variant),
+                    super::spell_cost_object(variant),
                 )?;
             }
         }
@@ -2299,7 +2319,7 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
         || !base.targets.is_empty()
         || base.variable_target_count().is_some()
         || !base.instructions.is_empty()
-        || base.additional_sacrifice.is_some()
+        || !base.additional_costs.is_empty()
         || !base.optional_additional_costs.is_empty()
     {
         return cell("modal", "announcement_shape");
@@ -2323,7 +2343,7 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
         }
         if variant.instructions.is_empty()
             || variant.timing != base.timing
-            || variant.additional_sacrifice.is_some()
+            || !variant.additional_costs.is_empty()
             || !variant.optional_additional_costs.is_empty()
             || variant
                 .instructions
@@ -2777,7 +2797,7 @@ mod tests {
     fn program(instructions: Vec<Instruction>, targets: Vec<TargetSpec>) -> SpellProgram {
         SpellProgram {
             optional_additional_costs: vec![],
-            additional_sacrifice: None,
+            additional_costs: vec![],
             timing: SpellTiming::Instant,
             resolution: SpellResolution::Instructions,
             functioning_zone: FunctioningZone::Stack,

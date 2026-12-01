@@ -205,7 +205,7 @@ impl RulesTxn {
         let mut source = None;
         let text = match candidate {
             Candidate::CostTerm { order } => self
-                .activation_order_label(order)
+                .payment_order_label(order)
                 .unwrap_or_else(|| "Choose payment order".into()),
             Candidate::Action { action } => match action {
                 Action::Pass => "Pass priority".into(),

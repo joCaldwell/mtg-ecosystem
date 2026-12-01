@@ -2301,26 +2301,6 @@ export type Capability =
  */
 export type FaceDownKind = "morph" | "megamorph";
 /**
- * CR 601.2h, 702.34a, 702.133a: a graveyard cast can owe a nonmana
- * payment in addition to its mana, while the same card in hand does not.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "GraveyardPayment".
- */
-export type GraveyardPayment =
-  | {
-      amount: ExactQuantity;
-      kind: "life";
-    }
-  | {
-      count: number;
-      filter: SacrificeFilter;
-      kind: "sacrifice";
-    }
-  | {
-      kind: "discard_card";
-    };
-/**
  * How the two printed parts of one physical card relate (CR 712, 715).
  * <https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt>
  *
@@ -2725,7 +2705,10 @@ export interface Definition {
    * and is exiled whenever it would leave the stack.
    */
   flashback?: ManaCost | null;
-  graveyard_payment?: GraveyardPayment | null;
+  /**
+   * CR 601.2h, 702.34a, 702.133a: nonmana costs of the printed graveyard route.
+   */
+  graveyard_costs?: CostTerm[];
   improvise?: boolean;
   intrinsic_zone: FunctioningZone | null;
   keywords?: KeywordAbility[];
@@ -2916,7 +2899,10 @@ export interface ModalSpell {
  * via the `definition` "SpellProgram".
  */
 export interface SpellProgram {
-  additional_sacrifice?: SacrificeFilter | null;
+  /**
+   * CR 601.2f–h: required printed additional costs on every cast.
+   */
+  additional_costs?: CostTerm[];
   functioning_zone: FunctioningZone;
   instructions: Instruction[];
   optional_additional_costs?: OptionalAdditionalManaCost[];

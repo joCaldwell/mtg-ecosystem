@@ -22,7 +22,7 @@ pub fn activated_artifact_draw_ability(ability: &ActivatedAbility) -> bool {
         && p.functioning_zone == FunctioningZone::Stack
         && p.timing == SpellTiming::Instant
         && p.resolution == SpellResolution::Instructions
-        && p.additional_sacrifice.is_none()
+        && p.additional_costs.is_empty()
         && p.optional_additional_costs.is_empty()
         && p.targets.is_empty()
         && draw_program(&p.instructions)

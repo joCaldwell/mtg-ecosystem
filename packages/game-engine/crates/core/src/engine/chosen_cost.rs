@@ -50,25 +50,26 @@ impl RulesTxn {
                         another: true,
                     }));
                 }
-                if definition.retrace
-                    || definition.graveyard_payment
-                        == Some(mtg_contracts::GraveyardPayment::DiscardCard)
-                {
+                if definition.retrace {
                     return Ok(Some(ChosenObjectCost {
                         minimum_power: None,
                         action: Discard,
-                        filter: if definition.retrace {
-                            SacrificeFilter {
-                                types: vec![CardKind::Land],
-                                ..Default::default()
-                            }
-                        } else {
-                            SacrificeFilter::default()
+                        filter: SacrificeFilter {
+                            types: vec![CardKind::Land],
+                            ..Default::default()
                         },
                         count: 1,
                         another: false,
                     }));
                 }
+            }
+            if entry.kind.is_spell() && !self.is_spell_copy(entry) {
+                return Ok(self
+                    .spell_cost_terms(entry)?
+                    .into_iter()
+                    .filter_map(CostTerm::chosen_object)
+                    .find(|cost| cost.action != Sacrifice)
+                    .cloned());
             }
             return Ok(None);
         };
@@ -94,6 +95,23 @@ impl RulesTxn {
                 .get(index as usize)?
                 .cost,
         )
+    }
+
+    /// CR 601.2f–h: mandatory printed spell terms apply on top of the
+    /// locked mana cost. A zone permission only adds its own route's terms.
+    pub(super) fn spell_cost_terms<'a>(
+        &'a self,
+        entry: &'a StackInstance,
+    ) -> Result<Vec<&'a CostTerm>, String> {
+        let mut terms = self
+            .program_for(entry)?
+            .additional_costs
+            .iter()
+            .collect::<Vec<_>>();
+        if entry.uses_printed_graveyard_route() && !self.is_spell_copy(entry) {
+            terms.extend(&self.stack_definition(entry)?.graveyard_costs);
+        }
+        Ok(terms)
     }
 
     fn chosen_tap_reservation(&self, entry: &StackInstance) -> bool {
@@ -127,6 +145,13 @@ impl RulesTxn {
     ) -> Result<Vec<ObjectId>, String> {
         if reserve_source_tap && !self.source_tap_payable(player, source)? {
             return Ok(vec![]);
+        }
+        if cost.action == Sacrifice {
+            return Ok(self.sacrifice_cost_candidates(
+                player,
+                &cost.filter,
+                cost.another.then_some(source),
+            ));
         }
         let mut eligible = vec![];
         for object in self.state.rules.objects.values() {
@@ -388,70 +413,20 @@ impl RulesTxn {
         }
     }
 
-    pub(super) fn chosen_payment_events(
-        &self,
-        entry: &StackInstance,
-        selected: &[ObjectId],
-    ) -> Result<Option<EventGroup>, String> {
-        let Some(cost) = self.invocation_chosen_cost(entry)? else {
-            return if selected.is_empty() {
-                Ok(None)
-            } else {
-                Err("unexpected cost selection".into())
-            };
-        };
-        self.chosen_cost_events(entry.controller, entry.source_id()?, &cost, selected)
-            .map(Some)
-    }
-
-    pub(super) fn chosen_cost_events(
+    pub(super) fn chosen_cost_payable(
         &self,
         player: PlayerId,
         source: ObjectId,
         cost: &ChosenObjectCost,
         selected: &[ObjectId],
-    ) -> Result<EventGroup, String> {
+    ) -> Result<bool, String> {
         let eligible = self.eligible_cost_objects(player, source, cost, false)?;
-        let payable = if let Some(minimum) = cost.minimum_power {
+        Ok(if let Some(minimum) = cost.minimum_power {
             self.crew_choices(&eligible, selected, minimum)?.1
         } else {
             u32::try_from(selected.len()) == Ok(cost.count)
                 && valid_selection_prefix(selected, &eligible)
-        };
-        if !payable {
-            return Err("chosen-object cost is not payable".into());
-        }
-        let occurrences = selected
-            .iter()
-            .map(|&object| match cost.action {
-                Discard => ProposedEvent::DiscardCard { object, player },
-                ExileFromGraveyard => ProposedEvent::Move {
-                    object,
-                    destination: Zone::Exile,
-                },
-                Sacrifice => ProposedEvent::Sacrifice { object, player },
-                Tap => ProposedEvent::Tap { object },
-            })
-            .collect();
-        Ok(EventGroup::Simultaneous { occurrences })
-    }
-
-    pub(super) fn commit_chosen_payment(
-        &mut self,
-        entry: &StackInstance,
-        group: Option<EventGroup>,
-    ) -> Result<(), String> {
-        let Some(group) = group else {
-            return Ok(());
-        };
-        let batch = self.commit_batch(
-            BatchCause::Payment {
-                stack_id: entry.id,
-                player: entry.controller,
-            },
-            group,
-        )?;
-        self.record_chosen_payment(batch.occurrences)
+        })
     }
 
     pub(super) fn record_chosen_payment(

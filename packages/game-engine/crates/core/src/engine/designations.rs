@@ -50,7 +50,7 @@ impl RuleTriggeredAbility {
 fn program(verb: Verb) -> SpellProgram {
     SpellProgram {
         optional_additional_costs: vec![],
-        additional_sacrifice: None,
+        additional_costs: vec![],
         timing: SpellTiming::Instant,
         resolution: SpellResolution::Instructions,
         functioning_zone: FunctioningZone::Stack,

@@ -6,6 +6,7 @@
 use super::*;
 use crate::compile_frozen_witness as compile;
 use crate::reference_trace::{Bound, Resolved, traced};
+use crate::resolution::{RefEntry, ResolvedRef, ResolvedRefSource, ResolvedRefTarget};
 
 macro_rules! record {
     ($id:literal) => {
@@ -21,6 +22,9 @@ const FEARLESS_FLEDGLING: &str = record!("75ae9b87-7137-47a0-b3e1-8915ccd0edf1")
 const GILDED_SCUTTLER: &str = record!("093f6123-6b1d-456f-a526-8740bc969b4e");
 const SYGGS_COMMAND: &str = record!("7fe5baab-b182-4cd9-bea5-912ce9b1464a");
 const BRIGHTMARE: &str = record!("32025108-0dba-40bd-88db-5fcc48e3d054");
+const ORIMS_THUNDER: &str = record!("380429d5-82db-449c-b9b9-3e82ab987972");
+const JILT: &str = record!("382bc554-d170-4c19-82dd-829f254e855e");
+const OLIVIA_MOBILIZED_FOR_WAR: &str = record!("1f8d387e-e4bb-4e76-a173-f46f7b107b95");
 use crate::tests::CURRENT;
 
 fn printed(kind: CardKind) -> Card<'static> {
@@ -402,4 +406,101 @@ fn discarded_this_way_reads_only_its_own_mode() {
         code(&modal::append_mode(&mut selection, std::slice::from_ref(&alone), 0).unwrap_err()),
         "operand:result:unbound_event_result"
     );
+}
+
+/// The block account's object references of one block, by path.
+fn account_refs(
+    raw: &str,
+    index: usize,
+    effects: Option<Vec<serde_json::Value>>,
+) -> Result<BTreeMap<String, ResolvedRef>, Failure> {
+    let (resolution, _) = super::tests::accounted(raw, index, effects)?;
+    Ok(resolution
+        .block_refs(index)?
+        .iter()
+        .filter_map(|entry| match entry {
+            RefEntry::Ref(row) => Some((row.path.clone(), row.r#ref.as_ref().clone())),
+            _ => None,
+        })
+        .collect())
+}
+
+fn spell_source() -> ResolvedRef {
+    ResolvedRef::Source(Box::new(ResolvedRefSource {}))
+}
+
+fn first_target() -> ResolvedRef {
+    ResolvedRef::Target(Box::new(ResolvedRefTarget { slot: 0 }))
+}
+
+/// CR 608.2c, 201.5: "If this spell was kicked, it deals damage ..."
+/// (Orim's Thunder, Jilt): the leading condition mentions this spell before
+/// "it", and nothing else in the sentence does, so "it" is the spell, not
+/// the permanent the first sentence destroyed or returned. Orim's Thunder's
+/// "that permanent's mana value" still reads the destroyed target.
+#[test]
+fn a_leading_conditions_source_is_its_sentences_it() {
+    for raw in [ORIMS_THUNDER, JILT] {
+        let refs = account_refs(raw, 1, None).unwrap();
+        assert_eq!(refs["/effects/1/steps/0/source"], spell_source());
+    }
+    let refs = account_refs(ORIMS_THUNDER, 1, None).unwrap();
+    assert_eq!(refs["/effects/1/steps/0/amount/of"], first_target());
+}
+
+/// Neighbours of the leading-condition rule, each keeping the earlier
+/// ranking (the first sentence's acted-on target):
+/// - a trailing condition ("it deals damage ... if this spell was kicked")
+///   comes after "it" in printed order;
+/// - a second object mentioned before "it" in the same sentence ("tap that
+///   permanent") leaves two candidates, so salience is not decided by the
+///   sentence.
+#[test]
+fn a_trailing_or_shared_condition_mention_keeps_the_earlier_ranking() {
+    let row: serde_json::Value = serde_json::from_str(ORIMS_THUNDER).unwrap();
+    let effects = row["faces"][0]["result"]["abilities"][1]["effects"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let mut trailing = effects.clone();
+    trailing[1]["conditionPosition"] = "after".into();
+    let refs = account_refs(ORIMS_THUNDER, 1, Some(trailing)).unwrap();
+    assert_eq!(refs["/effects/1/steps/0/source"], first_target());
+
+    let mut shared = effects;
+    let tap = serde_json::json!({
+        "effect": "tap",
+        "what": {"ref": "that", "filter": {"cls": "permanent"}}
+    });
+    shared[1]["steps"].as_array_mut().unwrap().insert(0, tap);
+    let refs = account_refs(ORIMS_THUNDER, 1, Some(shared)).unwrap();
+    assert_eq!(refs["/effects/1/steps/0/what"], first_target());
+    assert_eq!(refs["/effects/1/steps/1/source"], first_target());
+}
+
+/// CR 608.2c: Olivia's "put a +1/+1 counter on that creature and it gains
+/// haste ... It becomes a Vampire": "that creature" is the entering
+/// creature, the one object the sentence mentions before either "it", so
+/// both name it rather than the card the earlier sentence discarded. With
+/// no mention in its own sentence, "it gains haste" still rejects as the
+/// moved card.
+#[test]
+fn an_earlier_instructions_object_is_its_sentences_it() {
+    let refs = account_refs(OLIVIA_MOBILIZED_FOR_WAR, 1, None).unwrap();
+    let entered = &refs["/effects/1/steps/0/on"];
+    assert!(
+        matches!(entered, ResolvedRef::EventObject(_)),
+        "{entered:?}"
+    );
+    assert_eq!(&refs["/effects/1/steps/1/what"], entered);
+    assert_eq!(&refs["/effects/1/steps/2/what"], entered);
+
+    let row: serde_json::Value = serde_json::from_str(OLIVIA_MOBILIZED_FOR_WAR).unwrap();
+    let mut effects = row["faces"][0]["result"]["abilities"][1]["effects"]
+        .as_array()
+        .unwrap()
+        .clone();
+    effects[1]["steps"].as_array_mut().unwrap().remove(0);
+    let failure = account_refs(OLIVIA_MOBILIZED_FOR_WAR, 1, Some(effects)).unwrap_err();
+    assert_eq!(code(&failure), "account:account_ref_moved");
 }

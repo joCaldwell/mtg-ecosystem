@@ -55,9 +55,9 @@ impl RulesTxn {
             Frame::ChosenObjectCost { selected, .. } => return self.chosen_cost_request(selected),
             Frame::Payment {
                 cast,
-                activation: Some(order),
+                order: Some(order),
             } => {
-                return self.activation_order_decision(cast, order);
+                return self.payment_order_decision(cast, order);
             }
             Frame::LegendRule { .. } => return self.legend_request(),
             Frame::BattlefieldEntry { entry } => return self.battlefield_entry_request(entry),

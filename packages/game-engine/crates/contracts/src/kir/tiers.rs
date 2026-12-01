@@ -289,15 +289,9 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
     }
 }
 
-/// CR 601.2h, 118.8: a spell's cost records exactly one object when its one
-/// additional cost sacrifices one selected permanent. A graveyard cast that
-/// sacrifices replaces that payment, so it records none the checker can name.
-pub(crate) fn spell_cost_object(d: &Definition, p: &SpellProgram) -> bool {
-    p.additional_sacrifice.is_some()
-        && !matches!(
-            d.graveyard_payment,
-            Some(crate::GraveyardPayment::Sacrifice { .. })
-        )
+/// CR 601.2h, 118.8: only a printed additional sacrifice names a cost object.
+pub(crate) fn spell_cost_object(p: &SpellProgram) -> bool {
+    p.printed_sacrifice().is_some_and(|cost| cost.count == 1)
 }
 
 /// CR 602.2b, 118.8: an activation's cost records exactly one object when it
@@ -342,7 +336,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             FunctioningZone::Stack,
             None,
             d.x_mana_cost,
-            spell_cost_object(d, p),
+            spell_cost_object(p),
         )?;
     }
     for a in &d.activated {
@@ -408,7 +402,7 @@ fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
         && !d.convoke
         && !d.delve
         && d.flashback.is_none()
-        && d.graveyard_payment.is_none()
+        && d.graveyard_costs.is_empty()
         && d.face_down.is_none()
         && !d.retrace
         && d.escape.is_none()
@@ -422,9 +416,9 @@ fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
                 })
             )
         })
-        && d.spell.as_ref().is_none_or(|p| {
-            p.additional_sacrifice.is_none() && p.optional_additional_costs.is_empty()
-        })
+        && d.spell
+            .as_ref()
+            .is_none_or(|p| p.additional_costs.is_empty() && p.optional_additional_costs.is_empty())
         && d.mana_abilities.len() <= 1
         && d.mana_abilities.iter().all(|a| {
             a.condition.is_none()

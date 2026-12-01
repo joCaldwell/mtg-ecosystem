@@ -1097,7 +1097,7 @@ fn flash_end_step_draw() {
             active: mtg_contracts::kir::PlayerExpr::you(mtg_contracts::kir::Context::Triggered),
         }),
         program: SpellProgram {
-            additional_sacrifice: None,
+            additional_costs: vec![],
             optional_additional_costs: vec![],
             timing: SpellTiming::Instant,
             resolution: SpellResolution::Instructions,
