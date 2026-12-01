@@ -944,6 +944,10 @@ fn copying_a_spell_preserves_opponent_targets_without_copying_mana_spent() {
         assert_eq!(game.state.rules.stack.last().unwrap().id, original);
         assert_eq!(game.state.rules.objects[&CardId(8)].zone, Zone::Exile);
         assert_eq!(game.state.rules.objects[&CardId(7)].zone, Zone::Battlefield);
+        if should_pay_colorless {
+            let decision = pass_until(&mut game, Reason::OptionalEffect);
+            answer_candidate(&mut game, &decision, Candidate::Flag { flag: Flag::Accept });
+        }
         settle(&mut game);
         assert_eq!(game.state.rules.objects[&CardId(6)].zone, Zone::Exile);
         assert_eq!(
