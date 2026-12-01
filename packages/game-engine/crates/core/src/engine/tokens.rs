@@ -115,22 +115,7 @@ impl TokenIdentity {
 pub(super) fn creating_token_recipe(
     instruction: &Instruction,
 ) -> Option<&mtg_contracts::kir::TokenSpec> {
-    use mtg_contracts::kir::{Node, Verb};
-    let Instruction::Kernel { node, .. } = instruction;
-    let body = match node {
-        Node::Optional { node, .. } => node.as_ref(),
-        Node::If {
-            then,
-            otherwise: None,
-            ..
-        } => then.as_ref(),
-        Node::Seq(nodes) => nodes.first()?,
-        node => node,
-    };
-    match body {
-        Node::Do(Verb::CreateTokens { token, .. }) => Some(token),
-        _ => None,
-    }
+    instruction.token_recipe()
 }
 
 // CR 707.2: the immutable definition excludes counters, marked damage,
