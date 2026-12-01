@@ -1457,6 +1457,11 @@ export type Cond =
       var: number;
     }
   | {
+      cond: "designated";
+      designation: PlayerDesignation;
+      players: PlayerExpr;
+    }
+  | {
       cmp: Cmp;
       cond: "measured";
       measure: Measure;
@@ -1470,6 +1475,13 @@ export type Cond =
       cond: "all";
       conditions: Cond[];
     };
+/**
+ * CR 725.1: a designation belongs to a player, independently of any card.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "PlayerDesignation".
+ */
+export type PlayerDesignation = "monarch";
 /**
  * A measurement read only as an activation begins (CR 602.5); its
  * filters contain only the atoms [`super::check_cond`] admits for it.
@@ -2082,13 +2094,6 @@ export type Verb =
       player: PlayerExpr;
       verb: "shuffle";
     };
-/**
- * CR 725.1: a designation belongs to a player, independently of any card.
- *
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "PlayerDesignation".
- */
-export type PlayerDesignation = "monarch";
 /**
  * Who or what damage is dealt to (CR 120.1-120.3).
  *
