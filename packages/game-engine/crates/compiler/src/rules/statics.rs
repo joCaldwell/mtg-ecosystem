@@ -2,7 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use kir::{
-    Allowance, Change, CombatRequirement, Cond, EntryCondition, HandSizeChange, Scope,
+    Allowance, Change, CombatRequirement, Cond, HandSizeChange, Scope,
     SpellCostChange, StaticRule, ZoneExpr,
 };
 
@@ -930,72 +930,20 @@ fn entry_reveal_filter(cost: &ast::CostReveal) -> Result<Pred, Failure> {
     Ok(pred)
 }
 
-fn entry_condition(value: &ast::Condition) -> Result<EntryCondition, Failure> {
-    let controller = |who: &ast::PlayerRef| matches!(who, ast::PlayerRef::You(_));
-    let battlefield_filter = |filter: &ast::ObjectFilter| {
-        if filter.zone.is_some() {
-            return Err(gap("enters-tapped:control-zone"));
-        }
-        static_filter(filter)
+/// CR 614.1d: "enters tapped unless [condition]": the condition read as the
+/// permanent would enter ([`crate::compose::condition::lower`]); the entry
+/// site admits it.
+fn entry_condition(value: &ast::Condition) -> Result<Cond, Failure> {
+    let site = crate::compose::condition::Site {
+        you: PlayerExpr::static_controller(),
+        resolved: None,
+        event_player: None,
+        set: &counted_set,
+        amount: &amount,
+        reject: &|what| gap(&format!("enters-tapped:{what}")),
     };
-    match value {
-        ast::Condition::Control(x)
-            if controller(&x.who) && x.time.is_none() && x.as_of.is_none() =>
-        {
-            match &*x.what {
-                ast::ObjectRef::Filter(f)
-                    if fixed_value(&f.count)? == 1
-                        && f.up_to.is_none()
-                        && f.group_constraints.is_none()
-                        && f.random.is_none() =>
-                {
-                    Ok(EntryCondition::UnlessControlled {
-                        filter: battlefield_filter(&f.filter)?,
-                        cmp: Cmp::AtLeast,
-                        count: 1.into(),
-                    })
-                }
-                _ => Err(gap("enters-tapped:control")),
-            }
-        }
-        ast::Condition::ControlCount(x) if controller(&x.who) => {
-            let (cmp, count) = comparison(&x.comparison)?;
-            Ok(EntryCondition::UnlessControlled {
-                filter: battlefield_filter(&x.of)?,
-                cmp,
-                count: count.into(),
-            })
-        }
-        ast::Condition::OpponentCount(x) if controller(&x.who) => {
-            let (cmp, count) = comparison(&x.comparison)?;
-            Ok(EntryCondition::UnlessOpponents {
-                cmp,
-                count: count.into(),
-            })
-        }
-        _ => Err(gap("enters-tapped:conditional")),
-    }
-}
-
-fn comparison(cmp: &ast::Comparison) -> Result<(Cmp, i64), Failure> {
-    let right = fixed_value(&cmp.value)?;
-    let overflow = || gap("conditional:comparison-bound");
-    let (cmp, right) = match cmp.op {
-        ast::ComparisonOp::Eq => (Cmp::Exactly, right),
-        ast::ComparisonOp::Ge => (Cmp::AtLeast, right),
-        ast::ComparisonOp::Gt => (Cmp::AtLeast, right.checked_add(1).ok_or_else(overflow)?),
-        ast::ComparisonOp::Le => (Cmp::AtMost, right),
-        ast::ComparisonOp::Lt => (Cmp::AtMost, right.checked_sub(1).ok_or_else(overflow)?),
-    };
-    Ok((cmp, right))
-}
-
-fn compare(left: Amount, cmp: &ast::Comparison) -> Result<Cond, Failure> {
-    let (cmp, right) = comparison(cmp)?;
-    Ok(Cond::Compare {
-        left,
-        cmp,
-        right: Amount::fixed(right),
+    Ok(Cond::Not {
+        condition: Box::new(crate::compose::condition::lower(&site, "", value)?),
     })
 }
 
@@ -1114,95 +1062,18 @@ fn command_zone_casts(n: &ast::AmountCastCount) -> Result<Amount, Failure> {
     .amount())
 }
 
+/// CR 604.1, 611.3a: a static ability's condition
+/// ([`crate::compose::condition::lower`]); the static site admits it.
 fn condition(value: &ast::Condition) -> Result<Cond, Failure> {
-    use ast::Condition as C;
-    let active = || Cond::ActivePlayer {
-        player: PlayerExpr::static_controller(),
+    let site = crate::compose::condition::Site {
+        you: PlayerExpr::static_controller(),
+        resolved: None,
+        event_player: None,
+        set: &counted_set,
+        amount: &amount,
+        reject: &|what| gap(&format!("conditional:{what}")),
     };
-    match value {
-        C::YourTurn(_) => Ok(active()),
-        C::NotYourTurn(_) => Ok(Cond::Not {
-            condition: Box::new(active()),
-        }),
-        C::TurnOf(x) => Ok(Cond::ActivePlayer {
-            player: player(&x.who)?,
-        }),
-        C::Not(x) => Ok(Cond::Not {
-            condition: Box::new(condition(&x.of)?),
-        }),
-        C::Conditions(x) if !x.conditions.is_empty() => {
-            let any = x.condition == ast::ConditionConditionsCondition::AnyOf;
-            let conditions = x
-                .conditions
-                .iter()
-                .map(|value| {
-                    condition(value).map(|c| {
-                        if any {
-                            Cond::Not {
-                                condition: Box::new(c),
-                            }
-                        } else {
-                            c
-                        }
-                    })
-                })
-                .collect::<Result<_, _>>()?;
-            let all = Cond::All { conditions };
-            Ok(if any {
-                Cond::Not {
-                    condition: Box::new(all),
-                }
-            } else {
-                all
-            })
-        }
-        C::Compare(x) => compare(amount(&x.value)?, &x.comparison),
-        C::Count(x) => compare(
-            Amount::Count {
-                set: counted_set(&x.of, None)?,
-            },
-            &x.comparison,
-        ),
-        C::ControlCount(x) => compare(
-            Amount::Count {
-                set: counted_set(&x.of, Some(player(&x.who)?))?,
-            },
-            &x.comparison,
-        ),
-        C::Control(x) if x.time.is_none() && x.as_of.is_none() => match &*x.what {
-            ast::ObjectRef::Filter(f)
-                if fixed_value(&f.count)? == 1
-                    && f.up_to.is_none()
-                    && f.group_constraints.is_none()
-                    && f.random.is_none() =>
-            {
-                Ok(Cond::Exists {
-                    set: counted_set(&f.filter, Some(player(&x.who)?))?,
-                })
-            }
-            // CR 903.3: "as long as you control your commander".
-            ast::ObjectRef::Commander(commander)
-                if matches!(&*x.who, ast::PlayerRef::You(_))
-                    && matches!(&*commander.owner, ast::PlayerRef::You(_))
-                    && fixed_value(&commander.count)? == 1 =>
-            {
-                let you = player(&x.who)?;
-                Ok(Cond::Exists {
-                    set: SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        filter: Pred(vec![
-                            Atom::ControlledBy {
-                                player: you.clone(),
-                            },
-                            Atom::CommanderOf { player: you },
-                        ]),
-                    },
-                })
-            }
-            _ => Err(gap("conditional:control")),
-        },
-        other => Err(gap(&format!("conditional:{}", variant(other)))),
-    }
+    crate::compose::condition::lower(&site, "", value)
 }
 
 fn prohibition(action: &ast::CantAction) -> Result<CombatRequirement, Failure> {

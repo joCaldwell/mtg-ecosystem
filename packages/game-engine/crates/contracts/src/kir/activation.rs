@@ -20,9 +20,6 @@ pub enum Measure {
     /// CR 103.4: how much the activator's life total exceeds their starting
     /// life total; zero when it does not.
     LifeAboveStarting {},
-    /// CR 208.1, 107.1b: the total power of the phased-in permanents the
-    /// activator controls satisfying `filter`; zero when negative.
-    TotalPower { filter: Pred },
     /// CR 400.7: one when the source entered the battlefield this turn.
     SourceEnteredThisTurn {},
 }

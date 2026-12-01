@@ -167,7 +167,14 @@ fn controlled(condition: &Cond) -> bool {
     match condition {
         Cond::Not { condition } => controlled(condition),
         Cond::All { conditions } => conditions.iter().all(controlled),
-        Cond::Compare {
+        Cond::Exists {
+            set:
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                },
+        }
+        | Cond::Compare {
             left:
                 Amount::Count {
                     set:

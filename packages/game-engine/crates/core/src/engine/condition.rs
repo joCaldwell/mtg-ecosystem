@@ -831,19 +831,6 @@ impl Walk<'_, '_, '_> {
                 above.subtract(&txn.prepared.config.initial_life(player));
                 above.max(Quantity::zero())
             }
-            // CR 208.1, 107.1b: negative powers count as themselves; the
-            // measure is zero when the total is negative.
-            Measure::TotalPower { filter } => {
-                let mut total = Quantity::zero();
-                for o in txn.state.rules.objects.values() {
-                    let facts = txn.object_facts(o);
-                    if query::matches_battlefield_pred(&facts, player, filter) == Tri::Yes {
-                        let power = facts.derived().and_then(|c| c.power.clone());
-                        total.add(&power.unwrap_or_else(Quantity::zero));
-                    }
-                }
-                total.max(Quantity::zero())
-            }
             // CR 400.7: this incarnation's own battlefield entry.
             Measure::SourceEnteredThisTurn {} => {
                 let current = txn.current(source.ok_or("measure reads no source")?)?;

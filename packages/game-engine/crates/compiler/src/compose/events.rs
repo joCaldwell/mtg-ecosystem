@@ -1090,335 +1090,84 @@ pub(super) fn object_effect(
     )))
 }
 
-/// CR 603.4: the intervening "if" clause `condition` of a trigger whose
-/// event is `pattern`. The source rows are each read against the events
-/// they name: "if you cast it" on this permanent's entry, a powered
-/// creature you control on this enchantment's entry, an empty hand on this
-/// creature's death or a step, this permanent's tap status on a step. Then
-/// the turn-history, commander, board-count, power-sum, life, hand and
-/// graveyard comparisons, each admitted only by the events it can be read
-/// against. CR 109.5: "you" is the frozen ability controller. A graveyard
-/// comparison reads only cards in that player's own graveyard (CR 404).
-pub(super) fn intervening(
-    clause: &ast::Condition,
-    trigger: &ast::Trigger,
-    pattern: &EventPattern,
-) -> Result<kir::Intervening, Failure> {
-    use ast::Condition as C;
-    use kir::ControllerMeasure;
+/// CR 603.4: the intervening "if" clause of a trigger whose event is
+/// `pattern` ([`condition::lower`]), admitted against that event. CR 109.5:
+/// "you" is the frozen ability controller; "that player" is the event's
+/// player. A graveyard count reads only cards in that player's own
+/// graveyard (CR 404).
+pub(super) fn intervening(clause: &ast::Condition, pattern: &EventPattern) -> Result<kir::Cond, Failure> {
     let reject = || {
         unsupported(
             "abilities.condition",
             "unsupported complete intervening-if condition",
         )
     };
-    let you = |who: &ast::PlayerRef| matches!(who, ast::PlayerRef::You(_));
-    let entering_enchantment = matches!(trigger, ast::Trigger::Enters(enters)
-        if typed_fields(trigger).is_ok()
-            && matches!(Subject::of(&enters.what, Shape::Event),
-                Some(Subject::This(noun)) if noun == "enchantment"));
-    let steps = matches!(pattern, EventPattern::StepBegins { .. });
-    let reviewed = match clause {
-        C::WasCast(cast) if *pattern == EventPattern::self_enters() => match cast.as_ref() {
-            ast::ConditionWasCast {
-                what,
-                by: Some(by),
-                from: None,
-                not_from: None,
-                when: None,
-            } if matches!(**what, ast::ObjectRef::It(_)) && you(by) => {
-                Some(kir::Intervening::History {
-                    query: Box::new(kir::HistoryQuery::own_cast()),
-                    cmp: kir::Cmp::AtLeast,
-                    value: Quantity::from(1),
-                })
-            }
-            _ => None,
-        },
-        C::Control(control) if entering_enchantment => match control.as_ref() {
-            ast::ConditionControl {
-                who,
-                what,
-                time: None,
-                as_of: None,
-            } if you(who) => match Subject::of(what, Shape::Event) {
-                Some(Subject::Filter(filter, count)) => {
-                    power_entry_draw::minimum_power(filter, count)
-                        .ok()
-                        .map(
-                            |minimum_power| kir::Intervening::ControllerHasCreatureWithPower {
-                                minimum_power,
-                            },
-                        )
-                }
-                _ => None,
-            },
-            _ => None,
-        },
-        C::CardsInHand(hand) if *pattern == EventPattern::self_dies() || steps => {
-            let ast::ConditionCardsInHand { who, comparison } = hand.as_ref();
-            (you(who)
-                && comparison.op == ast::ComparisonOp::Eq
-                && matches!(comparison.value.as_ref(), ast::Amount::Fixed(n) if n.value == 0))
-            .then_some(kir::Intervening::ControllerHandEmpty)
-        }
-        C::Status(status) if steps => match status.as_ref() {
-            ast::ConditionStatus {
-                what,
-                status,
-                time: None,
-            } if matches!(&**what, ast::ObjectRef::This(this) if matches!(
-                this.noun.as_str(),
-                "artifact" | "creature" | "enchantment" | "permanent"
-            )) =>
-            {
-                match status.as_str() {
-                    "tapped" => Some(kir::Intervening::SourceTapped { tapped: true }),
-                    "untapped" => Some(kir::Intervening::SourceTapped { tapped: false }),
-                    _ => None,
-                }
-            }
-            _ => None,
-        },
-        _ => None,
+    let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
+        trigger_set(filter, controller, reject)
     };
-    if let Some(reviewed) = reviewed {
-        return Ok(reviewed);
-    }
-    if let Some(turn_facts::Check { query, cmp, value }) = turn_facts::lower(clause) {
-        let history = kir::Intervening::History {
-            query: Box::new(query),
-            cmp,
-            value,
-        };
-        return history
-            .admits(pattern)
-            .then_some(history)
-            .ok_or_else(reject);
-    }
-    // A filter printing only `types`, exactly `[kind]`.
-    let only_type = |filter: &ast::ObjectFilter, kind: &str| {
-        present_fields(filter) == ["types"] && filter.types.as_deref() == Some(&[kind.to_owned()])
+    let site = condition::Site {
+        you: PlayerExpr::you(Context::Triggered),
+        resolved: None,
+        event_player: Some(match pattern {
+            EventPattern::StepBegins { .. } => kir::EventPlayerRole::ActivePlayer,
+            _ => kir::EventPlayerRole::ControllerOfEventObject,
+        }),
+        set: &set,
+        amount: &|_| Err(reject()),
+        reject: &|_| reject(),
     };
-    // A filter of `kind` permanents "you" control.
-    let yours = |filter: &ast::ObjectFilter, kind: &str| {
-        present_fields(filter) == ["types", "control"]
-            && filter.types.as_deref() == Some(&[kind.to_owned()])
-            && filter.control == Some(ast::ObjectFilterControl::You)
-    };
-    match &clause {
-        // CR 903.3: "if you control your commander".
-        C::Control(control)
-            if matches!(control.as_ref(), ast::ConditionControl {
-                who,
-                what,
-                time: None,
-                as_of: None,
-            } if you(who) && matches!(&**what, ast::ObjectRef::Commander(commander)
-                if you(&commander.owner)
-                    && matches!(commander.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1))) =>
-        {
-            let player = kir::PlayerExpr::you(Context::Triggered);
-            return Ok(kir::Intervening::BattlefieldCount {
-                filter: kir::Pred(vec![
-                    kir::Atom::ControlledBy {
-                        player: player.clone(),
-                    },
-                    kir::Atom::CommanderOf { player },
-                ]),
-                cmp: kir::Cmp::AtLeast,
-                value: 1.into(),
-            });
-        }
-        // CR 102.2-102.3: "if an opponent (that player) controls more lands
-        // (creatures) than you".
-        C::ControlCount(count) => {
-            let ast::ConditionControlCount {
-                who,
-                of,
-                comparison,
-            } = count.as_ref();
-            let actor = match who.as_ref() {
-                ast::PlayerRef::AnOpponent(_) => Some(kir::ComparedPlayer::Opponents { var: 0 }),
-                ast::PlayerRef::ThatPlayer(_) => Some(kir::ComparedPlayer::Event(match pattern {
-                    EventPattern::StepBegins { .. } => kir::EventPlayerRole::ActivePlayer,
-                    _ => kir::EventPlayerRole::ControllerOfEventObject,
-                })),
-                _ => None,
-            };
-            for (printed, kind) in [("land", CardKind::Land), ("creature", CardKind::Creature)] {
-                let Some(actor) = actor.clone() else {
-                    break;
-                };
-                let candidate = kir::Intervening::BoardCountComparison(kir::BoardCountComparison {
-                    filter: kir::Pred(vec![kir::Atom::Type { kind }]),
-                    player: actor,
-                });
-                if comparison.op == ast::ComparisonOp::Gt
-                    && only_type(of, printed)
-                    && matches!(comparison.value.as_ref(), ast::Amount::Count(mine)
-                        if yours(&mine.of, printed))
-                    && candidate.admits(pattern)
-                {
-                    return Ok(candidate);
-                }
-            }
-        }
-        // CR 208.1, 603.4: "if creatures you control have total power N or
-        // greater".
-        C::Compare(compare)
-            if matches!(compare.value.as_ref(), ast::Amount::AttributeSum(sum)
-                if sum.attribute == ast::ObjectFilterImplicitComparisonAttribute::Power
-                    && matches!(sum.among.as_ref(), ast::ObjectRef::Each(each)
-                        if yours(&each.filter, "creature"))) =>
-        {
-            let (cmp, value) = control::compare_fixed(&compare.comparison).map_err(|_| reject())?;
-            let candidate = kir::Intervening::ControllerComparison {
-                measure: ControllerMeasure::BattlefieldTotal {
-                    filter: kir::Pred(vec![
-                        kir::Atom::Type {
-                            kind: CardKind::Creature,
-                        },
-                        kir::Atom::ControlledBy {
-                            player: kir::PlayerExpr::you(Context::Triggered),
-                        },
-                    ]),
-                    stat: kir::Stat::Power,
-                },
-                cmp,
-                value,
-            };
-            return candidate
-                .admits(pattern)
-                .then_some(candidate)
-                .ok_or_else(reject);
-        }
-        _ => {}
-    }
-    // CR 603.4, 109.5: compare the number of matching permanents "you"
-    // control, including a check that there are zero. The filter may say
-    // "other" (CR 201.5).
-    let board = || -> Result<kir::Intervening, Failure> {
-        let (absent, clause) = match clause {
-            C::Not(not) => (true, not.of.as_ref()),
-            clause => (false, clause),
-        };
-        let (filter, cmp, value) = match clause {
-            C::Control(control) => {
-                let ast::ConditionControl {
-                    who,
-                    what,
-                    time: None,
-                    as_of: None,
-                } = control.as_ref()
-                else {
-                    return Err(reject());
-                };
-                let (true, Some(filter)) = (you(who), one(what)) else {
-                    return Err(reject());
-                };
-                if absent {
-                    (filter, Cmp::Exactly, Quantity::zero())
-                } else {
-                    (filter, Cmp::AtLeast, Quantity::from(1))
-                }
-            }
-            C::ControlCount(count) if !absent => {
-                let ast::ConditionControlCount {
-                    who,
-                    of,
-                    comparison,
-                } = count.as_ref();
-                if !you(who) {
-                    return Err(reject());
-                }
-                let (cmp, value) = control::compare_fixed(comparison)?;
-                (of.as_ref(), cmp, value)
-            }
-            _ => return Err(reject()),
-        };
-        // CR 202.3, 603.4: compare with the entire set, including the
-        // controller's own permanents. Ties qualify; an empty own set does
-        // not.
-        if !absent
-            && matches!(clause, C::Control(_))
-            && present_fields(filter) == ["types", "properties"]
-            && let Some([kind]) = filter.types.as_deref()
-            && let Some([property]) = filter.properties.as_deref()
-            && property.property == ast::PropertyConstraintProperty::ManaValue
-            && property.comparison.op == ast::ComparisonOp::Eq
-            && matches!(property.comparison.value.as_ref(), ast::Amount::AttributeExtremum(most)
-                if most.extremum == ast::AmountAttributeExtremumExtremum::Maximum
-                    && most.attribute == ast::ObjectFilterImplicitComparisonAttribute::ManaValue
-                    && only_type(&most.among, kind))
-        {
-            let candidate = kir::Intervening::ControlsGreatestManaValue {
-                kind: card_kind(kind, "abilities.condition")?,
-            };
-            return kir::Intervening::of(&candidate.condition()).map_err(|_| reject());
-        }
-        if filter.control.is_some() || filter.zone.is_some() {
+    let cond = condition::lower(&site, "", clause)?;
+    kir::check_cond(kir::CondSite::Trigger { pattern }, &cond).map_err(|_| reject())?;
+    Ok(cond)
+}
+
+/// The trigger's counted set: a board filter naming no controller or zone
+/// ("other" is not the source, CR 201.5), or cards in the controller's own
+/// graveyard, all of them, its permanent cards or one card type.
+fn trigger_set(
+    filter: &ast::ObjectFilter,
+    controller: Option<PlayerExpr>,
+    reject: impl Fn() -> Failure,
+) -> Result<kir::SetExpr, Failure> {
+    let Some(zone) = &filter.zone else {
+        if filter.control.is_some() {
             return Err(reject());
         }
         let mut pred = lower_event_filter(filter)?;
-        pred.0.push(Atom::ControlledBy {
-            player: PlayerExpr::you(Context::Triggered),
-        });
-        let intervening = kir::Intervening::BattlefieldCount {
-            filter: pred,
-            cmp,
-            value,
-        };
-        // The kernel form must name exactly this clause.
-        match kir::Intervening::of(&intervening.condition()) {
-            Ok(found) if found == intervening => Ok(intervening),
-            _ => Err(reject()),
+        if let Some(player) = controller {
+            pred.0.push(Atom::ControlledBy { player });
         }
+        return Ok(kir::SetExpr::battlefield(pred));
     };
-    let (measure, comparison) = match &clause {
-        C::LifeTotal(life) if you(&life.who) => (ControllerMeasure::Life, &life.comparison),
-        C::CardsInHand(hand) if you(&hand.who) => (ControllerMeasure::HandCount, &hand.comparison),
-        // CR 404: cards in "your" own graveyard.
-        C::Count(count) => {
-            let ast::ConditionCount { of, comparison } = count.as_ref();
-            let graveyard = of.zone.as_ref().is_some_and(|zone| {
-                matches!(zone.as_ref(), ast::ZoneRef {
-                    zone: ast::Zone::Graveyard,
-                    position: None,
-                    depth: None,
-                    owner: Some(owner),
-                } if matches!(owner.as_ref(),
-                    ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your)
-                    || matches!(owner.as_ref(),
-                        ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::PlayerRef(who)
-                            if you(who)))
-            });
-            if of.cls != Some(ast::ObjectFilterCls::Card) || !graveyard {
-                return Err(reject());
-            }
-            let filter = match present_fields(of).as_slice() {
-                ["cls", "zone"] => Pred::default(),
-                ["cls", "permanent", "zone"] => ControllerMeasure::permanent_cards(),
-                ["types", "cls", "zone"] => match of.types.as_deref() {
-                    Some([kind]) => Pred(vec![Atom::Type {
-                        kind: card_kind(kind, "abilities.condition")?,
-                    }]),
-                    _ => return Err(reject()),
-                },
-                _ => return Err(reject()),
-            };
-            (ControllerMeasure::GraveyardCount(filter), comparison)
-        }
-        _ => return board(),
+    if controller.is_some()
+        || filter.cls != Some(ast::ObjectFilterCls::Card)
+        || !condition::is_zone(zone, ast::Zone::Graveyard, true)
+    {
+        return Err(reject());
+    }
+    let filter = match present_fields(filter).as_slice() {
+        ["cls", "zone"] => Pred::default(),
+        // CR 110.4: the permanent card types present in the catalog.
+        ["cls", "permanent", "zone"] => Pred(vec![Atom::AnyType {
+            kinds: vec![
+                CardKind::Land,
+                CardKind::Creature,
+                CardKind::Enchantment,
+                CardKind::Artifact,
+            ],
+        }]),
+        ["types", "cls", "zone"] => match filter.types.as_deref() {
+            Some([kind]) => Pred(vec![Atom::Type {
+                kind: card_kind(kind, "abilities.condition")?,
+            }]),
+            _ => return Err(reject()),
+        },
+        _ => return Err(reject()),
     };
-    let (cmp, value) = control::compare_fixed(comparison).map_err(|_| reject())?;
-    let candidate = kir::Intervening::ControllerComparison {
-        measure,
-        cmp,
-        value,
-    };
-    kir::Intervening::of(&candidate.condition())
-        .ok()
-        .filter(|intervening| intervening.admits(pattern))
-        .ok_or_else(reject)
+    Ok(kir::SetExpr::Matching {
+        zone: kir::ZoneExpr::Graveyard {
+            of: PlayerExpr::you(Context::Triggered),
+        },
+        filter,
+    })
 }

@@ -317,7 +317,7 @@ impl Checker<'_> {
             Measure::OpponentControls { filter } => {
                 !filter.0.is_empty() && filter.0.iter().all(permanent_atom)
             }
-            Measure::SharedName { filter } | Measure::TotalPower { filter } => yours(filter),
+            Measure::SharedName { filter } => yours(filter),
             Measure::SourceEnteredThisTurn {} => source && *value == Quantity::from(1),
             Measure::LifeAboveStarting {} => true,
         };

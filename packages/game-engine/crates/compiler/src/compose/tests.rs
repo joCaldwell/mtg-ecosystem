@@ -190,7 +190,6 @@ fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operan
     let event = |raw: &serde_json::Value| {
         events::pattern(&creature, &ast::Trigger::deserialize(raw).unwrap())
     };
-    let mixed_trigger = ast::Trigger::deserialize(&pair(enters.clone(), dies.clone())).unwrap();
     let mixed = event(&pair(enters.clone(), dies.clone())).unwrap();
     let EventPattern::AnyOf { first, second } = mixed.clone() else {
         panic!("expected both printed event branches");
@@ -231,16 +230,17 @@ fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operan
     let count = json!({"condition":"count","of":{"cls":"card","types":["creature"],
         "zone":{"zone":"graveyard","owner":"your"}},
         "comparison":{"op":"ge","value":{"amount":"fixed","value":3}}});
-    let entry = ast::Trigger::deserialize(&enters).unwrap();
-    assert!(read_intervening(&count, &entry, &EventPattern::self_enters()).is_ok());
-    assert!(read_intervening(&count, &mixed_trigger, &mixed).is_err());
+    // CR 603.4: the count reads the current graveyard whichever event
+    // alternative occurred.
+    assert!(read_intervening(&count, &EventPattern::self_enters()).is_ok());
+    assert!(read_intervening(&count, &mixed).is_ok());
     let mut wrong_owner = count.clone();
     wrong_owner["of"]["zone"]["owner"] = json!("opponent");
     let mut dropped_qualifier = count;
     dropped_qualifier["of"]["control"] = json!("you");
     for bad in [wrong_owner, dropped_qualifier] {
         assert!(
-            read_intervening(&bad, &entry, &EventPattern::self_enters()).is_err(),
+            read_intervening(&bad, &EventPattern::self_enters()).is_err(),
             "{bad}"
         );
     }
@@ -248,12 +248,11 @@ fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operan
 
 fn read_intervening(
     raw: &serde_json::Value,
-    trigger: &ast::Trigger,
     pattern: &EventPattern,
-) -> Result<kir::Intervening, Failure> {
+) -> Result<kir::Cond, Failure> {
     let condition = ast::Condition::deserialize(raw)
         .map_err(|error| unsupported("abilities.condition", error.to_string()))?;
-    events::intervening(&condition, trigger, pattern)
+    events::intervening(&condition, pattern)
 }
 
 fn read_activation_restriction(
@@ -1387,11 +1386,23 @@ fn timing_table_lowers_printed_sorcery_speed() {
         "comparison":{"op":"ge","value":{"amount":"fixed","value":5}}}});
     let (_, five) = timing(Some(lands.clone())).unwrap();
     let five = five.unwrap().condition.unwrap();
-    assert!(matches!(
-        kir::ActivationCondition::of(&five).unwrap(),
-        kir::ActivationCondition::Controlled { cmp: kir::Cmp::AtLeast, ref value, .. }
-            if *value == Quantity::from(5)
-    ));
+    assert_eq!(
+        five,
+        kir::Cond::Compare {
+            left: kir::Amount::Count {
+                set: kir::SetExpr::battlefield(Pred(vec![
+                    Atom::Type {
+                        kind: CardKind::Land
+                    },
+                    Atom::ControlledBy {
+                        player: PlayerExpr::you(Context::Activated)
+                    },
+                ])),
+            },
+            cmp: kir::Cmp::AtLeast,
+            right: kir::Amount::fixed(5),
+        }
+    );
     // An unread comparison, a counted zone the condition does not name, and
     // an unbound player reject.
     for (field, value) in [
@@ -1430,8 +1441,17 @@ fn timing_table_lowers_printed_sorcery_speed() {
     let (timing_kind, restriction) = timing(Some(graveyard)).unwrap();
     assert_eq!(timing_kind, SpellTiming::MainPhase);
     assert!(matches!(
-        kir::ActivationCondition::of(&restriction.unwrap().condition.unwrap()).unwrap(),
-        kir::ActivationCondition::GraveyardCards { .. }
+        restriction.unwrap().condition.unwrap(),
+        kir::Cond::Compare {
+            left: kir::Amount::Count {
+                set: kir::SetExpr::Matching {
+                    zone: kir::ZoneExpr::Graveyard { .. },
+                    ..
+                }
+            },
+            cmp: kir::Cmp::AtLeast,
+            ..
+        }
     ));
 }
 
@@ -1917,20 +1937,17 @@ fn a_certified_trigger_header_with_its_condition_reaches_the_trigger_decision() 
     assert_eq!(
         scholar.triggered[0]
             .condition
-            .intervening_if()
-            .map(kir::Intervening::of),
-        Some(Ok(kir::Intervening::BattlefieldCount {
-            filter: Pred(vec![
+            .intervening_if(),
+        Some(&kir::Cond::Exists {
+            set: kir::SetExpr::battlefield(Pred(vec![
                 Atom::Type {
                     kind: CardKind::Artifact
                 },
                 Atom::ControlledBy {
                     player: PlayerExpr::you(Context::Triggered)
                 },
-            ]),
-            cmp: Cmp::AtLeast,
-            value: Quantity::from(1),
-        }))
+            ])),
+        })
     );
     // Without its block condition the same printed header is a spans defect,
     // never a sentence condition.
@@ -2838,7 +2855,7 @@ fn pinned_account(raw: &str) -> serde_json::Value {
 
 #[test]
 fn activation_and_intervening_if_read_the_same_turn_fact() {
-    use kir::{Cmp, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow, Intervening};
+    use kir::{Cmp, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow};
     use serde_json::Value;
 
     let you = |_: &str| Ok(Some(PlayerExpr::you(kir::Context::Activated)));
@@ -2848,12 +2865,7 @@ fn activation_and_intervening_if_read_the_same_turn_fact() {
             &you,
         )
     };
-    let entry = ast::Trigger::deserialize(
-        &json!({"trigger": "enters", "what": {"ref": "this", "noun": "creature"}}),
-    )
-    .unwrap();
-    let read =
-        |condition: &Value| read_intervening(condition, &entry, &EventPattern::self_enters());
+    let read = |condition: &Value| read_intervening(condition, &EventPattern::self_enters());
     let clause = json!({
         "condition": "cast-count",
         "who": {"player": "you"},
@@ -2877,7 +2889,7 @@ fn activation_and_intervening_if_read_the_same_turn_fact() {
         )
         .compare(Cmp::AtLeast, 2.into())
     );
-    assert_eq!(read(&clause).unwrap(), Intervening::of(&cond).unwrap());
+    assert_eq!(read(&clause).unwrap(), cond);
 
     let mut qualified = clause.clone();
     qualified["what"]["colors"] = json!(["red"]);
@@ -3494,7 +3506,7 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
         "unsupported complete intervening-if condition".into(),
     );
     assert_eq!(
-        failure(&ability(mine, 0, |a| a["condition"]["status"] = json!("attacking"))),
+        failure(&ability(mine, 0, |a| a["condition"]["status"] = json!("flipped"))),
         unsupported
     );
     assert_eq!(

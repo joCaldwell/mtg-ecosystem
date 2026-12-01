@@ -106,7 +106,7 @@ pub(crate) mod source_dies_nonland_destroy {
     pub(crate) fn instruction(
         condition: &TriggerCondition,
         effects: &[ast::Sentence],
-        intervening: Option<&kir::Intervening>,
+        intervening: Option<&kir::Cond>,
         block: u32,
     ) -> Option<Instruction> {
         let [
@@ -145,39 +145,5 @@ pub(crate) mod source_dies_nonland_destroy {
             },
             block,
         )
-    }
-}
-pub(crate) mod power_entry_draw {
-    use super::*;
-    fn shape_error() -> Failure {
-        unsupported(
-            "abilities.power-entry-draw",
-            "requires complete power-filtered entry draw source",
-        )
-    }
-
-    /// A filter `Shape::Event` holds, counted `count`.
-    pub(crate) fn minimum_power(
-        filter: &ast::ObjectFilter,
-        count: u32,
-    ) -> Result<Quantity, Failure> {
-        let Some([property]) = filter.properties.as_deref() else {
-            return Err(shape_error());
-        };
-        let Some(minimum) = fixed_count(&property.comparison.value) else {
-            return Err(shape_error());
-        };
-        if count != 1
-            || strings(&filter.types) != ["creature"]
-            || filter.control.is_some()
-            || filter.other == Some(true)
-            || filter.non_token == Some(true)
-            || !strings(&filter.non_subtypes).is_empty()
-            || property.property != ast::PropertyConstraintProperty::Power
-            || property.comparison.op != ast::ComparisonOp::Ge
-        {
-            return Err(shape_error());
-        }
-        Ok(i64::from(minimum).into())
     }
 }
