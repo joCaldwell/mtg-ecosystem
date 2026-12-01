@@ -341,17 +341,16 @@ impl TriggeredAbility {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         program.instructions.push(Instruction::Kernel {
             source_block: block,
-            node: kir::Node::Do(kir::Verb::ModifyUntil {
+            node: kir::Node::Do(kir::Verb::Continuous {
                 what: kir::SetExpr::One {
                     object: kir::Ref::EventObject {
                         role: kir::EventObjectRole::Blocker,
                     },
                 },
-                layer: kir::Layer::PowerToughnessModify,
-                change: kir::Change::PowerToughness {
+                changes: vec![kir::Change::PowerToughness {
                     power: kir::Amount::fixed(-1),
                     toughness: kir::Amount::fixed(-1),
-                },
+                }],
                 until: kir::Until::EndOfTurn,
             }),
         });

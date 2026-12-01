@@ -951,16 +951,15 @@ pub(crate) fn append_spell_effects(
                                     counter: kir::CounterKind::PlusOnePlusOne,
                                     amount: Amount::fixed(i64::from(amount)),
                                 }),
-                                kir::Node::Do(Verb::SetCharacteristics {
-                                    what: chosen,
-                                    values: kir::CharacteristicSet {
-                                        type_change: Some(kir::Change::AddCreatureSubtypes {
-                                            subtypes: vec![subtype.name().into()],
-                                        }),
-                                        ..Default::default()
-                                    },
-                                    until: kir::Until::Indefinite,
-                                }),
+                                kir::Node::Do(continuous::effect(
+                                    chosen,
+                                    vec![kir::Change::Subtypes {
+                                        op: kir::SubtypeOp::Add,
+                                        family: kir::SubtypeFamily::Creature,
+                                        subtypes: vec![subtype.name().into()],
+                                    }],
+                                    kir::Until::Indefinite,
+                                )),
                             ])),
                         },
                     },
@@ -1122,6 +1121,10 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         E::GainControl(e) => {
             reads_only(s, &["who", "what", "duration"])?;
             continuous::control(cx, &e.who, &e.what, e.duration.as_deref())
+        }
+        E::LoseAbilities(e) => {
+            reads_only(s, &["what", "removal", "duration"])?;
+            continuous::lose_abilities(cx, &e.what, &e.removal, required(name, &e.duration)?)
         }
         E::Become(e) => {
             reads_only(s, &["what", "spec", "duration"])?;
@@ -1374,7 +1377,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::ChoosePile(_)
         | E::MultiplyPt(_)
         | E::SwitchPt(_)
-        | E::LoseAbilities(_)
         | E::CantHaveAbilities(_)
         | E::GrantCastKeyword(_)
         | E::PlayerGainAbilities(_)

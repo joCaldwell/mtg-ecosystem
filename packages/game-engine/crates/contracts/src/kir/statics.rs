@@ -990,8 +990,10 @@ fn type_replacement(change: &Change) -> bool {
         change,
         Change::SetCardTypes { .. }
             | Change::RemoveCardTypes { .. }
-            | Change::SetCreatureSubtypes { .. }
-            | Change::SetLandSubtypes { .. }
+            | Change::Subtypes {
+                op: SubtypeOp::Set,
+                ..
+            }
     )
 }
 
@@ -1100,7 +1102,12 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
                 && (!changes.iter().any(|c| {
                     matches!(
                         c,
-                        Change::RemoveAllAbilities { .. } | Change::SetLandSubtypes { .. }
+                        Change::RemoveAllAbilities { .. }
+                            | Change::Subtypes {
+                                op: SubtypeOp::Set,
+                                family: SubtypeFamily::Land,
+                                ..
+                            }
                     )
                 }) || !filter
                     .0
@@ -1108,17 +1115,23 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
                     .any(|a| matches!(a, Atom::ControlledBy { .. })))
                 && changes.iter().all(|c| {
                     c.layer() != Layer::Type
-                        || (matches!(c, Change::SetLandSubtypes { .. })
-                            && filter.0.iter().all(|a| {
-                                matches!(
-                                    a,
-                                    Atom::Type {
-                                        kind: CardKind::Land
-                                    } | Atom::Basic
-                                        | Atom::NotBasic
-                                        | Atom::ControlledBy { .. }
-                                )
-                            }))
+                        || (matches!(
+                            c,
+                            Change::Subtypes {
+                                op: SubtypeOp::Set,
+                                family: SubtypeFamily::Land,
+                                ..
+                            }
+                        ) && filter.0.iter().all(|a| {
+                            matches!(
+                                a,
+                                Atom::Type {
+                                    kind: CardKind::Land
+                                } | Atom::Basic
+                                    | Atom::NotBasic
+                                    | Atom::ControlledBy { .. }
+                            )
+                        }))
                 })
         }
     }
@@ -1303,10 +1316,16 @@ impl crate::StaticAbility {
                     scope_valid(
                         affects,
                         definition,
-                        if changes
-                            .iter()
-                            .any(|change| matches!(change, Change::AddCreatureSubtypes { .. }))
-                            && affects.filter().is_some_and(only_stable_creature_filter)
+                        if changes.iter().any(|change| {
+                            matches!(
+                                change,
+                                Change::Subtypes {
+                                    op: SubtypeOp::Add,
+                                    family: SubtypeFamily::Creature,
+                                    ..
+                                }
+                            )
+                        }) && affects.filter().is_some_and(only_stable_creature_filter)
                         {
                             Layer::Color
                         } else {
@@ -1345,11 +1364,15 @@ impl crate::StaticAbility {
                                     .into_iter()
                                     .all(|n| n.as_fixed().is_some() || pt_modifier_amount(n))
                         }
-                        Change::SetPowerToughness { power, toughness } => {
+                        Change::SetPowerToughness {
+                            power: Some(power),
+                            toughness: Some(toughness),
+                        } => {
                             creature_scope(affects, kind)
                                 && power.as_fixed().is_some()
                                 && toughness.as_fixed().is_some()
                         }
+                        Change::SetPowerToughness { .. } => false,
                         Change::AddKeywords { keywords } => {
                             !keywords.is_empty()
                                 && keywords.iter().all(|k| {
@@ -1370,7 +1393,7 @@ impl crate::StaticAbility {
                         Change::AddManaAbilities { abilities } => {
                             granted_mana_supported(affects, condition.as_ref(), abilities)
                         }
-                        Change::Controller { .. } | Change::PowerToughnessX { .. } => false,
+                        Change::Controller { .. } => false,
                         Change::RemoveKeywords { keywords }
                         | Change::ForbidKeywords { keywords } => {
                             removable_keywords(keywords) && creature_scope(affects, kind)
@@ -1400,7 +1423,11 @@ impl crate::StaticAbility {
                                 && kind == CardKind::Creature
                                 && changes.len() == 1
                         }
-                        Change::SetCreatureSubtypes { subtypes } => {
+                        Change::Subtypes {
+                            op: SubtypeOp::Set,
+                            family: SubtypeFamily::Creature,
+                            subtypes,
+                        } => {
                             distinct(subtypes)
                                 && subtypes.iter().all(|s| is_creature_subtype(s))
                                 && !matches!(affects, Scope::Matching { .. })
@@ -1410,7 +1437,11 @@ impl crate::StaticAbility {
                                             if kinds.contains(&CardKind::Creature))
                                     }))
                         }
-                        Change::SetLandSubtypes { subtypes } => {
+                        Change::Subtypes {
+                            op: SubtypeOp::Set,
+                            family: SubtypeFamily::Land,
+                            subtypes,
+                        } => {
                             distinct(subtypes)
                                 && subtypes.iter().all(|s| super::is_basic_land_type(s))
                                 && (filter_requires(affects, CardKind::Land)
@@ -1422,7 +1453,11 @@ impl crate::StaticAbility {
                         Change::SetColors { colors } => {
                             colors.iter().all(|color| *color != Color::C)
                         }
-                        Change::AddCreatureSubtypes { subtypes } => {
+                        Change::Subtypes {
+                            op: SubtypeOp::Add,
+                            family: SubtypeFamily::Creature,
+                            subtypes,
+                        } => {
                             !replaces
                                 && creature_scope(affects, kind)
                                 && affects.filter().is_none_or(only_stable_creature_filter)
@@ -1430,6 +1465,13 @@ impl crate::StaticAbility {
                                 && subtypes.iter().all(|s| is_creature_subtype(s))
                                 && changes.iter().filter(|c| c.layer() == Layer::Type).count() == 1
                         }
+                        // CR 205.1b: adding land subtypes has no admitted
+                        // consumer yet.
+                        Change::Subtypes {
+                            op: SubtypeOp::Add,
+                            family: SubtypeFamily::Land,
+                            ..
+                        } => false,
                         Change::AddTypes { kinds } => {
                             !replaces
                                 && !kinds.is_empty()

@@ -28,17 +28,19 @@ fn base_view() -> PermittedView {
         announced: object.handle.clone(),
         current: Some(object.handle.clone()),
     };
-    view.effects.push(VisibleEffect::ModifyPowerToughness {
+    view.effects.push(VisibleEffect::Continuous {
         handle: EffectHandle("v0-effect-1".into()),
         origin: VisibleEffectSource {
             source: target.clone(),
             oracle_id: object.oracle_id.clone(),
             controller: object.controller,
         },
-        target,
-        power: 1.into(),
-        toughness: 1.into(),
-        expires_in_cleanup_of_turn: 1,
+        targets: vec![target],
+        changes: vec![ResolvedChange::PowerToughness {
+            power: 1.into(),
+            toughness: 1.into(),
+        }],
+        duration: VisibleDuration::EndOfTurn { turn: 1 },
     });
     view.commanders.push(VisibleCommander {
         designation: "cache-test-commander".into(),

@@ -562,7 +562,7 @@ fn changes_control_inputs(event: &ProposedEvent) -> bool {
             | ProposedEvent::ReversePermanentMana { .. }
             | ProposedEvent::CleanupEffects
     ) || matches!(event, ProposedEvent::CreateEffect { effect }
-            if matches!(effect.kind, ResolvedEffectKind::GainControl { .. }))
+            if effect.kind.control_change().is_some())
 }
 
 fn access(
@@ -940,7 +940,7 @@ impl RulesTxn {
             .rules
             .effects
             .iter()
-            .filter(|effect| matches!(effect.kind, ResolvedEffectKind::GainControl { .. }))
+            .filter(|effect| effect.kind.control_change().is_some())
             .cloned()
             .collect::<Vec<_>>();
         let objects = self
@@ -1197,16 +1197,8 @@ impl RulesTxn {
                         stack.insert(effect.origin.stack_id);
                     }
                     match &effect.kind {
-                        ResolvedEffectKind::PumpSet { targets, .. }
-                        | ResolvedEffectKind::GrantKeywordsSet { targets, .. }
-                        | ResolvedEffectKind::GainControl { targets, .. }
-                        | ResolvedEffectKind::SetCharacteristics { targets, .. }
-                        | ResolvedEffectKind::PumpAnnouncedX { targets, .. } => {
-                            objects.extend(targets)
-                        }
+                        ResolvedEffectKind::Continuous { targets, .. } => objects.extend(targets),
                         ResolvedEffectKind::RegenerationShield { target }
-                        | ResolvedEffectKind::GrantKeywords { target, .. }
-                        | ResolvedEffectKind::ModifyPowerToughness { target, .. }
                         | ResolvedEffectKind::CombatProhibition {
                             affects: mtg_contracts::kir::CombatProhibitionScope::Target { target },
                             ..

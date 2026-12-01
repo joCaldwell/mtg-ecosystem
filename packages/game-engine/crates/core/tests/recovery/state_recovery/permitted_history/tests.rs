@@ -32,17 +32,19 @@ fn rich_fixture() -> PermittedView {
             mulligans_taken: 3,
         }],
     });
-    v.effects = vec![VisibleEffect::ModifyPowerToughness {
+    v.effects = vec![VisibleEffect::Continuous {
         handle: EffectHandle("effect:雪".into()),
         origin: VisibleEffectSource {
             source: target.clone(),
             oracle_id: "source:雪".into(),
             controller: PlayerId(2),
         },
-        target: target.clone(),
-        power: (-2).into(),
-        toughness: 3.into(),
-        expires_in_cleanup_of_turn: 777,
+        targets: vec![target.clone()],
+        changes: vec![ResolvedChange::PowerToughness {
+            power: (-2).into(),
+            toughness: 3.into(),
+        }],
+        duration: VisibleDuration::EndOfTurn { turn: 777 },
     }];
     v.combat = vec![VisibleAttacker {
         planeswalker: None,

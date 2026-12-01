@@ -53,6 +53,8 @@ const ONE_WITH_THE_STARS: &str = record!("0ab43fc3-53ec-4686-873d-8dbeee2634f4")
 const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
 const THRESHER_LIZARD: &str = record!("46a69558-fad1-4a04-9bb6-8f971bbbb038");
 
+mod record;
+
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
@@ -177,7 +179,7 @@ fn target(object: ObjectId) -> TargetEntity {
 }
 
 #[test]
-fn resolved_continuous_operations_lower_and_ability_removal_rejects() {
+fn resolved_continuous_operations_lower() {
     for raw in [
         ACT_OF_TREASON,
         KEIGA,
@@ -194,11 +196,6 @@ fn resolved_continuous_operations_lower_and_ability_removal_rejects() {
     ] {
         assert_eq!(definition_tiers(&lowered(raw)).unwrap(), Tiers::EXECUTES);
     }
-    let result = mtg_witness::compile_pinned(record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67"));
-    assert!(
-        matches!(result, mtg_compiler::CompileResult::Unsupported { reason, .. }
-        if reason.contains("lose-abilities"))
-    );
     let result = mtg_witness::compile_pinned(HARMLESS_OFFERING);
     assert!(
         matches!(result, mtg_compiler::CompileResult::Unsupported { reason, .. }
@@ -222,13 +219,10 @@ fn lane4_exact_fixed_and_announced_base_setters_and_quoted_boundary() {
     for raw in [SQUARE_UP, BIOMASS_MUTATION, MIRROR_ENTITY] {
         assert!(crate::has_verb(&lowered(raw), |verb| matches!(
             verb,
-            mtg_contracts::kir::Verb::SetCharacteristics { .. }
+            mtg_contracts::kir::Verb::Continuous { changes, .. }
+                if changes.iter().any(|c| matches!(c, mtg_contracts::kir::Change::SetPowerToughness { .. }))
         )));
     }
-    crate::account_rejects(
-        VEDALKEN_HUMILIATOR,
-        "account:vocabulary:effect=lose-abilities",
-    );
     crate::rejects_at(
         mtg_witness::CURRENT_MANIFEST,
         GRIM_CAPTAINS_LOCKER,
@@ -425,22 +419,21 @@ fn cor4_a_noncreature_source_gains_indestructible_and_publishes_its_keywords() {
 
 #[test]
 fn a_self_pump_takes_effect_when_its_source_later_becomes_a_creature() {
-    use mtg_contracts::kir::{Change, Layer, Until};
+    use mtg_contracts::kir::{Change, Until};
 
     // CR 208.3a: an unanimated artifact keeps its own temporary P/T effect.
     let mut artifact = lowered(DARKSTEEL_BRUTE);
     artifact.name = "Private Pumping Artifact".into();
     let mut pump = artifact.activated[0].clone();
     pump.program.instructions = vec![Instruction::act(
-        Verb::ModifyUntil {
+        Verb::Continuous {
             what: SetExpr::One {
                 object: Ref::Source,
             },
-            layer: Layer::PowerToughnessModify,
-            change: Change::PowerToughness {
+            changes: vec![Change::PowerToughness {
                 power: Amount::fixed(1),
                 toughness: Amount::fixed(1),
-            },
+            }],
             until: Until::EndOfTurn,
         },
         0,
@@ -583,7 +576,7 @@ fn resolved_continuous_control_order_cleanup_and_departure() {
     assert!(!keywords(&g, bears).contains(&KeywordAbility::Haste));
     let mut forged = g.fork();
     let effect = forged.state.rules.effects.first_mut().unwrap();
-    let ResolvedEffectKind::GainControl { targets, .. } = &mut effect.kind else {
+    let ResolvedEffectKind::Continuous { targets, .. } = &mut effect.kind else {
         panic!("persistent grant");
     };
     targets.push(bears);
@@ -709,10 +702,10 @@ fn resolved_continuous_signed_announced_x_is_frozen() {
     assert_eq!(g.characteristics(bears).unwrap().toughness, Some(1.into()));
     let mut forged = g.fork();
     let effect = forged.state.rules.effects.first_mut().unwrap();
-    let ResolvedEffectKind::PumpAnnouncedX { x, .. } = &mut effect.kind else {
+    let ResolvedEffectKind::Continuous { announced_x, .. } = &mut effect.kind else {
         panic!("X pump");
     };
-    *x = 2.into();
+    *announced_x = Some(2.into());
     assert!(forged.validate_state().is_err());
     next_turn(&mut g);
     assert_eq!(g.characteristics(bears).unwrap().power, Some(2.into()));
@@ -742,10 +735,7 @@ fn resolved_continuous_setter_orders_between_two_static_sources() {
     assert!(g.characteristics(bears).unwrap().colors.is_empty());
     let mut forged = g.fork();
     let effect = forged.state.rules.effects.first_mut().unwrap();
-    assert!(matches!(
-        effect.kind,
-        ResolvedEffectKind::SetCharacteristics { .. }
-    ));
+    assert!(matches!(effect.kind, ResolvedEffectKind::Continuous { .. }));
     effect.timestamp = u64::MAX;
     assert!(forged.validate_state().is_err());
 }

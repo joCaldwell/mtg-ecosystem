@@ -27,7 +27,7 @@
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::{Animation, Change, CharacteristicSet, Layer, Scope};
+use mtg_contracts::kir::{Change, Layer, Scope, SubtypeFamily, SubtypeOp};
 use std::borrow::Cow;
 
 /// One battlefield static ability of one incarnation.
@@ -105,28 +105,40 @@ fn set_card_types(facts: &mut Characteristics, kinds: &[CardKind], printed: &Cha
     }
 }
 
-fn apply_animation(facts: &mut Characteristics, animation: &Animation, printed: &Characteristics) {
+/// CR 611.2c, 613.1d: a resolved layer-4 change, as the static change of
+/// the same shape. A resolved effect that makes a noncreature a creature
+/// gives it its printed power and toughness when it has none; a 7b setter
+/// of the same effect can replace them (CR 208.3, 613.4b).
+fn resolved_type_change(change: &ResolvedChange) -> Option<Change> {
+    Some(match change {
+        ResolvedChange::AddTypes { kinds } => Change::AddTypes {
+            kinds: kinds.clone(),
+        },
+        ResolvedChange::Subtypes {
+            op,
+            family,
+            subtypes,
+        } => Change::Subtypes {
+            op: *op,
+            family: *family,
+            subtypes: subtypes.clone(),
+        },
+        ResolvedChange::AllCreatureTypes => Change::AllCreatureTypes,
+        _ => return None,
+    })
+}
+
+fn apply_resolved_type_change(
+    facts: &mut Characteristics,
+    change: &Change,
+    printed: &Characteristics,
+    rules_text_removed: &mut bool,
+) {
     let had_creature = facts.has_type(CardKind::Creature);
-    for kind in [CardKind::Creature, CardKind::Artifact] {
-        if (kind == CardKind::Creature || animation.add_artifact) && !facts.has_type(kind) {
-            facts.additional_types.push(kind);
-        }
-    }
-    facts.additional_types.sort_unstable();
-    if !had_creature && facts.power.is_none() {
+    apply_type_change(facts, change, printed, rules_text_removed);
+    if !had_creature && facts.has_type(CardKind::Creature) && facts.power.is_none() {
         facts.power = printed.power.clone();
         facts.toughness = printed.toughness.clone();
-    }
-    if animation.replace_creature_subtypes {
-        facts
-            .subtypes
-            .retain(|s| !mtg_contracts::kir::is_creature_subtype(s));
-        facts.all_creature_types = false;
-    }
-    for subtype in &animation.creature_subtypes {
-        if !facts.subtypes.contains(subtype) {
-            facts.subtypes.push(subtype.clone());
-        }
     }
 }
 
@@ -147,7 +159,11 @@ fn apply_type_change(
             }
         }
         // CR 205.3d: only a creature can gain a creature type.
-        Change::AddCreatureSubtypes { subtypes } if facts.has_type(CardKind::Creature) => {
+        Change::Subtypes {
+            op: SubtypeOp::Add,
+            family: SubtypeFamily::Creature,
+            subtypes,
+        } if facts.has_type(CardKind::Creature) => {
             for subtype in subtypes {
                 if !facts.subtypes.contains(subtype) {
                     facts.subtypes.push(subtype.clone());
@@ -168,15 +184,23 @@ fn apply_type_change(
                 set_card_types(facts, &remaining, printed);
             }
         }
-        // CR 205.3d: only a creature can have a creature type.
-        Change::SetCreatureSubtypes { subtypes } if facts.has_type(CardKind::Creature) => {
+        // CR 205.1a, 205.3d: only a creature can have a creature type.
+        Change::Subtypes {
+            op: SubtypeOp::Set,
+            family: SubtypeFamily::Creature,
+            subtypes,
+        } if facts.has_type(CardKind::Creature) => {
             facts
                 .subtypes
                 .retain(|s| !mtg_contracts::kir::is_creature_subtype(s));
             facts.all_creature_types = false;
             facts.subtypes.extend(subtypes.iter().cloned());
         }
-        Change::SetLandSubtypes { subtypes } if facts.has_type(CardKind::Land) => {
+        Change::Subtypes {
+            op: SubtypeOp::Set,
+            family: SubtypeFamily::Land,
+            subtypes,
+        } if facts.has_type(CardKind::Land) => {
             facts
                 .subtypes
                 .retain(|s| !mtg_contracts::kir::is_land_subtype(s));
@@ -199,10 +223,15 @@ fn members(application: &Application) -> Vec<ObjectId> {
 /// creature or a land can have that kind of subtype).
 fn change_takes_effect(change: &Change, facts: &Characteristics) -> bool {
     match change {
-        Change::SetCreatureSubtypes { .. }
-        | Change::AddCreatureSubtypes { .. }
+        Change::Subtypes {
+            family: SubtypeFamily::Creature,
+            ..
+        }
         | Change::AllCreatureTypes => facts.has_type(CardKind::Creature),
-        Change::SetLandSubtypes { .. } => facts.has_type(CardKind::Land),
+        Change::Subtypes {
+            family: SubtypeFamily::Land,
+            ..
+        } => facts.has_type(CardKind::Land),
         Change::RemoveCardTypes { kinds } => kinds.iter().any(|k| facts.has_type(*k)),
         _ => true,
     }
@@ -220,7 +249,7 @@ struct Eff<'a> {
 enum EffKind<'a> {
     Resolved {
         targets: Vec<ObjectId>,
-        values: &'a CharacteristicSet,
+        changes: Vec<Change>,
     },
     Static {
         key: StaticKey,
@@ -289,7 +318,16 @@ impl RulesTxn {
 
     /// CR 305.7: whether any static could remove rules-text abilities.
     pub(super) fn land_type_setters(&self, sources: Option<&[CardId]>) -> bool {
-        self.any_static_change(sources, |c| matches!(c, Change::SetLandSubtypes { .. }))
+        self.any_static_change(sources, |c| {
+            matches!(
+                c,
+                Change::Subtypes {
+                    op: SubtypeOp::Set,
+                    family: SubtypeFamily::Land,
+                    ..
+                }
+            )
+        })
     }
 
     /// Whether any static removes every ability of its recipients.
@@ -410,10 +448,14 @@ impl RulesTxn {
     fn compute_global_types(&self) -> Result<GlobalTypes, String> {
         let mut effects: Vec<Eff<'_>> = vec![];
         for effect in &self.state.rules.effects {
-            if let ResolvedEffectKind::SetCharacteristics {
-                targets, values, ..
+            if let ResolvedEffectKind::Continuous {
+                targets, changes, ..
             } = &effect.kind
-                && (values.animation.is_some() || values.type_change.is_some())
+                && let changes = changes
+                    .iter()
+                    .filter_map(resolved_type_change)
+                    .collect::<Vec<_>>()
+                && !changes.is_empty()
             {
                 let targets: Vec<ObjectId> = targets
                     .iter()
@@ -425,7 +467,7 @@ impl RulesTxn {
                     .collect();
                 effects.push(Eff {
                     order: (effect.timestamp, 1, 0, effects.len()),
-                    kind: EffKind::Resolved { targets, values },
+                    kind: EffKind::Resolved { targets, changes },
                 });
             }
         }
@@ -656,12 +698,14 @@ impl RulesTxn {
                 applied: vec![],
             });
             match &effect.kind {
-                EffKind::Resolved { values, .. } => {
-                    if let Some(animation) = &values.animation {
-                        apply_animation(&mut entry.facts, animation, printed);
-                    }
-                    if let Some(change) = &values.type_change {
-                        apply_type_change(&mut entry.facts, change, printed, &mut entry.removed);
+                EffKind::Resolved { changes, .. } => {
+                    for change in changes {
+                        apply_resolved_type_change(
+                            &mut entry.facts,
+                            change,
+                            printed,
+                            &mut entry.removed,
+                        );
                     }
                 }
                 EffKind::Static { key, changes, .. } => {
@@ -827,7 +871,9 @@ impl RulesTxn {
         {
             return Ok(false);
         }
-        if self.land_type_setters(sources) && self.type_layer(object)?.rules_text_removed {
+        if self.resolved_removal(object)
+            || (self.land_type_setters(sources) && self.type_layer(object)?.rules_text_removed)
+        {
             return Ok(true);
         }
         let alive = self.alive_removals(sources)?;
@@ -837,8 +883,19 @@ impl RulesTxn {
     /// CR 305.6, 613.1f: intrinsic land mana abilities come from the layer-4
     /// types, so only a layer-6 removal takes them away.
     pub(super) fn intrinsic_mana_lost(&self, object: ObjectId) -> Result<bool, String> {
+        if self.resolved_removal(object) {
+            return Ok(true);
+        }
         let alive = self.alive_removals(None)?;
         Ok(!self.removals_on(&alive, object)?.is_empty())
+    }
+
+    /// CR 611.2c, 613.1f: whether a resolved effect removes every ability
+    /// of the captured incarnation `object`. Grants with a later timestamp,
+    /// its own included, still apply (CR 613.7).
+    pub(super) fn resolved_removal(&self, object: ObjectId) -> bool {
+        self.resolved_changes(object)
+            .any(|(_, change)| matches!(change, ResolvedChange::RemoveAllAbilities { .. }))
     }
 
     /// Whether the static `key` of `source`, whose effect starts in `first`
@@ -856,6 +913,11 @@ impl RulesTxn {
             return Ok(true);
         }
         if setters && !self.keeps_rules_text(source.id)? {
+            return Ok(false);
+        }
+        // CR 613.6: a removal ends a static whose effect starts in layer 6
+        // or later; one that started earlier continues.
+        if first.is_none_or(|layer| layer >= Layer::Ability) && self.resolved_removal(source.id) {
             return Ok(false);
         }
         match first {
@@ -1032,10 +1094,14 @@ mod tests {
             loyalty: None,
             front_face_mana_value: None,
         };
-        let mountain = Change::SetLandSubtypes {
+        let mountain = Change::Subtypes {
+            op: SubtypeOp::Set,
+            family: SubtypeFamily::Land,
             subtypes: vec!["Mountain".into()],
         };
-        let elk = Change::SetCreatureSubtypes {
+        let elk = Change::Subtypes {
+            op: SubtypeOp::Set,
+            family: SubtypeFamily::Creature,
             subtypes: vec!["Elk".into()],
         };
         assert!(change_takes_effect(&mountain, &facts));

@@ -298,7 +298,7 @@ fn cor4_a_departed_aura_pumps_its_last_known_noncreature_host() {
     assert_eq!(g.characteristics(ring).unwrap().power, None);
     assert!(g.state.rules.effects.iter().any(|effect| matches!(
         &effect.kind,
-        ResolvedEffectKind::ModifyPowerToughness { target, .. } if *target == ring
+        ResolvedEffectKind::Continuous { targets, .. } if *targets == [ring]
     )));
     checked(&g);
     let snapshot = g.snapshot().unwrap();

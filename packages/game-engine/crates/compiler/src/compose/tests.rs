@@ -1060,7 +1060,7 @@ fn continuous_effect_on_a_self_discard_source_rejects_at_its_block() {
     assert_eq!(trigger.functioning_zone, FunctioningZone::Graveyard);
     assert!(matches!(
         trigger.program.instructions[0].verb(),
-        Some(Verb::SetCharacteristics { what, .. }) if *what == SetExpr::target(0)
+        Some(Verb::Continuous { what, .. }) if *what == SetExpr::target(0)
     ));
 }
 
@@ -2085,14 +2085,18 @@ fn sole_node(ability: &TriggeredAbility) -> &kir::Node {
 #[test]
 fn triggered_keywords_lower_their_defining_triggers_or_reject() {
     let pump = |node: &kir::Node| match node.verb() {
-        Some(kir::Verb::ModifyUntil {
+        Some(kir::Verb::Continuous {
             what: kir::SetExpr::One {
                 object: kir::Ref::Source,
             },
-            change: kir::Change::PowerToughness { power, toughness },
+            changes,
             until: kir::Until::EndOfTurn,
-            ..
-        }) => (power.clone(), toughness.clone()),
+        }) => match changes.as_slice() {
+            [kir::Change::PowerToughness { power, toughness }] => {
+                (power.clone(), toughness.clone())
+            }
+            other => panic!("expected a source pump: {other:?}"),
+        },
         other => panic!("expected a source pump: {other:?}"),
     };
     let fixed = |n: i64| kir::Amount::fixed(n);
@@ -2613,16 +2617,16 @@ fn combat_keywords_lower_their_defining_triggers() {
         );
         assert!(matches!(
             sole_node(exalted).verb(),
-            Some(kir::Verb::ModifyUntil {
+            Some(kir::Verb::Continuous {
                 what: kir::SetExpr::One {
                     object: kir::Ref::EventObject {
                         role: kir::EventObjectRole::Attacked
                     }
                 },
-                change: kir::Change::PowerToughness { power, toughness },
+                changes,
                 until: kir::Until::EndOfTurn,
-                ..
-            }) if *power == kir::Amount::fixed(1) && *toughness == kir::Amount::fixed(1)
+            }) if matches!(changes.as_slice(), [kir::Change::PowerToughness { power, toughness }]
+                if *power == kir::Amount::fixed(1) && *toughness == kir::Amount::fixed(1))
         ));
     }
 }

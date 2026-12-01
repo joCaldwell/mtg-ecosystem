@@ -40,7 +40,6 @@ const NIBLIS_OF_DUSK: &str = record!("d14d41a5-6f38-43c7-b95c-b4a723002c20");
 const DEEP_FREEZE: &str = record!("648aead4-dc0b-47bc-911c-8dcd2cfd32d3");
 const RUSTED_RELIC: &str = record!("57b22bc3-23e8-4632-b10a-495fac5c77c7");
 const LITHOFORM_BLIGHT: &str = record!("b256c311-e37d-4b3c-889c-85443e3d5e7e");
-const TURN_TO_FROG: &str = record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67");
 const TRUE_CONVICTION: &str = record!("fc299c1c-50f3-492a-b6b8-a3664bb72ab7");
 const REGRESS: &str = record!("2fa763ad-4d94-4c3a-a099-13ac22c09ce4");
 const DARU_WARCHIEF: &str = record!("3fce53fb-6914-4f43-b46b-18ca32ab21b2");
@@ -234,15 +233,17 @@ fn ability_loss_and_type_replacement_lower_exactly() {
             Change::SetCardTypes {
                 kinds: vec![CardKind::Creature]
             },
-            Change::SetCreatureSubtypes {
+            Change::Subtypes {
+                op: mtg_contracts::kir::SubtypeOp::Set,
+                family: mtg_contracts::kir::SubtypeFamily::Creature,
                 subtypes: vec!["Elk".into()]
             },
             Change::SetColors {
                 colors: vec![Color::G]
             },
             Change::SetPowerToughness {
-                power: mtg_contracts::kir::Amount::fixed(3),
-                toughness: mtg_contracts::kir::Amount::fixed(3)
+                power: Some(mtg_contracts::kir::Amount::fixed(3)),
+                toughness: Some(mtg_contracts::kir::Amount::fixed(3))
             },
         ][..]]
     );
@@ -263,7 +264,7 @@ fn ability_loss_and_type_replacement_lower_exactly() {
     let moon = lowered(BLOOD_MOON);
     assert!(matches!(&moon.static_abilities[0].effect,
         StaticEffect::Continuous { affects: Scope::Matching { .. }, changes, condition: None }
-            if *changes == [Change::SetLandSubtypes { subtypes: vec!["Mountain".into()] }]));
+            if *changes == [Change::Subtypes { op: mtg_contracts::kir::SubtypeOp::Set, family: mtg_contracts::kir::SubtypeFamily::Land, subtypes: vec!["Mountain".into()] }]));
     let heliod = lowered(HELIOD);
     assert!(heliod.static_abilities.iter().any(|a| matches!(&a.effect,
         StaticEffect::Continuous { affects: Scope::Source, changes, condition: Some(_) }
@@ -273,12 +274,11 @@ fn ability_loss_and_type_replacement_lower_exactly() {
         keywords: vec![KeywordAbility::Flying]
     }));
     // Adding a color, a static animation that sets creature subtypes,
-    // removing every land type and resolving loss stay explicit gaps.
+    // and removing every land type stay explicit gaps.
     for (raw, reason) in [
         (DEEP_FREEZE, "static:modifier:color-operation"),
         (RUSTED_RELIC, "static:modifier:type-operation"),
         (LITHOFORM_BLIGHT, "static:modifier:type-operands"),
-        (TURN_TO_FROG, "lose-abilities"),
     ] {
         let result = format!("{:?}", mtg_witness::compile_pinned(raw));
         assert!(

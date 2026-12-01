@@ -765,13 +765,6 @@ impl CreatureToken {
         Ok(())
     }
 }
-/// Fixed signed power/toughness changes belonging to one complete creature effect.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CreatureStatModifier {
-    pub power: Quantity,
-    pub toughness: Quantity,
-}
 // Tagged operations are deliberate; unknown variants and fields reject.
 // https://serde.rs/enum-representations.html
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -839,13 +832,12 @@ impl Instruction {
         source_block: u32,
     ) -> Self {
         Self::act(
-            kir::Verb::ModifyUntil {
+            kir::Verb::Continuous {
                 what,
-                layer: kir::Layer::PowerToughnessModify,
-                change: kir::Change::PowerToughness {
+                changes: vec![kir::Change::PowerToughness {
                     power: kir::Amount::Fixed { value: power },
                     toughness: kir::Amount::Fixed { value: toughness },
-                },
+                }],
                 until: kir::Until::EndOfTurn,
             },
             source_block,
@@ -854,12 +846,19 @@ impl Instruction {
     /// The set, power and toughness of a kernel end-of-turn pump.
     pub fn pumped(&self) -> Option<(&kir::SetExpr, &Quantity, &Quantity, u32)> {
         match self {
-            kernel!(ModifyUntil {
+            kernel!(Continuous {
                 what,
-                change: kir::Change::PowerToughness { power: fixed!(power), toughness: fixed!(toughness) },
+                changes,
                 until: kir::Until::EndOfTurn,
-                ..
-            } @ block) => Some((what, power, toughness, *block)),
+            } @ block) => match changes.as_slice() {
+                [
+                    kir::Change::PowerToughness {
+                        power: fixed!(power),
+                        toughness: fixed!(toughness),
+                    },
+                ] => Some((what, power, toughness, *block)),
+                _ => None,
+            },
             _ => None,
         }
     }
