@@ -631,7 +631,12 @@ impl RulesTxn {
                 .get(&movement.previous)
                 .ok_or("moved object outside its step")?;
             let facts = self.public_move_characteristics(movement, batch.as_ref())?;
-            result.record_move(controller, movement, facts);
+            result.record_move(
+                controller,
+                movement,
+                facts,
+                departed_facts(movement, batch.as_ref()),
+            );
         }
         let outcome = match (&what, movements.as_slice()) {
             (SetExpr::One { .. }, [movement]) => InstructionOutcome::Moved {

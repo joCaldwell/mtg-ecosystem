@@ -182,6 +182,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
     }
     let permanent = permanent(&source.type_line);
     let entry_choices = entry_choices(&typed);
+    let cost_sacrifice = cost_sacrifice(&typed);
     let linked_exile = linked_exile::pair(&typed);
     let mut blocks = Vec::with_capacity(typed.len());
     for (block, (typed, line)) in typed.iter().zip(&face.lines).enumerate() {
@@ -217,6 +218,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
             permanent,
             source.mana_cost.contains("{X}"),
             &linked,
+            cost_sacrifice.as_ref(),
         ) {
             Ok(refs) => refs,
             Err(decline) => return Ok(Err(decline)),
@@ -286,6 +288,32 @@ fn entry_choices(abilities: &[ast::Ability]) -> Vec<Choice> {
         }
     }
     choices
+}
+
+/// CR 601.2b, 601.2h, 118.8: the one object a spell's additional cost
+/// records, when the face's additional costs are exactly one mandatory term
+/// and it sacrifices one selected permanent. Any other term, or more than
+/// one, records no single object "the sacrificed creature" can name.
+fn cost_sacrifice(abilities: &[ast::Ability]) -> Option<Choice> {
+    let mut terms = abilities.iter().enumerate().flat_map(|(block, ability)| {
+        let (costs, optional) = match ability {
+            ast::Ability::AdditionalCost(cost) => (cost.costs.as_slice(), cost.optional.is_some()),
+            _ => (&[][..], false),
+        };
+        costs
+            .iter()
+            .enumerate()
+            .map(move |(index, cost)| (block, index, cost, optional))
+    });
+    let (block, index, cost, optional) = terms.next()?;
+    if terms.next().is_some() || optional || !object_evidence::selects_sacrifice(Some(cost), None) {
+        return None;
+    }
+    Some(Choice {
+        block,
+        step: format!("/costs/{index}/what"),
+        category: "sacrifice".into(),
+    })
 }
 
 /// "The chosen" value a carrier names (CR 607.2d).
@@ -1318,6 +1346,8 @@ struct Walker<'a> {
     evaluated_players: bool,
     /// The face's entry choices other blocks make.
     linked: &'a [Choice],
+    /// The one object the face's spell additional cost records.
+    cost_sacrifice: Option<&'a Choice>,
     /// The choices this block's instructions made so far.
     choices: Vec<Choice>,
     /// The block's typed choices, chosen-value carriers and `{X}` symbols.
@@ -1529,6 +1559,7 @@ fn refs(
     permanent: bool,
     x_cost: bool,
     linked: &[Choice],
+    cost_sacrifice: Option<&Choice>,
 ) -> Proof<Vec<RefEntry>> {
     let typed = paths.ability("").ok_or_else(|| no("block:kind"))?;
     let kind = typed.tag();
@@ -1600,6 +1631,7 @@ fn refs(
             _ => vec![],
         },
         linked,
+        cost_sacrifice,
         choices: vec![],
         evidence: &evidence,
         evaluated_players: false,
@@ -1854,7 +1886,7 @@ impl<'a> Walker<'a> {
             .ability(path)
             .ok_or_else(|| no("scope:granted-ability"))?;
         let tree = Tree::new(typed, None);
-        for mut entry in refs(&AbilityPaths::new(typed), &tree, true, false, &[])? {
+        for mut entry in refs(&AbilityPaths::new(typed), &tree, true, false, &[], None)? {
             // Its references and scopes are paths in the granting block.
             let implicit_scope = match &mut entry {
                 RefEntry::Ref(row) => {
@@ -2483,24 +2515,34 @@ impl<'a> Walker<'a> {
                     );
                 }
                 // CR 701.21a: "the sacrificed creature" is the one object
-                // the block's sacrifice selected.
+                // the block's sacrifice selected. CR 601.2b, 601.2h: in a
+                // spell, it may instead be the one object the spell's
+                // additional cost recorded, an earlier block of the face.
                 Reference::Object(ObjectRef::Related(related))
                     if resolution::contextual_sacrifice(related) =>
                 {
-                    let [step] = self.sacrificed.as_slice() else {
-                        return Err(no("related:sacrificed"));
+                    let cost = self.cost_sacrifice.filter(|_| self.kind == "spell");
+                    let reference = match (self.sacrificed.as_slice(), cost) {
+                        ([step], None) => {
+                            if !step.starts_with("/costs/")
+                                && !step_of(step).is_some_and(|s| {
+                                    s != step_of(path).unwrap_or_default() && after(s, path)
+                                })
+                            {
+                                return Err(no("related:sacrificed"));
+                            }
+                            step_result(step, StepResultRole::Selection)
+                        }
+                        ([], Some(cost)) => {
+                            ResolvedRef::LinkedResult(Box::new(ResolvedRefLinkedResult {
+                                block: i64::try_from(cost.block).map_err(|_| no("cost:block"))?,
+                                step: cost.step.clone(),
+                                role: StepResultRole::Selection,
+                            }))
+                        }
+                        _ => return Err(no("related:sacrificed")),
                     };
-                    if !step.starts_with("/costs/")
-                        && !step_of(step).is_some_and(|s| {
-                            s != step_of(path).unwrap_or_default() && after(s, path)
-                        })
-                    {
-                        return Err(no("related:sacrificed"));
-                    }
-                    self.refer(
-                        path.to_owned(),
-                        step_result(step, StepResultRole::Selection),
-                    );
+                    self.refer(path.to_owned(), reference);
                 }
                 // CR 115.1d, 608.2c: "Choose two target creature cards ...
                 // return the chosen cards": the one target group the block
@@ -3546,6 +3588,7 @@ mod tests {
             permanent,
             false,
             &[],
+            None,
         )?
         .into_iter()
         .map(|entry| serde_json::to_value(entry).unwrap())
@@ -3588,7 +3631,7 @@ mod tests {
         let line = text(raw);
         let typed = ast::Ability::deserialize(&first_ability(raw)).unwrap();
         Ok(json!({
-            "refs": refs(&AbilityPaths::new(&typed), &Tree::new(&typed, None), permanent, false, &[])?,
+            "refs": refs(&AbilityPaths::new(&typed), &Tree::new(&typed, None), permanent, false, &[], None)?,
             "steps": resolution::step_entries(&typed).unwrap(),
             "spans": spans(&typed, &SpanFields::new(&typed), &line)?,
         }))
@@ -4215,6 +4258,26 @@ mod tests {
         }
     }
 
+    /// CR 608.2h: a read of the creature a sacrifice took ("draw cards
+    /// equal to that creature's power") is proved; an instruction acting on
+    /// it ("destroy that creature") would need the object it became, so the
+    /// same mention rejects at `ref:moved`.
+    #[test]
+    fn a_moved_object_is_read_but_not_acted_on() {
+        const TWISTED_JUSTICE: &str = include_str!(
+            "../../../../tests/fixtures/cards/89c5dec1-cefe-4ce3-a9df-b5cb9fa73b35.json"
+        );
+        let read = first_ability(TWISTED_JUSTICE);
+        assert!(test_refs(read.clone(), false).is_ok());
+        let mut acted = read;
+        let that = acted["effects"][1]["steps"][0]["amount"]["of"].clone();
+        acted["effects"][1]["steps"][0] = json!({"effect": "destroy", "what": that});
+        let Err(Decline(reason)) = test_refs(acted, false) else {
+            panic!("an action on a moved object is proved");
+        };
+        assert_eq!(reason, "ref:moved");
+    }
+
     /// Negative neighbours: a pronoun after its object moved, an indirect
     /// target pronoun and an X no ability announces each reject the whole
     /// card, located at `account`. The witness crate's player
@@ -4222,10 +4285,6 @@ mod tests {
     #[test]
     fn whole_cards_with_unproved_references_reject_at_the_account() {
         let neighbours = [
-            (
-                "account:ref:moved",
-                frozen!("2244bef9-1e4e-44ed-9b27-810f04f9e611"),
-            ), // Entrapment Maneuver
             (
                 "account:printed:recipient:/effects/0/steps/1",
                 frozen!("860e744d-899c-43c7-84bb-d52c69d2f45a"),

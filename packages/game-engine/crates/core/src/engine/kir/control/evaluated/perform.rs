@@ -141,6 +141,7 @@ impl RulesTxn {
                         controller_before: *controller,
                         destination: None,
                         public_card: None,
+                        last_known: None,
                     });
                 }
                 self.complete_evaluated(
@@ -403,6 +404,7 @@ impl RulesTxn {
                             controller_before: self.current(object)?.controller,
                             destination: None,
                             public_card: None,
+                            last_known: None,
                         });
                     }
                 }
@@ -583,6 +585,7 @@ impl RulesTxn {
                     controller_before: controller,
                     destination: None,
                     public_card: None,
+                    last_known: None,
                 });
             }
         }
@@ -873,7 +876,7 @@ impl RulesTxn {
                 ZoneAction::Mill { .. } => return Err("unexpected kernel movement action".into()),
             };
             result.events.push(receipt.id.clone());
-            result.record_move(player, movement, facts);
+            result.record_move(player, movement, facts, departed_facts(movement, batch));
         }
         if let Some(Verb::Discard { player, .. }) = self.node_at(task)?.0.verb()
             && !matches!(player, PlayerExpr::EachPlayer | PlayerExpr::EachOpponent)
