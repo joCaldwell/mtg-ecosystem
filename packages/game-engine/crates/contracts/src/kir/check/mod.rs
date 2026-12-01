@@ -1116,6 +1116,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.amount(right)
             }
             Cond::Exists { set } => self.set(set),
+            // CR 725.3: "you" or a domain; [`super::check_cond`] admits the
+            // players, and the holder is read from the game state.
+            Cond::Designated { .. } => Ok(()),
             Cond::Not { condition } => self.condition_operands(condition),
             Cond::All { conditions } => conditions
                 .iter()

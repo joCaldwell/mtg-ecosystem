@@ -1068,6 +1068,8 @@ fn layer_free_condition(condition: &Cond) -> bool {
             .iter()
             .all(|a| matches!(a, Amount::Fixed { .. } | Amount::Devotion { .. })),
         Cond::ActivePlayer { player } => player_is_bound(player),
+        // CR 725.3: a player's designation is not a layered characteristic.
+        Cond::Designated { players, .. } => player_is_bound(players),
         Cond::Not { condition } => layer_free_condition(condition),
         Cond::All { conditions } => conditions.iter().all(layer_free_condition),
         _ => false,

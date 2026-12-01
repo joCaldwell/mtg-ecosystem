@@ -997,6 +997,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::ControlsSubset(_)
             | C::Count(_)
             | C::DamageHistory(_)
+            | C::Designation(_)
             | C::IsFilter(_)
             | C::Kicked(_)
             | C::LifeChange(_)
