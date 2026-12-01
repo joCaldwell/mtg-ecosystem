@@ -36,9 +36,10 @@ pub struct Env<'a> {
     pub targets: &'a [TargetSpec],
     /// The event of a triggered ability (CR 603.2).
     pub event: Option<&'a TriggerCondition>,
+    /// CR 601.2h, 602.2b, 118.8: the invocation's cost records exactly one
+    /// object, which `Ref::CostResult` reads.
+    pub single_cost_object: bool,
     /// CR 107.3: the object has {X} in its cost.
-    /// The activation pays a mandatory cost of sacrificing one selected permanent.
-    pub single_sacrifice_cost: bool,
     pub announced_x: bool,
 }
 
@@ -279,7 +280,7 @@ fn scan_env() -> Env<'static> {
         targets: &[],
         event: None,
         announced_x: false,
-        single_sacrifice_cost: false,
+        single_cost_object: false,
     }
 }
 
@@ -317,6 +318,10 @@ struct StepProducer {
     signature: &'static VerbSignature,
     result_zone: Option<ResultZone>,
     singleton_move: bool,
+    /// The step takes at most one permanent off the battlefield, one
+    /// player's sacrifice of one (CR 701.21a), so a later read of it is of
+    /// an object that left the zone it was expected in (CR 608.2h).
+    single_departure: bool,
 }
 
 impl StepProducer {
@@ -345,6 +350,15 @@ impl StepProducer {
                     ..
                 }
             ),
+            single_departure: match verb {
+                Verb::Sacrifice { player, count, .. } => {
+                    !matches!(player, PlayerExpr::EachOpponent | PlayerExpr::EachPlayer)
+                        && count
+                            .as_ref()
+                            .is_some_and(|count| count.as_fixed() == Some(&Quantity::from(1)))
+                }
+                _ => false,
+            },
         })
     }
 }
@@ -505,9 +519,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Some((_, kind)) => *kind,
                 None => return scope(format!("variable {id} is not bound")),
             },
+            // CR 601.2h, 602.2b: a spell's or an activated ability's total
+            // cost is paid before it resolves. When the cost records exactly
+            // one object, the resolving invocation reads it, from last known
+            // information once it has left (CR 608.2h). A trigger pays no
+            // cost.
             Ref::CostResult { role } => {
-                if self.env.context != Context::Activated || !self.env.single_sacrifice_cost {
-                    return scope("invocation has no single sacrifice cost result");
+                if self.env.context == Context::Triggered || !self.env.single_cost_object {
+                    return scope("invocation cost records no single object");
                 }
                 match role {
                     StepRole::Objects => RefKind::Object,
@@ -839,6 +858,30 @@ impl<'a, 'e> Walk<'a, 'e> {
                     return scope("chosen creature type outside its choice");
                 }
                 self.set(set)
+            }
+            // CR 608.2h, 701.21a: the one permanent an earlier step of the
+            // sequence sacrificed is measured from its current information
+            // while it is where it was expected, else its last-known
+            // information.
+            Amount::StatOf {
+                object:
+                    pool @ Ref::StepResult {
+                        step,
+                        role: StepRole::Objects,
+                    },
+                ..
+            } => {
+                self.expect(pool, &[RefKind::Pool], "measured step object")?;
+                if !self.scan
+                    && !self
+                        .steps
+                        .get(*step as usize)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|producer| producer.single_departure)
+                {
+                    return scope(format!("step {step} records no single departed object"));
+                }
+                Ok(())
             }
             Amount::StatOf { object, .. } | Amount::CountersOn { object, .. } => self
                 .expect(object, &[RefKind::Object], "measured object")
@@ -1905,7 +1948,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 targets: &program.targets,
                 event: None,
                 announced_x: false,
-                single_sacrifice_cost: false,
+                single_cost_object: false,
             },
         )?;
         if admitted

@@ -277,15 +277,24 @@ fn pilot_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Fai
             slot: bind_permanent_target(cx.program, cx.slots, object)?,
         }),
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::resolve(cx, object),
-        ast::ObjectRef::Related(related)
-            if cx.context == Context::Activated
-                && crate::resolution::sacrifice_cost_object(related) =>
-        {
+        // CR 601.2h, 602.2b: the one permanent the invocation's cost
+        // sacrificed, a spell's additional cost or an ability's; the checker
+        // admits it only where the cost records exactly one object.
+        ast::ObjectRef::Related(related) if crate::resolution::sacrifice_cost_object(related) => {
             Ok(Ref::CostResult {
                 role: kir::StepRole::Objects,
             })
         }
         _ => Err(operand("object", variant(object))),
+    }
+}
+
+/// The object an amount measures (CR 608.2h): the one permanent an
+/// immediately preceding sacrifice took, or any object operand.
+fn measured_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
+    match card_result::departed_result(cx, object)? {
+        Some(sacrificed) => Ok(sacrificed),
+        None => pilot_object(cx, object),
     }
 }
 
@@ -553,7 +562,7 @@ fn pilot_amount_relative(
                 Property::ManaValue => kir::Stat::ManaValue,
                 _ => return Err(operand("amount", "unsupported object measure")),
             };
-            let object = pilot_object(cx, &attribute.of)?;
+            let object = measured_object(cx, &attribute.of)?;
             Ok(Amount::StatOf { object, stat })
         }
         // CR 102.2-102.3: "the number of opponents you have" counts the

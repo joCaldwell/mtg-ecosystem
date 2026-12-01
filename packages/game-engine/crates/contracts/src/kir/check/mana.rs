@@ -154,7 +154,7 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
                 targets: &[],
                 event: None,
                 announced_x: false,
-                single_sacrifice_cost: false,
+                single_cost_object: false,
             };
             let walk = Walk::new(&env);
             walk.amount(count)?;

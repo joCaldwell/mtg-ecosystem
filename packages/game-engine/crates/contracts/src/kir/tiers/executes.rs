@@ -182,7 +182,7 @@ fn validate_program(
     event: Option<&TriggerCondition>,
     announced_x: bool,
     modal: bool,
-    single_sacrifice_cost: bool,
+    single_cost_object: bool,
 ) -> Result<(), String> {
     if p.functioning_zone != FunctioningZone::Stack
         || p.resolution != SpellResolution::Instructions
@@ -248,7 +248,7 @@ fn validate_program(
         targets: &p.targets,
         event,
         announced_x,
-        single_sacrifice_cost,
+        single_cost_object,
     };
     // CR 608.2c, n: the resolving spell's own shuffle completes the
     // invocation when its source leaves the stack.
@@ -1269,7 +1269,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 None,
                 a.x_mana_cost,
                 false,
-                matches!(a.cost, ActivationCost::SacrificePermanent { count: 1, .. }),
+                super::activation_cost_object(a),
             )?;
         }
     }
@@ -2345,7 +2345,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     None,
                     d.x_mana_cost,
                     d.modal_spell.is_some(),
-                    false,
+                    super::spell_cost_object(d, variant),
                 )?;
             }
         }

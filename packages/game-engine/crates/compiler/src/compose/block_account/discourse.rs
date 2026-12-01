@@ -722,7 +722,11 @@ impl Walker<'_> {
             && last_move.is_some_and(|moved| {
                 after(moved, &result.step) && step_of(&result.step) != Some(moved.as_str())
             }));
-        if last_move.is_some() && !selected_after_move {
+        // CR 608.2h: a read of an object the move took ("draw cards equal
+        // to that creature's power") uses its current information while it
+        // is where it was expected, else its last-known information; only
+        // an instruction acting on it would need the object it became.
+        if last_move.is_some() && !selected_after_move && super::acts_on(path) {
             return Err(no("ref:moved"));
         }
         if self.introduced.iter().any(|at| reaches(&at)) {

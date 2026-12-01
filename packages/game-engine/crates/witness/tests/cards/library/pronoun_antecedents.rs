@@ -229,14 +229,19 @@ fn behold_the_beyond_puts_the_found_cards_into_the_hand_it_discarded() {
     }
 }
 
-/// Neighbours. Birthing Ritual's "those cards" names cards looked at before
-/// its sacrifice, which that move could have named, so the account still
-/// declines. Necromantic Selection's "It" agrees in number only with the
+/// Neighbours. Birthing Ritual's "those cards" names the cards looked at
+/// before its sacrifice, which that move did not take (CR 608.2h); the card
+/// is blocked by its unlowered look. Necromantic Selection's "It" agrees in number only with the
 /// creature card returned this way, not "all creatures"; the account admits
 /// that antecedent and the lowerer rejects the returned card's selection.
 #[test]
 fn antecedents_a_move_may_have_named_or_a_lowering_lacks_still_reject() {
-    crate::account_rejects_in(R7, BIRTHING_RITUAL, "account:ref:moved");
+    crate::rejects_at(
+        R7,
+        BIRTHING_RITUAL,
+        "effects.steps",
+        "verb:look-at:unlowered",
+    );
     crate::rejects_at(
         R7,
         NECROMANTIC_SELECTION,

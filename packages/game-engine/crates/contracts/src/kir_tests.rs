@@ -45,7 +45,7 @@ fn spell<'a>(targets: &'a [TargetSpec]) -> Env<'a> {
         targets,
         event: None,
         announced_x: false,
-        single_sacrifice_cost: false,
+        single_cost_object: false,
     }
 }
 fn gain(player: PlayerExpr, amount: Amount) -> Node {
@@ -212,7 +212,7 @@ fn event_players_exist_only_for_events_that_supply_the_role() {
         targets: &[],
         event,
         announced_x: false,
-        single_sacrifice_cost: false,
+        single_cost_object: false,
     };
     let requirements = check(&caster, &triggered(Some(&cast))).unwrap();
     assert!(requirements.event_player);
@@ -263,7 +263,7 @@ fn announced_x_is_in_scope_only_when_the_object_has_x() {
     let targets = player_target();
     let targeted = Env {
         announced_x: true,
-        single_sacrifice_cost: false,
+        single_cost_object: false,
         ..spell(&targets)
     };
     for (player, env) in [
@@ -315,7 +315,7 @@ fn life_loss_projects_actual_amount_to_a_later_verb() {
     assert!(check(&pair(Amount::announced_x()), &spell(&[])).is_err());
     let env = Env {
         announced_x: true,
-        single_sacrifice_cost: false,
+        single_cost_object: false,
         ..spell(&[])
     };
     assert!(
@@ -400,6 +400,56 @@ fn bound_variables_and_step_results_follow_lexical_scope() {
     }
 }
 
+/// CR 608.2h, 701.21a: an amount measures an earlier step's object only
+/// when that step is one player's sacrifice of one permanent; the spell's
+/// cost object only when its cost records exactly one (CR 601.2h, 118.8).
+#[test]
+fn measured_step_and_cost_objects_need_exactly_one_object() {
+    let you = PlayerExpr::you(Context::Spell);
+    let power = |object| Amount::StatOf {
+        object,
+        stat: Stat::Power,
+    };
+    let sacrifice = |player, count| {
+        Node::Do(Verb::Sacrifice {
+            player,
+            count,
+            filter: Pred::creatures(),
+            greatest_power: false,
+        })
+    };
+    let read = gain(
+        you.clone(),
+        power(Ref::StepResult {
+            step: 0,
+            role: StepRole::Objects,
+        }),
+    );
+    let targets = player_target();
+    let one = sacrifice(PlayerExpr::target(0), Some(Amount::fixed(1)));
+    assert!(check(&Node::Seq(vec![one, read.clone()]), &spell(&targets)).is_ok());
+    for producer in [
+        sacrifice(PlayerExpr::target(0), None),
+        sacrifice(PlayerExpr::EachOpponent, Some(Amount::fixed(1))),
+        sacrifice(PlayerExpr::target(0), Some(Amount::fixed(2))),
+    ] {
+        assert!(matches!(
+            check(&Node::Seq(vec![producer, read.clone()]), &spell(&targets)),
+            Err(KirError::Scope(_))
+        ));
+    }
+    let cost = gain(
+        you,
+        power(Ref::CostResult {
+            role: StepRole::Objects,
+        }),
+    );
+    assert!(matches!(check(&cost, &spell(&[])), Err(KirError::Scope(_))));
+    let mut paid = spell(&[]);
+    paid.single_cost_object = true;
+    assert!(check(&cost, &paid).is_ok());
+}
+
 #[test]
 fn control_checks_branches_bindings_payments_and_capabilities() {
     let you = PlayerExpr::you(Context::Spell);
@@ -473,7 +523,7 @@ fn control_checks_branches_bindings_payments_and_capabilities() {
     };
     let env = Env {
         announced_x: true,
-        single_sacrifice_cost: false,
+        single_cost_object: false,
         ..spell(&[])
     };
     let requirements = check(&control, &env).unwrap();
@@ -723,7 +773,7 @@ fn control_admits_counted_draw_leaves() {
     let targets = [TargetSpec::new(0, "line:0:0", TargetDomain::AnyPlayer)];
     let env = Env {
         announced_x: true,
-        single_sacrifice_cost: false,
+        single_cost_object: false,
         ..spell(&targets)
     };
     let you = PlayerExpr::you(Context::Spell);

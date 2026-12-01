@@ -5,6 +5,7 @@ use mtg_contracts::kir::{
     OperandSlot, PlayAction, QuantityDomain, Resolved, ResultZone, Stat, StepRole, Until,
 };
 mod hidden;
+use hidden::departed_facts;
 mod movement;
 mod partition;
 use partition::CapturedPartition;
@@ -37,6 +38,9 @@ pub(super) struct ResultObject {
     destination: Option<Zone>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     public_card: Option<Box<ObjectBefore>>,
+    /// CR 608.2h: the object as it last existed in the public zone it left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_known: Option<Box<ObjectBefore>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -405,6 +409,37 @@ impl RulesTxn {
                             binding.last_known.as_deref().unwrap_or(object).clone()
                         }),
                 ))
+            }
+            // CR 608.2h: "If the effect requires information from a specific
+            // object, including the source of the ability itself, the effect
+            // uses the current information of that object if it's in the
+            // public zone it was expected to be in; if it's no longer in that
+            // zone, or if the effect has moved it from a public zone to a
+            // hidden zone, the effect uses the object's last known
+            // information." The one object an earlier step acted on is read
+            // as it is now while that incarnation exists; once the step
+            // moved it, from its facts just before the move.
+            Ref::StepResult {
+                step,
+                role: StepRole::Objects,
+            } => {
+                let Some(result) = self.read_step_result(task, *step)? else {
+                    return Ok(None);
+                };
+                let member = match result.objects.as_slice() {
+                    [] => return Ok(None),
+                    [member] => member,
+                    _ => return Err("expected one measured step object".into()),
+                };
+                if self.current(member.prior).is_ok() {
+                    return self.object_before(member.prior).map(Some);
+                }
+                member
+                    .last_known
+                    .as_deref()
+                    .cloned()
+                    .map(Some)
+                    .ok_or_else(|| "missing last-known step object".into())
             }
             Ref::BoundVar { id } => {
                 let Some(Binding::Objects(ids)) = task.bindings.get(id) else {
@@ -1551,6 +1586,7 @@ impl RulesTxn {
                     controller_before: controller_before.ok_or("missing draw prior controller")?,
                     destination: Some(movement.destination),
                     public_card: None,
+                    last_known: None,
                 });
                 if !result.players.contains(&player) {
                     result.players.push(player);
