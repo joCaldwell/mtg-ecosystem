@@ -42,6 +42,7 @@ use crate::{BeginningStep, PermanentFilter};
 fn spell<'a>(targets: &'a [TargetSpec]) -> Env<'a> {
     Env {
         context: Context::Spell,
+        source_zone: crate::FunctioningZone::Stack,
         targets,
         event: None,
         announced_x: false,
@@ -209,6 +210,7 @@ fn event_players_exist_only_for_events_that_supply_the_role() {
     let self_dies = TriggerCondition::on(EventPattern::self_dies());
     let triggered = |event| Env {
         context: Context::Triggered,
+        source_zone: crate::FunctioningZone::Battlefield,
         targets: &[],
         event,
         announced_x: false,
@@ -628,10 +630,12 @@ fn permanent_source_modifications_require_an_executable_context() {
     };
     let activated = Env {
         context: Context::Activated,
+        source_zone: crate::FunctioningZone::Battlefield,
         ..spell(&[])
     };
     let triggered = Env {
         context: Context::Triggered,
+        source_zone: crate::FunctioningZone::Battlefield,
         ..spell(&[])
     };
     assert!(check(&pump, &spell(&[])).is_err());
@@ -646,6 +650,73 @@ fn permanent_source_modifications_require_an_executable_context() {
         KeywordAbility::ProtectionFromEachColor,
     ] {
         assert!(check(&grant(keyword), &activated).is_err());
+    }
+}
+
+#[test]
+fn continuous_effects_require_battlefield_sources_only_for_source_recipients() {
+    use crate::FunctioningZone::{Battlefield, Graveyard, Hand, Stack};
+
+    let targets = creature_target();
+    for (context, source_zone) in [
+        (Context::Triggered, Graveyard),
+        (Context::Triggered, Stack),
+        (Context::Activated, Hand),
+        (Context::Activated, Graveyard),
+    ] {
+        let env = Env {
+            context,
+            source_zone,
+            ..spell(&targets)
+        };
+        let verbs = |what: SetExpr| {
+            [
+                Verb::GainControl {
+                    what: what.clone(),
+                    controller: PlayerExpr::you(context),
+                    until: Until::EndOfTurn,
+                },
+                Verb::SetCharacteristics {
+                    what: what.clone(),
+                    values: CharacteristicSet {
+                        colors: Some(vec![crate::Color::R]),
+                        ..Default::default()
+                    },
+                    until: Until::EndOfTurn,
+                },
+                Verb::ModifyUntil {
+                    what,
+                    layer: Layer::PowerToughnessModify,
+                    change: Change::PowerToughness {
+                        power: Amount::fixed(1),
+                        toughness: Amount::fixed(1),
+                    },
+                    until: Until::EndOfTurn,
+                },
+            ]
+        };
+        for verb in verbs(SetExpr::source()) {
+            let node = Node::Do(verb);
+            assert_eq!(
+                check(&node, &env),
+                Err(KirError::Unaudited(
+                    "continuous effect on a source outside the battlefield".into()
+                ))
+            );
+            check(
+                &node,
+                &Env {
+                    source_zone: Battlefield,
+                    ..env
+                },
+            )
+            .unwrap();
+        }
+        for what in [SetExpr::target(0), SetExpr::battlefield(Pred::creatures())] {
+            for verb in verbs(what) {
+                check(&Node::Do(verb), &env).unwrap();
+            }
+        }
     }
 }
 
@@ -1238,6 +1309,7 @@ fn event_stack_counter_requires_no_announced_targets() {
     });
     let env = Env {
         context: Context::Triggered,
+        source_zone: crate::FunctioningZone::Battlefield,
         event: Some(&event),
         ..spell(&[])
     };
