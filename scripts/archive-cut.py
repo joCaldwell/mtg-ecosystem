@@ -238,7 +238,8 @@ def register_cut(args, name):
         inputs.publish(archive, inputs.store() / pin.sha256, pin, copy=True)
 
         new_paths = [entry['manifest_file'], inputs_name, fixture_dir]
-        replacements = [FIXTURES / 'accepted-archives.json', FIXTURES / 'provenance.json', LOCK]
+        # The new current cut becomes visible only after its manifest and lock are in place.
+        replacements = [LOCK, FIXTURES / 'provenance.json', FIXTURES / 'accepted-archives.json']
         install_registration(staged, new_paths, replacements)
     return {'cut': args.name, 'archive': name, 'archive_sha256': entry['file_sha256'],
             'header_sha256': entry['manifest_sha256'], 'producer_revision': entry['parser_revision'],
