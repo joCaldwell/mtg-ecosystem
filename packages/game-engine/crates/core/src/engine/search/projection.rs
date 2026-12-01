@@ -159,6 +159,9 @@ impl SampledWorldProjection {
                     from: *from,
                     to: *to,
                     appearance: appearance.install(objects)?,
+                    // Capture has no pending invocation and the departed
+                    // spell incarnation has no sampled live identity.
+                    completed_cast: None,
                 },
                 ProjectedHistoryFact::Declared {
                     role,
@@ -463,6 +466,7 @@ impl RulesTxn {
                         from,
                         to,
                         appearance,
+                        ..
                     } => ProjectedHistoryFact::Moved {
                         from: *from,
                         to: *to,

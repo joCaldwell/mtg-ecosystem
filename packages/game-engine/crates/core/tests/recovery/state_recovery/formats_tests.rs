@@ -33,7 +33,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "ea61f8cf693f4059b270b5078805ce8866b42072c6685b42bb3ebe2fe99b8f94",
+    "518cbb6a7135e2d5fdc2512de108941a9ff02ce8c2465e73995a1892dc7a8a8c",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1586,6 +1586,7 @@ fn registered_permanent_completion() -> Game {
             let snapshot = game.snapshot().unwrap();
             assert!(snapshot.contains("\"kind\":\"permanent_completion\""));
             assert!(snapshot.contains("\"entry_haste\":true"));
+            assert!(snapshot.contains("\"completed_cast\""));
             return game;
         }
         let pass = decision
@@ -2059,18 +2060,10 @@ fn trigger_event_binding_shape() -> String {
     let handles = row["source_handles"].clone();
     assert_eq!(handles.as_array().unwrap().len(), 4);
     row["binding"]["object_handles"] = handles;
-    // A cast-entry intervening condition carries its match evidence and the
-    // completed spell it read (CR 603.4, 601.2).
+    // CR 603.4: the condition records its match evidence on the trigger.
     row["match_condition"] = serde_json::to_value(ConditionEvidence {
         passed: true,
         observed: vec![Observed::Value(1.into())],
-    })
-    .unwrap();
-    row["entry_cast"] = serde_json::to_value(mtg_core::EntryCast {
-        stack_id: StackId(1),
-        spell: object,
-        caster: PlayerId(0),
-        alternative_cost_paid: true,
     })
     .unwrap();
     serde_json::to_string(&sample).unwrap()

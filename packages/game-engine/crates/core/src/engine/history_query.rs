@@ -71,6 +71,9 @@ pub enum HistoryFact {
         from: Option<Zone>,
         to: Option<Zone>,
         appearance: Box<HistoryAppearance>,
+        /// CR 400.7c, 608.3: the cast of the spell that became this permanent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        completed_cast: Option<StackId>,
     },
     Declared {
         role: HistoryCombatRole,
@@ -150,6 +153,28 @@ impl HistoryLedger {
                 }
                 _ => None,
             })
+    }
+
+    /// The committed cast identified by this exact battlefield entry.
+    pub(super) fn completed_cast(&self, member: &EventId, change: &MoveOutcome) -> Option<StackId> {
+        if change.from != Zone::Stack || change.destination != Zone::Battlefield {
+            return None;
+        }
+        self.records.iter().rev().find_map(|row| {
+            let HistoryFact::Moved {
+                from: Some(Zone::Stack),
+                to: Some(Zone::Battlefield),
+                appearance,
+                completed_cast: Some(stack_id),
+            } = &row.fact
+            else {
+                return None;
+            };
+            (matches!(&row.id, HistoryId::Actual(id) if id == member)
+                && appearance.object == Some(change.successor)
+                && self.cast(*stack_id)?.spell.object == Some(change.previous))
+            .then_some(*stack_id)
+        })
     }
 
     pub(super) fn charge(&self) -> usize {
@@ -236,6 +261,8 @@ impl RulesTxn {
         }
         let mut previous_turn = turn.saturating_sub(1);
         let mut seen = BTreeSet::new();
+        let mut casts = BTreeMap::new();
+        let mut completed = BTreeSet::new();
         for record in history.records.iter() {
             if record.turn < previous_turn || record.turn > turn || !valid_player(record.player) {
                 return Err(invalid());
@@ -258,6 +285,7 @@ impl RulesTxn {
                             );
                         }
                     }
+                    casts.insert(*id, (record.turn, cast.spell.object));
                     id.0 < rules.next_stack_id
                         && cast.spell.zone == Zone::Stack
                         && cast.spell.controller == record.player
@@ -314,12 +342,33 @@ impl RulesTxn {
                             from,
                             to,
                             appearance,
+                            completed_cast,
                         } if (from == &Some(Zone::Battlefield))
                             != (to == &Some(Zone::Battlefield))
                             && appearance.zone == Zone::Battlefield
                             && appearance.controller == record.player =>
                         {
                             self.validate_history_appearance(appearance, record.turn)?;
+                            if let Some(stack_id) = completed_cast {
+                                let valid = *from == Some(Zone::Stack)
+                                    && *to == Some(Zone::Battlefield)
+                                    && casts.get(stack_id).is_some_and(|&(cast_turn, spell)| {
+                                        cast_turn == record.turn
+                                            && spell.zip(appearance.object).is_some_and(
+                                                |(spell, entrant)| {
+                                                    spell.card == entrant.card
+                                                        && spell.incarnation.checked_add(1)
+                                                            == Some(entrant.incarnation)
+                                                },
+                                            )
+                                    })
+                                    && completed.insert(*stack_id);
+                                if !valid {
+                                    return Err(
+                                        "snapshot history completed cast movement invariant".into(),
+                                    );
+                                }
+                            }
                             0
                         }
                         HistoryFact::Damaged { source, amount, .. } if positive(amount) => {
@@ -615,6 +664,7 @@ impl RulesTxn {
                     from: prior,
                     to: current,
                     appearance,
+                    ..
                 },
             ) => {
                 zone_matches(*from, *prior, actor)

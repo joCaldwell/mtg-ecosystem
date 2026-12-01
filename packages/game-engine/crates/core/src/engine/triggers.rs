@@ -26,10 +26,6 @@ pub struct PendingTrigger {
     death_controller: Option<PlayerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub match_condition: Option<ConditionEvidence>,
-    /// CR 601.2, 603.4: the completed spell whose entry triggered this
-    /// ability, kept when its condition reads that cast.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entry_cast: Option<EntryCast>,
     pub id: TriggerId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<ObjectId>,
@@ -52,7 +48,6 @@ impl PendingTrigger {
             controller: self.controller,
             source_facts: self.source_facts.as_ref(),
             witness: &self.witness,
-            entry_cast: self.entry_cast,
         }
     }
     fn source_id(&self) -> Result<ObjectId, String> {
@@ -1590,7 +1585,7 @@ impl RulesTxn {
                     cast.caster,
                     Some(facts),
                     None,
-                    (None, None),
+                    None,
                     (occurrence, witness, binding),
                 )?;
             }
@@ -2182,15 +2177,6 @@ impl RulesTxn {
                         }
                         // CR 603.4: the first of the condition's two reads.
                         let condition = choices::intervening(definition)?;
-                        let entry_cast = condition.as_ref().and_then(|condition| {
-                            before.as_ref().and_then(|context| {
-                                context.prior.trigger_entry_cast(
-                                    condition,
-                                    context.members,
-                                    &witness,
-                                )
-                            })
-                        });
                         let match_condition = condition
                             .as_ref()
                             .map(|condition| {
@@ -2206,7 +2192,6 @@ impl RulesTxn {
                                         controller: you,
                                         source_facts: Some(&source_facts),
                                         witness: &matched_witness,
-                                        entry_cast,
                                     },
                                     TriggerStage::Match,
                                 )
@@ -2275,7 +2260,7 @@ impl RulesTxn {
                             source_facts.controller,
                             Some(source_facts),
                             death_controller,
-                            (match_condition, entry_cast),
+                            match_condition,
                             (event.clone(), matched_witness, binding),
                         )?;
 
@@ -2406,7 +2391,7 @@ impl RulesTxn {
         controller: PlayerId,
         source_facts: Option<ObjectBefore>,
         death_controller: Option<PlayerId>,
-        (match_condition, entry_cast): (Option<ConditionEvidence>, Option<EntryCast>),
+        match_condition: Option<ConditionEvidence>,
         (occurrence, witness, binding): (TriggerOccurrenceId, TriggerEventWitness, EventBinding),
     ) -> Result<TriggerId, String> {
         self.preflight_trigger_emission(1)?;
@@ -2424,7 +2409,6 @@ impl RulesTxn {
             source_face,
             death_controller,
             match_condition,
-            entry_cast,
             id,
             source,
             controller,
@@ -2661,7 +2645,6 @@ impl RulesTxn {
                         source_transforms,
                         kind: StackKind::Triggered {
                             match_condition: trigger.match_condition,
-                            entry_cast: trigger.entry_cast,
                             ability: trigger.ability,
 
                             source_handles: trigger.source_handles,
@@ -3878,7 +3861,6 @@ impl RulesTxn {
             event,
             witness,
             match_condition,
-            entry_cast,
             binding,
         } = &entry.kind
         else {
@@ -3891,7 +3873,6 @@ impl RulesTxn {
                 || entry.source_facts.is_some()
                 || !source_handles.is_empty()
                 || match_condition.is_some()
-                || entry_cast.is_some()
                 || entry.death_controller.is_some()
                 || entry.cast_from != Zone::Stack
                 || entry.source_transforms != 0
@@ -4011,7 +3992,6 @@ impl RulesTxn {
                     || trigger.source_face != CardFace::Front
                     || trigger.death_controller.is_some()
                     || trigger.match_condition.is_some()
-                    || trigger.entry_cast.is_some()
                 {
                     return Err("snapshot source-independent pending trigger invariant".into());
                 }
