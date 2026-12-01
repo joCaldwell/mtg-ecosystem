@@ -8,7 +8,7 @@ macro_rules! record {
     };
 }
 
-fn board() -> Board {
+fn catalog() -> Catalog {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for raw in [
         record!("0baabe39-72ae-47bd-a095-cbf7eb8a6361"), // Ancient Ziggurat
@@ -19,6 +19,10 @@ fn board() -> Board {
         record!("3407fe41-fdd3-4119-8f70-4bc4590a379f"), // Negate
         record!("46665089-aa3d-44c3-964d-6638dfbb5782"), // Essence Scatter
         record!("b3b00911-ece7-4484-bc36-f211ce72b6cc"), // Stifle
+        record!("2b9557df-7158-4ada-be77-5c346851a568"), // Bind
+        record!("b8fe20ee-d52d-4494-acf4-202808a2a22d"), // Squelch
+        record!("9242cd3e-1a71-4700-8182-9c1005616033"), // Impact Tremors
+        record!("5b2364d7-a811-4595-a1b4-224c70555ffa"), // Raise the Alarm
         record!("fcc38b0b-d54a-4ecf-96f7-e09709227735"), // Sister of Silence
         record!("d91b3c6f-f8a1-4859-90ca-22cd79517552"), // Minor Misstep
         record!("c61fe162-2202-4e56-9ba0-393547f9875f"), // Mana Leak
@@ -51,7 +55,11 @@ fn board() -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "r4-counter-regeneration").step(TurnStep::PrecombatMain)
+    catalog
+}
+
+fn board() -> Board {
+    Board::new(catalog(), "r4-counter-regeneration").step(TurnStep::PrecombatMain)
 }
 
 const Q: u64 = u64::MAX;
@@ -295,6 +303,159 @@ fn counter_regeneration_ability_counter_removes_only_the_invocation() {
     assert!(game.state.rules.effects.is_empty());
     assert!(game.current(Driver::object(&game, 2)).unwrap().tapped);
     assert_eq!(zone(&game, 0), Zone::Battlefield);
+}
+
+/// CR 113.1c, 115.1c, 701.6: Bind and Squelch target only activated
+/// abilities. The synthetic Squelch variant targets only triggered
+/// abilities, mirroring the triggered-only filter in the compiler witness.
+#[test]
+fn counter_regeneration_single_ability_class_targets_exactly_one_of_two() {
+    for (name, class) in [
+        ("Bind", StackTargetClass::ActivatedAbility),
+        ("Squelch", StackTargetClass::ActivatedAbility),
+        ("Squelch", StackTargetClass::TriggeredAbility),
+    ] {
+        let mut catalog = catalog();
+        if class == StackTargetClass::TriggeredAbility {
+            let definition = catalog
+                .definitions
+                .iter_mut()
+                .find(|d| d.name == name)
+                .unwrap();
+            let target = &mut definition.spell.as_mut().unwrap().targets[0];
+            assert_eq!(
+                target.domain,
+                TargetDomain::Stack {
+                    classes: vec![StackTargetClass::ActivatedAbility],
+                    predicate: None,
+                }
+            );
+            target.domain = TargetDomain::Stack {
+                classes: vec![class],
+                predicate: None,
+            };
+            definition.validate().unwrap();
+        }
+        let mut fixture = Board::new(catalog, "single-ability-target")
+            .seats(2)
+            .step(TurnStep::PrecombatMain);
+        for (card, player, hand) in [
+            ("Drudge Skeletons", P0, false),
+            ("Impact Tremors", P0, false),
+            ("Raise the Alarm", P0, true),
+            (name, P1, true),
+            ("Swamp", P0, false),
+            ("Swamp", P0, false),
+            ("Plains", P0, false),
+            ("Plains", P0, false),
+            ("Forest", P1, false),
+            ("Island", P1, false),
+        ] {
+            fixture = add(fixture, card, player, hand);
+        }
+        let mut game = Game::new(fixture.libraries("Forest", 4).prepare());
+
+        if class == StackTargetClass::ActivatedAbility {
+            // CR 605.3b: a real mana activation gives Bind and Squelch no
+            // stack target, even with both colors available to cast them.
+            let mut mana_only = game.fork();
+            let plains = Driver::object(&mana_only, 6);
+            Driver::action(&mut mana_only, Action::ActivateMana { object: plains });
+            Driver::request(&mut mana_only, Q);
+            assert_eq!(
+                mana_only.state.rules.players[0].mana.get(&Color::W),
+                Some(&1.into())
+            );
+            assert!(mana_only.state.rules.stack.is_empty());
+            Driver::pass(&mut mana_only);
+            let offer = Driver::request(&mut mana_only, Q);
+            assert_eq!(offer.player, P1);
+            assert!(
+                offer
+                    .index(&Candidate::Action {
+                        action: Action::Cast {
+                            card: Driver::object(&mana_only, 3)
+                        },
+                    })
+                    .is_none()
+            );
+        }
+
+        let skeletons = Driver::object(&game, 0);
+        for land in [4, 5] {
+            Driver::action(
+                &mut game,
+                Action::ActivateAbility {
+                    object: skeletons,
+                    ability: 0,
+                },
+            );
+            Driver::pay(&mut game, &[land]);
+        }
+        Driver::cast(&mut game, CardId(2));
+        Driver::pay(&mut game, &[6, 7]);
+        pass_round(&mut game);
+        let offer = Driver::request(&mut game, Q);
+        assert_eq!(offer.reason, Reason::OrderTriggers);
+        assert_eq!(offer.candidates.len(), 2);
+        Driver::answer(&mut game, Q, Answer::Order { order: vec![0, 1] });
+
+        let offer = Driver::request(&mut game, Q);
+        assert_eq!((offer.player, offer.reason), (P0, Reason::Priority));
+        let before = game
+            .state
+            .rules
+            .stack
+            .iter()
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>();
+        assert_eq!(before.len(), 4);
+        let matching = game
+            .state
+            .rules
+            .stack
+            .iter()
+            .filter(|entry| match class {
+                StackTargetClass::ActivatedAbility => {
+                    matches!(entry.kind, StackKind::Activated { .. })
+                }
+                StackTargetClass::TriggeredAbility => {
+                    matches!(entry.kind, StackKind::Triggered { .. })
+                }
+                StackTargetClass::Spell => unreachable!(),
+            })
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>();
+        assert_eq!(matching.len(), 2);
+        Driver::pass(&mut game);
+        Driver::cast(&mut game, CardId(3));
+        let targets = Driver::request(&mut game, Q);
+        assert_eq!(targets.player, P1);
+        assert_eq!(
+            targets.candidates,
+            matching
+                .iter()
+                .map(|&stack| Candidate::Stack { stack })
+                .collect::<Vec<_>>()
+        );
+        assert_recoverable((&game).into());
+        select(&mut game, Candidate::Stack { stack: matching[0] });
+        Driver::pay(&mut game, &[8, 9]);
+        resolve(&mut game);
+        assert_eq!(
+            game.state
+                .rules
+                .stack
+                .iter()
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>(),
+            before
+                .into_iter()
+                .filter(|id| *id != matching[0])
+                .collect::<Vec<_>>(),
+        );
+        assert_recoverable((&game).into());
+    }
 }
 
 /// CR 115.1, 603.3d, 701.6: the trigger can target either qualifying stack
