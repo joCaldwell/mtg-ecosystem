@@ -9,7 +9,7 @@
 
 import type { CardNameCatalog } from "./card-names.ts";
 
-export type Punct = "." | "," | ":" | ";" | "—" | "•" | '"' | "'" | "+" | "-" | "/" | "!" | "|" | "[" | "]";
+export type Punct = "." | "," | ":" | ";" | "—" | "•" | '"' | "'" | "+" | "-" | "/" | "!" | "?" | "|" | "[" | "]";
 
 /** Location within one normalized source line, retained when parsers slice or
  * clone tokens. The index counts tokens, including punctuation and symbols.
@@ -38,7 +38,15 @@ export class LexError extends Error {
   }
 }
 
-const PUNCT_CHARS = new Set([".", ",", ":", ";", "—", "•", '"', "+", "-", "/", "!", "|", "[", "]"]);
+const PUNCT_CHARS = new Set([".", ",", ":", ";", "—", "•", '"', "+", "-", "/", "!", "?", "|", "[", "]"]);
+
+// Exact label spelling needs lexical offsets even in parses that do not emit
+// selector identities. Keep that information separate from token provenance.
+const markedLineSpans = new WeakMap<Token, { line: string; start: number; end: number }>();
+
+export function markedLineSpan(token: Token) {
+  return markedLineSpans.get(token);
+}
 
 /** Contractions kept whole as a single word token (value includes the apostrophe). */
 const CONTRACTIONS = new Set([
@@ -52,7 +60,11 @@ function isLetter(c: string): boolean {
   return /\p{L}/u.test(c);
 }
 
-export function lex(line: string, sourceId?: string, catalog?: CardNameCatalog): Token[] {
+export function lexForParsing(line: string, sourceId?: string, catalog?: CardNameCatalog): Token[] {
+  return lex(line, sourceId, catalog, true);
+}
+
+export function lex(line: string, sourceId?: string, catalog?: CardNameCatalog, retainSpans = false): Token[] {
   const tokens: Token[] = [];
   // Every loop iteration pushes at most one token; its offsets are the
   // iteration's start and the cursor after it.
@@ -191,9 +203,16 @@ export function lex(line: string, sourceId?: string, catalog?: CardNameCatalog):
   settle();
   if (offsets.length !== tokens.length) throw new Error("lexer emitted more than one token in one step");
   settleQuotedPunctuation(tokens, offsets);
-  return sourceId === undefined ? tokens : tokens.map((token, index) => ({
+  const result = sourceId === undefined ? tokens : tokens.map((token, index) => ({
     ...token, provenance: { sourceId, index, start: offsets[index][0], end: offsets[index][1] },
   }));
+  if ((retainSpans || sourceId !== undefined) && /[!?]/.test(line) && line.includes("—")) {
+    result.forEach((token, index) => {
+      const [start, end] = offsets[index];
+      markedLineSpans.set(token, { line, start, end });
+    });
+  }
+  return result;
 }
 
 /** Oracle typesets a comma or final period inside a closing quotation mark

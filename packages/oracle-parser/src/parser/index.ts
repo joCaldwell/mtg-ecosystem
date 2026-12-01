@@ -11,7 +11,7 @@
 // Anything else fails loudly with the farthest-failure diagnostic.
 
 import type { Ability, CostModification, ParseCardResult, ParsedLine, Sentence, TriggeredAbility, PaymentRestriction, TriggerLimit, VariableConstraint, VariableDefinition } from "../ast.ts";
-import { LexError, lex, type Token } from "../lexer.ts";
+import { LexError, lexForParsing, type Token } from "../lexer.ts";
 import { normalizeOracleText } from "../normalize.ts";
 import type { CardNameCatalog } from "../card-names.ts";
 import { tokenCapture } from "../printed/capture.ts";
@@ -162,7 +162,7 @@ function parseLineTokensUnchecked(tokens: Token[], options: Token[][], session: 
     if (block) return !block.restriction && !block.permission && !block.costModifications && !block.triggerLimit && !block.variableConstraints && !block.paymentRestriction ? { kind: "chapter", chapters, effects: block.sentences } : null;
     // CR 207.2c–d: a chapter ability may carry an ability word or flavor
     // word of its own ("I — Aerospark — Exile target creature …").
-    const labeled = splitFlavorLabel(tokens.slice(bodyStart));
+    const labeled = splitFlavorLabel(tokens.slice(bodyStart), body => parseSentences(body, { modalOptions: [] }));
     if (!labeled) return null;
     const body = parseEffectsBlock(session.cursor(labeled.rest), options);
     return body && !body.restriction && !body.permission && !body.costModifications && !body.triggerLimit && !body.variableConstraints && !body.paymentRestriction
@@ -190,7 +190,7 @@ function parseLineTokensUnchecked(tokens: Token[], options: Token[][], session: 
   // CR 207.2d: flavor words are free text ("Avalanche!", "Nitro-9", "In You,
   // All Things Are Possible"). Such a label is accepted only on an ability
   // that records it; a keyword line after it could be a parameterized rule.
-  const flavor = splitFlavorLabel(tokens);
+  const flavor = splitFlavorLabel(tokens, body => parseSentences(body, { modalOptions: [] }));
   if (flavor) {
     const ability = parseLineCore(flavor.rest, options, flavor.label, session);
     if (ability && (ability.kind === "triggered" || ability.kind === "activated" || ability.kind === "static" || ability.kind === "spell")
@@ -485,9 +485,9 @@ registerLineParser((tokens, options) => parseLineTokens(tokens, options));
 // ---------------------------------------------------------------------------
 
 /** Diagnostic-bearing single-line parse. */
-type LineLexer = typeof lex;
+type LineLexer = typeof lexForParsing;
 
-function parseLineWithDiagnostics(text: string, optionTokens: Token[][], sourceId?: string, cardNames?: CardNameCatalog, cleave = false, readLine: LineLexer = lex): ParsedLine {
+function parseLineWithDiagnostics(text: string, optionTokens: Token[][], sourceId?: string, cardNames?: CardNameCatalog, cleave = false, readLine: LineLexer = lexForParsing): ParsedLine {
   let tokens: Token[];
   try {
     tokens = readLine(text, sourceId, cardNames);
@@ -510,7 +510,7 @@ function parseLineWithDiagnostics(text: string, optionTokens: Token[][], sourceI
 
 }
 
-function mergeFollowingReplacement(first: Ability, next: string, sourceId?: string, cardNames?: CardNameCatalog, readLine: LineLexer = lex): Ability | null {
+function mergeFollowingReplacement(first: Ability, next: string, sourceId?: string, cardNames?: CardNameCatalog, readLine: LineLexer = lexForParsing): Ability | null {
   if (!/\binstead\b/i.test(next) || parseLineWithDiagnostics(next, [], sourceId, cardNames, false, readLine).ok) return null;
   let tokens: Token[];
   try { tokens = readLine(next, sourceId, cardNames); } catch (error) {
@@ -613,7 +613,7 @@ export function parseOracleText(text: string, cardName?: string, context: ParseC
 
 /** Shared entry point for the opt-in printed reader and the legacy parse. */
 export function parseNormalizedOracleText(lines: string[], text: string, cardName: string | undefined,
-  context: ParseContext, readLine: LineLexer = lex, stationReminder?: StationReminderReader): ParseCardResult {
+  context: ParseContext, readLine: LineLexer = lexForParsing, stationReminder?: StationReminderReader): ParseCardResult {
   // Dungeon room names and their graph are rules-bearing (CR 309, 701.46).
   // The text alone lacks graph edges, so ordinary flavor-word parsing cannot
   // certify these cards. They remain failures in the unchanged corpus scope.

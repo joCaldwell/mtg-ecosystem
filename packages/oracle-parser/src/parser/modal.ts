@@ -9,7 +9,7 @@ import { Cursor } from './cursor.ts';
 import { parseCostList } from './costs.ts';
 import { parseActivationRules } from './restrictions.ts';
 import { parseCondition, parsePlayerRef } from './refs.ts';
-import { isKeywordName } from './keywords.ts';
+import { checkedFlavorLabel, flavorMarkStart, isFlavorMark } from './flavor-labels.ts';
 
 type Modal = Extract<Effect, { effect: 'modal' }>;
 type BodyParser = (c: Cursor) => Sentence[] | null;
@@ -111,19 +111,21 @@ function paidMode(c: Cursor): { additionalCost: NonNullable<ModalOption['additio
  * rules meaning and may contain numbers and punctuation that an ability-word
  * line prefix cannot. It ends at the option's first dash, never at a sentence
  * boundary, and keywords keep their own meaning. */
-function flavorLabel(tokens: Token[], isKeywordName: (name: string) => boolean): { label: string; rest: Token[] } | null {
+function flavorLabel(tokens: Token[], parseBody: BodyParser): { label: string; rest: Token[] } | null {
   const dash = tokens.findIndex(token => token.kind === 'punct' && token.value === '—');
   if (dash < 1 || dash > 8 || tokens[0].kind !== 'word') return null;
+  const prefix = tokens.slice(0, dash);
+  const markStart = flavorMarkStart(prefix);
+  if (isFlavorMark(prefix.at(-1)) && markStart === null) return null;
   let label = '';
-  for (const token of tokens.slice(0, dash)) {
+  for (const token of prefix.slice(0, markStart ?? dash)) {
     if (token.kind === 'word') label += `${label ? ' ' : ''}${token.raw}${token.possessive ? token.possessiveSuffix ?? "'s" : ''}`;
     else if (token.kind === 'number') label += `${label ? ' ' : ''}${token.raw}`;
     else if (token.kind === 'punct' && (token.value === '!' || token.value === ',')) label += token.value;
     else return null;
   }
-  const name = label.toLowerCase();
-  if (isKeywordName(name) || name === 'visit') return null;
-  return { label, rest: tokens.slice(dash + 1) };
+  const checked = checkedFlavorLabel(prefix, label, markStart, parseBody);
+  return checked === null ? null : { label: checked, rest: tokens.slice(dash + 1) };
 }
 
 export function parseModalEffect(c: Cursor, optionTokens: Token[][], parseBody: BodyParser,
@@ -201,7 +203,7 @@ export function parseModalEffect(c: Cursor, optionTokens: Token[][], parseBody: 
           options.push({ ...metadata, effects: labeled.effects, label: labeled.abilityWord });
           continue;
         }
-        const flavor = metadata.label ? null : flavorLabel(tokens.slice(start), isKeywordName);
+        const flavor = metadata.label ? null : flavorLabel(tokens.slice(start), parseBody);
         const flavored = flavor && new Cursor(flavor.rest);
         const flavorEffects = flavored && parseBody(flavored);
         if (!flavor || !flavorEffects || !flavored.done())
