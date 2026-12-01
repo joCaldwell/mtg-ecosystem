@@ -747,10 +747,7 @@ fn generate_archive(
         .arg("--expect-generator")
         .arg(&r6.printed.generator_sha256)
         .arg("--reproduce-baseline")
-        .arg(
-            serde_json::to_string(&registered.baseline)
-                .map_err(|e| CompileError::Reader(e.to_string()))?,
-        );
+        .arg(canonical(&registered.baseline).map_err(CompileError::Reader)?);
     let status = command.stdout(Stdio::null()).status().map_err(reader)?;
     // The writer exits 3 before parsing when this checkout's parser source or
     // printed generator is not the pinned reader: after a grammar change the
