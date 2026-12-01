@@ -30,11 +30,10 @@ pub mod testkit;
 // The public API is this explicit list. Engine internals are `pub` only where
 // external test binaries need them; they stay unreachable unless `testkit`
 // re-exports them (see testkit.rs).
-pub use engine::ControllerMeasurement;
 #[allow(unused_imports)]
 pub(crate) use engine::*;
 pub use engine::{
-    AcceptedInput, AcceptedInputCounts, Action, Actual, ActualDamage, ActualRef, Advance,
+    ConditionEvidence, Observed, AcceptedInput, AcceptedInputCounts, Action, Actual, ActualDamage, ActualRef, Advance,
     AdvanceReport, Answer, AttachmentBefore, BatchCause, Bucket, Budget, Candidate, CandidateLabel,
     CaptureOutcome, CaptureWork, CapturedSearchContext, CardGapCode, CardGapIssue, CardGaps,
     CardId, CardSetup, CastOccurrence, CastOccurrenceId, ColorIdentityPolicy,
@@ -49,7 +48,7 @@ pub use engine::{
     DynamicDeckEntry, DynamicMatchConfig, DynamicPod, DynamicPodTemplate, EffectHandle, EffectId,
     EffectKey, EffectOrigin, EffectiveTriggerAbility, EntryCast, Event, EventFacts, EventGroup,
     EventId, EvidenceRecord, ExternalInput, Facet, FacetKind, Feature, Flag, Game, Gate, GroupId,
-    History, HypotheticalCard, InputProcessingCause, InputProcessingFact, InterveningCheck,
+    History, HypotheticalCard, InputProcessingCause, InputProcessingFact,
     InterveningStage, JointRule, KnownHandMemory, KnownLibraryPosition, LedgerDelta, LibraryBefore,
     LifeChange, LifelinkGain, Lineage, MATCH_PROFILES, ManaAbilityIdentity, ManaPool,
     MatchAdmissionError, MatchConfig, MatchProfile, MatchRandom, MatchState, Mode, MoveKind,
@@ -58,14 +57,14 @@ pub use engine::{
     PayStep, PermanentManaUndo, PermittedHistory, PermittedView, Phase, PhaseReturn,
     PhasingSchedule, PlayerBefore, PlayerId, PlayerLossReason, PlayerSession, PlayerStatus,
     PlayerTargetEntity, PreEventFacts, Prepared, PreparedDamage, ProfileError, ProposedEvent,
-    PublicSearchProfile, QualifyingCreature, QueryRejection, QueryResult, QueryValue, Reason,
+    PublicSearchProfile, QueryRejection, QueryResult, QueryValue, Reason,
     RememberedCard, ReplacementKey, ReplacementOption, ReplayJournal, ResolvedEffect,
     ResolvedEffectKind, Root, RootHandleMap, RuleFault, Rules, SEARCH_INFORMATION,
     SEARCH_RECONSTRUCTION, SEARCH_SAMPLER, SampleBuildOutcome, SampleBuildWork,
     SampleRestoreOutcome, SampleRestoreWork, SampledGame, SampledWorldProjection, ScenarioConfig,
     ScenarioInitial, SearchCapture, SearchCaptureData, SearchContext, SearchRejection, SeatDelta,
     SeatHypothesis, SetupAction, SetupOutcome, SetupPhase, Shape, Slot, SlotRole, Snapshot,
-    SnapshotVerifier, SnapshotWriteInfo, SourceInformation, Space, StackBefore, StackHandle,
+    SnapshotVerifier, SnapshotWriteInfo, Space, StackBefore, StackHandle,
     StackId, StepRef, TOKEN_CAPACITY, TargetEntity, TraceEvidence, TraceMode, TraceRecord,
     TraceVerification, TriggerEventWitness, TriggerHandle, TriggerId, TriggerOccurrenceId,
     TriggerPlacementFailure, TurnBefore, TurnState, TurnStep, ValidatedPod, ValidatedResponse,

@@ -184,7 +184,7 @@ fn intervening(g: &Game, source: ObjectId) -> Vec<(bool, bool)> {
                 ..
             } if *s == source => Some((
                 matches!(stage, InterveningStage::Match { .. }),
-                check.passed(),
+                check.passed,
             )),
             _ => None,
         })
@@ -1097,12 +1097,15 @@ fn lane_d_skullflayer_checks_only_creature_cards_in_its_controllers_graveyard() 
         assert_eq!(triggered(&g), creatures == 3);
         if creatures == 3 {
             checked(&g);
+            // A count below the threshold, one beyond the cards the
+            // controller owns, a value of the wrong kind, an absent read,
+            // and a failed check.
             for (observed, passed) in [
-                (ControllerMeasurement::GraveyardCount(2), true),
-                (ControllerMeasurement::GraveyardCount(5), true),
-                (ControllerMeasurement::GraveyardCount(100), true),
-                (ControllerMeasurement::HandCount(3), true),
-                (ControllerMeasurement::GraveyardCount(2), false),
+                (Observed::Value(2.into()), true),
+                (Observed::Value(100.into()), true),
+                (Observed::Members(vec![PlayerId(0)]), true),
+                (Observed::Absent, true),
+                (Observed::Value(2.into()), false),
             ] {
                 let mut forged: Snapshot = strict_read(&g.snapshot().unwrap()).unwrap();
                 let StackKind::Triggered {
@@ -1111,10 +1114,9 @@ fn lane_d_skullflayer_checks_only_creature_cards_in_its_controllers_graveyard() 
                 else {
                     unreachable!();
                 };
-                *match_condition = Some(InterveningCheck::ControllerComparison {
-                    controller: PlayerId(0),
-                    observed,
+                *match_condition = Some(ConditionEvidence {
                     passed,
+                    observed: vec![observed],
                 });
                 assert_forgery_rejected(&g, forged, "invalid trigger match condition proof");
             }

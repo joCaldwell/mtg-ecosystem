@@ -783,7 +783,7 @@ impl RulesTxn {
         if root
             .condition_check
             .as_ref()
-            .is_some_and(|check| !check.passed())
+            .is_some_and(|check| !check.passed)
         {
             return Err("snapshot kernel task after failed intervening condition".into());
         }

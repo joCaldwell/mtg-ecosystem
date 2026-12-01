@@ -24,7 +24,11 @@ pub struct PendingTrigger {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     death_controller: Option<PlayerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub match_condition: Option<InterveningCheck>,
+    pub match_condition: Option<ConditionEvidence>,
+    /// CR 601.2, 603.4: the completed spell whose entry triggered this
+    /// ability, kept when its condition reads that cast.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_cast: Option<EntryCast>,
     pub id: TriggerId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<ObjectId>,
@@ -38,6 +42,18 @@ pub struct PendingTrigger {
     pub(super) binding: EventBinding,
 }
 impl PendingTrigger {
+    /// The pending ability's intervening-condition bindings (CR 603.4).
+    fn instance(&self) -> TriggerInstance<'_> {
+        TriggerInstance {
+            ability: self.ability,
+            source: self.source,
+            face: self.source_face,
+            controller: self.controller,
+            source_facts: self.source_facts.as_ref(),
+            witness: &self.witness,
+            entry_cast: self.entry_cast,
+        }
+    }
     fn source_id(&self) -> Result<ObjectId, String> {
         self.source
             .ok_or_else(|| "this trigger has no object source".into())
@@ -1777,7 +1793,7 @@ impl RulesTxn {
                     cast.caster,
                     Some(facts),
                     None,
-                    None,
+                    (None, None),
                     (occurrence, witness, binding),
                 )?;
             }
@@ -2414,31 +2430,35 @@ impl RulesTxn {
                         {
                             break;
                         }
-                        let match_condition = choices::intervening(definition)?
+                        // CR 603.4: the first of the condition's two reads.
+                        let condition = choices::intervening(definition)?;
+                        let entry_cast = condition.as_ref().and_then(|condition| {
+                            before.as_ref().and_then(|context| {
+                                context.prior.trigger_entry_cast(
+                                    condition,
+                                    context.members,
+                                    &witness,
+                                )
+                            })
+                        });
+                        let match_condition = condition
                             .as_ref()
                             .map(|condition| {
-                                observers.check_intervening(
+                                observers.check_trigger_condition(
                                     condition,
-                                    &self.state.rules.cast_history,
-                                    you,
-                                    object.id,
-                                    &source_facts,
-                                    (
-                                        &matched_witness,
-                                        if matches!(
-                                            condition,
-                                            kir::Intervening::SourceCastByController
-                                                | kir::Intervening::SourceCostPaid { .. }
-                                        ) {
-                                            before.as_ref().and_then(|context| {
-                                                context
-                                                    .prior
-                                                    .completed_entry_cast(context.members, &witness)
-                                            })
-                                        } else {
-                                            None
-                                        },
-                                    ),
+                                    &TriggerInstance {
+                                        ability,
+                                        source: Some(object.id),
+                                        face: face_after(
+                                            source_facts.object.face,
+                                            source_facts.transforms,
+                                        ),
+                                        controller: you,
+                                        source_facts: Some(&source_facts),
+                                        witness: &matched_witness,
+                                        entry_cast,
+                                    },
+                                    TriggerStage::Match,
                                 )
                             })
                             .transpose()?;
@@ -2461,7 +2481,7 @@ impl RulesTxn {
                                 },
                                 check: check.clone(),
                             })?;
-                            if !check.passed() {
+                            if !check.passed {
                                 continue;
                             }
                         }
@@ -2505,7 +2525,7 @@ impl RulesTxn {
                             source_facts.controller,
                             Some(source_facts),
                             death_controller,
-                            match_condition,
+                            (match_condition, entry_cast),
                             (event.clone(), matched_witness, binding),
                         )?;
 
@@ -2687,7 +2707,7 @@ impl RulesTxn {
         controller: PlayerId,
         source_facts: Option<ObjectBefore>,
         death_controller: Option<PlayerId>,
-        match_condition: Option<InterveningCheck>,
+        (match_condition, entry_cast): (Option<ConditionEvidence>, Option<EntryCast>),
         (occurrence, witness, binding): (TriggerOccurrenceId, TriggerEventWitness, EventBinding),
     ) -> Result<TriggerId, String> {
         self.preflight_trigger_emission(1)?;
@@ -2705,6 +2725,7 @@ impl RulesTxn {
             source_face,
             death_controller,
             match_condition,
+            entry_cast,
             id,
             source,
             controller,
@@ -2872,16 +2893,10 @@ impl RulesTxn {
                         .ok_or("missing ordered trigger")?;
                     let trigger = self.rules_mut().pending_triggers.remove(index);
                     trigger.binding.validate(self, &trigger.witness)?;
-                    if !matches!(trigger.ability, EffectiveTriggerAbility::Rule { .. }) {
-                        self.validate_match_condition(
-                            trigger.source_id()?,
-                            trigger.source_face,
-                            trigger.ability,
-                            trigger.controller,
-                            trigger.match_condition.as_ref(),
-                            &trigger.witness,
-                        )?;
-                    }
+                    self.validate_match_condition(
+                        &trigger.instance(),
+                        trigger.match_condition.as_ref(),
+                    )?;
                     if !self.is_live(trigger.controller) {
                         self.rules_mut().frame = Frame::TriggerOrder { placement };
                         return Ok(());
@@ -2947,6 +2962,7 @@ impl RulesTxn {
                         source_transforms,
                         kind: StackKind::Triggered {
                             match_condition: trigger.match_condition,
+                            entry_cast: trigger.entry_cast,
                             ability: trigger.ability,
 
                             source_handles: trigger.source_handles,
@@ -4162,6 +4178,7 @@ impl RulesTxn {
             event,
             witness,
             match_condition,
+            entry_cast,
             binding,
         } = &entry.kind
         else {
@@ -4174,6 +4191,7 @@ impl RulesTxn {
                 || entry.source_facts.is_some()
                 || !source_handles.is_empty()
                 || match_condition.is_some()
+                || entry_cast.is_some()
                 || entry.death_controller.is_some()
                 || entry.cast_from != Zone::Stack
                 || entry.source_transforms != 0
@@ -4201,12 +4219,8 @@ impl RulesTxn {
             source_handles,
         )?;
         self.validate_match_condition(
-            entry.source_id()?,
-            entry.program_face(),
-            *ability,
-            entry.controller,
+            &entry.trigger_instance().ok_or("missing trigger instance")?,
             match_condition.as_ref(),
-            witness,
         )?;
         if let EffectiveTriggerAbility::Followup { creator } = *ability {
             self.validate_resolution_trigger_invocation(
@@ -4287,6 +4301,7 @@ impl RulesTxn {
                     || trigger.source_face != CardFace::Front
                     || trigger.death_controller.is_some()
                     || trigger.match_condition.is_some()
+                    || trigger.entry_cast.is_some()
                 {
                     return Err("snapshot source-independent pending trigger invariant".into());
                 }
@@ -4303,12 +4318,8 @@ impl RulesTxn {
                     &trigger.source_handles,
                 )?;
                 self.validate_match_condition(
-                    trigger.source_id()?,
-                    trigger.source_face,
-                    trigger.ability,
-                    trigger.controller,
+                    &trigger.instance(),
                     trigger.match_condition.as_ref(),
-                    &trigger.witness,
                 )?;
                 if let EffectiveTriggerAbility::Followup { creator } = trigger.ability {
                     self.validate_resolution_trigger_invocation(
