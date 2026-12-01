@@ -1265,41 +1265,14 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             library::look(cx, &e.amount, surveil)
         }
         E::AddMana(e) => {
-            reads_only(s, &["who", "mana", "forEach", "restriction", "riders"])?;
-            match (&e.for_each, &e.restriction, &e.riders) {
-                (Some(filter), None, None)
-                    if cx.context == Context::Spell && matches!(*e.who, ast::PlayerRef::You(_)) =>
-                {
-                    uncounted(cx)?;
-                    let (color, amount) =
-                        super::activations::counted_mana(&e.mana, filter, cx.context)?;
-                    Ok(cx.act(Verb::AddMana {
-                        player: kir::PlayerExpr::you(cx.context),
-                        mana: kir::ManaSpec::Color { color, amount },
-                    }))
-                }
-                (None, None, None)
-                    if cx.context == Context::Triggered
-                        && matches!(*e.who, ast::PlayerRef::You(_)) =>
-                {
-                    let ast::ManaProduction::ScaledSymbol(scaled) = &*e.mana else {
-                        return Err(step(name, "unlowered"));
-                    };
-                    uncounted(cx)?;
-                    let (color, counter) = super::activations::source_counter_mana(scaled)?;
-                    Ok(cx.act(Verb::AddMana {
-                        player: kir::PlayerExpr::you(cx.context),
-                        mana: kir::ManaSpec::Color {
-                            color,
-                            amount: kir::Amount::CountersOn {
-                                object: kir::Ref::Source,
-                                counter: Some(counter),
-                            },
-                        },
-                    }))
-                }
-                _ => Err(step(name, "unlowered")),
-            }
+            uncounted(cx)?;
+            let (player, production, spend_restriction) =
+                super::activations::lower_mana_output(s, e, cx.context, None, None)?;
+            Ok(cx.act(Verb::AddMana {
+                player,
+                production,
+                spend_restriction,
+            }))
         }
         // A search run is lowered from its first step by the sentence loop.
         E::Search(_) => Err(step(name, "run")),

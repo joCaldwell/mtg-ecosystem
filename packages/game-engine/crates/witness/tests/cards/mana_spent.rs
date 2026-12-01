@@ -212,6 +212,49 @@ fn path_of_ancestry_scries_only_for_a_creature_spell_sharing_a_commander_type() 
     }
 }
 
+/// CR 601.2g, 605.3b, 603.7a: an immediate activation during payment
+/// carries its restricted unit through a suspension and into the cast.
+#[test]
+fn path_of_ancestry_restores_its_unit_during_cast_payment() {
+    let mut game = Game::new(
+        command(board(), "Ezuri, Renegade Leader")
+            .commander(CardId(0))
+            .permanent_or_hand("Path of Ancestry", 0, 0, false)
+            .permanent_or_hand("Llanowar Elves", 0, 0, true)
+            .libraries("Forest", 4)
+            .prepare(),
+    );
+    let path = Driver::object(&game, 1);
+    Driver::cast(&mut game, CardId(2));
+    let payment = Driver::request(&mut game, 1);
+    let source = payment
+        .index(&Candidate::Action {
+            action: Action::ActivateMana { object: path },
+        })
+        .unwrap();
+    game.respond(
+        payment.player,
+        payment.id,
+        Answer::Pay {
+            pay: PayAnswer::Activate { source },
+        },
+    )
+    .unwrap();
+    let next = Driver::request(&mut game, 1);
+    if let Ok(answer) = next.pick_one(&Candidate::Color { color: Color::G }) {
+        game.respond(next.player, next.id, answer).unwrap();
+        Driver::request(&mut game, 1);
+    }
+    assert_eq!(game.state.rules.players[0].restricted_mana.len(), 1);
+    assert_eq!(triggers_from(&game, path), 0);
+    assert_recoverable((&game).into());
+    spend_all(&mut game, 1, BTreeMap::new());
+    assert_eq!(triggers_from(&game, path), 1);
+    assert!(game.state.rules.players[0].restricted_mana.is_empty());
+    assert_recoverable((&game).into());
+    assert_eq!(settle(&mut game), vec![1]);
+}
+
 /// CR 702.26b and 903.3e: the same matching spell sees the commander in
 /// hand and library and while phased in. Phasing is a private fixture action.
 #[test]

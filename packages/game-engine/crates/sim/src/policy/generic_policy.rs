@@ -1248,15 +1248,15 @@ impl Strategy<'_> {
                                             .unwrap_or_default()
                                             as usize
                                     }
-                                    mtg_contracts::ManaProduction::Counted { factor, .. } => v
-                                        .objects
-                                        .len()
-                                        .saturating_mul(factor.to_u32().unwrap_or(1) as usize),
-                                    mtg_contracts::ManaProduction::SourceCounters {
-                                        counter,
-                                        ..
-                                    } => {
-                                        o.counter_count(counter).to_u32().map_or(0, |n| n as usize)
+                                    mtg_contracts::ManaProduction::Repeated { symbols, count } => {
+                                        let quantity = super::mana_policy::repeated_amount(
+                                            count,
+                                            Some(o),
+                                            |_, _| v.objects.len(),
+                                        );
+                                        symbols.len().saturating_mul(
+                                            quantity.to_u32().unwrap_or_default() as usize,
+                                        )
                                     }
                                     mtg_contracts::ManaProduction::Bundles { options } => {
                                         options.iter().map(Vec::len).max().unwrap_or_default()

@@ -153,11 +153,28 @@ impl RulesTxn {
                             .extend(colors.iter().map(|&color| vec![(color, amount.clone())])),
                         // This solver uses independent static source bundles. A
                         // counted activation needs the board after earlier taps.
-                        ManaProduction::Counted { .. } => {}
-                        ManaProduction::SourceCounters { color, counter } => {
-                            let amount = self.current(source)?.counter_count(counter);
-                            if amount > Quantity::zero() {
-                                options.push(vec![(*color, amount)]);
+                        production @ ManaProduction::Repeated { count, .. } => {
+                            use mtg_contracts::kir::{Amount, Ref};
+                            let operand = match count.as_ref() {
+                                Amount::Times { of, .. } => of.as_ref(),
+                                count => count,
+                            };
+                            if matches!(
+                                operand,
+                                Amount::CountersOn {
+                                    object: Ref::Source,
+                                    ..
+                                }
+                            ) {
+                                let units = self.mana_production_units(
+                                    player,
+                                    production,
+                                    None,
+                                    |count| self.immediate_mana_count(player, Some(source), count),
+                                )?;
+                                if !units.is_empty() {
+                                    options.push(units);
+                                }
                             }
                         }
                         production @ ManaProduction::ChooseDevotion {} => {

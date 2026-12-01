@@ -1614,7 +1614,7 @@ export type Measure =
       measure: "source_entered_this_turn";
     };
 /**
- * CR 106.1, 106.4: the mana one resolving mana ability adds.
+ * CR 106.1, 106.4: the mana added by one resolving instruction.
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "ManaProduction".
@@ -1625,16 +1625,9 @@ export type ManaProduction =
       symbols: Color[];
     }
   | {
-      color: Color;
-      factor: ExactQuantity;
-      filter: Pred;
-      mana: "counted";
-      zone: ZoneExpr;
-    }
-  | {
-      color: Color;
-      counter: CounterKind;
-      mana: "source_counters";
+      count: Amount;
+      mana: "repeated";
+      symbols: Color[];
     }
   | {
       mana: "bundles";
@@ -1941,8 +1934,9 @@ export type Verb =
       verb: "sacrifice";
     }
   | {
-      mana: ManaSpec;
       player: PlayerExpr;
+      production: ManaProduction;
+      spend_restriction?: ManaUnitRule | null;
       verb: "add_mana";
     }
   | {
@@ -2144,15 +2138,6 @@ export type Until =
   | "end_of_controller_next_turn"
   | "source_leaves"
   | "indefinite";
-/**
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "ManaSpec".
- */
-export type ManaSpec = {
-  amount: Amount;
-  color: Color;
-  mana: "color";
-};
 /**
  * The zone of its chooser that a [`SearchSpec`] selects from (CR 400.1).
  *
