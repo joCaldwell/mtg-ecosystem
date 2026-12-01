@@ -116,7 +116,11 @@ per keyword, not a new system.
   anything still contested goes to Josh. The lead only coordinates: it starts
   lanes from the queue, assigns reviewers, routes cross-lane issues and merges
   after gates, and may fix a broken main or gate without waiting for the queue.
-  Lanes are typed: capability, correctness or structure.
+  Lanes are typed: capability, correctness or structure. Structure covers
+  duplicate paths, cleanup and development speed (faster checks, verification
+  tooling). A speed item names a measured cost (gate or test time, a flaky
+  test, a recurring review bug class) and never drops a check without saying
+  what replaces it. Changes to how agents work together go to Josh as drafts.
 - **Plans.** Multi-PR work, a new KIR primitive, a new `Reason` or a public
   contract change needs a short plan before its first PR. The lead approves it
   for coordination concerns only, and a fresh one-shot design reviewer tries to
