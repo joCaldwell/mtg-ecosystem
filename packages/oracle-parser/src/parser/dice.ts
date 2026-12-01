@@ -6,6 +6,7 @@ import type { Ability, Amount, Comparison, Condition, DiceRange, DiceResultTable
 import type { Token } from "../lexer.ts";
 import { wordNumber } from "../vocab.ts";
 import { Cursor } from "./cursor.ts";
+import { checkedFlavorLabel, flavorMarkStart } from "./flavor-labels.ts";
 
 interface DiceGrammar {
   parseAmount(c: Cursor): Amount | null;
@@ -245,17 +246,23 @@ export function parseDiceTableRows(rows: Token[][], parseBody: (c: Cursor) => Se
       if (seen.some(previous => previous[0] <= span[1] && span[0] <= previous[1])) return null;
       seen.push(span);
     }
-    // Exclamatory title headings are explicit flavor metadata (e.g. Treasure
-    // Chest's "Trapped! —"). Requiring title case AND the bang/em dash
-    // delimiter avoids treating ordinary imperative prose as a heading.
+    // Dice row headings such as Treasure Chest's "Trapped! —" use title
+    // case and a terminal mark before the dash.
     const label = c.attempt(c => {
+      const remaining = c.tokens.slice(c.pos);
+      const dash = remaining.findIndex(token => token.kind === "punct" && token.value === "—");
+      if (dash < 1) return null;
+      const prefix = remaining.slice(0, dash);
+      const markStart = flavorMarkStart(prefix);
+      if (!markStart) return null;
       const words: string[] = [];
-      while (c.peek()?.kind === "word") {
-        const token = c.peek();
-        if (token?.kind !== "word" || token.possessive || !/^[A-Z][A-Za-z'-]*$/.test(token.raw)) break;
-        words.push(token.raw); c.next();
+      for (const token of prefix.slice(0, markStart)) {
+        if (token.kind !== "word" || token.possessive || !/^[A-Z][A-Za-z'-]*$/.test(token.raw)) return null;
+        words.push(token.raw);
       }
-      return words.length && c.punct("!") && c.punct("—") ? `${words.join(" ")}!` : null;
+      const checked = checkedFlavorLabel(prefix, words.join(" "), markStart, parseBody);
+      if (checked !== null) c.pos += dash + 1;
+      return checked;
     });
     const effects = parseBody(c);
     if (!effects?.length || !c.done()) return null;
