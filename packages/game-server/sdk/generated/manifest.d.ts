@@ -1286,7 +1286,11 @@ export type Until =
   | "end_of_turn"
   | "controller_next_turn"
   | "end_of_controller_next_turn"
-  | "source_leaves"
+  | {
+      as_long_as: {
+        cond: Cond;
+      };
+    }
   | "indefinite";
 /**
  * CR 106.1, 106.4: the mana added by one resolving instruction.

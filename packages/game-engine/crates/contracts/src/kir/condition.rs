@@ -15,6 +15,7 @@
 //! | [`CondSite::Activation`] | the same reader | the same, plus the activation measures |
 //! | [`CondSite::Entry`] | the pre-entry static reader | battlefield counts and the number of opponents |
 //! | [`CondSite::Resolution`] | the resolving frame (`control_amount` / `control_objects`) | what its [`ResolutionScope`] admits: amounts, counted sets and bound objects |
+//! | [`CondSite::Duration`] | the current-state reader over layered facts, in the effect's context | the source's facts and battlefield sets, with the effect's controller as "you" |
 //!
 //! At resolution (CR 608.2c, 608.2h) the kernel node checker owns the scope:
 //! the players, announced targets, earlier step results and bound variables
@@ -29,6 +30,13 @@
 //! unsatisfied when it is, and no rule says what negating that means
 //! (CR 607.5a, 208.5 cover narrower cases). Such a leaf under any `Not` is
 //! rejected (`condition:negated_absent`).
+//!
+//! **Durations.** An "as long as" duration (CR 611.2b) is read after each
+//! event batch, outside layer application, so it reads fully layered facts.
+//! Its "you" is the controller of the spell or ability that created the
+//! effect, fixed when the effect is created (CR 109.5). Its source is that
+//! source's incarnation (CR 400.7), absent once it has left, phased out
+//! (CR 702.26d) or left the game with its owner (CR 800.4a).
 use super::*;
 
 /// CR 608.2c, 608.2h: what a resolving instruction's scope reads. The
@@ -64,6 +72,9 @@ pub enum CondSite<'a> {
     Entry,
     /// CR 608.2c: a resolving instruction's "if", read in its scope.
     Resolution { scope: &'a dyn ResolutionScope },
+    /// CR 611.2b: the bound of an "as long as" duration, read after each
+    /// event batch with the effect's source and controller.
+    Duration,
 }
 
 /// Whether the site reads `cond`; see the module table.
@@ -147,7 +158,9 @@ impl Checker<'_> {
                 CondSite::Static => {
                     require(super::statics::player_is_bound(player), "active_player")
                 }
-                CondSite::Entry | CondSite::Resolution { .. } => Err(unread("active_player")),
+                CondSite::Entry | CondSite::Resolution { .. } | CondSite::Duration => {
+                    Err(unread("active_player"))
+                }
                 _ => self.player(player),
             },
             Cond::Satisfies { object, filter } => {
@@ -188,6 +201,7 @@ impl Checker<'_> {
         }
         match self.site {
             CondSite::Resolution { scope } => scope.amount(amount),
+            CondSite::Duration => Err(unread("duration_amount")),
             CondSite::Static => require(super::statics::condition_amount(amount), "static_amount"),
             CondSite::Entry => match amount {
                 Amount::Count {
@@ -259,6 +273,14 @@ impl Checker<'_> {
         match self.site {
             CondSite::Resolution { scope } => scope.set(set),
             CondSite::Static => require(super::statics::condition_set(set), "static_set"),
+            // CR 611.2b: a battlefield set the duration reader counts.
+            CondSite::Duration => match set {
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                } => self.board(filter),
+                _ => Err(unread("set")),
+            },
             CondSite::Entry => match set {
                 SetExpr::Matching {
                     zone: ZoneExpr::Battlefield,
@@ -302,7 +324,11 @@ impl Checker<'_> {
                 self.player(player)?;
             }
         }
-        require(facts_pred(filter, 0, Subject::Board), "board_filter")
+        let subject = match self.site {
+            CondSite::Duration => Subject::DurationBoard,
+            _ => Subject::Board,
+        };
+        require(facts_pred(filter, 0, subject), "board_filter")
     }
 
     /// Whether the read can be absent, or why the site can't read it.
@@ -312,6 +338,12 @@ impl Checker<'_> {
             // CR 506.4, 110.5, 208.1: the source's own facts. At a trigger's
             // match the source may have left the battlefield.
             (CondSite::Trigger { .. }, Ref::Source) => {
+                require(facts_pred(filter, 0, Subject::Source), "source_filter")?;
+                Ok(true)
+            }
+            // CR 611.2b, 400.7: the effect's source incarnation; absent
+            // once it is gone.
+            (CondSite::Duration, Ref::Source) => {
                 require(facts_pred(filter, 0, Subject::Source), "source_filter")?;
                 Ok(true)
             }
@@ -362,7 +394,9 @@ impl Checker<'_> {
     fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
         match self.site {
             CondSite::Static => require(query.command_zone_casts(), "history"),
-            CondSite::Entry | CondSite::Resolution { .. } => Err(unread("history")),
+            CondSite::Entry | CondSite::Resolution { .. } | CondSite::Duration => {
+                Err(unread("history"))
+            }
             CondSite::Trigger { .. } | CondSite::Activation { .. } => {
                 require(
                     matches!(
@@ -438,10 +472,11 @@ fn collect_controllers<'p>(filter: &'p Pred, out: &mut Vec<&'p PlayerExpr>) {
 }
 
 /// Where a facts predicate is read: over each permanent of a battlefield
-/// count, or over the source alone.
+/// count, of a duration's battlefield set, or over the source alone.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Subject {
     Board,
+    DurationBoard,
     Source,
 }
 
@@ -476,7 +511,7 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             | Atom::Toughness { value, .. }
             | Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
             // Bound by `Checker::board`.
-            Atom::ControlledBy { .. } if depth == 0 && subject == Subject::Board => true,
+            Atom::ControlledBy { .. } if depth == 0 && subject != Subject::Source => true,
             Atom::ControlledBy { player } => {
                 player.is_you()
                     || matches!(player, PlayerExpr::EachOpponent | PlayerExpr::EachPlayer)
@@ -485,7 +520,11 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             Atom::CommanderOf { player } => player.is_you(),
             // "another": a count never names the source itself, which
             // `Cond::Satisfies` reads.
-            Atom::IsNot { object } => subject == Subject::Board && *object == Ref::Source,
+            Atom::IsNot { object } => subject != Subject::Source && *object == Ref::Source,
+            // CR 611.2b, 400.7: a duration's set may be the source
+            // incarnation itself, "for as long as this remains on the
+            // battlefield".
+            Atom::Is { object } => subject == Subject::DurationBoard && *object == Ref::Source,
             Atom::AnyOf { alternatives } => {
                 depth < 8
                     && alternatives.len() >= 2
@@ -493,8 +532,7 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
                         .iter()
                         .all(|p| !p.0.is_empty() && facts_pred(p, depth + 1, subject))
             }
-            Atom::Is { .. }
-            | Atom::OwnedBy { .. }
+            Atom::OwnedBy { .. }
             | Atom::SharesCreatureTypeWith { .. }
             | Atom::Counters { .. }
             | Atom::SourceChosenColor {}

@@ -70,11 +70,12 @@ pub use engine::{
     TriggerEventWitness, TriggerHandle, TriggerId, TriggerOccurrenceId, TriggerPlacementFailure,
     TurnBefore, TurnState, TurnStep, ValidatedPod, ValidatedResponse, Viewer, VisibleAbility,
     VisibleAttacker, VisibleCommander, VisibleCommanderReturnChoice, VisibleDamageEffectCandidate,
-    VisibleEffect, VisibleEffectSource, VisibleEntityTarget, VisibleObject, VisiblePendingTrigger,
-    VisiblePlayer, VisibleSetup, VisibleSetupPhase, VisibleSetupPlayer, VisibleStackEntry,
-    VisibleStackTarget, VisibleTarget, VisibleToken, VisibleTriggerAbility, VisibleTriggered, Work,
-    WorldProposal, Zone, ZoneAction, ZoneRedirect, admit_dynamic_pod, distinct_payment_choices,
-    inspect_dynamic_deck, match_profile, payment_choice_minimum, policy_digest, validate_pod,
+    VisibleDuration, VisibleEffect, VisibleEffectSource, VisibleEntityTarget, VisibleObject,
+    VisiblePendingTrigger, VisiblePlayer, VisibleSetup, VisibleSetupPhase, VisibleSetupPlayer,
+    VisibleStackEntry, VisibleStackTarget, VisibleTarget, VisibleToken, VisibleTriggerAbility,
+    VisibleTriggered, Work, WorldProposal, Zone, ZoneAction, ZoneRedirect, admit_dynamic_pod,
+    distinct_payment_choices, inspect_dynamic_deck, match_profile, payment_choice_minimum,
+    policy_digest, validate_pod,
 };
 pub use engine::{
     AttachmentChange, DamageSettlement, LandPlayChange, LibraryChange, LibraryPrefixChange,

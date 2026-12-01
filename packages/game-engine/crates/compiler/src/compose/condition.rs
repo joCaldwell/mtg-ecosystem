@@ -379,6 +379,11 @@ fn control_one(
                 set: (site.set)(filter, Some(who))?,
             })
         }
+        // CR 108.4, 611.2b: "[player] controls this [permanent]", read as a
+        // fact of the source.
+        what if is_source(what) => Ok(source(kir::Pred(vec![Atom::ControlledBy {
+            player: player(site, &format!("{path}/who"), who)?,
+        }]))),
         // CR 903.3: "if you control your commander".
         ast::ObjectRef::Commander(commander)
             if matches!(who, ast::PlayerRef::You(_))

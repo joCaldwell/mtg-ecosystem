@@ -2259,11 +2259,11 @@ impl Strategy<'_> {
                 if let mtg_core::VisibleEffect::AdditionalLandPlays {
                     origin,
                     count,
-                    expires_in_cleanup_of_turn,
+                    duration: mtg_core::VisibleDuration::EndOfTurn { turn },
                     ..
                 } = effect
                     && origin.controller == v.viewer
-                    && *expires_in_cleanup_of_turn == v.turn.number
+                    && *turn == v.turn.number
                 {
                     allowance.add(count);
                 }

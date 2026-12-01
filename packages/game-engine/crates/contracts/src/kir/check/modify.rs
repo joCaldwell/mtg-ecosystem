@@ -12,7 +12,7 @@ impl Walk<'_, '_> {
         &self,
         what: &SetExpr,
         changes: &[Change],
-        until: Until,
+        until: &Until,
     ) -> Result<Tiers, KirError> {
         self.audit_continuous_source(what)?;
         if changes
@@ -35,7 +35,7 @@ impl Walk<'_, '_> {
                         family: SubtypeFamily::Creature,
                         subtypes,
                     },
-                ] if creature_subtypes(subtypes) && until == Until::Indefinite => {
+                ] if creature_subtypes(subtypes) && *until == Until::Indefinite => {
                     Ok(Tiers::EXECUTES)
                 }
                 _ => unaudited("bound characteristic setter type or duration"),
@@ -53,18 +53,26 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// CR 611.2b: an "as long as" bound, read at [`CondSite::Duration`]
+    /// with the source and the effect's controller. A spell's source is
+    /// never on the battlefield, so only a permanent's ability has one.
+    fn audit_as_long_as(&self, cond: &Cond, what: &str) -> Result<(), KirError> {
+        if self.env.context == Context::Spell {
+            return unaudited(what);
+        }
+        check_cond(CondSite::Duration, cond)
+    }
+
     fn audit_gain_control(
         &self,
         what: &SetExpr,
         controller: &PlayerExpr,
-        until: Until,
+        until: &Until,
     ) -> Result<(), KirError> {
-        if !matches!(
-            until,
-            Until::EndOfTurn | Until::Indefinite | Until::SourceLeaves
-        ) || (until == Until::SourceLeaves && self.env.context == Context::Spell)
-        {
-            return unaudited("gain control duration");
+        match until {
+            Until::EndOfTurn | Until::Indefinite => {}
+            Until::AsLongAs { cond } => self.audit_as_long_as(cond, "gain control duration")?,
+            _ => return unaudited("gain control duration"),
         }
         if *controller != PlayerExpr::you(self.env.context)
             && !matches!(controller, PlayerExpr::Is { who: Ref::Target { slot } }
@@ -89,14 +97,14 @@ impl Walk<'_, '_> {
         &self,
         what: &SetExpr,
         changes: &[Change],
-        until: Until,
+        until: &Until,
     ) -> Result<(), KirError> {
-        if !matches!(
-            until,
-            Until::EndOfTurn | Until::ControllerNextTurn | Until::SourceLeaves
-        ) || (until == Until::SourceLeaves && self.env.context == Context::Spell)
-        {
-            return unaudited("characteristic setter values or duration");
+        match until {
+            Until::EndOfTurn | Until::ControllerNextTurn => {}
+            Until::AsLongAs { cond } => {
+                self.audit_as_long_as(cond, "characteristic setter values or duration")?;
+            }
+            _ => return unaudited("characteristic setter values or duration"),
         }
         let mut animation = None;
         let mut subtypes = None;
@@ -291,9 +299,9 @@ impl Walk<'_, '_> {
     pub(super) fn audit_resolved_prevention(
         &self,
         prevention: &ResolvedPrevention,
-        until: Until,
+        until: &Until,
     ) -> Result<(), KirError> {
-        if until != Until::EndOfTurn {
+        if *until != Until::EndOfTurn {
             return unaudited("prevention duration");
         }
         let any_kind = matches!(
@@ -335,10 +343,10 @@ impl Walk<'_, '_> {
         &self,
         affects: &CombatProhibitionScope<Ref>,
         restriction: CombatRequirement,
-        until: Until,
+        until: &Until,
     ) -> Result<(), KirError> {
         use CombatRequirement as R;
-        if until != Until::EndOfTurn {
+        if *until != Until::EndOfTurn {
             return unaudited("combat prohibition duration");
         }
         match (affects, restriction) {
@@ -526,13 +534,13 @@ enum Shape<'a> {
 }
 
 impl<'a> Shape<'a> {
-    fn of(changes: &'a [Change], until: Until) -> Self {
+    fn of(changes: &'a [Change], until: &Until) -> Self {
         match changes {
             [Change::Controller { player }] => Self::Control(player),
-            [Change::PowerToughness { power, toughness }] if until == Until::EndOfTurn => {
+            [Change::PowerToughness { power, toughness }] if *until == Until::EndOfTurn => {
                 Self::Pump(power, toughness)
             }
-            [Change::AddKeywords { keywords }] if until == Until::EndOfTurn => {
+            [Change::AddKeywords { keywords }] if *until == Until::EndOfTurn => {
                 Self::Grant(keywords)
             }
             _ => Self::Setter,
@@ -562,7 +570,7 @@ fn creature_subtypes(subtypes: &[String]) -> bool {
 pub(super) fn capabilities(
     what: &SetExpr,
     changes: &[Change],
-    until: Until,
+    until: &Until,
     out: &mut BTreeSet<Capability>,
 ) {
     for change in changes {

@@ -84,16 +84,16 @@ impl RulesTxn {
         if !matches!(node, Node::Do(_)) {
             return self.begin_kernel_control(frame);
         }
-        if let Node::Do(Verb::InstallReplacement { rule, .. }) = &node {
-            return self.install_replacement(frame, rule, source_block);
+        if let Node::Do(Verb::InstallReplacement { rule, until }) = &node {
+            return self.install_replacement(frame, rule, until, source_block);
         }
         if let Node::Do(Verb::RestrictCombat {
             affects,
             restriction,
-            ..
+            until,
         }) = &node
         {
-            return self.kernel_restrict_combat(frame, affects, *restriction, source_block);
+            return self.kernel_restrict_combat(frame, affects, *restriction, until, source_block);
         }
         if let Node::Do(verb @ Verb::Continuous { .. }) = &node {
             return self.kernel_continuous(frame, verb, source_block);

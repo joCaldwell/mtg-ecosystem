@@ -181,6 +181,7 @@ impl RulesTxn {
                     })
                     .or_else(|| prepared.config.initial.seed.map(MatchState::scenario)),
                 effects: vec![].into(),
+                pending_effects: vec![],
                 next_effect_id: 0,
                 next_damage_transaction_id: 0,
                 pending_triggers: vec![],

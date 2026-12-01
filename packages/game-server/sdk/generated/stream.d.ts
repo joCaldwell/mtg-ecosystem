@@ -64,10 +64,6 @@ export type Candidate =
       color: Color;
     }
   | {
-      candidate: "cost_term";
-      order: number[];
-    }
-  | {
       candidate: "creature_type";
       kind: CreatureType;
     }
@@ -285,9 +281,6 @@ export type Reason =
     }
   | {
       reason: "order_triggers";
-    }
-  | {
-      reason: "order_costs";
     }
   | {
       bottom_if_mulligan: number;
@@ -1147,14 +1140,10 @@ export type Zone =
       zone: "stack";
     };
 /**
- * CR 118.1, 701.9, 701.13, 701.21, 701.26. Discard takes an owned hand
- * card, exile takes an owned graveyard card, and tap and sacrifice take a
- * controlled battlefield permanent. Written tap also requires it untapped.
- *
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "ChosenCostAction".
  */
-export type ChosenCostAction = "discard" | "exile_from_graveyard" | "sacrifice" | "tap";
+export type ChosenCostAction = "discard" | "tap" | "exile_from_graveyard";
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "LibraryPartitionDestination".
@@ -1315,16 +1304,16 @@ export type DecisionSourceKind = "spell" | "activated" | "triggered" | "mana_abi
  */
 export type VisibleEffect =
   | {
+      duration: VisibleDuration;
       effect: "regeneration_shield";
-      expires_in_cleanup_of_turn: number;
       handle: string;
       origin: VisibleEffectSource;
       target: VisibleTarget;
     }
   | {
       affects: CombatProhibitionScope;
+      duration: VisibleDuration;
       effect: "combat_prohibition";
-      expires_in_cleanup_of_turn: number;
       handle: string;
       origin: VisibleEffectSource;
       restriction: CombatRequirement;
@@ -1340,8 +1329,8 @@ export type VisibleEffect =
   | {
       by_filter?: Pred | null;
       by_object?: VisibleTarget | null;
+      duration: VisibleDuration;
       effect: "prevent_damage";
-      expires_in_cleanup_of_turn: number;
       handle: string;
       kind: DamageKindFilter;
       origin: VisibleEffectSource;
@@ -1351,21 +1340,119 @@ export type VisibleEffect =
     }
   | {
       count: ExactQuantity;
+      duration: VisibleDuration;
       effect: "additional_land_plays";
-      expires_in_cleanup_of_turn: number;
       handle: string;
       origin: VisibleEffectSource;
     }
   | {
       action: PlayAction;
+      duration: VisibleDuration;
       effect: "play_permission";
-      expires_in_cleanup_of_turn: number | null;
       filter?: Pred | null;
       handle: string;
       origin: VisibleEffectSource;
       targets: VisibleTarget[];
-      through_controller_next_turn: boolean;
       zone?: PlayZone;
+    };
+/**
+ * How long a resolved effect lasts (CR 611.2a-b, 514.2).
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "VisibleDuration".
+ */
+export type VisibleDuration =
+  | {
+      duration: "end_of_turn";
+      turn: number;
+    }
+  | {
+      duration: "end_of_combat";
+      turn: number;
+    }
+  | {
+      duration: "until_turn_of";
+      player: number;
+    }
+  | {
+      duration: "through_turn_of";
+      player: number;
+    }
+  | {
+      cond: Cond;
+      duration: "as_long_as";
+      pending: boolean;
+    }
+  | {
+      duration: "indefinite";
+    };
+/**
+ * Conditions evaluated against the current invocation and its results.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "Cond".
+ */
+export type Cond =
+  | {
+      cmp: Cmp;
+      cond: "compare";
+      left: Amount;
+      right: Amount;
+    }
+  | {
+      cond: "active_player";
+      player: PlayerExpr;
+    }
+  | {
+      cond: "exists";
+      set: SetExpr;
+    }
+  | {
+      cond: "satisfies";
+      filter: Pred;
+      object: Ref;
+    }
+  | {
+      cond: "any_player";
+      condition: Cond;
+      players: PlayerExpr;
+      var: number;
+    }
+  | {
+      cmp: Cmp;
+      cond: "measured";
+      measure: Measure;
+      value: ExactQuantity;
+    }
+  | {
+      cond: "not";
+      condition: Cond;
+    }
+  | {
+      cond: "all";
+      conditions: Cond[];
+    };
+/**
+ * A measurement read only as an activation begins (CR 602.5); its
+ * filters contain only the atoms [`super::check_cond`] admits for it.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "Measure".
+ */
+export type Measure =
+  | {
+      filter: Pred;
+      measure: "opponent_controls";
+    }
+  | {
+      filter: Pred;
+      measure: "shared_name";
+    }
+  | {
+      measure: "life_above_starting";
+    }
+  | {
+      measure: "source_entered_this_turn";
     };
 /**
  * CR 611.2c: a rules restriction can name one exact object or apply to a
@@ -1467,35 +1554,6 @@ export type SubtypeFamily = "creature" | "land";
  */
 export type SubtypeOp = "add" | "set";
 /**
- * How long a resolved continuous effect lasts (CR 611.2a-b, 514.2).
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "VisibleDuration".
- */
-export type VisibleDuration =
-  | {
-      duration: "end_of_turn";
-      turn: number;
-    }
-  | {
-      duration: "end_of_combat";
-      turn: number;
-    }
-  | {
-      duration: "until_turn_of";
-      player: number;
-    }
-  | {
-      duration: "through_turn_of";
-      player: number;
-    }
-  | {
-      duration: "source_leaves";
-    }
-  | {
-      duration: "indefinite";
-    };
-/**
  * CR 120.2, 510.2: the damage a damage rule or prevention effect watches.
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
@@ -1544,123 +1602,16 @@ export type EntrySelection =
  */
 export type FaceLayout = "single" | "modal_double_faced" | "transforming" | "adventurer" | "split";
 /**
- * Conditions evaluated against the current invocation and its results.
- *
  * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "Cond".
+ * via the `definition` "ChosenCostFilter".
  */
-export type Cond =
+export type ChosenCostFilter =
+  | ("any" | "artifact_or_creature")
   | {
-      cmp: Cmp;
-      cond: "compare";
-      left: Amount;
-      right: Amount;
+      type: CardKind;
     }
   | {
-      cond: "active_player";
-      player: PlayerExpr;
-    }
-  | {
-      cond: "exists";
-      set: SetExpr;
-    }
-  | {
-      cond: "satisfies";
-      filter: Pred;
-      object: Ref;
-    }
-  | {
-      cond: "any_player";
-      condition: Cond;
-      players: PlayerExpr;
-      var: number;
-    }
-  | {
-      cmp: Cmp;
-      cond: "measured";
-      measure: Measure;
-      value: ExactQuantity;
-    }
-  | {
-      cond: "not";
-      condition: Cond;
-    }
-  | {
-      cond: "all";
-      conditions: Cond[];
-    };
-/**
- * A measurement read only as an activation begins (CR 602.5); its
- * filters contain only the atoms [`super::check_cond`] admits for it.
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "Measure".
- */
-export type Measure =
-  | {
-      filter: Pred;
-      measure: "opponent_controls";
-    }
-  | {
-      filter: Pred;
-      measure: "shared_name";
-    }
-  | {
-      measure: "life_above_starting";
-    }
-  | {
-      measure: "source_entered_this_turn";
-    };
-/**
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "CostTerm".
- */
-export type CostTerm =
-  | {
-      cost: ManaCost;
-      term: "mana";
-    }
-  | {
-      term: "tap_source";
-    }
-  | {
-      cost: ObjectCost;
-      term: "object";
-    }
-  | {
-      amount: ExactQuantity;
-      term: "pay_life";
-    }
-  | {
-      cost: RemoveCounterCost;
-      term: "remove_source_counters";
-    }
-  | {
-      change: ExactQuantity;
-      term: "loyalty";
-    };
-/**
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "ObjectCost".
- */
-export type ObjectCost =
-  | {
-      action: ChosenCostAction;
-      subject: "source";
-    }
-  | {
-      action: ChosenCostAction;
-      /**
-       * CR 109.1: "another" excludes the paying ability's source.
-       */
-      another: boolean;
-      count: number;
-      filter: SacrificeFilter;
-      /**
-       * CR 702.122a: if set, choose any positive number with this total power.
-       */
-      minimum_power?: number | null;
-      subject: "chosen";
+      subtype: string;
     };
 /**
  * CR 106.1, 106.4: the mana added by one resolving instruction.
@@ -2165,7 +2116,11 @@ export type Until =
   | "end_of_turn"
   | "controller_next_turn"
   | "end_of_controller_next_turn"
-  | "source_leaves"
+  | {
+      as_long_as: {
+        cond: Cond;
+      };
+    }
   | "indefinite";
 /**
  * The zone of its chooser that a [`SearchSpec`] selects from (CR 400.1).
@@ -3340,12 +3295,17 @@ export interface VisibleFaces {
  */
 export interface ManaAbility {
   /**
+   * CR 118.3, 302.6, 605.3a: a chosen-object cost can pay both the
+   * source's tap symbol and one additional written tap.
+   */
+  chosen_cost?: ChosenObjectCost | null;
+  /**
    * CR 602.5, 605.3a: "Activate only if"; one
    * [`kir::Cond`] read as the activation begins, admitted by
    * [`kir::check_cond`] at the activation site.
    */
   condition?: Cond | null;
-  costs: CostTerm[];
+  costs: PermanentActivationCosts;
   /**
    * CR 107.4e, 602.2b, 605.3a: two-color hybrid symbols of the mana
    * cost, in printed order, each announced as one of its colors before
@@ -3365,24 +3325,37 @@ export interface ManaAbility {
   spend_restriction?: ManaUnitRule | null;
 }
 /**
+ * CR 602.2b, 601.2g-h: one fixed chosen-object term paid after any mana.
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+ *
  * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "SacrificeFilter".
+ * via the `definition` "ChosenObjectCost".
  */
-export interface SacrificeFilter {
+export interface ChosenObjectCost {
+  action: ChosenCostAction;
+  another: boolean;
+  count: number;
+  filter: ChosenCostFilter;
+  mana: ManaCost | null;
+  minimum_power?: number | null;
+  tap_source: boolean;
+}
+/**
+ * Finite permanent costs; costs are committed only after complete payment.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "PermanentActivationCosts".
+ */
+export interface PermanentActivationCosts {
+  mana?: ManaCost | null;
   /**
-   * CR 105.2, 202.2: the listed color (at most one) is one of the
-   * permanent's colors.
+   * CR 118.3, 119.4: "Pay N life", paid only by a player whose life total
+   * is at least N; paying life is loss of life, never damage.
    */
-  colors?: Color[];
-  subtypes: string[];
-  /**
-   * CR 111.1: whether the permanent must (or must not) be a token.
-   */
-  token?: boolean | null;
-  /**
-   * A union of card types; empty means any type.
-   */
-  types: CardKind[];
+  pay_life?: ExactQuantity | null;
+  remove_source_counters?: RemoveCounterCost | null;
+  sacrifice: boolean;
+  tap: boolean;
 }
 /**
  * CR 118.3, 122.1, 602.2b: remove exactly this many counters from the source.
@@ -3503,6 +3476,26 @@ export interface SpellProgram {
    * Its one target specification applies to every distinct chosen member.
    */
   variable_target_count?: VariableTargetCount | null;
+}
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "SacrificeFilter".
+ */
+export interface SacrificeFilter {
+  /**
+   * CR 105.2, 202.2: the listed color (at most one) is one of the
+   * permanent's colors.
+   */
+  colors?: Color[];
+  subtypes: string[];
+  /**
+   * CR 111.1: whether the permanent must (or must not) be a token.
+   */
+  token?: boolean | null;
+  /**
+   * A union of permanent types; empty means any permanent type.
+   */
+  types: CardKind[];
 }
 /**
  * CR 702.33a/e: one source-bound optional fixed mana declaration. The

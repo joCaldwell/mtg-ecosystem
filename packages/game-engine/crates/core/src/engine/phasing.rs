@@ -249,6 +249,9 @@ impl RulesTxn {
             self.remove_from_combat(id);
             members.push((id, status));
         }
+        // CR 702.26d, 611.2b: a phased-out source no longer satisfies an
+        // "as long as" duration, which ends and stays ended.
+        self.reconcile_controllers()?;
         Ok(EventFacts {
             player: Some(controller),
             phased: members,
