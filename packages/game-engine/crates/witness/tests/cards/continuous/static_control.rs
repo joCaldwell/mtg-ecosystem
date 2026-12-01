@@ -22,6 +22,7 @@ const CONTROL_MAGIC: &str = fixture!("cd0d7141-46d2-4aa3-bc77-6b3b4513803e");
 const CONFISCATE: &str = fixture!("d599a38c-7719-443e-bb59-55bd43a8fee6");
 const DUSKMOURNS_DOMINATION: &str = fixture!("ebdace8f-8e8e-411b-b1d5-5b27cca7d9fb");
 const IMPRISONED_IN_THE_MOON: &str = fixture!("339a7418-9a29-4eae-a3c2-ea590d175936");
+const LIVING_LANDS: &str = fixture!("8f0179fe-6d7d-49cc-ab06-d3b402c6fc8d");
 
 /// Cards as (name, owner, controller, in hand). Each (aura, host) pair is
 /// attached as if it had entered attached with the other setup permanents
@@ -34,6 +35,7 @@ fn unstarted(cards: &[(&str, u8, u8, bool)], attached: &[(u32, u32)]) -> Game {
         CONFISCATE,
         DUSKMOURNS_DOMINATION,
         IMPRISONED_IN_THE_MOON,
+        LIVING_LANDS,
         ACT_OF_TREASON,
         DISENCHANT,
         KEIGA,
@@ -131,6 +133,31 @@ fn mind_control_takes_its_host_until_it_leaves() {
     cast_on(&mut g, 7, &[t], &[8, 9]);
     assert!(!on_battlefield(&g, 0));
     assert_eq!(controller(&g, 1), PlayerId(1));
+    checked(&g);
+}
+
+/// CR 303.4m: "enchanted creature" is whatever Mind Control is attached
+/// to, so a Forest that is a creature only in layer 4 (Living Lands) is
+/// still taken in layer 2.
+#[test]
+fn mind_control_takes_an_animated_land() {
+    let mut g = game(
+        &[
+            ("Mind Control", 0, 0, true),
+            ("Forest", 1, 1, false),
+            ("Living Lands", 1, 1, false),
+            ("Island", 0, 0, false),
+            ("Island", 0, 0, false),
+            ("Island", 0, 0, false),
+            ("Island", 0, 0, false),
+            ("Island", 0, 0, false),
+        ],
+        &[],
+    );
+    let t = target(object(&g, 1));
+    cast_on(&mut g, 0, &[t], &[3, 4, 5, 6, 7]);
+    assert!(on_battlefield(&g, 0));
+    assert_eq!(controller(&g, 1), PlayerId(0));
     checked(&g);
 }
 

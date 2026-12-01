@@ -1323,9 +1323,10 @@ impl crate::StaticAbility {
                     return invalid("empty-continuous");
                 };
                 // CR 303.4, 613.1b: "You control enchanted …" is an Aura's
-                // whole layer-2 effect. Its recipient's types are read as
-                // copiable values (layer 2 applies before layer 4), so the
-                // noun is fixed for that incarnation. "You" is the Aura's
+                // whole layer-2 effect. Its recipient is whatever the Aura
+                // is attached to (CR 303.4m); the type noun repeats the
+                // enchant restriction, which the CR 303.4c/704.5m
+                // state-based action enforces, not a filter. "You" is the Aura's
                 // controller as layer 2 orders it (CR 613.8a). A control
                 // change with a later-layer part or a condition is rejected.
                 if first_layer == Layer::Control {

@@ -5,8 +5,9 @@
 //! host to its source's controller in the working layer-2 state, so an
 //! effect that changes the source's controller is applied first
 //! (CR 613.8a); two such Auras enchanting each other are a loop and apply in
-//! timestamp order (CR 613.8b). Its filter reads copiable values only
-//! (CR 613.1: no later layer has applied). A static that starts in layer 2
+//! timestamp order (CR 613.8b). Its recipient is whatever the Aura is
+//! attached to (CR 303.4m); the noun is the enchant restriction, checked by
+//! the CR 303.4c/704.5m state-based action. A static that starts in layer 2
 //! continues even if its source loses its abilities in layer 6 (CR 613.6).
 //! Objects of departed players are absent and no grant goes to one
 //! (CR 800.4a). One controller's simultaneous grants that would decide a
@@ -169,13 +170,14 @@ impl RulesTxn {
                 else {
                     return Ok(vec![]);
                 };
-                let host_object = self.current(host)?;
-                let facts = self.copiable_characteristics(host_object)?;
-                Ok((self.is_live(player)
-                    && self.static_matches(affects, source, host_object, &facts, state[&host]))
-                .then_some((host, player))
-                .into_iter()
-                .collect())
+                // CR 303.4m: "enchanted [noun]" is whatever the Aura is
+                // attached to; the noun is the enchant restriction, which
+                // only the CR 303.4c/704.5m state-based action checks.
+                Ok(self
+                    .is_live(player)
+                    .then_some((host, player))
+                    .into_iter()
+                    .collect())
             }
         }
     }
