@@ -8,6 +8,10 @@ impl Walk<'_, '_> {
         regeneration_forbidden: bool,
     ) -> Result<Tiers, KirError> {
         match what {
+            // CR 301.5f, 303.4m, 701.8: destroy the source's host.
+            SetExpr::One {
+                object: Ref::AttachedTo,
+            } => Ok(Tiers::EXECUTES),
             // CR 701.8, 608.2b: destroy one announced permanent or creature.
             // CR 701.19c: forbidding regeneration is audited for a permanent.
             SetExpr::One {

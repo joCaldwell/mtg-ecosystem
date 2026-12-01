@@ -1259,6 +1259,12 @@ fn direct(path: &str) -> bool {
     rest == "/to/ref" || rest.strip_prefix('/').is_some_and(letters)
 }
 
+/// CR 400.7: an instruction acts on the object at `path`, not reading its
+/// facts. A damage source performs the instruction (CR 113.7a).
+fn acts_on(path: &str) -> bool {
+    direct(path) && !path.ends_with("/source")
+}
+
 /// An instruction's own operand, also of an instruction a delayed trigger
 /// of this block makes.
 fn operand(path: &str) -> bool {
@@ -1319,6 +1325,9 @@ struct Walker<'a> {
     payer: Option<ResolvedRef>,
     /// The source moves to another zone outside its trigger.
     moved: bool,
+    /// An instruction, not a cost, moves the source: a later read of it is
+    /// unproved until results are mentions (CR 400.7, 608.2h).
+    instruction_moved: bool,
     /// The trigger is the source leaving the battlefield.
     left: bool,
     named: Vec<(Named, String)>,
@@ -1592,7 +1601,8 @@ fn refs(
         x_announced,
         bound_x: None,
         payer: None,
-        moved: object_evidence::moves_source(paths),
+        moved: object_evidence::moves_source(paths, true),
+        instruction_moved: object_evidence::moves_source(paths, false),
         left: trigger.is_some_and(object_evidence::departure),
         named: vec![],
         event_class: None,
@@ -2318,7 +2328,12 @@ impl<'a> Walker<'a> {
                         Named::Source
                     };
                     self.named.push((named, path.to_owned()));
-                    if self.left && !in_trigger {
+                    // CR 113.7a, 608.2h, 603.10a: a source that left through
+                    // its own trigger event is read by its last known
+                    // information, and can still deal damage. An instruction
+                    // acting on it means the object it became (CR 400.7,
+                    // 400.7e), which is not this mention.
+                    if self.left && !in_trigger && acts_on(path) {
                         return Err(no("source:left"));
                     }
                     self.refer(path.to_owned(), source());
@@ -2354,9 +2369,12 @@ impl<'a> Walker<'a> {
                     };
                     self.named.push((named, path.to_owned()));
                 }
-                // CR 301.5f, 303.4m: what the source is attached to.
+                // CR 301.5f, 303.4m: what the source is attached to. A
+                // source that its trigger event or a cost moved names its
+                // last-known host (CR 113.7a, 608.2h); one an instruction
+                // moves is unproved.
                 Reference::Object(ObjectRef::Variant29(_) | ObjectRef::Fortified(_)) => {
-                    if self.moved || self.left || self.source_moved {
+                    if self.instruction_moved {
                         return Err(no("attached:source-moved"));
                     }
                     self.refer(
@@ -3433,24 +3451,18 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
-    const SOULS_ATTENDANT: &str = include_str!(
-        "../../../../tests/fixtures/phase1-r5/045a9d3d-c20d-427f-a77b-0bffc6f55526.json"
-    );
-    const DAWNBRINGER_CLERIC: &str = include_str!(
-        "../../../../tests/fixtures/phase1-r5/0146f430-da82-48d3-a576-c2b05101797f.json"
-    );
-    const VAMPIRE_HOUNDS: &str = include_str!(
-        "../../../../tests/fixtures/phase1-r5/0184d74b-e9aa-4b5a-8db0-b15cecbc17fb.json"
-    );
-    const SCAVENGING_OOZE: &str = include_str!(
-        "../../../../tests/fixtures/phase1-r5/1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67.json"
-    );
-    const ELDRITCH_PACT: &str = include_str!(
-        "../../../../tests/fixtures/phase1-r5/281ea9b6-055a-4274-90b3-c74311a6f863.json"
-    );
-    const SPARKTONGUE_DRAGON: &str = include_str!(
-        "../../../../tests/fixtures/phase1-r5/1817acd5-5ed0-47b8-8e56-4715a488867e.json"
-    );
+    const SOULS_ATTENDANT: &str =
+        include_str!("../../../../tests/fixtures/cards/045a9d3d-c20d-427f-a77b-0bffc6f55526.json");
+    const DAWNBRINGER_CLERIC: &str =
+        include_str!("../../../../tests/fixtures/cards/0146f430-da82-48d3-a576-c2b05101797f.json");
+    const VAMPIRE_HOUNDS: &str =
+        include_str!("../../../../tests/fixtures/cards/0184d74b-e9aa-4b5a-8db0-b15cecbc17fb.json");
+    const SCAVENGING_OOZE: &str =
+        include_str!("../../../../tests/fixtures/cards/1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67.json");
+    const ELDRITCH_PACT: &str =
+        include_str!("../../../../tests/fixtures/cards/281ea9b6-055a-4274-90b3-c74311a6f863.json");
+    const SPARKTONGUE_DRAGON: &str =
+        include_str!("../../../../tests/fixtures/cards/1817acd5-5ed0-47b8-8e56-4715a488867e.json");
 
     fn first_ability(raw: &str) -> Value {
         let row: Value = serde_json::from_str(raw).unwrap();
@@ -3699,11 +3711,11 @@ mod tests {
     fn entry_choices_and_chosen_carriers_are_typed() {
         // Sol Grail: "As this artifact enters, choose a color."
         let grail = typed_face(include_str!(
-            "../../../../tests/fixtures/phase1-r5/0396ef40-3774-4684-9971-160aaccf6ac6.json"
+            "../../../../tests/fixtures/cards/0396ef40-3774-4684-9971-160aaccf6ac6.json"
         ));
         // Unclaimed Territory: "As this land enters, choose a creature type."
         let territory = typed_face(include_str!(
-            "../../../../tests/fixtures/phase1-r5/584b15f2-6ae9-413a-8b8d-9244dbea4878.json"
+            "../../../../tests/fixtures/cards/584b15f2-6ae9-413a-8b8d-9244dbea4878.json"
         ));
         let made = |face: &[ast::Ability]| {
             entry_choices(face)
@@ -3747,11 +3759,11 @@ mod tests {
     fn x_symbols_are_typed_list_items() {
         // Amoeboid Changeling: "{X}: Until end of turn, ..."
         let changeling = typed_face(include_str!(
-            "../../../../tests/fixtures/phase1-r5/17e905ca-c0bd-473d-95a7-e180ba5fea43.json"
+            "../../../../tests/fixtures/cards/17e905ca-c0bd-473d-95a7-e180ba5fea43.json"
         ));
         // Wurmcoil-style cost reduction: "This ability costs {X} less to activate."
         let reduction = typed_face(include_str!(
-            "../../../../tests/fixtures/phase1-r5/1cf27d78-d6ae-4fa2-9c8d-c277913f821c.json"
+            "../../../../tests/fixtures/cards/1cf27d78-d6ae-4fa2-9c8d-c277913f821c.json"
         ));
         let x = |ability: &ast::Ability| {
             ScalarEvidence::new(ability)
@@ -3895,7 +3907,7 @@ mod tests {
                 .trigger("/trigger")
                 .is_some_and(object_evidence::departure)
         );
-        assert!(!object_evidence::moves_source(&paths));
+        assert!(!object_evidence::moves_source(&paths, true));
 
         let delayed = json!({"effect":"create-delayed-trigger",
             "trigger":{"trigger":"dies","what":{"ref":"self"}},
@@ -3904,7 +3916,10 @@ mod tests {
         let grouped = json!({"effect":"optional-group","who":{"player":"you"},"steps":[exile]});
         for step in [delayed, grouped] {
             let nested = ability(vec![step]);
-            assert!(object_evidence::moves_source(&AbilityPaths::new(&nested)));
+            assert!(object_evidence::moves_source(
+                &AbilityPaths::new(&nested),
+                true
+            ));
         }
     }
 
@@ -4053,120 +4068,111 @@ mod tests {
         }
     }
 
-    macro_rules! cuts {
+    macro_rules! frozen {
         ($id:literal) => {
-            [
-                (
-                    include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
-                    include_str!(concat!("../../../../tests/fixtures/phase1-r5/", $id, ".json")),
-                ),
-                (
-                    include_str!(
-                        "../../../../tests/fixtures/archive-manifest-r6-candidate-6a4226a5e7c5ed8d0044770ac4ededc8c2e5586217b80e53b454dd4a9f952b37.json"
-                    ),
-                    include_str!(concat!("../../../../tests/fixtures/phase1-r6/", $id, ".json")),
-                ),
-                (
-                    include_str!(
-                        "../../../../tests/fixtures/archive-manifest-r7-candidate-0afa21ef4e5f422c8594140c27e7c87e4c0680a3301594a47ac285e9c5f90322.json"
-                    ),
-                    include_str!(concat!("../../../../tests/fixtures/phase1-r7/", $id, ".json")),
-                ),
-            ]
+            include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
         };
     }
 
     /// The account composition took, and the card's compile result.
-    fn whole(manifest: &str, raw: &str) -> (crate::CompileResult, Option<Value>) {
-        let (result, trace) =
-            crate::reference_trace::traced_record(|| crate::compile_frozen_witness(manifest, raw));
+    fn whole(raw: &str) -> (crate::CompileResult, Option<Value>) {
+        let (result, trace) = crate::reference_trace::traced_record(|| {
+            crate::compile_frozen_witness(crate::tests::CURRENT, raw)
+        });
         (result, trace.proved_account)
     }
 
     /// Two unrelated frozen cards for each reference family the account
-    /// proves: on every cut each lowers, and its whole-card account is the
-    /// pinned account.
+    /// proves. The whole-card account matches its pinned proof.
     #[test]
-    fn whole_cards_prove_the_pinned_account_on_every_cut() {
+    fn whole_cards_prove_the_pinned_account() {
         let families = [
             // CR 301.5a, 303.4a: what the source is attached to.
-            ("attached-to", cuts!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330")), // Pacifism
-            ("attached-to", cuts!("65986c1b-8e51-4604-b685-d82fa7d1263a")), // Skullclamp
+            (
+                "attached-to",
+                frozen!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330"),
+            ), // Pacifism
+            (
+                "attached-to",
+                frozen!("65986c1b-8e51-4604-b685-d82fa7d1263a"),
+            ), // Skullclamp
             // CR 107.3a: X announced with the spell.
-            ("announced-x", cuts!("038c0165-32b6-4e81-8180-604b49905207")), // Black Sun's Zenith
-            ("announced-x", cuts!("103d9ad0-d655-4bd5-a899-e9f8869e333d")), // Gaze of Granite
+            (
+                "announced-x",
+                frozen!("038c0165-32b6-4e81-8180-604b49905207"),
+            ), // Black Sun's Zenith
+            (
+                "announced-x",
+                frozen!("103d9ad0-d655-4bd5-a899-e9f8869e333d"),
+            ), // Gaze of Granite
             // CR 107.3c, 602.2b: X bound by its own ability or cost.
-            ("bound-var", cuts!("086b2564-9114-4ba2-94fd-b490f98f38a7")), // Chain Reaction
-            ("bound-var", cuts!("12aba1d4-477f-4d36-96bb-c3c7bbd51b75")), // Hellkite Igniter
+            ("bound-var", frozen!("086b2564-9114-4ba2-94fd-b490f98f38a7")), // Chain Reaction
+            ("bound-var", frozen!("12aba1d4-477f-4d36-96bb-c3c7bbd51b75")), // Hellkite Igniter
             // CR 603.2, 603.6a: the trigger event's object.
-            ("enters", cuts!("42fb1a1c-ab3d-4cdc-a6ff-a591f7481583")), // Warstorm Surge
-            ("enters", cuts!("78427103-9543-41fb-b6d4-72963fe87275")), // The Great Henge
-            ("attacks", cuts!("4d74d12b-1ffb-482f-8bac-635a8d4d32e9")), // Goblin Piledriver
-            ("attacks", cuts!("6ffbcaba-5437-4fb6-a2d6-e94b1e6dc1d2")), // Kavu Mauler
-            ("dies", cuts!("5f4ff27f-ebc1-4a86-8b0b-eeea470a25fb")),   // Stalking Vengeance
-            ("dies", cuts!("6343cf6f-b1e3-49ce-8933-8fe6c9dc83f3")),   // Kresh the Bloodbraided
+            ("enters", frozen!("42fb1a1c-ab3d-4cdc-a6ff-a591f7481583")), // Warstorm Surge
+            ("enters", frozen!("78427103-9543-41fb-b6d4-72963fe87275")), // The Great Henge
+            ("attacks", frozen!("4d74d12b-1ffb-482f-8bac-635a8d4d32e9")), // Goblin Piledriver
+            ("attacks", frozen!("6ffbcaba-5437-4fb6-a2d6-e94b1e6dc1d2")), // Kavu Mauler
+            ("dies", frozen!("5f4ff27f-ebc1-4a86-8b0b-eeea470a25fb")),   // Stalking Vengeance
+            ("dies", frozen!("6343cf6f-b1e3-49ce-8933-8fe6c9dc83f3")),   // Kresh the Bloodbraided
             // CR 509.1h: "becomes blocked by a creature" names the blocker.
             (
                 "becomes-blocked",
-                cuts!("e5cc1492-c9cc-48f0-8c11-02ead883675c"),
+                frozen!("e5cc1492-c9cc-48f0-8c11-02ead883675c"),
             ), // Gloom Sower
             (
                 "becomes-blocked",
-                cuts!("f5b374d8-bf22-44f7-a18a-18c096a84640"),
+                frozen!("f5b374d8-bf22-44f7-a18a-18c096a84640"),
             ), // Quagmire Lamprey
             // CR 608.2c: an earlier step's cards and the rest of them.
-            ("remainder", cuts!("f6bd2902-7f8b-419e-bbc7-bcab0c1b7e01")), // Impulse
-            ("remainder", cuts!("f8b17b89-26ce-4208-874a-9e1d66514640")), // Dig Through Time
-            ("objects", cuts!("19ea326f-45ff-4bc0-a957-7d3f22dd8c6f")),   // Flicker
-            ("objects", cuts!("02090581-61aa-4348-ad57-451be8ee91c2")),   // Ponder
+            ("remainder", frozen!("f6bd2902-7f8b-419e-bbc7-bcab0c1b7e01")), // Impulse
+            ("remainder", frozen!("f8b17b89-26ce-4208-874a-9e1d66514640")), // Dig Through Time
+            ("objects", frozen!("19ea326f-45ff-4bc0-a957-7d3f22dd8c6f")),   // Flicker
+            ("objects", frozen!("02090581-61aa-4348-ad57-451be8ee91c2")),   // Ponder
             // CR 607.2a: a linked "chosen" value.
-            ("linked", cuts!("0396ef40-3774-4684-9971-160aaccf6ac6")), // Sol Grail
-            ("linked", cuts!("dc8210b4-8e17-4156-994b-e95e215e3e34")), // Engineered Plague
+            ("linked", frozen!("0396ef40-3774-4684-9971-160aaccf6ac6")), // Sol Grail
+            ("linked", frozen!("dc8210b4-8e17-4156-994b-e95e215e3e34")), // Engineered Plague
             // CR 108.3: the source's owner.
-            ("owner", cuts!("3db1ac09-e35a-4f50-97c4-f65dbc28daef")), // Selenia, Dark Angel
-            ("owner", cuts!("a26f6958-9bc8-46f8-8ca7-7f55098e1291")), // Blinking Spirit
+            ("owner", frozen!("3db1ac09-e35a-4f50-97c4-f65dbc28daef")), // Selenia, Dark Angel
+            ("owner", frozen!("a26f6958-9bc8-46f8-8ca7-7f55098e1291")), // Blinking Spirit
         ];
-        for (family, cuts) in families {
-            for (cut, (manifest, raw)) in cuts.into_iter().enumerate() {
-                let (result, account) = whole(manifest, raw);
-                assert!(
-                    matches!(result, crate::CompileResult::Lowered { .. }),
-                    "{family} cut {cut}: {result:?}"
-                );
-                assert_eq!(account.unwrap()["faces"], pinned(raw), "{family} cut {cut}");
-            }
+        for (family, raw) in families {
+            let (result, account) = whole(raw);
+            assert!(
+                matches!(result, crate::CompileResult::Lowered { .. }),
+                "{family}: {result:?}"
+            );
+            assert_eq!(account.unwrap()["faces"], pinned(raw), "{family}");
         }
     }
 
     /// Negative neighbours: a pronoun after its object moved, an indirect
     /// target pronoun and an X no ability announces each reject the whole
-    /// card, located at `account`, on every cut. The witness crate's player
+    /// card, located at `account`. The witness crate's player
     /// antecedents pin an ambiguous "that player" (Treacherous Terrain).
     #[test]
     fn whole_cards_with_unproved_references_reject_at_the_account() {
         let neighbours = [
             (
                 "account:ref:moved",
-                cuts!("2244bef9-1e4e-44ed-9b27-810f04f9e611"),
+                frozen!("2244bef9-1e4e-44ed-9b27-810f04f9e611"),
             ), // Entrapment Maneuver
             (
                 "account:printed:recipient:/effects/0/steps/1",
-                cuts!("860e744d-899c-43c7-84bb-d52c69d2f45a"),
+                frozen!("860e744d-899c-43c7-84bb-d52c69d2f45a"),
             ), // Oblation
             (
                 "account:binding:x-unannounced",
-                cuts!("48e3f6dd-68ab-420a-ad4d-fe7ee39486d3"),
+                frozen!("48e3f6dd-68ab-420a-ad4d-fe7ee39486d3"),
             ), // Arcbound Javelineer
         ];
-        for (reason, cuts) in neighbours {
-            for (cut, (manifest, raw)) in cuts.into_iter().enumerate() {
-                let (result, _) = whole(manifest, raw);
-                assert!(
-                    matches!(&result, crate::CompileResult::Unsupported { path, reason: r }
-                        if path == "account" && r == reason),
-                    "{reason} cut {cut}: {result:?}"
-                );
-            }
+        for (reason, raw) in neighbours {
+            let (result, _) = whole(raw);
+            assert!(
+                matches!(&result, crate::CompileResult::Unsupported { path, reason: r }
+                    if path == "account" && r == reason),
+                "{reason}: {result:?}"
+            );
         }
     }
 
@@ -4178,7 +4184,7 @@ mod tests {
     #[test]
     fn other_declines_ahead_of_a_deferred_reference() {
         let row: Value = serde_json::from_str(include_str!(
-            "../../../../tests/fixtures/phase1-r5/6ffbcaba-5437-4fb6-a2d6-e94b1e6dc1d2.json"
+            "../../../../tests/fixtures/cards/6ffbcaba-5437-4fb6-a2d6-e94b1e6dc1d2.json"
         ))
         .unwrap(); // Kavu Mauler
         let with_duration = |what: Value| {

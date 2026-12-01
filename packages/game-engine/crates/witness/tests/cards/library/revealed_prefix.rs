@@ -1,6 +1,6 @@
 //! CR 608.2c-d, 701.20a-b: a public reveal of the controller's library
 //! prefix, an optional choice from among the revealed cards and the rest,
-//! from exact frozen R5 source. Unlike a look (CR 701.20e), every seat sees
+//! from exact current-cut source. Unlike a look (CR 701.20e), every seat sees
 //! the revealed cards; the cards below the prefix stay hidden from everyone.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
@@ -10,7 +10,7 @@ use mtg_contracts::kir::{Node, Verb};
 macro_rules! record {
     ($id:literal) => {
         include_str!(concat!(
-            "../../../../../tests/fixtures/phase1-r5/",
+            "../../../../../tests/fixtures/cards/",
             $id,
             ".json"
         ))
@@ -36,8 +36,7 @@ const RASHMI: &str = record!("01a79429-7d57-4a51-9815-a20905ed4707");
 
 /// The revealed prefix size of the only kernel instruction that reveals one.
 fn revealed_count(raw: &str) -> u32 {
-    let mtg_compiler::CompileResult::Lowered { definition } =
-        mtg_witness::compile(mtg_witness::R5_MANIFEST, raw)
+    let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(raw)
     else {
         panic!("frozen reveal witness rejected");
     };
@@ -236,10 +235,9 @@ fn other_revealed_prefixes_reject_at_the_account() {
 
 /// "When this creature enters, reveal the top card of your library. If it's
 /// an artifact card, put it into your hand. Otherwise, put it into your
-/// graveyard." (frozen R7-2 source)
+/// graveyard." (pinned Oracle text)
 const NEUROK_FAMILIAR: &str = include_str!(concat!(
-    "../../../../../tests/fixtures/phase1-r7/",
-    "27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/",
+    "../../../../../tests/fixtures/cards/",
     "8e11d1f7-fa98-4cd2-9912-081e9c9e37ee.json"
 ));
 

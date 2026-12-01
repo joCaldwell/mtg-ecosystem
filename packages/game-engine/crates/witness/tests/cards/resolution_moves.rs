@@ -1,5 +1,5 @@
 //! RESOLVE-MOVE: cards of the controller's own hand or graveyard chosen while
-//! an instruction resolves and moved together, from exact frozen R5 source.
+//! an instruction resolves and moved together, from exact current-cut source.
 //! These choices never target (CR 115.10). A hand choice is private to its
 //! chooser and is asked whenever the hand could hide a match, so no other
 //! seat learns whether a card matched (CR 402.3). A "may" or "up to" choice
@@ -14,11 +14,7 @@ use mtg_core::testkit::*;
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -44,7 +40,7 @@ const SEED: [u8; 32] = [11; 32];
 fn board(cards: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for &raw in cards {
-        let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+        let result = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("frozen resolution move witness failed: {result:?}");
         };
@@ -775,8 +771,7 @@ fn kona_puts_an_aura_from_hand_onto_a_chosen_creature() {
 fn a_chosen_aura_without_a_host_stays_in_hand() {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for raw in [GROWTH_SPIRAL, PACIFISM] {
-        let mtg_compiler::CompileResult::Lowered { definition } =
-            mtg_witness::compile(mtg_witness::R5_MANIFEST, raw)
+        let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(raw)
         else {
             panic!("frozen witness failed")
         };

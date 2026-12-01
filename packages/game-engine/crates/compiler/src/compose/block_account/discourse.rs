@@ -706,12 +706,10 @@ impl Walker<'_> {
         if self.introduced.iter().any(|at| reaches(&at)) {
             return Err(no("ref:moved"));
         }
-        // A source a cost moved is known only by its last known
-        // information, as a damage source.
-        if self.source_moved
-            && matches!(entry, ResolvedRef::Source(_))
-            && !path.ends_with("/source")
-        {
+        // CR 400.7j, 608.2h: a source a cost moved is read by its last
+        // known information; an instruction acting on it means the object
+        // it became.
+        if self.source_moved && matches!(entry, ResolvedRef::Source(_)) && super::acts_on(path) {
             return Err(no("ref:moved"));
         }
         Ok(())

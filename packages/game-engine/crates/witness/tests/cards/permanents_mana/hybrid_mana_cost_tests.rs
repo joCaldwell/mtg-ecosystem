@@ -1,5 +1,5 @@
 //! SPECIAL-MANA: filter lands whose mana ability costs a two-color hybrid
-//! symbol, from exact frozen R5 source. The hybrid symbol is announced as one
+//! symbol, from exact current-cut source. The hybrid symbol is announced as one
 //! of its colors before the nested payment, which then pays that color.
 //! Pinned CR 107.4e, 601.2b/g-h, 602.2b, 605.3a, 733.1:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
@@ -8,14 +8,11 @@ use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_contracts::{ColorHybridSymbol, HybridPayment, ManaProduction};
 use mtg_core::ManaAbilityIdentity;
 
-const MANIFEST: &str =
-    include_str!("../../../../../tests/fixtures/archive-manifest-phase1-r5.json");
-const FLOODED_GROVE: &str = include_str!(
-    "../../../../../tests/fixtures/phase1-r5/dc974eb4-72b9-4213-887b-8ee684b93420.json"
-);
-const FETID_HEATH: &str = include_str!(
-    "../../../../../tests/fixtures/phase1-r5/42bf259d-4bb9-49c3-b4ec-223dca62f4d6.json"
-);
+const MANIFEST: &str = mtg_witness::CURRENT_MANIFEST;
+const FLOODED_GROVE: &str =
+    include_str!("../../../../../tests/fixtures/cards/dc974eb4-72b9-4213-887b-8ee684b93420.json");
+const FETID_HEATH: &str =
+    include_str!("../../../../../tests/fixtures/cards/42bf259d-4bb9-49c3-b4ec-223dca62f4d6.json");
 
 fn lowered(raw: &str) -> Definition {
     match mtg_witness::compile(MANIFEST, raw) {
@@ -246,7 +243,7 @@ fn simulator_plans_a_filter_land_through_its_hybrid_announcement() {
 #[test]
 fn filter_land_output_is_not_free_funding_for_a_chosen_cost() {
     const REFUGE: &str = include_str!(
-        "../../../../../tests/fixtures/phase1-r5/07462467-e4a3-409e-bcef-9cc92ca4c299.json"
+        "../../../../../tests/fixtures/cards/07462467-e4a3-409e-bcef-9cc92ca4c299.json"
     );
     for (lands, offered) in [
         (&["Fetid Heath"][..], false),

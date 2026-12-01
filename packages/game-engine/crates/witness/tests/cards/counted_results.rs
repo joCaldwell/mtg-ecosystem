@@ -12,12 +12,7 @@ use mtg_core::testkit::*;
 
 macro_rules! r7 {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r7/",
-            "27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -29,7 +24,7 @@ const DARK_DEAL: &str = r7!("c527eb80-ccac-40b8-8377-c31121613128");
 const DARETTI: &str = r7!("ea9f4de3-fc35-435a-8dff-a5657d14a9bd");
 const REVEILLARK: &str = r7!("1be13ede-98f8-497e-800c-03e5802932b3");
 const CREMATE: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/c6a2e410-b182-48d1-aeb2-bc8de27e9cd2.json");
+    include_str!("../../../../tests/fixtures/cards/c6a2e410-b182-48d1-aeb2-bc8de27e9cd2.json");
 
 const P0: PlayerId = PlayerId(0);
 const START: i64 = 20;

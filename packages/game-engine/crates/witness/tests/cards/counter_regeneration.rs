@@ -1,14 +1,10 @@
-//! Frozen R5 witnesses for CR 608.2b, 701.6, 701.19, 702.34a and 704.5f–h.
+//! current-cut witnesses for CR 608.2b, 701.6, 701.19, 702.34a and 704.5f–h.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_core::testkit::*;
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -33,7 +29,7 @@ fn board() -> Board {
         record!("e4a6c421-bef1-4360-a2dc-ae9c61d86b2f"), // Welding Jar
         record!("b81f041d-98db-4408-9472-c483e4a502bc"), // Terror
     ] {
-        match mtg_witness::compile(mtg_witness::R5_MANIFEST, raw) {
+        match mtg_witness::compile_pinned(raw) {
             mtg_compiler::CompileResult::Lowered { definition } => {
                 if catalog
                     .definition_by_oracle_id(&definition.oracle_id)
@@ -905,7 +901,7 @@ fn ranked_frozen_spend_restrictions_compile() {
             ),
         ),
     ] {
-        let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+        let result = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("ranked restriction {expected:?} must lower: {result:?}");
         };

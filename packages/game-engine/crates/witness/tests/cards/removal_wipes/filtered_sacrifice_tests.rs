@@ -2,24 +2,17 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
-const TRIBUTE: &str = include_str!(
-    "../../../../../tests/fixtures/phase1-r5/ba0fc2ca-7084-454a-9d4e-5cbca945a7ca.json"
-);
-const MARAUDER: &str = include_str!(
-    "../../../../../tests/fixtures/phase1-r5/d8ad23a1-0b43-48ea-9fbe-d89b29194509.json"
-);
-const ARCHON: &str = include_str!(
-    "../../../../../tests/fixtures/phase1-r5/aa1a6646-c1e6-4bff-9092-43ee3e137914.json"
-);
-const ENTRAPMENT: &str = include_str!(
-    "../../../../../tests/fixtures/phase1-r5/2244bef9-1e4e-44ed-9b27-810f04f9e611.json"
-);
+const TRIBUTE: &str =
+    include_str!("../../../../../tests/fixtures/cards/ba0fc2ca-7084-454a-9d4e-5cbca945a7ca.json");
+const MARAUDER: &str =
+    include_str!("../../../../../tests/fixtures/cards/d8ad23a1-0b43-48ea-9fbe-d89b29194509.json");
+const ARCHON: &str =
+    include_str!("../../../../../tests/fixtures/cards/aa1a6646-c1e6-4bff-9092-43ee3e137914.json");
+const ENTRAPMENT: &str =
+    include_str!("../../../../../tests/fixtures/cards/2244bef9-1e4e-44ed-9b27-810f04f9e611.json");
 
 fn compile(raw: &str) -> mtg_compiler::CompileResult {
-    mtg_witness::compile(
-        include_str!("../../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
-        raw,
-    )
+    mtg_witness::compile(mtg_witness::CURRENT_MANIFEST, raw)
 }
 
 fn add(catalog: &mut Catalog, raw: &str) {
@@ -42,10 +35,10 @@ fn filtered_sacrifice_sources_lower_completely() {
     add(&mut catalog, MARAUDER);
     for raw in [
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/5462cb38-7cd7-46e8-a273-35d0d1af45b4.json"
+            "../../../../../tests/fixtures/cards/5462cb38-7cd7-46e8-a273-35d0d1af45b4.json"
         ),
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/efdaa3eb-e5d1-4438-b21d-2ec0fff44721.json"
+            "../../../../../tests/fixtures/cards/efdaa3eb-e5d1-4438-b21d-2ec0fff44721.json"
         ),
     ] {
         add(&mut catalog, raw);
@@ -71,13 +64,13 @@ fn filtered_sacrifice_apnap_suspends_before_any_move() {
     add(
         &mut catalog,
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/f90fe86c-5cca-483b-93c2-6e856fa01c88.json"
+            "../../../../../tests/fixtures/cards/f90fe86c-5cca-483b-93c2-6e856fa01c88.json"
         ),
     );
     add(
         &mut catalog,
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/037e7fc9-3aa6-484c-a2c8-43009e45f1d8.json"
+            "../../../../../tests/fixtures/cards/037e7fc9-3aa6-484c-a2c8-43009e45f1d8.json"
         ),
     );
     catalog
@@ -147,7 +140,7 @@ fn filtered_sacrifice_apnap_suspends_before_any_move() {
 #[test]
 fn sacrifice_then_search_puts_its_own_sentences_found_lands() {
     let result = compile(include_str!(
-        "../../../../../tests/fixtures/phase1-r5/dc48079a-b1c4-4c43-a989-418c78a264ec.json"
+        "../../../../../tests/fixtures/cards/dc48079a-b1c4-4c43-a989-418c78a264ec.json"
     ));
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
         panic!("Planar Engineering must lower: {result:?}");
@@ -167,7 +160,7 @@ fn sacrifice_then_search_puts_its_own_sentences_found_lands() {
     assert_eq!(search["to"]["to"], "battlefield");
     assert_eq!(search["to"]["tapped"], true);
     assert!(matches!(compile(include_str!(
-        "../../../../../tests/fixtures/phase1-r5/134d5b82-7940-4b33-a922-7f9d1f403e50.json"
+        "../../../../../tests/fixtures/cards/134d5b82-7940-4b33-a922-7f9d1f403e50.json"
     )), mtg_compiler::CompileResult::Unsupported { reason, .. } if reason == "cell:keyword:hexproof:land"));
 }
 
@@ -223,13 +216,13 @@ fn each_player_chooses_their_fixed_count_before_the_batch() {
     add(
         &mut catalog,
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/9167998d-5cac-47d7-99f2-f38122f7b8e7.json"
+            "../../../../../tests/fixtures/cards/9167998d-5cac-47d7-99f2-f38122f7b8e7.json"
         ),
     );
     add(
         &mut catalog,
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/9ae669dd-7e60-4649-b96e-35da28be641a.json"
+            "../../../../../tests/fixtures/cards/9ae669dd-7e60-4649-b96e-35da28be641a.json"
         ),
     );
     catalog
@@ -335,7 +328,7 @@ fn each_player_chooses_their_fixed_count_before_the_batch() {
 fn crackling_doom_rejects_its_that_player_control() {
     crate::account_rejects(
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/ee81f37b-2a81-46d7-8d2f-9091123846c4.json"
+            "../../../../../tests/fixtures/cards/ee81f37b-2a81-46d7-8d2f-9091123846c4.json"
         ),
         "account:player:that-player:ambiguous",
     );
@@ -347,7 +340,7 @@ fn upkeep_sacrifice_uses_the_original_active_player() {
     add(
         &mut catalog,
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/61f68cf6-e083-4264-89b4-cc17749b2a8b.json"
+            "../../../../../tests/fixtures/cards/61f68cf6-e083-4264-89b4-cc17749b2a8b.json"
         ),
     );
     catalog
@@ -394,7 +387,7 @@ fn target_player_only_selects_a_current_combatant() {
     add(
         &mut catalog,
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/efdaa3eb-e5d1-4438-b21d-2ec0fff44721.json"
+            "../../../../../tests/fixtures/cards/efdaa3eb-e5d1-4438-b21d-2ec0fff44721.json"
         ),
     );
     catalog

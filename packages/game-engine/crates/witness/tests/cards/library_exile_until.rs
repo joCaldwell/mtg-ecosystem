@@ -14,12 +14,7 @@ use std::collections::BTreeSet;
 
 macro_rules! r7 {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r7/",
-            "27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -30,9 +25,9 @@ const DARING_DISCOVERY: &str = r7!("a9564593-b5a6-4a83-be1e-2af8caf647d7");
 const PRIMORDIAL_GNAWER: &str = r7!("80ca6596-9763-4310-b30b-7153ade9f567");
 const HIDDEN_NURSERY: &str = r7!("1a26e2d6-6bfc-4cdc-9bd6-8b37a9be2961");
 const BRAZEN_BORROWER: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/c7b044c3-3cfa-407e-bf20-2875e8e04b7b.json");
+    include_str!("../../../../tests/fixtures/cards/c7b044c3-3cfa-407e-bf20-2875e8e04b7b.json");
 const ASSAULT_BATTERY: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/fcdeb83f-531c-4087-9254-7f19eb065f00.json");
+    include_str!("../../../../tests/fixtures/cards/fcdeb83f-531c-4087-9254-7f19eb065f00.json");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -60,7 +55,7 @@ fn board() -> Board {
         catalog.definitions.push(*definition);
     }
     for raw in [BRAZEN_BORROWER, ASSAULT_BATTERY] {
-        let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+        let result = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("two-face witness failed to lower: {result:?}");
         };

@@ -1,5 +1,5 @@
 //! Combat-triggered keywords lowered to their defining triggers, from exact
-//! frozen R5 source on private boards: CR 702.83 (exalted), 702.116
+//! current-cut source on private boards: CR 702.83 (exalted), 702.116
 //! (retired Myriad), 702.105 (dethrone), 702.149 (training), 702.130 (afflict),
 //! 702.23 (rampage), 702.121 (melee), 702.91 (battle cry) and 702.25
 //! (flanking).
@@ -349,7 +349,7 @@ fn retired_myriad_rejects_at_the_printed_block() {
         SCURRY_OF_SQUIRRELS,
         SUMALA_RUMBLERS,
     ] {
-        let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+        let result = mtg_witness::compile_pinned(raw);
         assert!(
             matches!(&result, mtg_compiler::CompileResult::Unsupported { path, reason }
                 if path.contains(".lines[") && reason == "keyword:myriad"),

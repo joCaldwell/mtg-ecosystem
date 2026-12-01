@@ -35,6 +35,8 @@ pub enum EvaluatedVerb {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OperandClass {
     Source,
+    /// CR 301.5f, 303.4m: the object the source is attached to.
+    Attached,
     Controller,
     Target,
     TargetRelation,
@@ -57,6 +59,7 @@ impl OperandClass {
     pub fn reference(reference: &Ref) -> Option<Self> {
         Some(match reference {
             Ref::Source => Self::Source,
+            Ref::AttachedTo => Self::Attached,
             Ref::Controller { .. } => Self::Controller,
             Ref::Target { .. } => Self::Target,
             Ref::EventPlayer { .. } => Self::EventPlayer,
@@ -67,7 +70,6 @@ impl OperandClass {
             Ref::AnnouncedX => Self::AnnouncedX,
             Ref::StepResult { .. } => Self::StepResult,
             Ref::CostResult { .. } => Self::CostResult,
-            _ => return None,
         })
     }
 
@@ -142,6 +144,8 @@ pub enum AbsentReason {
     DepartedPlayer,
     NoEventMember,
     NotPerformed,
+    /// CR 301.5f, 303.4m: the source is attached to no object.
+    Unattached,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -185,6 +189,7 @@ const BATTLEFIELD_SUBJECTS: OperandSlot = OperandSlot {
     field: "what",
     accepts: &[
         OperandClass::Source,
+        OperandClass::Attached,
         OperandClass::Target,
         OperandClass::Measure,
     ],
@@ -258,6 +263,7 @@ const DAMAGE_SLOTS: &[OperandSlot] = &[
         field: "to",
         accepts: &[
             OperandClass::Source,
+            OperandClass::Attached,
             OperandClass::Controller,
             OperandClass::Target,
             OperandClass::TargetRelation,
@@ -282,6 +288,7 @@ const COUNTER_SLOTS: &[OperandSlot] = &[
         field: "on",
         accepts: &[
             OperandClass::Source,
+            OperandClass::Attached,
             OperandClass::Target,
             OperandClass::EventObject,
             OperandClass::Bound,
@@ -326,6 +333,7 @@ const MOVE_SLOTS: &[OperandSlot] = &[
         field: "what",
         accepts: &[
             OperandClass::Source,
+            OperandClass::Attached,
             OperandClass::Target,
             OperandClass::EventObject,
             OperandClass::Measure,

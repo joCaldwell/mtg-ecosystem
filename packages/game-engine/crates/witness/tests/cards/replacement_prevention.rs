@@ -1,4 +1,4 @@
-//! Frozen R5 witnesses for damage prevention and damage replacement:
+//! current-cut witnesses for damage prevention and damage replacement:
 //! static and resolved prevention, CR 615.7 shields, CR 615.12
 //! unpreventable damage and the CR 616.1 affected-recipient order.
 //! CR 120.4b, 120.8, 609.7a, 614.1a, 615.1, 615.7, 615.10, 615.12, 616.1e-f.
@@ -8,11 +8,7 @@ use mtg_core::testkit::*;
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -32,7 +28,7 @@ const P1: PlayerId = PlayerId(1);
 const P2: PlayerId = PlayerId(2);
 
 fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+    let result = mtg_witness::compile_pinned(raw);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
         panic!("frozen prevention witness failed: {result:?}");
     };

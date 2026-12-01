@@ -170,6 +170,15 @@ impl RulesTxn {
                 .ok_or("missing last-known damage source".into())
         })
     }
+    /// CR 301.5f, 303.4m, 608.2h, 113.7a: the object the source is attached
+    /// to, as last known once the source has left. A host that has itself
+    /// left is that incarnation, which no longer exists (CR 400.7).
+    pub(crate) fn source_host(&self, entry: &StackInstance) -> Result<Option<ObjectId>, String> {
+        Ok(self
+            .source_facts(entry)?
+            .attached_to
+            .and_then(AttachmentHost::object))
+    }
     pub(crate) fn eligible_players(
         &self,
         domain: TargetDomain,

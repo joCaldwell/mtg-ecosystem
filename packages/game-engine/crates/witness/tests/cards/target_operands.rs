@@ -1,4 +1,4 @@
-//! Wave C lane A: target and selection operands from exact frozen R5 source
+//! Wave C lane A: target and selection operands from exact current-cut source
 //! on private boards. Controller-qualified targets, damage to a target
 //! creature, +1/+1 counters on each creature you control, the source
 //! permanent as an operand, and an up-to-one target that may be omitted.
@@ -13,7 +13,7 @@ macro_rules! record {
     ($id:literal) => {
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/phase1-r5/",
+            "/../../tests/fixtures/cards/",
             $id,
             ".json"
         ))
@@ -36,7 +36,7 @@ const SELENIA: &str = record!("3db1ac09-e35a-4f50-97c4-f65dbc28daef");
 fn board(cards: &[(&str, Tiers)]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for &(raw, tiers) in cards {
-        let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+        let result = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("frozen target witness failed: {result:?}");
         };
@@ -561,10 +561,9 @@ fn scapegoat_chooses_zero_or_multiple_distinct_creatures() {
 #[test]
 fn announced_x_caps_a_variable_target_choice() {
     use mtg_contracts::kir::VariableTargetCount;
-    let mtg_compiler::CompileResult::Lowered { mut definition } = mtg_witness::compile(
-        mtg_witness::R5_MANIFEST,
-        record!("7ce950fb-e065-45d3-aeff-f8c475460754"),
-    ) else {
+    let mtg_compiler::CompileResult::Lowered { mut definition } =
+        mtg_witness::compile_pinned(record!("7ce950fb-e065-45d3-aeff-f8c475460754"))
+    else {
         panic!("By Force must lower");
     };
     let program = definition.spell.as_mut().unwrap();

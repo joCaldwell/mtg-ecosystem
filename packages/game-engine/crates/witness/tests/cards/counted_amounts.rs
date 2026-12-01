@@ -1,5 +1,5 @@
 //! Counted quantities read by the shared evaluator and the layer system,
-//! from exact frozen R5 source on private boards: "+N/+M for each
+//! from exact current-cut source on private boards: "+N/+M for each
 //! [filter]" (CR 608.2h, 613.4c), lord scopes over a union of creature
 //! filters, token counts read when the step is performed (a life total, a
 //! cost's sacrificed object, a destroyed target's last-known mana value,
@@ -15,11 +15,7 @@ use mtg_core::testkit::*;
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -44,7 +40,7 @@ const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
 fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+    let result = mtg_witness::compile_pinned(raw);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
         panic!("frozen counted-amount witness must lower: {result:?}");
     };
@@ -53,7 +49,7 @@ fn lowered(raw: &str) -> Definition {
 }
 
 fn rejected(raw: &str) -> String {
-    format!("{:?}", mtg_witness::compile(mtg_witness::R5_MANIFEST, raw))
+    format!("{:?}", mtg_witness::compile_pinned(raw))
 }
 
 fn board(records: &[&str]) -> Board {

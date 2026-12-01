@@ -9,6 +9,9 @@ pub(super) fn lower(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
         ast::ObjectRef::This(this) if this.noun == "creature" && cx.context != Context::Spell => {
             kir::Ref::Source
         }
+        ast::ObjectRef::Variant29(_) | ast::ObjectRef::Fortified(_) => {
+            attached_host(cx, what, false)?.expect("an attached host")
+        }
         ast::ObjectRef::Target(_) => {
             let slot = if is_creature_target(what) {
                 bind_creature_target(cx.program, cx.slots, what)?

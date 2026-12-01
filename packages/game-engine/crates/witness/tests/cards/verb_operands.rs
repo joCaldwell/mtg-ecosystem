@@ -1,4 +1,4 @@
-//! Frozen R5 witnesses. CR 107.1b, 111.2, 120.2, 121.2, 608.2b/h,
+//! current-cut witnesses. CR 107.1b, 111.2, 120.2, 121.2, 608.2b/h,
 //! 611.2c, 613.1f, 613.7b, 701.26, 800.4a.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{Tiers, definition_tiers};
@@ -8,11 +8,7 @@ mod batch_two;
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -24,7 +20,7 @@ fn board_with(cards: &[&str], support: Option<&Definition>) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     catalog.definitions.extend(support.cloned());
     for &raw in cards {
-        let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+        let result = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("frozen verb witness failed: {result:?}");
         };
@@ -946,10 +942,7 @@ fn lane1_relative_set_rejects_its_ambiguous_they() {
 
 #[test]
 fn vandalblast_keeps_the_opponent_artifact_target_on_its_normal_cast() {
-    let result = mtg_witness::compile(
-        mtg_witness::R5_MANIFEST,
-        record!("3567c3c8-b3c7-45b7-935b-b1fdbc973720"),
-    );
+    let result = mtg_witness::compile_pinned(record!("3567c3c8-b3c7-45b7-935b-b1fdbc973720"));
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
         panic!("frozen Vandalblast witness failed: {result:?}");
     };

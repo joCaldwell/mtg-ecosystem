@@ -3,7 +3,7 @@
 //! among "another creature you control" (CR 608.2d), and "for each other
 //! [creature]" counts. The pronoun "it" of a pump names the source or the
 //! trigger's event object (CR 608.2c, 603.10). Every positive case lowers
-//! from frozen R5 source; spell "other", an "other" pump subject and
+//! from current-cut source; spell "other", an "other" pump subject and
 //! unproved exclusions reject by name.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_compiler::CompileResult;
@@ -12,11 +12,7 @@ use mtg_core::testkit::*;
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -38,7 +34,7 @@ const IGNITION: &str = record!("f61680da-606e-4d16-b0a0-361aa5210901");
 fn board(cards: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for &raw in cards {
-        let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+        let result = mtg_witness::compile_pinned(raw);
         let CompileResult::Lowered { definition } = result else {
             panic!("source exclusion witness rejected: {result:?}");
         };

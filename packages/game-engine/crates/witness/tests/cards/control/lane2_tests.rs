@@ -7,55 +7,28 @@ use mtg_sim::policy::{Policy, Strategy};
 
 macro_rules! frozen {
     ($id:literal) => {
-        (
-            include_str!(concat!(
-                "../../../../../tests/fixtures/phase1-r5/",
-                $id,
-                ".json"
-            )),
-            include_str!(concat!(
-                "../../../../../tests/fixtures/phase1-r6/",
-                $id,
-                ".json"
-            )),
-        )
+        include_str!(concat!(
+            "../../../../../tests/fixtures/cards/",
+            $id,
+            ".json"
+        ))
     };
 }
 
-fn board(records: (&str, &str), seats: u8, step: TurnStep) -> Board {
-    Board::new(catalog(&[records]), "control-results-witness")
+fn board(raw: &str, seats: u8, step: TurnStep) -> Board {
+    Board::new(catalog(&[raw]), "control-results-witness")
         .seats(seats)
         .step(step)
 }
 
-const R6: &str = include_str!(
-    "../../../../../tests/fixtures/archive-manifest-r6-candidate-6a4226a5e7c5ed8d0044770ac4ededc8c2e5586217b80e53b454dd4a9f952b37.json"
-);
-
-/// Both cuts of a frozen card reject at the block account with `reason`.
-#[track_caller]
-fn rejects((r5, r6): (&str, &str), reason: &str) {
-    crate::account_rejects(r5, reason);
-    crate::account_rejects_in(R6, r6, reason);
-}
-
-fn catalog(records: &[(&str, &str)]) -> mtg_contracts::Catalog {
-    let compile = |manifest, record| {
-        let result = mtg_witness::compile(manifest, record);
+fn catalog(records: &[&str]) -> mtg_contracts::Catalog {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    for raw in records {
+        let result = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("frozen control fixture failed: {result:?}");
         };
-        definition
-    };
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for &(r5_record, r6_record) in records {
-        let old = compile(mtg_witness::R5_MANIFEST, r5_record);
-        let new = compile(R6, r6_record);
-        assert_eq!(old.spell, new.spell);
-        assert_eq!(old.modal_spell, new.modal_spell);
-        assert_eq!(old.activated, new.activated);
-        assert_eq!(old.triggered, new.triggered);
-        catalog.definitions.push(*new);
+        catalog.definitions.push(*definition);
     }
     catalog
         .definitions
@@ -305,10 +278,10 @@ fn lane2_distant_melody_binds_the_type_at_resolution() {
 }
 
 /// Kwain's "each player who drew a card this way gains 1 life" is a
-/// filtered player set the block account declines, on both cuts.
+/// filtered player set the block account declines.
 #[test]
 fn lane2_kwain_rejects_its_unproved_filtered_players() {
-    rejects(
+    crate::account_rejects(
         frozen!("ce6a85b5-e249-4582-a6be-ce200da5fd53"),
         "account:player:filtered",
     );
@@ -319,7 +292,7 @@ fn lane2_kwain_rejects_its_unproved_filtered_players() {
 /// rejects at the block account.
 #[test]
 fn lane2_seeded_sim_policy_resolves_distant_melody() {
-    rejects(
+    crate::account_rejects(
         frozen!("ce6a85b5-e249-4582-a6be-ce200da5fd53"),
         "account:player:filtered",
     );
@@ -397,7 +370,7 @@ fn lane2_seeded_sim_policy_resolves_distant_melody() {
 /// sentence the block account cannot span, so it rejects whole.
 #[test]
 fn lane2_fiery_confluence_rejects_its_repeatable_modes() {
-    rejects(
+    crate::account_rejects(
         frozen!("3c22e031-4804-4c31-bd3c-c3f29d456b34"),
         "account:spans:sentences",
     );
@@ -455,35 +428,29 @@ fn lane2_scour_for_scrap_keeps_the_search_pronoun_in_its_mode() {
 fn lane2_hollowhenge_counts_its_wolves_and_werewolves_as_the_token_count() {
     use mtg_contracts::Instruction;
     use mtg_contracts::kir::{Amount, Atom, Node, SetExpr, Verb, ZoneExpr};
-    let (r5, r6) = frozen!("0e2418f8-2f32-4f79-8ce7-44eae8e764cb");
-    for result in [
-        mtg_witness::compile(mtg_witness::R5_MANIFEST, r5),
-        mtg_witness::compile(R6, r6),
-    ] {
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("Hollowhenge Overlord must lower: {result:?}");
-        };
-        let [Instruction::Kernel { node, .. }] =
-            definition.triggered[0].program.instructions.as_slice()
-        else {
-            panic!("one kernel instruction");
-        };
-        let Node::Do(Verb::CreateTokens {
-            count:
-                Amount::Count {
-                    set: SetExpr::Matching { zone, filter },
-                },
-            ..
-        }) = node
-        else {
-            panic!("a token count: {node:?}");
-        };
-        assert_eq!(*zone, ZoneExpr::Battlefield);
-        assert!(
-            filter
-                .0
-                .iter()
-                .any(|atom| matches!(atom, Atom::AnyOf { .. }))
-        );
-    }
+    let result = mtg_witness::compile_pinned(frozen!("0e2418f8-2f32-4f79-8ce7-44eae8e764cb"));
+    let mtg_compiler::CompileResult::Lowered { definition } = result else {
+        panic!("Hollowhenge Overlord must lower: {result:?}");
+    };
+    let [Instruction::Kernel { node, .. }] =
+        definition.triggered[0].program.instructions.as_slice()
+    else {
+        panic!("one kernel instruction");
+    };
+    let Node::Do(Verb::CreateTokens {
+        count: Amount::Count {
+            set: SetExpr::Matching { zone, filter },
+        },
+        ..
+    }) = node
+    else {
+        panic!("a token count: {node:?}");
+    };
+    assert_eq!(*zone, ZoneExpr::Battlefield);
+    assert!(
+        filter
+            .0
+            .iter()
+            .any(|atom| matches!(atom, Atom::AnyOf { .. }))
+    );
 }

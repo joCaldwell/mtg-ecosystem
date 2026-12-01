@@ -1,4 +1,4 @@
-//! An activated ability's own cost changes, from exact frozen R5 source on
+//! An activated ability's own cost changes, from exact current-cut source on
 //! private boards (CR 601.2f, 602.2b): "This ability costs {N} less/more to
 //! activate for each [public count]" or "if [condition]". Each change is read
 //! from its source as a static ability reads it, once, as the activation
@@ -13,11 +13,7 @@ use mtg_core::testkit::*;
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -34,7 +30,7 @@ const VALIANT_CHANGELING: &str = record!("65d9b8b6-5215-4037-8e50-e0ca80c5dc9e")
 const NYXBORN_BEHEMOTH: &str = record!("58e20ca7-5fe3-49ff-bee0-0388722e3cab");
 
 fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+    let result = mtg_witness::compile_pinned(raw);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
         panic!("frozen activation-cost witness must lower: {result:?}");
     };
@@ -43,7 +39,7 @@ fn lowered(raw: &str) -> Definition {
 }
 
 fn rejected(raw: &str) -> String {
-    format!("{:?}", mtg_witness::compile(mtg_witness::R5_MANIFEST, raw))
+    format!("{:?}", mtg_witness::compile_pinned(raw))
 }
 
 fn board(records: &[&str]) -> Board {

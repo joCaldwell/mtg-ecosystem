@@ -5,8 +5,7 @@ use super::*;
 macro_rules! r7 {
     ($id:literal) => {
         include_str!(concat!(
-            "../../../../../tests/fixtures/phase1-r7/",
-            "33f7fe92d707c0e03fa5106b6db110bcedfd3446cd7bcb4e3e26944bee90d453/",
+            "../../../../../tests/fixtures/cards/",
             $id,
             ".json"
         ))

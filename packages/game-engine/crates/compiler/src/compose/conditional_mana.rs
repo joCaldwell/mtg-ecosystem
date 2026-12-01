@@ -172,7 +172,7 @@ mod tests {
     #[test]
     fn conditional_mana_rejects_an_extra_production_and_an_unread_condition() {
         let row: Value = serde_json::from_str(include_str!(
-            "../../../../tests/fixtures/phase1-r5/55eb9310-f24b-410b-850b-a7d0d5117946.json"
+            "../../../../tests/fixtures/cards/55eb9310-f24b-410b-850b-a7d0d5117946.json"
         ))
         .unwrap();
         let result = &row["faces"][0]["result"];

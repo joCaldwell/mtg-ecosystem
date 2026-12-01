@@ -1,7 +1,7 @@
 //! Revealing cards from the top of your library until a card matching a
 //! filter is revealed, putting that card into your hand or onto the
 //! battlefield and the rest on the bottom of your library in a random order
-//! (CR 701.20a, 401.4, 608.2c), from frozen R7-2 source. Every finished
+//! (CR 701.20a, 401.4, 608.2c), from pinned Oracle text. Every finished
 //! resolution replays in all trace modes at quanta 1 and u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{Tiers, definition_tiers};
@@ -9,12 +9,7 @@ use mtg_core::testkit::*;
 
 macro_rules! r7 {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r7/",
-            "27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
