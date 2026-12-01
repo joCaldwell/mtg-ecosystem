@@ -19,6 +19,8 @@ const ARMOR_OF_FAITH: &str = frozen!("1c482b20-b423-48ef-b162-53960d43b4f7");
 const CROWN_OF_FLAMES: &str = frozen!("f14fb965-5ebc-427a-a5b8-149f54c64171");
 const HEARTFIRE_IMMOLATOR: &str = frozen!("1e414a4f-6e76-4cbe-9c69-d52852cd5bc0");
 const MANACLES_OF_DECAY: &str = frozen!("69095c25-6ae6-42f5-9c3d-1d8f86f03fae");
+const KELDON_MANTLE: &str = frozen!("170cc0c4-0fba-4751-8613-e934b0438364");
+const SUN_CLASP: &str = frozen!("cb8f5ee4-285a-4c37-adcb-514b3e4bdad3");
 
 fn lowered(name: &str, raw: &str) -> Box<mtg_contracts::Definition> {
     let result = mtg_witness::compile_pinned(raw);
@@ -59,16 +61,13 @@ fn the_attached_host_lowers_across_verbs_on_unrelated_cards() {
             "Colossification",
             frozen!("05c5ee65-651b-4bfb-b57f-305026507135"),
         ),
-        (
-            "Keldon Mantle",
-            frozen!("170cc0c4-0fba-4751-8613-e934b0438364"),
-        ),
+        ("Keldon Mantle", KELDON_MANTLE),
         (
             "Quiet Disrepair",
             frozen!("311666bf-705b-4f78-a0b3-0d5bf46db205"),
         ),
         ("Cooped Up", frozen!("3e8bcb44-b875-4fe4-b96f-97a20cbfec93")),
-        ("Sun Clasp", frozen!("cb8f5ee4-285a-4c37-adcb-514b3e4bdad3")),
+        ("Sun Clasp", SUN_CLASP),
         (
             "Fatal Attraction",
             frozen!("e5d896f0-78ed-4374-bca0-9b1a70cab86c"),
@@ -137,6 +136,19 @@ fn unsupported_source_and_host_neighbours_reject_where_located() {
         frozen!("940909b2-f59e-4f87-a119-675efd60a5bc"),
         "/effect/modifiers/0/abilities/0/ability/effects/0/steps/0/on",
         "ref:self:unbound_source",
+    );
+    // A dies trigger counting the source's counters gets past the source
+    // and stops at the token's parameterized keyword.
+    rejected(
+        frozen!("69facbc7-3859-4716-b627-5199571fb3cf"),
+        "effects.token.keywords",
+        "parameterized keyword",
+    );
+    // An Aura granting its host a quoted ability stays a static-grant gap.
+    rejected(
+        frozen!("020225db-5623-49c2-8cdf-1ec2a05b8b0a"),
+        "static",
+        "static:modifier:grant:quoted",
     );
 }
 
@@ -319,5 +331,76 @@ fn a_host_combat_restriction_applies_to_the_enchanted_creature() {
             restriction: CombatRequirement::CantBlock,
         } if *target == bears
     )));
+    checked(&g);
+}
+
+/// Sun Clasp is activated twice. The first resolution returns its host
+/// to hand and the Aura goes to the graveyard (CR 704.5m); the second
+/// finds that host is a new object in hand and does nothing (CR 400.7,
+/// 608.2h).
+#[test]
+fn a_host_moved_by_its_aura_is_not_moved_again() {
+    let mut g = game(
+        &[("Sun Clasp", SUN_CLASP)],
+        &[
+            ("Sun Clasp", 0, true),
+            ("Grizzly Bears", 0, false),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+        ],
+    );
+    let bears = Driver::object(&g, 1);
+    enchant(&mut g, 0, bears);
+    activate(&mut g, 0, 0, vec![]);
+    activate(&mut g, 0, 0, vec![]);
+    checked(&g);
+    resolve_all(&mut g);
+    assert_eq!(
+        g.current(Driver::object(&g, 1)).unwrap().zone,
+        Zone::Hand { owner: PlayerId(0) }
+    );
+    assert_eq!(
+        g.current(Driver::object(&g, 0)).unwrap().zone,
+        Zone::Graveyard { owner: PlayerId(0) }
+    );
+    checked(&g);
+}
+
+/// Keldon Mantle regenerates its host, which then survives Lightning Bolt
+/// tapped (CR 701.19a).
+#[test]
+fn a_regenerated_host_survives_lethal_damage() {
+    let mut g = game(
+        &[("Keldon Mantle", KELDON_MANTLE)],
+        &[
+            ("Keldon Mantle", 0, true),
+            ("Grizzly Bears", 0, false),
+            ("Lightning Bolt", 0, true),
+            ("Mountain", 0, false),
+            ("Mountain", 0, false),
+            ("Swamp", 0, false),
+            ("Mountain", 0, false),
+        ],
+    );
+    let bears = Driver::object(&g, 1);
+    enchant(&mut g, 0, bears);
+    activate(&mut g, 0, 0, vec![]);
+    resolve_all(&mut g);
+    checked(&g);
+    Driver::cast(&mut g, CardId(2));
+    mtg_witness::equipped::pay_and_resolve(
+        &mut g,
+        u64::MAX,
+        vec![TargetEntity::Object { object: bears }],
+    );
+    let host = g.current(bears).unwrap();
+    assert_eq!(host.zone, Zone::Battlefield);
+    assert!(host.tapped);
+    assert_eq!(
+        g.current(Driver::object(&g, 0)).unwrap().attached_to,
+        Some(AttachmentHost::Object(bears))
+    );
     checked(&g);
 }
