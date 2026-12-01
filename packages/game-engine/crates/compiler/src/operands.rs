@@ -1216,17 +1216,7 @@ pub(crate) fn lower_card_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fail
     let mut plain = filter.clone();
     let each = plain.all_of.take();
     let any = plain.any_of.take();
-    // CR 110.4a: a permanent card is an artifact, battle, creature,
-    // enchantment, land or planeswalker card; battle cards are rejected at
-    // admission, so the represented card types other than instant and
-    // sorcery are complete.
-    let permanent = plain.permanent.take().map(|_| Atom::AnyOf {
-        alternatives: CardKind::CARD_TYPES
-            .into_iter()
-            .filter(|kind| !matches!(kind, CardKind::Instant | CardKind::Sorcery))
-            .map(|kind| Pred(vec![Atom::Type { kind }]))
-            .collect(),
-    });
+    let permanent = plain.permanent.take().map(|_| Atom::permanent_card());
     match plain.cls.take() {
         None | Some(ast::ObjectFilterCls::Card) => {}
         Some(other) => return Err(operand("filter", format!("cls:{}", variant(&other)))),
@@ -2374,16 +2364,7 @@ pub(crate) fn chosen_cards(what: &ast::ObjectRef) -> Result<Option<ChosenCards>,
     let permanent = printed.permanent.take();
     let mut predicate = lower_card_filter(&printed)?;
     if permanent.is_some() {
-        // CR 110.4: the permanent card types in the admitted catalog.
-        predicate.0.push(Atom::AnyType {
-            kinds: vec![
-                CardKind::Artifact,
-                CardKind::Creature,
-                CardKind::Enchantment,
-                CardKind::Land,
-                CardKind::Planeswalker,
-            ],
-        });
+        predicate.0.push(Atom::permanent_card());
     }
     Ok(Some(ChosenCards {
         from,
@@ -2451,16 +2432,7 @@ pub(crate) fn bind_graveyard_target(
         predicate.0.push(multicolored());
     }
     if permanent.is_some() {
-        // CR 110.4: the permanent card types in the admitted catalog.
-        predicate.0.push(Atom::AnyType {
-            kinds: vec![
-                CardKind::Artifact,
-                CardKind::Creature,
-                CardKind::Enchantment,
-                CardKind::Land,
-                CardKind::Planeswalker,
-            ],
-        });
+        predicate.0.push(Atom::permanent_card());
     }
     let domain = if let Some(domain) = foreign {
         domain

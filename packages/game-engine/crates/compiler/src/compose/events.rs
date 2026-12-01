@@ -1150,15 +1150,7 @@ fn trigger_set(
     }
     let filter = match present_fields(filter).as_slice() {
         ["cls", "zone"] => Pred::default(),
-        // CR 110.4: the permanent card types present in the catalog.
-        ["cls", "permanent", "zone"] => Pred(vec![Atom::AnyType {
-            kinds: vec![
-                CardKind::Land,
-                CardKind::Creature,
-                CardKind::Enchantment,
-                CardKind::Artifact,
-            ],
-        }]),
+        ["cls", "permanent", "zone"] => Pred(vec![Atom::permanent_card()]),
         ["types", "cls", "zone"] => match filter.types.as_deref() {
             Some([kind]) => Pred(vec![Atom::Type {
                 kind: card_kind(kind, "abilities.condition")?,
