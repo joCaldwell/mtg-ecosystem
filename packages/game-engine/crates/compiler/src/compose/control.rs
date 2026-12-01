@@ -657,8 +657,10 @@ impl Site<'_> {
             Some(player) => self.controlled(player, filter),
             None => reject("count_condition"),
         };
-        let resolved =
-            |at: &str| self.resolution.control_player(self.index, self.typed, at, self.context);
+        let resolved = |at: &str| {
+            self.resolution
+                .control_player(self.index, self.typed, at, self.context)
+        };
         // CR 608.2h: "it" is the announced card an earlier instruction may
         // have moved. Moved objects and step results are E1's (S1).
         let object = |at: &str, what: &ast::ObjectRef| -> Result<Ref, Failure> {
@@ -721,10 +723,8 @@ impl Site<'_> {
                 else {
                     return reject("count_condition");
                 };
-                let producer = crate::rules::card_result::producer(
-                    siblings.expect("guarded"),
-                    family,
-                )?;
+                let producer =
+                    crate::rules::card_result::producer(siblings.expect("guarded"), family)?;
                 let step = u32::try_from(producer)
                     .map_err(|_| invalid("compose.control", "step index overflow"))?;
                 let (cmp, value) = compare_fixed(&count.comparison)?;
@@ -821,7 +821,11 @@ impl Site<'_> {
     }
 
     /// The permanents `player` controls matching `filter`: "you" only.
-    fn controlled(&self, player: PlayerExpr, filter: &ast::ObjectFilter) -> Result<SetExpr, Failure> {
+    fn controlled(
+        &self,
+        player: PlayerExpr,
+        filter: &ast::ObjectFilter,
+    ) -> Result<SetExpr, Failure> {
         if !player.is_you() {
             return reject("controller");
         }

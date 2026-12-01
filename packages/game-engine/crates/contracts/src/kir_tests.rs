@@ -2156,3 +2156,117 @@ fn counts_of_all_counter_kinds_are_rejected_in_cost_changes_and_static_condition
         )));
     }
 }
+
+/// CR 608.2c: the resolution site admits through its scope and rejects the
+/// leaves it has no reader for.
+#[test]
+fn resolution_site_admits_through_its_scope() {
+    struct Scope(bool);
+    impl ResolutionScope for Scope {
+        fn amount(&self, _: &Amount) -> Result<(), KirError> {
+            Ok(())
+        }
+        fn set(&self, _: &SetExpr) -> Result<(), KirError> {
+            Ok(())
+        }
+        fn object(&self, _: &Ref, _: &Pred) -> Result<(), KirError> {
+            if self.0 {
+                Ok(())
+            } else {
+                Err(KirError::Unaudited("object".into()))
+            }
+        }
+    }
+    let (open, closed) = (Scope(true), Scope(false));
+    let site = |scope| CondSite::Resolution { scope };
+    let you = PlayerExpr::you(Context::Spell);
+    let exists = Cond::Exists {
+        set: SetExpr::Matching {
+            zone: ZoneExpr::Battlefield,
+            filter: Pred::default(),
+        },
+    };
+    let creature = Cond::Satisfies {
+        object: Ref::Target { slot: 0 },
+        filter: Pred(vec![Atom::Type {
+            kind: CardKind::Creature,
+        }]),
+    };
+    let kicked = HistoryQuery::paid_cost("kicker").compare(Cmp::AtLeast, 1.into());
+    for cond in [
+        exists.clone(),
+        Cond::Not {
+            condition: Box::new(exists.clone()),
+        },
+        creature.clone(),
+        kicked,
+        Cond::All {
+            conditions: vec![exists.clone(), creature.clone()],
+        },
+    ] {
+        assert_eq!(check_cond(site(&open), &cond), Ok(()), "{cond:?}");
+    }
+    assert!(check_cond(site(&closed), &creature).is_err());
+    for cond in [
+        Cond::ActivePlayer {
+            player: you.clone(),
+        },
+        Cond::AnyPlayer {
+            var: 1,
+            players: PlayerExpr::EachOpponent,
+            condition: Box::new(exists.clone()),
+        },
+        Cond::Measured {
+            measure: Measure::LifeAboveStarting {},
+            cmp: Cmp::AtLeast,
+            value: 7.into(),
+        },
+        Cond::All { conditions: vec![] },
+    ] {
+        assert!(check_cond(site(&open), &cond).is_err(), "{cond:?}");
+    }
+}
+
+/// CR 608.2h, 400.7: the kernel admits a resolving object read only for a
+/// graveyard-card target asked whether it is a creature card.
+#[test]
+fn resolving_object_reads_admit_only_graveyard_creature_cards() {
+    let program = |filter: Pred| Node::If {
+        condition: Cond::Satisfies {
+            object: Ref::Target { slot: 0 },
+            filter,
+        },
+        then: Box::new(gain(PlayerExpr::you(Context::Spell), Amount::fixed(1))),
+        otherwise: None,
+    };
+    let creature = || {
+        Pred(vec![Atom::Type {
+            kind: CardKind::Creature,
+        }])
+    };
+    let graveyard = [TargetSpec::new(
+        0,
+        "line:0:1",
+        TargetDomain::OwnGraveyardCard,
+    )];
+    let battlefield = [TargetSpec::new(
+        0,
+        "line:0:1",
+        TargetDomain::BattlefieldCreature,
+    )];
+    let requirements = check(&program(creature()), &spell(&graveyard)).unwrap();
+    assert_eq!(requirements.tiers, Tiers::EXECUTES);
+    assert!(matches!(
+        check(&program(creature()), &spell(&battlefield)),
+        Err(KirError::Unaudited(_))
+    ));
+    assert!(matches!(
+        check(
+            &program(Pred(vec![Atom::Type {
+                kind: CardKind::Artifact,
+            }])),
+            &spell(&graveyard)
+        ),
+        Err(KirError::Unaudited(_))
+    ));
+}
