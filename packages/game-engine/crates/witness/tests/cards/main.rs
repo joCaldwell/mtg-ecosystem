@@ -47,6 +47,7 @@ mod search_projection;
 mod source_exclusion;
 mod source_host;
 mod split;
+mod moved_reads;
 mod step_results;
 mod subtype_pump;
 mod target_operands;

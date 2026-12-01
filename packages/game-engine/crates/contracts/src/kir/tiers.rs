@@ -287,6 +287,23 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
     }
 }
 
+/// CR 601.2h, 118.8: a spell's cost records exactly one object when its one
+/// additional cost sacrifices one selected permanent. A graveyard cast that
+/// sacrifices replaces that payment, so it records none the checker can name.
+pub(crate) fn spell_cost_object(d: &Definition, p: &SpellProgram) -> bool {
+    p.additional_sacrifice.is_some()
+        && !matches!(
+            d.graveyard_payment,
+            Some(crate::GraveyardPayment::Sacrifice { .. })
+        )
+}
+
+/// CR 602.2b, 118.8: an activation's cost records exactly one object when it
+/// is a mandatory sacrifice of one selected permanent.
+pub(crate) fn activation_cost_object(a: &crate::ActivatedAbility) -> bool {
+    matches!(a.cost, ActivationCost::SacrificePermanent { count: 1, .. })
+}
+
 /// Review of a definition’s checked execution paths, independent of its
 /// declared capabilities. Every instruction still checks in its own context
 /// when another program or cast path already limits the result to Executes.
@@ -297,7 +314,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                    source_zone: FunctioningZone,
                    event: Option<&TriggerCondition>,
                    announced_x: bool,
-                   single_sacrifice_cost: bool|
+                   single_cost_object: bool|
      -> Result<(), KirError> {
         let env = Env {
             context,
@@ -307,7 +324,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             // CR 107.3a, 602.2b: a spell or an activated ability announces
             // its own X.
             announced_x,
-            single_sacrifice_cost,
+            single_cost_object,
         };
         for Instruction::Kernel { node, .. } in &p.instructions {
             tiers = tiers.meet(check(node, &env)?.tiers);
@@ -321,7 +338,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             FunctioningZone::Stack,
             None,
             d.x_mana_cost,
-            false,
+            spell_cost_object(d, p),
         )?;
     }
     for a in &d.activated {
@@ -332,7 +349,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 a.functioning_zone,
                 None,
                 a.x_mana_cost,
-                matches!(a.cost, ActivationCost::SacrificePermanent { count: 1, .. }),
+                activation_cost_object(a),
             )?;
         }
     }

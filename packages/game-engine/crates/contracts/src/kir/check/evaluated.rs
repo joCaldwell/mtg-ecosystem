@@ -244,7 +244,11 @@ impl Walk<'_, '_> {
                     | Ref::Target { .. }
                     | Ref::EventObject { .. }
                     | Ref::BoundVar { .. }
-                    | Ref::CostResult { .. },
+                    | Ref::CostResult { .. }
+                    | Ref::StepResult {
+                        role: StepRole::Objects,
+                        ..
+                    },
                 ..
             } => Ok(()),
             Amount::LifeOf { player }

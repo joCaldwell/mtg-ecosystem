@@ -7,6 +7,7 @@ impl StepResult {
         player: PlayerId,
         movement: &MoveOutcome,
         public_card: Option<Box<ObjectBefore>>,
+        last_known: Option<Box<ObjectBefore>>,
     ) {
         self.amount
             .as_mut()
@@ -18,6 +19,7 @@ impl StepResult {
             controller_before: player,
             destination: Some(movement.destination),
             public_card,
+            last_known,
         });
         if !self.players.contains(&player) {
             self.players.push(player);
@@ -27,6 +29,24 @@ impl StepResult {
 
 fn hidden_zone(zone: Zone) -> bool {
     matches!(zone, Zone::Hand { .. } | Zone::Library { .. })
+}
+
+/// CR 608.2h: a moved object's last-known information, its facts just before
+/// the event that moved it out of a public zone. A card that left a hidden
+/// zone has none.
+pub(super) fn departed_facts(
+    movement: &MoveOutcome,
+    batch: Option<&CommittedBatch>,
+) -> Option<Box<ObjectBefore>> {
+    if hidden_zone(movement.from) {
+        return None;
+    }
+    batch?
+        .before
+        .objects
+        .iter()
+        .find(|fact| fact.object == movement.previous)
+        .map(|fact| Box::new(fact.clone()))
 }
 
 impl RulesTxn {
@@ -329,6 +349,7 @@ impl RulesTxn {
                 player,
                 movement,
                 self.public_move_characteristics(movement, Some(&batch))?,
+                departed_facts(movement, Some(&batch)),
             );
             movements.push(movement.clone());
         }
@@ -391,6 +412,7 @@ impl RulesTxn {
                             player,
                             movement,
                             self.public_move_characteristics(movement, Some(&batch))?,
+                            departed_facts(movement, Some(&batch)),
                         );
                         movements.push(movement.clone());
                         if movement.destination == Zone::Exile
@@ -472,6 +494,7 @@ impl RulesTxn {
                     *player,
                     movement,
                     self.public_move_characteristics(movement, Some(&batch))?,
+                    departed_facts(movement, Some(&batch)),
                 );
             }
             outcomes.push(InstructionOutcome::Effect {
