@@ -384,6 +384,58 @@ fn ending_the_game_in_a_nested_mana_choice_undoes_the_declaration_tap() {
     checked(&g);
 }
 
+/// CR 508.1h, 508.1k, 800.4e: the defender can leave during payment.
+/// The fixed cost still applies and the creature still attacks. The
+/// departed player neither chooses blockers nor takes combat damage.
+#[test]
+fn a_defender_can_leave_during_payment_without_cancelling_the_attack() {
+    let mut g = Game::new(
+        board(&[GHOSTLY_PRISON])
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Ghostly Prison", 1, 1, false)
+            .libraries("Plains", 4)
+            .prepare(),
+    );
+    let bears = Driver::object(&g, 0);
+    let prison = Driver::object(&g, 3);
+    let life = g.state.rules.players[1].life.clone();
+    let d = attackers(&mut g);
+    declare(&mut g, &d, d.attack(vec![(bears, P1)]));
+    assert!(matches!(
+        Driver::request(&mut g, 1).shape,
+        Shape::Pay { .. }
+    ));
+    g.concede(P1).unwrap();
+    let d = Driver::request(&mut g, 1);
+    assert!(!g.live_players().contains(&P1));
+    assert!(g.current(prison).is_err());
+    assert!(matches!(&d.shape, Shape::Pay { cost, .. } if *cost == generic(2)));
+    checked(&g);
+
+    Driver::pay(&mut g, &[1, 2]);
+    assert_eq!(attacking(&g), vec![bears]);
+    assert_eq!(g.state.rules.combat[0].defender, P1);
+    checked(&g);
+    g.actual_journal = Some(Box::default());
+    loop {
+        let d = Driver::request(&mut g, 1);
+        assert_eq!(d.reason, Reason::Priority);
+        assert_ne!(d.player, P1);
+        if g.state.rules.turn.step == TurnStep::EndCombat {
+            break;
+        }
+        Driver::pass(&mut g);
+    }
+    assert_eq!(g.state.rules.players[1].life, life);
+    assert!(g.actual_journal.take().unwrap().actuals.iter().all(|a| {
+        !matches!(a.facet(FacetKind::Damage), Some(Facet::Damage { hit, .. })
+            if hit.recipient == (DamageRecipient::Player { player: P1 }))
+    }));
+    checked(&g);
+}
+
 /// CR 702.20b, 508.1k: a vigilant chosen creature may help pay the
 /// declaration's cost, and its legal mana tap doesn't prevent the attack.
 #[test]
