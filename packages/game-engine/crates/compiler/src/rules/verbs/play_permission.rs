@@ -92,7 +92,7 @@ pub(super) fn lower(
     if let Some(from) = from {
         return from_graveyard(cx, what, from, action, until);
     }
-    let Some((set, _)) = card_result::movement_result(cx, what)? else {
+    let Some((set, _)) = card_result::step_result(cx, what)? else {
         return Err(operand("play_permission_subject", variant(&**what)));
     };
     // CR 108.3, 406.3: only cards the permission holder owns, exiled from

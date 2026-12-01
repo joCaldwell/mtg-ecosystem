@@ -8,7 +8,8 @@
 //! characteristic tests on draws reject.
 //! CR 400.7j, 608.2c: a pronoun immediately following a public move names
 //! the actual new incarnation when the block account resolved it to that
-//! move's result. An explicit "exiled this way" names
+//! move's result; one following token creation names every token that
+//! step created. An explicit "exiled this way" names
 //! the unique earlier exile in its sequence. A singular mention needs a
 //! single-object producer.
 //! CR 608.2c: "that many" after the immediately preceding discard is the
@@ -20,6 +21,15 @@ use super::*;
 pub(super) fn bare_card_filter(filter: &ast::ObjectFilter) -> bool {
     filter.cls == Some(ast::ObjectFilterCls::Card)
         && crate::operands::present_fields(filter) == ["cls"]
+}
+
+/// An unqualified mention of a permanent or of a creature.
+fn bare_permanent_filter(filter: &ast::ObjectFilter) -> bool {
+    match crate::operands::present_fields(filter).as_slice() {
+        ["cls"] => filter.cls == Some(ast::ObjectFilterCls::Permanent),
+        ["types"] => matches!(filter.types.as_deref(), Some([kind]) if kind == "creature"),
+        _ => false,
+    }
 }
 
 /// A direct result mention, classified by printed number and noun.
@@ -36,6 +46,12 @@ pub(crate) fn movement_mention(object: &ast::ObjectRef, zone: kir::ResultZone) -
         {
             Some(mention.plural.is_some())
         }
+        // CR 110.1: the new permanent ("that permanent", "those creatures").
+        ast::ObjectRef::That(mention)
+            if zone == kir::ResultZone::Battlefield && bare_permanent_filter(&mention.filter) =>
+        {
+            Some(mention.plural.is_some())
+        }
         ast::ObjectRef::Related(mention)
             if zone == kir::ResultZone::Exile
                 && matches!(&*mention.relation, ast::ObjectRelation::EventResult(event)
@@ -49,7 +65,18 @@ pub(crate) fn movement_mention(object: &ast::ObjectRef, zone: kir::ResultZone) -
     }
 }
 
-pub(super) fn movement_result(
+/// CR 608.2c: the objects an earlier instruction of the block acted on or
+/// made, when the block account resolved `object` to them. The producing
+/// instruction must be the one lowered just before; any other referent is
+/// the account's answer for the operand's own lowering (`None`).
+///
+/// - A public move's result is its new incarnations (CR 400.7j): a set of
+///   live successors in the move's destination.
+/// - Created tokens are the step's recorded objects, however many a
+///   replacement made (CR 111.1, 614.1).
+///
+/// A singular mention needs a single-object producer.
+pub(super) fn step_result(
     cx: &mut StepCx<'_>,
     object: &ast::ObjectRef,
 ) -> Result<Option<(SetExpr, Option<u32>)>, Failure> {
@@ -60,37 +87,6 @@ pub(super) fn movement_result(
     };
     if index < start || previous.source_block() != cx.source_block {
         return Ok(None);
-    }
-    /// The destination, whether exactly one object moves, and its slot.
-    fn family(verb: &Verb) -> Option<(kir::ResultZone, bool, Option<u32>)> {
-        let (zone, what) = match verb {
-            // CR 401.2: one card from the top of one library.
-            Verb::ExileLibraryTop {
-                player,
-                amount,
-                until: None,
-            } => {
-                let single = matches!(player, PlayerExpr::Is { .. })
-                    && amount.as_fixed() == Some(&Quantity::from(1));
-                return Some((kir::ResultZone::Exile, single, None));
-            }
-            Verb::Move {
-                to: Destination::Exile,
-                what,
-            } => (kir::ResultZone::Exile, what),
-            Verb::Move {
-                to: Destination::Battlefield { .. },
-                what,
-            } => (kir::ResultZone::Battlefield, what),
-            _ => return None,
-        };
-        let slot = match what {
-            SetExpr::One {
-                object: Ref::Target { slot },
-            } => Some(*slot),
-            _ => None,
-        };
-        Some((zone, matches!(what, SetExpr::One { .. }), slot))
     }
     let index = if matches!(object, ast::ObjectRef::Related(_)) {
         if movement_mention(object, kir::ResultZone::Exile).is_none() {
@@ -109,37 +105,126 @@ pub(super) fn movement_result(
     } else {
         index
     };
-    let Some((zone, single, slot)) = instructions[index].verb().and_then(family) else {
+    let Some(produced) = instructions[index].verb().and_then(Produced::of) else {
         return Ok(None);
     };
-    let Some(plural) = movement_mention(object, zone) else {
+    let plural = match produced.read {
+        Read::Live(zone) => movement_mention(object, zone),
+        Read::Recorded => recorded_mention(object),
+    };
+    let Some(plural) = plural else {
         return Ok(None);
     };
-    // CR 608.2c: a pronoun names the move's new objects only when the block
-    // account resolved it to that move's result; any other referent is the
-    // account's answer for the operand's own lowering.
+    // CR 608.2c: a pronoun names the step's objects only when the block
+    // account resolved it to them; any other referent is the account's
+    // answer for the operand's own lowering.
     if !matches!(object, ast::ObjectRef::Related(_)) && !names_result(object, index) {
         return Ok(None);
     }
-    if single == plural {
+    if produced.single == plural {
         return Err(operand("result", "movement_cardinality"));
     }
     if cx.result_from.is_some_and(|prior| prior != index) {
         return Err(operand("result", "multiple_projections"));
     }
     cx.result_from = Some(index);
-    Ok(Some((
-        SetExpr::LiveResult {
+    let set = match produced.read {
+        Read::Live(zone) => SetExpr::LiveResult {
             step: 0,
             zone,
             filter: kir::Pred::default(),
         },
-        slot,
-    )))
+        Read::Recorded => SetExpr::Pool {
+            pool: Ref::StepResult {
+                step: 0,
+                role: kir::StepRole::Objects,
+            },
+        },
+    };
+    Ok(Some((set, produced.slot)))
 }
 
-/// The account resolved `object` to the objects the step lowered to
-/// instruction `index` affected.
+/// How a consumer reads a producing step's objects.
+#[derive(Clone, Copy)]
+enum Read {
+    /// The live successors in the move's public destination.
+    Live(kir::ResultZone),
+    /// The objects the step records, which stay the same objects.
+    Recorded,
+}
+
+/// A producing step: how its objects are read, whether exactly one object
+/// results, and the announced slot it acted on.
+struct Produced {
+    read: Read,
+    single: bool,
+    slot: Option<u32>,
+}
+
+impl Produced {
+    fn of(verb: &Verb) -> Option<Self> {
+        let one = |what: &SetExpr| matches!(what, SetExpr::One { .. });
+        let slot = |what: &SetExpr| match what {
+            SetExpr::One {
+                object: Ref::Target { slot },
+            } => Some(*slot),
+            _ => None,
+        };
+        let (read, what) = match verb {
+            // CR 401.2: one card from the top of one library.
+            Verb::ExileLibraryTop {
+                player,
+                amount,
+                until: None,
+            } => {
+                let single = matches!(player, PlayerExpr::Is { .. })
+                    && amount.as_fixed() == Some(&Quantity::from(1));
+                return Some(Self {
+                    read: Read::Live(kir::ResultZone::Exile),
+                    single,
+                    slot: None,
+                });
+            }
+            Verb::Move {
+                to: Destination::Exile,
+                what,
+            } => (Read::Live(kir::ResultZone::Exile), what),
+            Verb::Move {
+                to: Destination::Battlefield { .. },
+                what,
+            } => (Read::Live(kir::ResultZone::Battlefield), what),
+            // CR 111.1: the tokens the step created, however many a
+            // replacement made (CR 614.1).
+            Verb::CreateTokens { count, .. } => {
+                return Some(Self {
+                    read: Read::Recorded,
+                    single: count.as_fixed() == Some(&Quantity::from(1)),
+                    slot: None,
+                });
+            }
+            _ => return None,
+        };
+        Some(Self {
+            read,
+            single: one(what),
+            slot: slot(what),
+        })
+    }
+}
+
+/// A pronoun for recorded objects: "it" and a singular "that <noun>" name
+/// one; "them" and "those <noun>" name several.
+pub(crate) fn recorded_mention(object: &ast::ObjectRef) -> Option<bool> {
+    match object {
+        ast::ObjectRef::It(_) => Some(false),
+        ast::ObjectRef::Them(_) => Some(true),
+        ast::ObjectRef::That(mention) => Some(mention.plural.is_some()),
+        _ => None,
+    }
+}
+
+/// The account resolved `object` to the objects of the step lowered to
+/// instruction `index`.
 fn names_result(object: &ast::ObjectRef, index: usize) -> bool {
     use crate::resolution::vocabulary::{RefEntry, ResolvedRef, StepResultRole};
 
