@@ -306,10 +306,7 @@ fn cost_sacrifice(abilities: &[ast::Ability]) -> Option<Choice> {
             .map(move |(index, cost)| (block, index, cost, optional))
     });
     let (block, index, cost, optional) = terms.next()?;
-    if terms.next().is_some()
-        || optional
-        || !object_evidence::selects_sacrifice(Some(cost), None)
-    {
+    if terms.next().is_some() || optional || !object_evidence::selects_sacrifice(Some(cost), None) {
         return None;
     }
     Some(Choice {
@@ -4241,6 +4238,26 @@ mod tests {
         }
     }
 
+    /// CR 608.2h: a read of the creature a sacrifice took ("draw cards
+    /// equal to that creature's power") is proved; an instruction acting on
+    /// it ("destroy that creature") would need the object it became, so the
+    /// same mention rejects at `ref:moved`.
+    #[test]
+    fn a_moved_object_is_read_but_not_acted_on() {
+        const TWISTED_JUSTICE: &str = include_str!(
+            "../../../../tests/fixtures/cards/89c5dec1-cefe-4ce3-a9df-b5cb9fa73b35.json"
+        );
+        let read = first_ability(TWISTED_JUSTICE);
+        assert!(test_refs(read.clone(), false).is_ok());
+        let mut acted = read;
+        let that = acted["effects"][1]["steps"][0]["amount"]["of"].clone();
+        acted["effects"][1]["steps"][0] = json!({"effect": "destroy", "what": that});
+        let Err(Decline(reason)) = test_refs(acted, false) else {
+            panic!("an action on a moved object is proved");
+        };
+        assert_eq!(reason, "ref:moved");
+    }
+
     /// Negative neighbours: a pronoun after its object moved, an indirect
     /// target pronoun and an X no ability announces each reject the whole
     /// card, located at `account`. The witness crate's player
@@ -4248,10 +4265,6 @@ mod tests {
     #[test]
     fn whole_cards_with_unproved_references_reject_at_the_account() {
         let neighbours = [
-            (
-                "account:ref:moved",
-                frozen!("2244bef9-1e4e-44ed-9b27-810f04f9e611"),
-            ), // Entrapment Maneuver
             (
                 "account:printed:recipient:/effects/0/steps/1",
                 frozen!("860e744d-899c-43c7-84bb-d52c69d2f45a"),

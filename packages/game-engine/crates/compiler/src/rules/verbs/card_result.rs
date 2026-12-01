@@ -151,7 +151,10 @@ pub(super) fn step_result(
 /// instruction lowered just before, in the same block; any other referent
 /// is the operand's own lowering (`None`). Only a read reaches here: an
 /// action on the sacrificed object keeps the moved-object guard.
-pub(super) fn departed_result(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Option<Ref>, Failure> {
+pub(super) fn departed_result(
+    cx: &mut StepCx<'_>,
+    object: &ast::ObjectRef,
+) -> Result<Option<Ref>, Failure> {
     use crate::resolution::vocabulary::{RefEntry, ResolvedRef, StepResultRole};
 
     if recorded_mention(object) != Some(false) {

@@ -400,6 +400,56 @@ fn bound_variables_and_step_results_follow_lexical_scope() {
     }
 }
 
+/// CR 608.2h, 701.21a: an amount measures an earlier step's object only
+/// when that step is one player's sacrifice of one permanent; the spell's
+/// cost object only when its cost records exactly one (CR 601.2h, 118.8).
+#[test]
+fn measured_step_and_cost_objects_need_exactly_one_object() {
+    let you = PlayerExpr::you(Context::Spell);
+    let power = |object| Amount::StatOf {
+        object,
+        stat: Stat::Power,
+    };
+    let sacrifice = |player, count| {
+        Node::Do(Verb::Sacrifice {
+            player,
+            count,
+            filter: Pred::creatures(),
+            greatest_power: false,
+        })
+    };
+    let read = gain(
+        you.clone(),
+        power(Ref::StepResult {
+            step: 0,
+            role: StepRole::Objects,
+        }),
+    );
+    let targets = player_target();
+    let one = sacrifice(PlayerExpr::target(0), Some(Amount::fixed(1)));
+    assert!(check(&Node::Seq(vec![one, read.clone()]), &spell(&targets)).is_ok());
+    for producer in [
+        sacrifice(PlayerExpr::target(0), None),
+        sacrifice(PlayerExpr::EachOpponent, Some(Amount::fixed(1))),
+        sacrifice(PlayerExpr::target(0), Some(Amount::fixed(2))),
+    ] {
+        assert!(matches!(
+            check(&Node::Seq(vec![producer, read.clone()]), &spell(&targets)),
+            Err(KirError::Scope(_))
+        ));
+    }
+    let cost = gain(
+        you,
+        power(Ref::CostResult {
+            role: StepRole::Objects,
+        }),
+    );
+    assert!(matches!(check(&cost, &spell(&[])), Err(KirError::Scope(_))));
+    let mut paid = spell(&[]);
+    paid.single_cost_object = true;
+    assert!(check(&cost, &paid).is_ok());
+}
+
 #[test]
 fn control_checks_branches_bindings_payments_and_capabilities() {
     let you = PlayerExpr::you(Context::Spell);
