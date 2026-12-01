@@ -503,6 +503,21 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
         })
 }
 
+/// CR 608.2h: the atoms the facts reader answers for one object a resolving
+/// frame bound, as it is now or as it last existed; a controller reads only
+/// "you", an opponent or any player, as for the source. Last-known facts do
+/// not record combat (CR 506.4), so a combat status rejects.
+pub(crate) fn object_facts_pred(filter: &Pred) -> bool {
+    fn combat(filter: &Pred) -> bool {
+        filter.0.iter().any(|atom| match atom {
+            Atom::Attacking | Atom::Blocking => true,
+            Atom::AnyOf { alternatives } => alternatives.iter().any(combat),
+            _ => false,
+        })
+    }
+    !filter.0.is_empty() && !combat(filter) && facts_pred(filter, 0, Subject::Source)
+}
+
 /// CR 404.2: a graveyard card's types and subtypes.
 fn card_pred(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| match atom {

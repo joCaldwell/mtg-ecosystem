@@ -2277,10 +2277,12 @@ fn resolution_site_admits_through_its_scope() {
     }
 }
 
-/// CR 608.2h, 400.7: the kernel admits a resolving object read only for a
-/// graveyard-card target asked whether it is a creature card.
+/// CR 608.2h, 400.7: the kernel admits a resolving read of a permanent or
+/// graveyard-card target's facts, as it is now or as it last existed. Last-
+/// known facts record no combat status (CR 506.4), and a player target has
+/// no object facts, so both reject.
 #[test]
-fn resolving_object_reads_admit_only_graveyard_creature_cards() {
+fn resolving_object_reads_admit_permanent_and_graveyard_card_facts() {
     let program = |filter: Pred| Node::If {
         condition: Cond::Satisfies {
             object: Ref::Target { slot: 0 },
@@ -2289,34 +2291,40 @@ fn resolving_object_reads_admit_only_graveyard_creature_cards() {
         then: Box::new(gain(PlayerExpr::you(Context::Spell), Amount::fixed(1))),
         otherwise: None,
     };
-    let creature = || {
-        Pred(vec![Atom::Type {
-            kind: CardKind::Creature,
-        }])
-    };
-    let graveyard = [TargetSpec::new(
-        0,
-        "line:0:1",
-        TargetDomain::OwnGraveyardCard,
-    )];
-    let battlefield = [TargetSpec::new(
-        0,
-        "line:0:1",
-        TargetDomain::BattlefieldCreature,
-    )];
-    let requirements = check(&program(creature()), &spell(&graveyard)).unwrap();
-    assert_eq!(requirements.tiers, Tiers::EXECUTES);
-    assert!(matches!(
-        check(&program(creature()), &spell(&battlefield)),
-        Err(KirError::Unaudited(_))
-    ));
-    assert!(matches!(
-        check(
-            &program(Pred(vec![Atom::Type {
-                kind: CardKind::Artifact,
-            }])),
-            &spell(&graveyard)
+    let targets = |domain| [TargetSpec::new(0, "line:0:1", domain)];
+    let creature = Pred(vec![Atom::Type {
+        kind: CardKind::Creature,
+    }]);
+    let cheap = Pred(vec![Atom::ManaValue {
+        cmp: Cmp::AtMost,
+        value: Amount::fixed(3),
+    }]);
+    for (filter, domain) in [
+        (creature.clone(), TargetDomain::OwnGraveyardCard),
+        (creature.clone(), TargetDomain::BattlefieldPermanent),
+        (cheap.clone(), TargetDomain::CreatureOrPlaneswalker),
+    ] {
+        let requirements =
+            check(&program(filter.clone()), &spell(&targets(domain.clone()))).unwrap();
+        assert_eq!(requirements.tiers, Tiers::EXECUTES, "{filter:?} {domain:?}");
+    }
+    for (filter, domain) in [
+        (
+            Pred(vec![Atom::Attacking]),
+            TargetDomain::BattlefieldCreature,
         ),
-        Err(KirError::Unaudited(_))
-    ));
+        (
+            Pred(vec![Atom::AnyOf {
+                alternatives: vec![Pred(vec![Atom::Blocking]), cheap.clone()],
+            }]),
+            TargetDomain::BattlefieldCreature,
+        ),
+        (Pred::default(), TargetDomain::BattlefieldCreature),
+        (creature.clone(), TargetDomain::AnyPlayer),
+    ] {
+        assert!(
+            check(&program(filter.clone()), &spell(&targets(domain.clone()))).is_err(),
+            "{filter:?} {domain:?}"
+        );
+    }
 }

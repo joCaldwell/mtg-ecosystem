@@ -525,31 +525,45 @@ impl Walk<'_, '_, '_> {
                 query::matches_pred(&txn.object_facts(txn.current(*source)?), *player, filter)
                     == Tri::Yes,
             ),
-            // CR 400.7, 608.2h, 712.8a: a card in a graveyard has its
-            // physical front face. Read the bound incarnation even after
-            // the move rather than the successor on the battlefield/exile.
+            // CR 608.2h: the bound target incarnation (never its successor,
+            // CR 400.7), read as it is now while it exists, otherwise from
+            // the facts the step that moved it recorded just before the
+            // move. A card in a graveyard has its front face (CR 712.8a). An
+            // illegal or unchosen target is unsatisfied (CR 608.2b).
             (
                 CondCtx::Resolution { .. },
                 Cond::Satisfies {
                     object: Ref::Target { slot },
                     filter,
                 },
-            ) if filter.0.as_slice()
-                == [Atom::Type {
-                    kind: Kind::Creature,
-                }] =>
-            {
+            ) => {
                 let frame = txn.kernel_root()?;
                 let entry = txn.entry(frame.stack_id)?;
-                Some(
-                    frame.legal_targets.get(*slot as usize) == Some(&true)
-                        && txn
-                            .bound_object_target(entry, *slot as usize)
-                            .is_some_and(|id| {
-                                txn.copiable_definition(id)
-                                    .is_ok_and(|d| d.characteristics.has_type(Kind::Creature))
-                            }),
-                )
+                let you = self.ctx.you(txn)?;
+                match txn.bound_object_target(entry, *slot as usize) {
+                    Some(id) if frame.legal_targets.get(*slot as usize) == Some(&true) => {
+                        match txn.current(*id) {
+                            Ok(o) => Some(
+                                query::matches_pred(&txn.object_facts(o), you, filter) == Tri::Yes,
+                            ),
+                            Err(_) => {
+                                let facts = frame
+                                    .target_facts
+                                    .get(*slot as usize)
+                                    .and_then(Option::as_ref)
+                                    .and_then(|facts| facts.object())
+                                    .ok_or("missing last-known target")?;
+                                let facts = triggers::Frozen {
+                                    facts,
+                                    token: txn.state.rules.tokens.contains_key(&id.card),
+                                    live: false,
+                                };
+                                Some(query::matches_pred(&facts, you, filter) == Tri::Yes)
+                            }
+                        }
+                    }
+                    _ => Some(false),
+                }
             }
             _ => return Err("condition leaf has no reader at this site".into()),
         })
