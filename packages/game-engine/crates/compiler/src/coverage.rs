@@ -154,11 +154,12 @@ impl CoverageSelection {
         )
     }
 }
-/// Machine codes do not contain serde line/column numbers or expected-variant
-/// lists. Unknown discriminants retain their AST tag; other boundaries retain
-/// their compiler field path and a stable, punctuation-free detail.
+/// Machine codes omit printed block indices, serde line/column numbers and
+/// expected-variant lists. Unknown discriminants retain their AST tag; other
+/// boundaries retain their compiler field path and a punctuation-free detail.
 pub(crate) fn reason_code(path: &str, reason: &str, abilities: Option<&Value>) -> String {
     let reason = reason.split(" at line ").next().unwrap_or(reason);
+    let reason = reason.split(" at source block ").next().unwrap_or(reason);
     for prefix in ["unknown variant `", "unknown field `"] {
         if let Some(rest) = reason.strip_prefix(prefix)
             && let Some((value, _)) = rest.split_once('`')
@@ -225,8 +226,7 @@ pub(crate) fn reason_code(path: &str, reason: &str, abilities: Option<&Value>) -
     {
         return reason.into();
     }
-    let detail = reason.split(" at line ").next().unwrap_or(reason);
-    let slug = detail
+    let slug = reason
         .split(|c: char| !c.is_alphanumeric())
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
@@ -729,6 +729,14 @@ mod tests {
                 Some(&ast)
             ),
             "keyword:ward"
+        );
+        assert_eq!(
+            reason_code(
+                "composition",
+                "unsupported kernel operation: verb at source block 2",
+                None
+            ),
+            "composition:unsupported_kernel_operation_verb"
         );
         assert_eq!(escape_tsv("A\tB\nC\\D"), "A\\tB\\nC\\\\D");
     }

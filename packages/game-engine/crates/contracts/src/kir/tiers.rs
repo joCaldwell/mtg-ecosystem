@@ -11,7 +11,10 @@
 //! | [`ExecutionTier::Search`] | its hidden-information behavior is reviewed for the sampler | search |
 //! | [`ExecutionTier::Hosting`] | every decision it raises has source labels and a client control | hosting |
 use super::*;
-use crate::{ActivationCost, Capability, Definition, Instruction, SpellProgram, TriggerCondition};
+use crate::{
+    ActivationCost, Capability, Definition, FunctioningZone, Instruction, SpellProgram,
+    TriggerCondition,
+};
 
 mod executes;
 pub(super) use executes::{mana_production_supported, validate_resolution_targets};
@@ -291,12 +294,14 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
     let mut tiers = Tiers::ALL;
     let mut add = |p: &SpellProgram,
                    context: Context,
+                   source_zone: FunctioningZone,
                    event: Option<&TriggerCondition>,
                    announced_x: bool,
                    single_sacrifice_cost: bool|
      -> Result<(), KirError> {
         let env = Env {
             context,
+            source_zone,
             targets: &p.targets,
             event,
             // CR 107.3a, 602.2b: a spell or an activated ability announces
@@ -310,13 +315,21 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
         Ok(())
     };
     for p in d.spell_programs() {
-        add(p, Context::Spell, None, d.x_mana_cost, false)?;
+        add(
+            p,
+            Context::Spell,
+            FunctioningZone::Stack,
+            None,
+            d.x_mana_cost,
+            false,
+        )?;
     }
     for a in &d.activated {
         for p in a.programs() {
             add(
                 p,
                 Context::Activated,
+                a.functioning_zone,
                 None,
                 a.x_mana_cost,
                 matches!(a.cost, ActivationCost::SacrificePermanent { count: 1, .. }),
@@ -325,7 +338,14 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
     }
     for a in &d.triggered {
         for p in a.programs() {
-            add(p, Context::Triggered, Some(&a.condition), false, false)?;
+            add(
+                p,
+                Context::Triggered,
+                a.functioning_zone,
+                Some(&a.condition),
+                false,
+                false,
+            )?;
         }
     }
 
