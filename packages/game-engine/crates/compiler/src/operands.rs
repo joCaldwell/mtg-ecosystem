@@ -546,10 +546,6 @@ pub(crate) fn bind_target(
 pub(crate) struct Scope {
     pub(crate) player: PlayerBinding,
     pub(crate) event_is_source: bool,
-    /// CR 201.5, 700.7: the trigger condition names the source apart from its
-    /// event object ("a spell that targets this creature", "this creature
-    /// becomes blocked by a creature").
-    pub(crate) source_named: bool,
     pub(crate) floor: Floor,
 }
 
@@ -558,7 +554,6 @@ impl From<PlayerBinding> for Scope {
         Self {
             player,
             event_is_source: false,
-            source_named: false,
             floor: Floor::default(),
         }
     }

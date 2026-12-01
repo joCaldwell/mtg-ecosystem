@@ -49,9 +49,6 @@ pub(crate) struct StepCx<'a> {
     pub player_binding: PlayerBinding,
     /// CR 201.5, 700.7: the trigger's event object is the source itself.
     pub event_is_source: bool,
-    /// CR 201.5, 700.7: the trigger condition names the source apart from its
-    /// event object.
-    pub source_named: bool,
     /// CR 700.2: the current mode's first target and instruction.
     pub floor: Floor,
     /// CR 608.2c: the object performing this step ("this creature deals
@@ -827,7 +824,6 @@ pub(crate) fn append_spell_effects(
                 context,
                 player_binding,
                 event_is_source: scope.event_is_source,
-                source_named: scope.source_named,
                 floor: scope.floor,
                 subject: None,
                 source_block,
@@ -855,7 +851,6 @@ pub(crate) fn append_spell_effects(
                 slots: &mut *slots,
                 player_binding,
                 event_is_source: scope.event_is_source,
-                source_named: scope.source_named,
                 floor: scope.floor,
                 subject: None,
                 context,
@@ -978,7 +973,11 @@ pub(crate) fn append_spell_effects(
             if !reads(at..at + 1)
                 && let Some(instructions) = target_group::lower(&mut cx, s)?
             {
+                let one = instructions.len() == 1;
                 program.instructions.extend(instructions);
+                if one {
+                    crate::references::lowered(s, program.instructions.len() - 1);
+                }
                 at += 1;
                 continue;
             }
@@ -1083,8 +1082,10 @@ pub(crate) fn append_spell_effects(
             let result_from = cx.result_from;
             if let Some(from) = result_from {
                 card_result::join_instructions(program, from, instruction);
+                crate::references::joined(from);
             } else {
                 program.instructions.push(instruction);
+                crate::references::lowered(s, program.instructions.len() - 1);
             }
             at += 1;
         }
@@ -1490,7 +1491,6 @@ mod tests {
             slots: &mut slots,
             player_binding: PlayerBinding::Unbound,
             event_is_source: false,
-            source_named: false,
             floor: Floor::default(),
             subject: None,
             context: Context::Spell,

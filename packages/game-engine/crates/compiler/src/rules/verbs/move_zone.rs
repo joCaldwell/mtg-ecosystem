@@ -292,7 +292,6 @@ mod tests {
                 slots: &mut slots,
                 player_binding: PlayerBinding::Unbound,
                 event_is_source: false,
-                source_named: false,
                 floor: Default::default(),
                 subject: None,
                 context: Context::Spell,

@@ -70,26 +70,8 @@ pub(crate) fn trigger_scope(condition: &TriggerCondition) -> Scope {
                 object: Ref::Source,
             })
         });
-    // CR 201.5, 700.7: a source the condition names besides its event object
-    // ("a spell that targets this creature", "this creature becomes blocked
-    // by a creature") is a candidate for a later bare "it". "Another"
-    // excludes the source rather than naming it.
-    let named = |pred: &Pred| {
-        pred.0.contains(&Atom::Is {
-            object: Ref::Source,
-        })
-    };
-    let source_named = !event_is_source
-        && match condition.pattern() {
-            EventPattern::Cast { targets_source, .. } => *targets_source,
-            EventPattern::BlockingPair {
-                attacker: other, ..
-            } => named(other),
-            _ => false,
-        };
     Scope {
         event_is_source,
-        source_named,
         ..player.into()
     }
 }
