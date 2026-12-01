@@ -1378,7 +1378,8 @@ pub struct ManaAbility {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restriction: Option<ManaActivationRestriction>,
     /// CR 602.5, 605.3a: "Activate only if"; one
-    /// [`kir::ActivationCondition`] read as the activation begins.
+    /// [`kir::Cond`] read as the activation begins, admitted by
+    /// [`kir::check_cond`] at the activation site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition: Option<kir::Cond>,
     pub costs: PermanentActivationCosts,
@@ -1431,7 +1432,8 @@ pub struct ActivationRestriction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub times_each_turn: Option<u32>,
     /// CR 602.1b, 602.5: "Activate only if"; one
-    /// [`kir::ActivationCondition`] read as the activation begins.
+    /// [`kir::Cond`] read as the activation begins, admitted by
+    /// [`kir::check_cond`] at the activation site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition: Option<kir::Cond>,
 }
@@ -1544,8 +1546,8 @@ impl ActivatedAbility {
 }
 /// CR 603.2: an ordinary triggered ability's event, and the intervening
 /// "if" it checks when the event occurs and again as it resolves (CR 603.4).
-/// [`kir::check_event`] admits the pattern and [`kir::Intervening::of`] the
-/// condition.
+/// [`kir::check_event`] admits the pattern and [`kir::check_cond`] at the
+/// trigger site the condition.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum TriggerCondition {
