@@ -30,6 +30,8 @@ pub use mana::{mana_ability_tiers, mana_rider};
 #[derive(Clone, Copy, Debug)]
 pub struct Env<'a> {
     pub context: Context,
+    /// Where the source's ability functions, distinct from its stack entry (CR 113.6).
+    pub source_zone: FunctioningZone,
     /// The program's announced target occurrences (CR 601.2c).
     pub targets: &'a [TargetSpec],
     /// The event of a triggered ability (CR 603.2).
@@ -80,6 +82,13 @@ impl fmt::Display for KirError {
 impl From<KirError> for String {
     fn from(error: KirError) -> Self {
         error.to_string()
+    }
+}
+
+impl KirError {
+    /// Locate a failed check in its owning face's printed blocks.
+    pub fn at_source_block(&self, source_block: u32) -> String {
+        format!("{self} at source block {source_block}")
     }
 }
 
@@ -274,6 +283,7 @@ pub fn references_moved_object(instructions: &[Instruction], named: Ref) -> bool
 fn scan_env() -> Env<'static> {
     Env {
         context: Context::Spell,
+        source_zone: FunctioningZone::Stack,
         targets: &[],
         event: None,
         announced_x: false,
@@ -1839,6 +1849,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             child,
             &Env {
                 context: Context::Triggered,
+                source_zone: self.env.source_zone,
                 targets: &program.targets,
                 event: None,
                 announced_x: false,

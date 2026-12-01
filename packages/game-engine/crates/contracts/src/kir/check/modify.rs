@@ -117,10 +117,11 @@ impl Walk<'_, '_> {
     }
 
     fn audit_continuous_objects(&self, what: &SetExpr) -> Result<(), KirError> {
+        self.audit_continuous_source(what)?;
         match what {
             SetExpr::One {
                 object: Ref::Source,
-            } if self.env.context != Context::Spell => Ok(()),
+            } => Ok(()),
             SetExpr::One {
                 object: Ref::Target { slot },
             } if matches!(
@@ -142,6 +143,17 @@ impl Walk<'_, '_> {
             ),
             _ => unaudited("continuous effect objects"),
         }
+    }
+
+    fn audit_continuous_source(&self, what: &SetExpr) -> Result<(), KirError> {
+        // CR 113.6, 400.7, 611.2c: the executor captures battlefield
+        // incarnations. An ability's off-battlefield source requires a
+        // different capture, even if the card later enters the battlefield.
+        // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+        if *what == SetExpr::source() && self.env.source_zone != FunctioningZone::Battlefield {
+            return unaudited("continuous effect on a source outside the battlefield");
+        }
+        Ok(())
     }
 
     /// CR 615.1, 615.7, 611.2a: "prevent all [combat] damage that would be
@@ -255,6 +267,7 @@ impl Walk<'_, '_> {
         change: &Change,
         until: Until,
     ) -> Result<Tiers, KirError> {
+        self.audit_continuous_source(what)?;
         match (layer, change, until) {
             // CR 611.2c, 613.4c, 514.2: a fixed signed P/T modification of
             // the exact source, one announced creature or a board-wide set

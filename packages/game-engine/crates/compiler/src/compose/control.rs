@@ -1020,7 +1020,7 @@ pub(super) fn admitted(
     if peeled.is_plain() {
         return Ok(());
     }
-    for Instruction::Kernel { node, .. } in instructions {
+    for Instruction::Kernel { node, source_block } in instructions {
         if matches!(
             node,
             Node::Optional { .. }
@@ -1029,8 +1029,12 @@ pub(super) fn admitted(
                 | Node::If { .. }
                 | Node::Seq(_)
         ) {
-            kir::check(node, env)
-                .map_err(|e| unsupported("compose.control", format!("kir {e}")))?;
+            kir::check(node, env).map_err(|e| {
+                unsupported(
+                    "compose.control",
+                    format!("kir {}", e.at_source_block(*source_block)),
+                )
+            })?;
         }
     }
     Ok(())
