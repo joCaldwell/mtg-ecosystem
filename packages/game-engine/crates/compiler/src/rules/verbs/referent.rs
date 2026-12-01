@@ -43,7 +43,7 @@ pub(super) fn target_group(
     }
     let slots: Vec<u32> = (0..count as u32).collect();
     for &slot in &slots {
-        if !battlefield(cx.program.targets[slot as usize].domain) {
+        if !battlefield(&cx.program.targets[slot as usize].domain) {
             return Err(operand("object", "pronoun:nonpermanent_target"));
         }
         if kir::references_moved_object(
