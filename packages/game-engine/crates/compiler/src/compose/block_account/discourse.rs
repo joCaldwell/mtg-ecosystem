@@ -25,8 +25,11 @@
 //!    acted on are one entity, named as the latest object (CR 400.7); a
 //!    permanent's noun after a move off the battlefield reads the
 //!    permanent it was (CR 608.2h).
-//! 5. **Salience** ([`Tier`]). Within a tier, an instruction's operand
-//!    names its own sentence's object; any other tie is ambiguous.
+//! 5. **Salience** ([`Tier`]). A singular "it" whose own sentence mentions
+//!    exactly one object before it (a leading condition's source, then
+//!    earlier instructions) names that object over the tiers. Within a
+//!    tier, an instruction's operand names its own sentence's object; any
+//!    other tie is ambiguous.
 //! 6. **Liveness.** A pick an intervening move or new object leaves
 //!    unproved (CR 400.7, 608.2h) rejects.
 //!
@@ -643,6 +646,96 @@ impl Walker<'_> {
         })
     }
 
+    /// CR 608.2c: the one object an instruction's "it" has its own sentence
+    /// mention before it, in printed order: a leading condition's source
+    /// ("If this spell was kicked, it ..."; the AST marks a trailing one),
+    /// then each object the sentence's earlier instructions refer to.
+    /// `true` when the mention is the leading condition's. Players are not
+    /// objects; a condition's other reference, an object an earlier
+    /// instruction introduces, or two objects leave salience to the tiers.
+    fn sentence_mention(&self, anaphor: &Anaphor<'_>) -> Option<(ResolvedRef, bool)> {
+        let path = anaphor.path;
+        let sentence = sentence_of(path);
+        let instructions = format!("{sentence}/steps/");
+        if !anaphor.it || !path.starts_with(&instructions) {
+            return None;
+        }
+        let mut mentions: Vec<(ResolvedRef, bool)> = vec![];
+        let leading = self
+            .paths
+            .sentence(&sentence)
+            .is_some_and(|s| s.condition.is_some() && s.condition_position.is_none());
+        if leading {
+            let condition = format!("{sentence}/condition");
+            for object in &self.tree.objects {
+                let within = object
+                    .path
+                    .strip_prefix(&condition)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+                if !within {
+                    continue;
+                }
+                match object_evidence::reference(self.paths, &object.path) {
+                    // CR 201.5: "this spell"; a trigger about its source
+                    // names it as the event's object instead.
+                    Some(object_evidence::Reference::Source) if !self.source_event => {
+                        mentions.push((source(), true));
+                    }
+                    Some(_) => return None,
+                    None => {}
+                }
+            }
+        }
+        // An earlier instruction of the sentence; the anaphor's own
+        // instruction's subject is not its antecedent ("this enchantment
+        // deals 2 damage to it").
+        let index = |p: &str| {
+            p.strip_prefix(&instructions)
+                .and_then(|rest| rest.split('/').next())
+                .and_then(|i| i.parse::<usize>().ok())
+        };
+        let own = index(path)?;
+        let earlier = |p: &str| index(p).is_some_and(|i| i < own);
+        // An object an earlier instruction introduces ("search for a
+        // card", "create a token") is a mention no reference records.
+        let referenced = |at: &str| {
+            self.out
+                .iter()
+                .any(|entry| matches!(entry, RefEntry::Ref(_)) && entry_path(entry) == at)
+        };
+        if self
+            .named
+            .iter()
+            .any(|(_, at)| earlier(at) && !referenced(at))
+        {
+            return None;
+        }
+        for entry in &self.out {
+            let RefEntry::Ref(row) = entry else { continue };
+            let at = entry_path(entry);
+            if !earlier(at) {
+                continue;
+            }
+            let object = match row.r#ref.as_ref() {
+                ResolvedRef::Controller(_)
+                | ResolvedRef::EventPlayer(_)
+                | ResolvedRef::AnnouncedX(_) => false,
+                ResolvedRef::Target(target) => self
+                    .named
+                    .iter()
+                    .any(|(named, _)| *named == Named::Target(target.slot)),
+                _ => true,
+            };
+            if object && !mentions.iter().any(|(m, _)| m == row.r#ref.as_ref()) {
+                mentions.push((row.r#ref.as_ref().clone(), false));
+            }
+        }
+        match mentions.as_slice() {
+            [one] => Some(one.clone()),
+            _ => None,
+        }
+    }
+
     /// Stage 5: the one most salient candidate.
     fn salient(
         &self,
@@ -651,6 +744,34 @@ impl Walker<'_> {
         agreement: &Agreement,
     ) -> Proof<Referent> {
         let path = anaphor.path;
+        // CR 608.2c: "If this spell was kicked, it deals damage ...", "put a
+        // +1/+1 counter on that creature and it gains haste": "it" names the
+        // one object its own sentence mentioned before it, or what an
+        // instruction made of that object (stage 4), over objects only an
+        // earlier sentence names.
+        if agreement.found.is_empty()
+            && let Some((mention, condition)) = self.sentence_mention(anaphor)
+        {
+            let same = |c: &Referent| {
+                c.named.as_ref() == Ok(&mention)
+                    || c.produced_from
+                        .as_ref()
+                        .is_some_and(|(from, _)| from == &mention)
+            };
+            if candidates.iter().any(same) {
+                candidates.retain(same);
+            } else if condition {
+                // The leading condition's mention is accounted after the
+                // instructions it governs.
+                candidates = vec![Referent {
+                    named: Ok(mention),
+                    tier: Tier::Fallback,
+                    at: format!("{}/condition", sentence_of(path)),
+                    produced_from: None,
+                    near: true,
+                }];
+            }
+        }
         if candidates.iter().any(|c| c.tier != Tier::Fallback) {
             candidates.retain(|c| c.tier != Tier::Fallback);
         }
