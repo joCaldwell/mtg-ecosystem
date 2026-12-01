@@ -1373,7 +1373,8 @@ struct Walker<'a> {
     event_class: Option<ast::ObjectFilterCls>,
     /// The selections the block's sacrifices choose (CR 701.21a).
     sacrificed: Vec<String>,
-    /// The instructions of delayed triggers whose events have objects.
+    /// The instructions and intervening conditions of delayed triggers
+    /// whose events have objects.
     delayed_events: Vec<String>,
     /// The trigger names the creature blocking the source.
     blocked_by: bool,
@@ -1993,8 +1994,11 @@ impl<'a> Walker<'a> {
         // ability, with independent targets and bindings still unproved.
         if matches!(effect, Some(ast::Effect::CreateDelayedTrigger(_))) {
             let (before, slots) = (self.out.len(), self.slots.len());
+            // CR 603.4, 603.7c: its intervening "if" as much as its
+            // instructions may name its own event's object.
             if tree.filled(&format!("{path}/trigger/what")) {
                 self.delayed_events.push(format!("{path}/effects/"));
+                self.delayed_events.push(format!("{path}/condition/"));
             }
             self.object(index, you)?;
             let inner = format!("{path}/");
