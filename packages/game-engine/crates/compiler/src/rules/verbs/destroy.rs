@@ -137,6 +137,6 @@ fn source_combat_damage(filter: Option<&ast::PlayerFilter>) -> bool {
         && *role == ast::LitRecipient::Recipient
         && matches!(&**window, ast::PlayerFilterDamageHistoryWindow::During(during)
             if during.during == ast::PlayerFilterDamageHistoryWindowDuringDuring::ThisTurn)
-        && matches!(source.as_deref(), Some(ast::ObjectRef::This(source))
-            if source.noun == "creature")
+        // CR 510.2: combat damage the source dealt this turn, whatever it is now.
+        && source.as_deref().is_some_and(crate::references::names_source)
 }

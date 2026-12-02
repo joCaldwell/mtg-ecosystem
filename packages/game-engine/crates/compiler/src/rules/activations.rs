@@ -100,7 +100,6 @@ const ALL_COLORS: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G
 /// reject by name.
 pub(crate) fn lower_remove_counter_cost(
     cost: &ast::CostRemoveCounters,
-    is_self: &dyn Fn(&str) -> bool,
 ) -> Result<RemoveCounterCost, Failure> {
     let ast::CostRemoveCounters {
         counter,
@@ -127,7 +126,7 @@ pub(crate) fn lower_remove_counter_cost(
     }
     let source = match &**from {
         ast::ObjectRef::SelfObject(_) => true,
-        ast::ObjectRef::This(this) => is_self(&this.noun),
+        ast::ObjectRef::This(_) => crate::references::names_source(from),
         _ => false,
     };
     if source && count > 0 {
@@ -349,7 +348,7 @@ fn production(mana: &ast::ManaProduction) -> Result<ManaProduction, Failure> {
 /// CR 605.1a, 605.3b: an instruction after the AddMana step. The admitted
 /// rows read only the ability's source and controller: "[this] deals N
 /// damage to you" (CR 120.3a) and "you gain N life" (CR 119.3).
-fn rider(effect: &ast::Effect, is_self: &dyn Fn(&str) -> bool) -> Result<kir::Node, Failure> {
+fn rider(effect: &ast::Effect) -> Result<kir::Node, Failure> {
     let controller = || kir::Ref::controller(Context::Activated);
     let node = match effect {
         ast::Effect::Damage(_) | ast::Effect::Variant99(_) => {
@@ -370,7 +369,7 @@ fn rider(effect: &ast::Effect, is_self: &dyn Fn(&str) -> bool) -> Result<kir::No
                     excess_condition: None,
                 } = damage.as_ref()
                 && match source.as_ref() {
-                    ast::ObjectRef::This(this) => is_self(&this.noun),
+                    ast::ObjectRef::This(_) => crate::references::names_source(source),
                     ast::ObjectRef::SelfObject(_) => true,
                     _ => false,
                 }
@@ -720,7 +719,6 @@ pub(crate) fn lower_mana_ability(
     effects: &[ast::Sentence],
     restriction: Option<ManaActivationRestriction>,
     block: usize,
-    is_self: &dyn Fn(&str) -> bool,
     trigger: Option<u32>,
 ) -> Result<Option<ManaAbility>, Failure> {
     if !effects
@@ -782,11 +780,11 @@ pub(crate) fn lower_mana_ability(
             if matches!(step, ast::Effect::AddMana(_)) {
                 Err(unsupported("mana", "extra mana steps"))
             } else {
-                rider(step, is_self)
+                rider(step)
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let (costs, hybrid_mana, x) = crate::compose::costs::announced_terms(costs, is_self)?;
+    let (costs, hybrid_mana, x) = crate::compose::costs::announced_terms(costs)?;
     if x {
         return Err(unsupported("cost", "mana ability with X"));
     }

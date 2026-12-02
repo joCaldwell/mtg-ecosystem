@@ -484,13 +484,24 @@ fn lower_static_fixture(
     raw: &serde_json::Value,
     site: &StaticSite<'_>,
 ) -> Result<Vec<StaticAbility>, Failure> {
-    let effect = ast::StaticEffect::deserialize(raw)
+    ast::StaticEffect::deserialize(raw)
         .map_err(|error| unsupported("static", error.to_string()))?;
-    lower_static(&effect, site)
+    sourced_static(raw, |effect| lower_static(effect, site))
 }
 
 fn read_characteristic_pt(raw: &serde_json::Value) -> Option<Result<StaticAbility, Failure>> {
-    characteristic_pt(&ast::StaticEffect::deserialize(raw).unwrap())
+    sourced_static(raw, characteristic_pt)
+}
+
+/// Read `raw` as one static ability's effect, with the account's source
+/// answer installed (`references::source_fragment`).
+fn sourced_static<R>(raw: &serde_json::Value, read: impl FnOnce(&ast::StaticEffect) -> R) -> R {
+    let (ability, _source) =
+        crate::references::source_fragment(json!({"kind": "static", "effect": raw}));
+    let ast::Ability::Static(ability) = &ability else {
+        unreachable!("a static ability");
+    };
+    read(&ability.effect)
 }
 
 #[test]

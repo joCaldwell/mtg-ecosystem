@@ -62,7 +62,6 @@ pub(super) fn missing_machinery(name: &str) -> Option<&'static str> {
 /// CR 614.1a, 702.146b: the face's own replacement redirects its move
 /// to any graveyard. The block must refer to the affected object.
 pub(super) fn graveyard_redirect(
-    card: &Card<'_>,
     effect: &ast::StaticEffect,
     text: &str,
 ) -> Option<Result<StaticAbility, Failure>> {
@@ -94,7 +93,7 @@ pub(super) fn graveyard_redirect(
             ast::ObjectRef::This(source) => {
                 (reference == "~"
                     || reference.eq_ignore_ascii_case(&format!("this {}", source.noun)))
-                    && (card.is_self(&source.noun) || card.names_own_subtype(&source.noun))
+                    && crate::references::names_source(&event.what)
             }
             _ => false,
         };
@@ -871,13 +870,12 @@ pub(super) fn crew(
 
 // CR 702.6a: the implicit target and timing belong to the equip activation.
 pub(super) fn equip(
-    card: &Card<'_>,
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
 ) -> Result<ActivatedAbility, Failure> {
     let filter = equip_filter(keyword, text)?;
-    let cost = costs::lower(card, keyword.cost.as_deref().unwrap_or_default())?;
+    let cost = costs::lower(keyword.cost.as_deref().unwrap_or_default())?;
     let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
     program
         .targets
