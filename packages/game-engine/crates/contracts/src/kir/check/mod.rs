@@ -281,30 +281,10 @@ pub fn target_slots(node: &Node) -> BTreeSet<u32> {
 /// when the scan could not inspect an operand, so a guard has no proof of
 /// what the node reads.
 pub fn step_reads(node: &Node) -> Option<BTreeSet<u32>> {
-    reads(node).map(|reads| reads.steps)
-}
-
-/// What a node reads: every reference it names and every step index
-/// ([`step_reads`]), nested ones included.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Reads {
-    pub refs: BTreeSet<Ref>,
-    pub steps: BTreeSet<u32>,
-}
-
-impl Reads {
-    /// Whether `self` names nothing `other` does not.
-    pub fn within(&self, other: &Reads) -> bool {
-        self.refs.is_subset(&other.refs) && self.steps.is_subset(&other.steps)
-    }
-}
-
-/// [`Reads`] of `node`; `None` when the scan could not inspect an operand.
-pub fn reads(node: &Node) -> Option<Reads> {
     let env = scan_env();
     let mut walk = Walk::scan(&env, None);
     walk.node(node, false).ok()?;
-    Some(walk.reads)
+    Some(walk.step_reads)
 }
 
 /// Whether a program can distinguish the subjects of a grouped trigger
@@ -360,8 +340,8 @@ struct Walk<'a, 'e> {
     scan: bool,
     /// When scanning event subjects, whether any reference was found.
     event_subject: Option<bool>,
-    /// When scanning, every reference and step index read ([`reads`]).
-    reads: Reads,
+    /// When scanning, every step index read ([`step_reads`]).
+    step_reads: BTreeSet<u32>,
     /// Variables bound by enclosing `ForEach`/`Choose` nodes, with their kind.
     bound: Vec<(u32, RefKind)>,
     /// Completed steps of the innermost enclosing `Seq`.
@@ -444,7 +424,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             steps: Vec::new(),
             decisions: Vec::new(),
             direct_sequence_member: false,
-            reads: Reads::default(),
+            step_reads: BTreeSet::new(),
             out: DerivedRequirements::default(),
         }
     }
@@ -458,7 +438,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             steps: Vec::new(),
             decisions: Vec::new(),
             direct_sequence_member: false,
-            reads: Reads::default(),
+            step_reads: BTreeSet::new(),
             out: DerivedRequirements::default(),
         }
     }
@@ -493,13 +473,12 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     fn reference(&mut self, reference: &Ref) -> Result<RefKind, KirError> {
         if self.scan {
-            self.reads.refs.insert(*reference);
             match reference {
                 Ref::Target { slot } => {
                     self.out.target_slots.insert(*slot);
                 }
                 Ref::StepResult { step, .. } => {
-                    self.reads.steps.insert(*step);
+                    self.step_reads.insert(*step);
                 }
                 Ref::EventObject { .. } | Ref::EventPlayer { .. } => {
                     if let Some(found) = &mut self.event_subject {
@@ -1226,7 +1205,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             // CR 118.12: [`super::check_cond`] asks the scope for the step.
             Cond::Decision { step, .. } => {
                 if self.scan {
-                    self.reads.steps.insert(*step);
+                    self.step_reads.insert(*step);
                 }
                 Ok(())
             }
@@ -2052,7 +2031,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             Node::Reflexive { when, program } => {
                 if self.scan {
                     if let ReflexiveWhen::Moved { step, .. } = when {
-                        self.reads.steps.insert(*step);
+                        self.step_reads.insert(*step);
                     }
                     if self.event_subject.is_some() {
                         self.program(program)?;

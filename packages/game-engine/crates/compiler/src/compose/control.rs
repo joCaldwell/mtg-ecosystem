@@ -22,8 +22,9 @@
 //!   the next sentence.
 //!   A controller's optional sacrifice of one creature uses the same route.
 //! * CR 614.15: a typed "instead" alternative to one step, announcing and
-//!   binding nothing the step does not, is one [`Node::If`] with both
-//!   branches; no later step reads either (`self_replacement_read`).
+//!   binding nothing the step does not by the block account's answer for
+//!   each reference, is one [`Node::If`] with both branches; no later step
+//!   reads either (`self_replacement_read`).
 //! * CR 608.2c: typed "if"/"unless" is [`Node::If`] over a condition the
 //!   continuation evaluates on resolution: counts of permanents a player
 //!   controls (CR 109.5), exact turn history for graveyard casts and
@@ -42,6 +43,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use kir::{Cmp, Cond, Node, Ref, ResolutionCost};
+use resolution::vocabulary::{RefEntry, ResolvedRef};
 
 fn reject<T>(detail: &str) -> Result<T, Failure> {
     Err(unsupported("compose.control", detail))
@@ -516,6 +518,42 @@ fn instead(
     Ok((original, alternatives))
 }
 
+/// CR 601.2c, 608.2c, 614.15: whether every referent the account answers
+/// for the alternatives of the self-replacement at `base` is one the
+/// original names too, so the alternative announces and binds nothing new.
+/// The source, a controller, an attached host and the trigger event's
+/// object or player are fixed by the block. A target, step result, bound
+/// value, linked result or announced X must be the original's own, and no
+/// alternative names a result of either branch: only one of them happens,
+/// and a branch of several steps numbers its own (`wrap_renumbers_reads`).
+/// An evaluated selection is chosen as the alternative resolves.
+fn names_only_the_originals(refs: &[RefEntry], base: &str) -> bool {
+    let named = |prefix: String| {
+        refs.iter()
+            .filter(move |entry| resolution::entry_path(entry).starts_with(&prefix))
+            .filter_map(|entry| match entry {
+                RefEntry::Ref(row) => Some(row.r#ref.as_ref()),
+                RefEntry::Derived(row) => Some(row.derived.of.as_ref()),
+                RefEntry::Evaluated(_) => None,
+            })
+    };
+    let original: Vec<&ResolvedRef> = named(format!("{base}/original/")).collect();
+    let inside = format!("{base}/");
+    named(format!("{base}/instead/")).all(|referent| match referent {
+        ResolvedRef::Source(_)
+        | ResolvedRef::Controller(_)
+        | ResolvedRef::AttachedTo(_)
+        | ResolvedRef::EventObject(_)
+        | ResolvedRef::EventPlayer(_) => true,
+        ResolvedRef::StepResult(result) if result.step.starts_with(&inside) => false,
+        ResolvedRef::Target(_)
+        | ResolvedRef::StepResult(_)
+        | ResolvedRef::BoundVar(_)
+        | ResolvedRef::LinkedResult(_)
+        | ResolvedRef::AnnouncedX(_) => original.contains(&referent),
+    })
+}
+
 /// What lowering a block's peeled control needs from its block.
 pub(super) struct Site<'a> {
     pub resolution: &'a resolution::Resolution,
@@ -575,12 +613,12 @@ impl Site<'_> {
                 return reject("self_replacement_instructions");
             }
             // CR 608.2c, 614.15: the alternative acts on what the original
-            // would have: every reference and step it reads, the original
-            // reads too, so it announces and binds nothing new.
-            let (Some(x), Some(y)) = (kir::reads(&original), kir::reads(&replacement)) else {
-                return reject("self_replacement_binding");
-            };
-            if !y.within(&x) {
+            // would have; the account answers what each of its references
+            // names.
+            let base = path
+                .strip_suffix("/condition")
+                .ok_or_else(|| invalid("compose.control", "self-replacement path"))?;
+            if !names_only_the_originals(self.resolution.block_refs(self.index)?, base) {
                 return reject("self_replacement_binding");
             }
             return Ok(Node::If {
@@ -1870,11 +1908,93 @@ mod tests {
         assert_eq!(failure.reason, "wrap_splits_instruction");
     }
 
-    /// CR 614.15, 608.2c: an alternative names only what its original
-    /// binds (`self_replacement_binding`), and since only one of them
-    /// happens, no later step reads either (`self_replacement_read`).
+    /// CR 601.2c, 608.2c, 614.15: the account's answer for each of the
+    /// alternative's references is a referent fixed by the block or one
+    /// the original names, never a result of either branch.
     #[test]
-    fn instead_alternatives_bind_nothing_new_and_are_never_read() {
+    fn an_alternative_names_only_the_originals_referents() {
+        use resolution::vocabulary::{
+            LitSelection, PlayerRelation, RefEntryDerived, RefEntryDerivedDerived,
+            RefEntryEvaluated, RefEntryRef, ResolvedRefSource, ResolvedRefStepResult,
+            ResolvedRefTarget, StepResultRole,
+        };
+        let base = "/effects/0/steps/1";
+        let row = |at: &str, referent: ResolvedRef| {
+            RefEntry::Ref(Box::new(RefEntryRef {
+                path: format!("{base}/{at}"),
+                scope: None,
+                r#ref: Box::new(referent),
+            }))
+        };
+        let target = |slot| ResolvedRef::Target(Box::new(ResolvedRefTarget { slot }));
+        let result = |step: &str| {
+            ResolvedRef::StepResult(Box::new(ResolvedRefStepResult {
+                step: step.into(),
+                role: StepResultRole::Objects,
+            }))
+        };
+        let owner = |at: &str, of| {
+            RefEntry::Derived(Box::new(RefEntryDerived {
+                path: format!("{base}/{at}"),
+                scope: None,
+                derived: Box::new(RefEntryDerivedDerived {
+                    relation: PlayerRelation::Owner,
+                    of: Box::new(of),
+                }),
+            }))
+        };
+        let source = || ResolvedRef::Source(Box::new(ResolvedRefSource {}));
+        let earlier = "/effects/0/steps/0";
+        let original = vec![
+            row("original/what", target(0)),
+            row("original/source", source()),
+            row("original/to", result(earlier)),
+        ];
+        let with = |extra: Vec<RefEntry>| {
+            let mut refs = original.clone();
+            refs.extend(extra);
+            names_only_the_originals(&refs, base)
+        };
+        // Dark Temper: "the creature" is the original's target.
+        assert!(with(vec![row("instead/0/what", target(0))]));
+        // The source, an evaluated selection and an earlier step's result
+        // the original names too announce and bind nothing new.
+        assert!(with(vec![
+            row("instead/0/what", source()),
+            RefEntry::Evaluated(Box::new(RefEntryEvaluated {
+                path: format!("{base}/instead/1/what"),
+                scope: None,
+                evaluated: LitSelection::Selection,
+            })),
+            row("instead/1/to", result(earlier)),
+        ]));
+        // Bloodchief's Thirst: a target the original does not announce,
+        // directly or as a derived owner.
+        assert!(!with(vec![row("instead/0/what", target(1))]));
+        assert!(!with(vec![owner("instead/0/to", target(1))]));
+        // A step result the original does not read.
+        assert!(!with(vec![row(
+            "instead/0/what",
+            result("/effects/0/steps/2")
+        )]));
+        // A result of either branch, even one the original reads itself.
+        let mut refs = original.clone();
+        refs.push(row(
+            "original/1/what",
+            result(&format!("{base}/original/0")),
+        ));
+        refs.push(row("instead/0/what", result(&format!("{base}/original/0"))));
+        assert!(!names_only_the_originals(&refs, base));
+        // A row of another step is not the alternative's.
+        let mut refs = original.clone();
+        refs.push(row("condition/what", target(1)));
+        assert!(names_only_the_originals(&refs, base));
+    }
+
+    /// CR 614.15, 608.2c: since only one alternative happens, no later
+    /// step reads either (`self_replacement_read`).
+    #[test]
+    fn instead_alternatives_are_never_read() {
         let you = PlayerExpr::you(Context::Spell);
         let gain = |player: PlayerExpr, n: i64| {
             Node::Do(kir::Verb::GainLife {
@@ -1896,11 +2016,6 @@ mod tests {
         let instead = || Kind::Instead {
             path: "/effects/0/condition".into(),
         };
-        // The alternative names a target the original does not.
-        let block = vec![gain(you.clone(), 1), gain(PlayerExpr::target(0), 3)];
-        let prefix = |k: usize| block[..k].to_vec();
-        let failure = wrap_kind(instead(), block.clone(), prefix, 0, 2).unwrap_err();
-        assert_eq!(failure.reason, "self_replacement_binding");
         // A later step of the joined sequence reads the original or the
         // alternative.
         for step in [0, 1] {
