@@ -4639,3 +4639,78 @@ fn composite_commander_sources_keep_located_admission_rejections() {
         assert_eq!(failure.reason, reason);
     }
 }
+
+// CAP-10 2a (CR 608.2c-d, 205.2a, 110.4): a resolution choice of a value.
+const CREEPING_RENAISSANCE: &str =
+    include_str!("../../../../tests/fixtures/cards/e2375f13-fd45-4087-abd1-c884acc6c736.json");
+const WORLD_QUELLER: &str =
+    include_str!("../../../../tests/fixtures/cards/2ac27b74-aa44-412d-8099-ace5009628f0.json");
+
+#[test]
+fn value_choice_binds_exactly_the_reader_of_the_chosen_type() {
+    use kir::{CardTypeName, ChoiceDomain, Node, ValueDomain};
+    let chooses = |node: &Node, among: &[CardTypeName]| match node {
+        Node::Choose {
+            var,
+            chooser,
+            domain:
+                ChoiceDomain::Value {
+                    kind: ValueDomain::CardType { among: offered },
+                },
+            body,
+        } => {
+            assert!(chooser.is_you());
+            assert_eq!(offered.as_slice(), among);
+            // The body reads this choice's value and no other (CR 608.2c).
+            serde_json::to_string(body)
+                .unwrap()
+                .contains(&format!(r#"{{"atom":"chosen_value","var":{var}}}"#))
+        }
+        other => panic!("{other:?}"),
+    };
+    // "Choose a permanent type. Return all cards of the chosen type ..."
+    let renaissance = composed(CREEPING_RENAISSANCE);
+    let spell = renaissance.spell.as_ref().unwrap();
+    let [Instruction::Kernel { node, .. }] = spell.instructions.as_slice() else {
+        panic!("{spell:?}");
+    };
+    assert!(chooses(node, &CardTypeName::PERMANENT));
+    // "You may choose a card type. If you do, each player sacrifices ..."
+    let queller = composed(WORLD_QUELLER);
+    let Node::Optional { chooser, node } = only_node(&queller.triggered[0].program) else {
+        panic!("{:?}", queller.triggered[0].program);
+    };
+    assert!(chooser.is_you());
+    assert!(chooses(node, &CardTypeName::ALL));
+    for definition in [&renaissance, &queller] {
+        executes_only(definition);
+    }
+}
+
+#[test]
+fn value_choice_without_its_reader_or_printed_choice_rejects() {
+    fn steps(row: &mut serde_json::Value, block: usize) -> &mut serde_json::Value {
+        &mut row["faces"][0]["result"]["abilities"][0]["effects"][block]["steps"][0]
+    }
+    let unread = |raw| {
+        changed(raw, |row| {
+            let what = &mut steps(row, 1)["what"]["filter"];
+            what.as_object_mut().unwrap().remove("chosenType");
+        })
+    };
+    for (raw, expected) in [
+        // A choice no later step reads is not performed (CR 608.2c).
+        (unread(CREEPING_RENAISSANCE), "verb:choose-value:unlowered"),
+        (unread(WORLD_QUELLER), "verb:choose-value:unlowered"),
+        // A printed "may" with a mandatory AST choice leaves "If you do"
+        // linked to no decision (CR 608.2d).
+        (
+            changed(WORLD_QUELLER, |row| {
+                steps(row, 0).as_object_mut().unwrap().remove("optional");
+            }),
+            "account:account_decision_unlinked",
+        ),
+    ] {
+        assert_eq!(rejection(&raw), expected);
+    }
+}

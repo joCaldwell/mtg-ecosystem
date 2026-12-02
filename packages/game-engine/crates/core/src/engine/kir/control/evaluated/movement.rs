@@ -138,7 +138,10 @@ impl RulesTxn {
             SetExpr::Matching {
                 zone: zone @ ZoneExpr::Graveyards,
                 filter,
-            } => self.kernel_set(frame, zone, filter)?.0,
+            } => {
+                self.kernel_set(frame, zone, &super::super::bound_values(task, filter)?)?
+                    .0
+            }
             SetExpr::Matching {
                 zone:
                     ZoneExpr::Graveyard {
@@ -153,8 +156,12 @@ impl RulesTxn {
                 if !self.is_live(owner) {
                     return Ok(Resolved::Absent(AbsentReason::DepartedPlayer));
                 }
-                self.kernel_set(frame, &ZoneExpr::Graveyards, filter)?
-                    .0
+                self.kernel_set(
+                    frame,
+                    &ZoneExpr::Graveyards,
+                    &super::super::bound_values(task, filter)?,
+                )?
+                .0
                     .into_iter()
                     .filter(|id| {
                         self.current(*id)

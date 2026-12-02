@@ -1053,7 +1053,11 @@ impl RulesTxn {
                 let count = if matches!(zone, ZoneExpr::Hand { .. }) {
                     self.player_hand_count(owner)
                 } else {
-                    self.count_graveyard(owner, self.entry(frame.stack_id)?.controller, filter)
+                    self.count_graveyard(
+                        owner,
+                        self.entry(frame.stack_id)?.controller,
+                        &super::bound_values(task, filter)?,
+                    )
                 };
                 Quantity::from(i64::try_from(count).map_err(|_| "zone count exceeds object limit")?)
             }

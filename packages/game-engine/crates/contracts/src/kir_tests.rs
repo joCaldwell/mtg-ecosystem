@@ -1013,7 +1013,7 @@ fn graveyard_control_sets_reject_battlefield_predicates() {
                 var: 0,
                 chooser: you.clone(),
                 domain: ChoiceDomain::Objects {
-                    set: set,
+                    set,
                     minimum: amount.clone(),
                     maximum: amount,
                 },
