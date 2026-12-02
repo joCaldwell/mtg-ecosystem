@@ -275,10 +275,13 @@ fn instruction_start(words: &[&str]) -> usize {
         &words[lead..],
         ["if" | "unless" | "for" | "at" | "when" | "whenever", ..]
     ) {
-        words[lead..]
+        let start = words[lead..]
             .iter()
             .position(|word| *word == ",")
-            .map_or(lead, |at| lead + at + 1)
+            .map_or(lead, |at| lead + at + 1);
+        // CR 614.15: a self-replacement's "instead" announces the
+        // alternative and governs no recipient or count.
+        start + usize::from(words.get(start) == Some(&"instead"))
     } else {
         lead
     }

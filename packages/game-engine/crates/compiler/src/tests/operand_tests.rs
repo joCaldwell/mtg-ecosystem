@@ -496,8 +496,9 @@ fn read_characteristic_pt(raw: &serde_json::Value) -> Option<Result<StaticAbilit
 /// Read `raw` as one static ability's effect, with the account's source
 /// answer installed (`references::source_fragment`).
 fn sourced_static<R>(raw: &serde_json::Value, read: impl FnOnce(&ast::StaticEffect) -> R) -> R {
-    let (ability, _source) =
+    let (ability, refs) =
         crate::references::source_fragment(json!({"kind": "static", "effect": raw}));
+    let _source = crate::references::install(&ability, &refs);
     let ast::Ability::Static(ability) = &ability else {
         unreachable!("a static ability");
     };

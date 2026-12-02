@@ -268,6 +268,8 @@ export type HistoryEvent =
       to: HistoryZone;
     }
   | {
+      candidate?: boolean;
+      counterpart?: Pred | null;
       defender: HistoryPlayer | null;
       event: "combat_declaration";
       participant: Pred;

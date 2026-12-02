@@ -377,15 +377,16 @@ fn a_sacrificed_trigger_source_still_counters_the_cast_spell() {
 
 /// Negative neighbours of the disjoint-referent rule, each still located:
 /// - Grave Peril and Flame-Kin War Scout pass the account (the sacrificed
-///   source is not "that creature"), but destroy and damage on the event's
-///   object stop at their own lowering codes, which are not this rule's.
+///   source is not "that creature"), and the destroy and damage bind the
+///   event's object; both stop at their "sacrifice [source]. If you do"
+///   payment, which is not this rule's.
 /// - Olivia's "it gains haste" names "that creature", the entered creature,
 ///   which the same sentence mentions first; the card stops at its "discard
 ///   a card" offer instead.
 #[test]
 fn actions_after_a_disjoint_move_outside_this_rule_stay_located() {
     for (raw, path, reason) in [
-        (GRAVE_PERIL, "operand", "operand:target:ref_that"),
+        (GRAVE_PERIL, "compose.control", "payment_sacrifice"),
         (FLAME_KIN_WAR_SCOUT, "compose.control", "payment_sacrifice"),
         (
             OLIVIA_MOBILIZED_FOR_WAR,

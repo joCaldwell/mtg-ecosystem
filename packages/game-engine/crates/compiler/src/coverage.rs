@@ -724,6 +724,45 @@ mod tests {
         );
         assert_eq!(escape_tsv("A\tB\nC\\D"), "A\\tB\\nC\\\\D");
     }
+
+    /// `catalog coverage` and `catalog build-ir` both judge a row with
+    /// [`assess_record`]. The reference table answers by node identity, so
+    /// a row's result must not depend on what the process lowered or freed
+    /// before: Eater of the Dead, lowered with allocator churn and other
+    /// rows between, reports one code each time.
+    #[test]
+    fn a_row_lowers_the_same_whatever_lowered_before() {
+        const EATER_OF_THE_DEAD: &str =
+            include_str!("../../../tests/fixtures/cards/3c414ace-fd04-4fac-9379-24f5910f20e4.json");
+        const OTHERS: [&str; 2] = [
+            include_str!("../../../tests/fixtures/cards/5996b1d0-7fe3-4fec-8730-9db901d887b1.json"),
+            include_str!("../../../tests/fixtures/cards/6aa96a6e-9a88-4662-aa26-b4c16c0ef650.json"),
+        ];
+        let archive = mtg_contracts::accepted_manifest(crate::tests::CURRENT).unwrap();
+        let assess = |raw: &str| {
+            let row = crate::ingest::verify_current_fixture(archive, raw).unwrap();
+            match assess_record(archive, &row) {
+                RecordAssessment::Definition(_) => "lowered".to_owned(),
+                RecordAssessment::Gap { reason, .. } => reason,
+            }
+        };
+        let first = assess(EATER_OF_THE_DEAD);
+        for round in 0..16usize {
+            let churn: Vec<Vec<u8>> = (0..64).map(|size| vec![0; 8 * (size + round)]).collect();
+            for other in OTHERS {
+                assess(other);
+            }
+            drop(churn);
+            assert_eq!(assess(EATER_OF_THE_DEAD), first, "round {round}");
+        }
+        // "If this creature is tapped" reads the installed condition node,
+        // the account's source; the checker then rejects the resolving
+        // condition's object read.
+        assert_eq!(
+            first,
+            "compose.control:kir_unsupported_kernel_operation_resolving_condition_object"
+        );
+    }
 }
 
 // `src/blocker_probe.rs`: the repository ignores `coverage/` directories.

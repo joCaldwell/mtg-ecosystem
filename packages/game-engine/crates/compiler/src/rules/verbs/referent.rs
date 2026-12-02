@@ -109,6 +109,20 @@ pub(super) fn permanent(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref,
     Ok(resolved)
 }
 
+/// CR 608.2c: the one permanent a pronoun ("it", "that <noun>") names, for
+/// a step that acts on it ([`permanent`]); `None` for any other operand.
+pub(super) fn pronoun(
+    cx: &StepCx<'_>,
+    object: &ast::ObjectRef,
+) -> Result<Option<SetExpr>, Failure> {
+    match object {
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => Ok(Some(SetExpr::One {
+            object: permanent(cx, object)?,
+        })),
+        _ => Ok(None),
+    }
+}
+
 /// CR 400.7e: a trigger for an object moving from the battlefield to a
 /// public zone finds the new object it became there. A move of the event
 /// object (the source included) acts on that successor, when the event
