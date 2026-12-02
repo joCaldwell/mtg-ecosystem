@@ -230,3 +230,42 @@ fn cor8_creature_or_vehicle_target() {
     assert_eq!(g.current(vehicle).unwrap().plus_one_counters, 1.into());
     checked(&g);
 }
+
+const HELIOD: &str = record!("63e596a2-9126-4af6-8782-c38687d664ad");
+const SACRED_NECTAR: &str = record!("30870ee5-6ad7-48a9-983e-d3b018f2344f");
+
+/// Heliod, Sun-Crowned: "Whenever you gain life, put a +1/+1 counter on
+/// target creature or enchantment you control." Proper Burial can never
+/// be a creature; it keeps the counter (CR 122.1, 208.3), and restore
+/// admits it.
+#[test]
+fn cor8_counter_on_a_never_creature_enchantment() {
+    let mut g = Game::new(
+        board(&[HELIOD, SACRED_NECTAR, PROPER_BURIAL])
+            .permanent_or_hand("Heliod, Sun-Crowned", 0, 0, false) // 0
+            .permanent_or_hand("Proper Burial", 0, 0, false) // 1
+            .permanent_or_hand("Sacred Nectar", 0, 0, true) // 2
+            .permanent_or_hand("Plains", 0, 0, false) // 3
+            .permanent_or_hand("Plains", 0, 0, false) // 4
+            .libraries("Island", 8)
+            .prepare(),
+    );
+    let burial = Driver::object(&g, 1);
+    assert!(!g.characteristics(Driver::object(&g, 0)).unwrap().has_type(CardKind::Creature));
+    Driver::cast(&mut g, CardId(2));
+    Driver::pay(&mut g, &[3, 4]);
+    for _ in 0..24 {
+        let d = Driver::request(&mut g, u64::MAX);
+        match d.reason {
+            Reason::Targets { .. } => {
+                g.respond(d.player, d.id, d.pick_one(&Candidate::Object { object: burial }).unwrap()).unwrap();
+            }
+            Reason::Priority if g.state.rules.stack.is_empty() => break,
+            Reason::Priority => Driver::pass(&mut g),
+            ref other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(g.current(burial).unwrap().plus_one_counters, 1.into());
+    assert_eq!(g.characteristics(burial).unwrap().power, None);
+    checked(&g);
+}
