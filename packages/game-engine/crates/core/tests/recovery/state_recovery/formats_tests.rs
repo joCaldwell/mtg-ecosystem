@@ -30,11 +30,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "8f8359d9bf63d8614759835bbe509f803c4e3543f9766fc5585b619a1ef7c820",
+    "72419b5dd057af77a9769ca0cfa13104e905ac9d973dd7c36e6786b7d6f69613",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "9f60e8ac334c80ad22eb0876c1b2bca2517867f69a1bf21686653e4f58a5e14d",
+    "30aa5a51b268bb4e403c141ee576155eeaa5345629771c75f11a42ffd04e9feb",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -42,22 +42,27 @@ const WORK_PIN: (u32, &str) = (
 );
 const CAPTURE_PIN: (u32, &str) = (
     3,
-    "9d6c197bb2c0d7008571e4ce700babe35a5e892b198ec504697259efe32c1e4f",
+    "3366c46f6ba3fc0fc930c0ecd3854dd5789effd34b17204a570af72b5772ed1a",
 );
 
 #[test]
 fn capture_shape_fingerprint_is_pinned_to_capture_version() {
-    let wire = crate::search_work::search::shared_history_tests::format_projection_capture();
-    let mut value: Value = serde_json::from_str(&wire).unwrap();
-    let battlefield = value["projection"]["battlefield"].as_object_mut().unwrap();
-    // Opaque handles index the supplemental root facts.
-    assert!(!battlefield.is_empty());
-    *battlefield = std::mem::take(battlefield)
-        .into_values()
-        .enumerate()
-        .map(|(index, facts)| (index.to_string(), facts))
-        .collect();
-    let actual = shape_digest(&[canonical(&value).unwrap()]);
+    use crate::search_work::search::shared_history_tests::{
+        format_block_history_capture, format_projection_capture,
+    };
+    let samples = [format_projection_capture(), format_block_history_capture()].map(|wire| {
+        let mut value: Value = serde_json::from_str(&wire).unwrap();
+        let battlefield = value["projection"]["battlefield"].as_object_mut().unwrap();
+        // Opaque handles index the supplemental root facts.
+        assert!(!battlefield.is_empty());
+        *battlefield = std::mem::take(battlefield)
+            .into_values()
+            .enumerate()
+            .map(|(index, facts)| (index.to_string(), facts))
+            .collect();
+        canonical(&value).unwrap()
+    });
+    let actual = shape_digest(&samples);
     check(
         "SearchCaptureData",
         "CAPTURE_VERSION",
@@ -1130,6 +1135,57 @@ fn attack_payment_restore_authenticates_declaration_taps() {
     );
 }
 
+#[test]
+fn block_history_restore_authenticates_relations() {
+    use crate::search_work::search::shared_history_tests::block_history_shape;
+
+    let game = block_history_shape();
+    let snapshot = game.snapshot().unwrap();
+    let prepared = game.prepared.as_ref();
+    Game::restore(prepared.clone(), &snapshot).unwrap();
+    let forge = |change: fn(&mut Vec<Value>)| {
+        let mut forged: Value = serde_json::from_str(&snapshot).unwrap();
+        let records = forged["state"]["history"]["records"]
+            .as_array_mut()
+            .unwrap();
+        let blocker = records
+            .iter_mut()
+            .find_map(|row| row.get_mut("fact")?.get_mut("counterparts")?.as_array_mut())
+            .expect("committed blocker row");
+        assert_eq!(blocker.len(), 2);
+        change(blocker);
+        let mut forged: Snapshot = serde_json::from_value(forged).unwrap();
+        forged.state_sha256 = mtg_contracts::digest(&forged.state).unwrap();
+        canonical(&forged).unwrap()
+    };
+    for forged in [
+        forge(Vec::clear),
+        forge(|facts| facts.push(facts[0].clone())),
+    ] {
+        let Err(error) = Game::read_snapshot(prepared.clone(), &forged) else {
+            panic!("accepted a missing or duplicate block counterpart");
+        };
+        assert!(error.contains("history occurrence invariant"), "{error}");
+    }
+    let forged = forge(|facts| {
+        assert_eq!(facts[0]["characteristics"]["legendary"], true);
+        facts[0]["characteristics"]["legendary"] = Value::Bool(false);
+    });
+    let Err(error) = Game::read_snapshot(prepared.clone(), &forged) else {
+        panic!("accepted a forged counterpart characteristic");
+    };
+    assert!(error.contains("changed printed identity"), "{error}");
+    let forged = forge(|facts| facts.truncate(1));
+    Game::read_snapshot(prepared.clone(), &forged).unwrap();
+    let Err(error) = Game::restore(prepared.clone(), &forged) else {
+        panic!("accepted an incomplete block relation");
+    };
+    assert!(
+        error.contains("not reachable from this scenario"),
+        "{error}"
+    );
+}
+
 fn suspended_activation_orders() -> Vec<Game> {
     let mut catalog = quantity_replacement_catalog();
     let ring = catalog
@@ -2072,6 +2128,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             suspended_repeated_mana(),
             suspended_attack_payment(),
             source_grouped_damage_shape(),
+            crate::search_work::search::shared_history_tests::block_history_shape(),
         ])
         .chain(suspended_replacement_order())
         .chain(suspended_activation_orders())

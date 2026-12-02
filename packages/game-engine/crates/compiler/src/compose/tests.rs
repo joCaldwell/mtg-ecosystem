@@ -201,6 +201,8 @@ fn frozen_temporal_operands_carry_their_exact_window_and_fields() {
             role: kir::HistoryCombatRole::Either,
             participant: kir::Pred::source(),
             defender: None,
+            counterpart: None,
+            candidate: false,
         }
     );
     assert_eq!(

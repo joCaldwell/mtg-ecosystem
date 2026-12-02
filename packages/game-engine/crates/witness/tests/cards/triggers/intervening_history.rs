@@ -46,6 +46,8 @@ fn intervening_history_frozen_conditions_lower() {
                 role: HistoryCombatRole::Attacker,
                 participant: Pred::default(),
                 defender: None,
+                counterpart: None,
+                candidate: false,
             },
         ),
         (

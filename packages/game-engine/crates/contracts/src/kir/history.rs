@@ -57,6 +57,10 @@ pub enum HistoryEvent {
         role: HistoryCombatRole,
         participant: Pred,
         defender: Option<HistoryPlayer>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        counterpart: Option<Pred>,
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        candidate: bool,
     },
     Damage {
         source: Pred,
@@ -266,6 +270,14 @@ impl HistoryQuery {
     /// readable in the selected window. Callers additionally prove their
     /// context supplies any required anchors and reference bindings.
     pub fn check(&self) -> Result<(), KirError> {
+        self.check_in(false)
+    }
+
+    pub(super) fn check_for_candidate(&self) -> Result<(), KirError> {
+        self.check_in(true)
+    }
+
+    fn check_in(&self, binds_candidate: bool) -> Result<(), KirError> {
         use HistoryAggregate::*;
         use HistoryEvent::*;
         use HistoryWindow::*;
@@ -326,7 +338,28 @@ impl HistoryQuery {
                 role,
                 participant,
                 defender,
+                counterpart,
+                candidate,
             } => {
+                if let Some(counterpart) = counterpart {
+                    // CR 509.1g–h: a block relation is read as existence for
+                    // one bound participant in a retained declaration window.
+                    if !binds_candidate
+                        || !candidate
+                        || defender.is_some()
+                        || self.player != HistoryPlayer::Any
+                        || !matches!(self.aggregate, Exists {})
+                        || !matches!(self.window, Turn | PreviousTurn | Combat)
+                        || !participant.0.iter().all(|atom| captured(atom, false))
+                        || !counterpart.0.iter().all(|atom| captured(atom, false))
+                    {
+                        return Err(error(
+                            "block relation requires a bound candidate and declaration window",
+                        ));
+                    }
+                } else if *candidate {
+                    return Err(error("candidate selector requires a block relation"));
+                }
                 if defender.is_some() && *role != HistoryCombatRole::Attacker
                     || matches!(
                         defender,
@@ -340,7 +373,7 @@ impl HistoryQuery {
             Damage { source, .. } => Some(source),
             Activate { .. } | Life { .. } | Draw {} | Discard { .. } | CreateToken {} => None,
         };
-        fn captured(atom: &Atom) -> bool {
+        fn captured(atom: &Atom, source: bool) -> bool {
             match atom {
                 Atom::Type { .. }
                 | Atom::NotType { .. }
@@ -350,20 +383,20 @@ impl HistoryQuery {
                 | Atom::Legendary
                 | Atom::NotLegendary
                 | Atom::Color { .. }
-                | Atom::NotColor { .. }
-                | Atom::Is {
+                | Atom::NotColor { .. } => true,
+                Atom::Is {
                     object: Ref::Source,
                 }
                 | Atom::IsNot {
                     object: Ref::Source,
-                } => true,
-                Atom::AnyOf { alternatives } => {
-                    alternatives.iter().all(|p| p.0.iter().all(captured))
-                }
+                } => source,
+                Atom::AnyOf { alternatives } => alternatives
+                    .iter()
+                    .all(|p| p.0.iter().all(|atom| captured(atom, source))),
                 _ => false,
             }
         }
-        if appearance.is_some_and(|pred| !pred.0.iter().all(captured)) {
+        if appearance.is_some_and(|pred| !pred.0.iter().all(|atom| captured(atom, true))) {
             return Err(error(
                 "predicate needs facts absent from retained appearance",
             ));

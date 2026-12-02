@@ -447,3 +447,134 @@ pub(crate) fn format_projection_capture() -> String {
     let capture = complete(&game);
     canonical(capture.data()).unwrap()
 }
+
+pub(crate) fn block_history_shape() -> Game {
+    use mtg_contracts::kir::{CombatRequirement, Scope, StaticEffect, StaticRule};
+
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let guard = catalog
+        .definitions
+        .iter_mut()
+        .find(|definition| definition.name == "Grizzly Bears")
+        .unwrap();
+    // A synthetic block-capacity rule lets one cohort retain more than one
+    // anonymous counterpart after combat damage.
+    guard.source_labels = None;
+    guard.static_abilities.push(mtg_contracts::StaticAbility {
+        functioning_zone: mtg_contracts::FunctioningZone::Battlefield,
+        effect: StaticEffect::Rule {
+            rule: StaticRule::Combat {
+                affects: Scope::Source,
+                requirement: CombatRequirement::AdditionalBlocks(1),
+            },
+            condition: None,
+        },
+    });
+    guard.capabilities = guard.requirements();
+    let mut game = Game::new(
+        Board::new(catalog, "block-history-projection")
+            .step(TurnStep::BeginningCombat)
+            .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, false)
+            .permanent_or_hand("Llanowar Elves", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .permanent_or_hand("Glorious Anthem", 1, 1, false)
+            .permanent_or_hand("Glorious Anthem", 1, 1, false)
+            .libraries("Forest", 92)
+            // Scenarios skip private draw memory. Start with one extra card
+            // for the viewer's draw before the capture root.
+            .library_card("Forest", 1)
+            .prepare(),
+    );
+    let attacker = Driver::object(&game, 0);
+    let second = Driver::object(&game, 1);
+    let blocker = Driver::object(&game, 2);
+    let combat_turn = game.turn().number;
+    for _ in 0..100 {
+        let decision = Driver::request(&mut game, u64::MAX);
+        if game.turn().number > combat_turn && game.turn().step == TurnStep::PrecombatMain {
+            assert_eq!(decision.player, PlayerId(1));
+            assert!(game.current(attacker).is_err());
+            assert!(game.current(second).is_err());
+            assert!(game.current(blocker).is_ok());
+            return game;
+        }
+        let answer = match decision.reason {
+            Reason::Priority => decision.select(Candidate::Action {
+                action: Action::Pass,
+            }),
+            Reason::Attackers => {
+                decision.attack(vec![(attacker, PlayerId(1)), (second, PlayerId(1))])
+            }
+            Reason::Blockers => decision.block(vec![(blocker, attacker), (blocker, second)]),
+            Reason::CombatDamage { source, .. } if source == blocker => {
+                decision.damage_to(vec![(attacker, 2.into()), (second, 2.into())])
+            }
+            reason => panic!("unexpected decision {reason:?}"),
+        };
+        game.respond(decision.player, decision.id, answer).unwrap();
+    }
+    panic!("next precombat main");
+}
+
+pub(crate) fn format_block_history_capture() -> String {
+    let witness = SearchWorldWitness::new(&block_history_shape());
+    let capture = witness.capture(PlayerId(1), Budget::unlimited()).unwrap();
+    canonical(capture.data()).unwrap()
+}
+
+#[test]
+fn sampled_block_history_retains_anonymous_departed_counterparts() {
+    use history_query::HistoryFact;
+    use mtg_contracts::kir::HistoryCombatRole;
+
+    let game = block_history_shape();
+    let viewer = PlayerId(1);
+    let witness = SearchWorldWitness::new(&game);
+    for quantum in [1, u64::MAX] {
+        let budget = Budget::new(quantum);
+        let capture = witness.capture(viewer, budget).unwrap();
+        let blocker_handle = capture
+            .data()
+            .context
+            .observation
+            .view
+            .objects
+            .iter()
+            .find(|object| object.oracle_id == oracle_id(&game.prepared.catalog, "Grizzly Bears"))
+            .unwrap()
+            .handle
+            .clone();
+        let proposal = crate::search_adversarial::proposal(&capture, false);
+        let mut outcome = witness.build(&capture, proposal, budget);
+        let (sample, map) = loop {
+            match outcome {
+                SampleBuildOutcome::Complete { game, root_map } => break (game, root_map),
+                SampleBuildOutcome::Incomplete { work, .. } => outcome = work.resume(budget),
+                SampleBuildOutcome::Rejected(reason) => panic!("sample build: {reason:?}"),
+            }
+        };
+        let snapshot = sample.snapshot().unwrap();
+        let mut outcome = witness.restore(&capture, &snapshot, budget);
+        let restored = loop {
+            match outcome {
+                SampleRestoreOutcome::Complete(game) => break game,
+                SampleRestoreOutcome::Incomplete { work, .. } => outcome = work.resume(budget),
+                SampleRestoreOutcome::Rejected(reason) => panic!("sample restore: {reason:?}"),
+            }
+        };
+        for world in [&sample, &restored] {
+            let installed = world.test_game();
+            let blocker = installed
+                .resolve_handle(viewer, &map.object(&blocker_handle).unwrap())
+                .unwrap();
+            assert!(installed.state.rules.history.records.iter().any(|record| {
+                record.turn + 1 == installed.turn().number && matches!(&record.fact,
+                    HistoryFact::Declared { role: HistoryCombatRole::Blocker, participant, counterparts, .. }
+                    if participant.object == Some(blocker)
+                        && matches!(&counterparts[..], [first, second]
+                            if first.object.is_none() && first.characteristics.legendary
+                                && second.object.is_none() && !second.characteristics.legendary))
+            }));
+        }
+    }
+}
