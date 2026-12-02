@@ -386,6 +386,8 @@ impl RulesTxn {
                 ResolvedChange::AddKeywords { keywords } => {
                     rows.push((order, AbilityRow::Grant(keywords)))
                 }
+                // `except_own_grants` needs no reading here: the effect's
+                // own grants follow its removal in change order.
                 ResolvedChange::RemoveAllAbilities { .. } => {
                     rows.push((order, AbilityRow::RemoveAll))
                 }
