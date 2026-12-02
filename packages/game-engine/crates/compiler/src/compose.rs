@@ -1362,7 +1362,7 @@ fn compose_face(
                         let (mut scratch, mut scratch_slots) =
                             (before.clone(), before_slots.clone());
                         lower(&mut scratch, &mut scratch_slots, prefix)?;
-                        Ok(scratch.instructions.len() - base)
+                        Ok(scratch.instructions.split_off(base))
                     })?;
                     control::admitted(
                         &peeled,
@@ -1440,7 +1440,7 @@ fn compose_face(
                         vars: &vars,
                     };
                     control::apply(&peeled, &site, &mut program.instructions, 0, |prefix| {
-                        Ok(lower(prefix)?.instructions.len())
+                        Ok(lower(prefix)?.instructions)
                     })?;
                     control::admitted(
                         &peeled,
@@ -1663,7 +1663,7 @@ fn compose_face(
                             &site,
                             &mut ability.program.instructions,
                             0,
-                            |prefix| Ok(lower(prefix)?.program.instructions.len()),
+                            |prefix| Ok(lower(prefix)?.program.instructions),
                         )?;
                         control::admitted(
                             &peeled,
@@ -1844,7 +1844,7 @@ fn compose_face(
                             &site,
                             &mut ability.program.instructions,
                             0,
-                            |prefix| Ok(lower(prefix)?.program.instructions.len()),
+                            |prefix| Ok(lower(prefix)?.program.instructions),
                         )?;
                         control::admitted(
                             &peeled,

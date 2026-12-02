@@ -19,12 +19,21 @@ const INSPIRED_SPHINX: &str = r7!("61cceb14-9568-4a5e-9b56-07afa6407df2");
 const CHITTERING_WITCH: &str = r7!("8b1aa532-4f19-407e-83a5-13b3160ad8c2");
 const SCROLLSMITH: &str = r7!("a02f9f42-4c3a-4a97-8667-68ba4617f193");
 const WICCAN: &str = r7!("a317d5f4-a998-4f72-b080-5345bc7cc668");
+const RUNDVELT_HORDEMASTER: &str = r7!("1e080c7d-102c-4d28-bcb9-62b36d400d13");
+const GOBLIN_DARK_DWELLERS: &str = r7!("bab0ab8d-74d2-49a3-b258-b93d19925d99");
 
 const P0: PlayerId = PlayerId(0);
 
 fn board(seats: u8) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [RECKLESS_IMPULSE, ABBOT, INSPIRED_SPHINX, CHITTERING_WITCH] {
+    for raw in [
+        RECKLESS_IMPULSE,
+        ABBOT,
+        INSPIRED_SPHINX,
+        CHITTERING_WITCH,
+        RUNDVELT_HORDEMASTER,
+        GOBLIN_DARK_DWELLERS,
+    ] {
         let result = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("impulse witness failed to lower: {result:?}");
@@ -282,6 +291,51 @@ fn abbot_permission_does_not_survive_the_turn() {
             object: Driver::object(&g, 3)
         }
     ));
+}
+
+/// Rundvelt Hordemaster: "exile the top card of your library. If it's a
+/// Goblin creature card, you may cast that card until the end of your next
+/// turn." The condition wraps only the reading sentence, so the exile always
+/// happens and only a Goblin creature card is castable (CR 608.2c, 611.2a,
+/// 400.7).
+#[test]
+fn rundvelt_exiles_the_top_card_and_permits_only_a_goblin_creature_card() {
+    for (top, goblin) in [("Goblin Dark-Dwellers", true), ("Grizzly Bears", false)] {
+        // Cards: 0 Rundvelt, 1 Lightning Bolt, 2-7 Mountain, 8 the top card.
+        let board = lands(
+            board(2)
+                .permanent_or_hand("Rundvelt Hordemaster", 0, 0, false)
+                .permanent_or_hand("Lightning Bolt", 0, 0, true),
+            "Mountain",
+            6,
+        )
+        .library_card(top, 0)
+        .libraries("Island", 6);
+        let mut g = Game::new(board.prepare());
+        Driver::cast(&mut g, CardId(1));
+        let targets = Driver::request(&mut g, u64::MAX);
+        let rundvelt = Driver::object(&g, 0);
+        g.respond(targets.player, targets.id, targets.targets(vec![rundvelt]))
+            .unwrap();
+        Driver::pay(&mut g, &[2]);
+        settle(&mut g);
+        assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
+        assert_eq!(zone(&g, 8), Zone::Exile, "{top}");
+        assert_eq!(permissions(&g), usize::from(goblin), "{top}");
+        let d = Driver::request(&mut g, u64::MAX);
+        let card = Driver::object(&g, 8);
+        assert_eq!(can(&d, Action::Cast { card }), goblin, "{top}");
+        if goblin {
+            Driver::cast(&mut g, CardId(8));
+            Driver::pay(&mut g, &[3, 4, 5, 6, 7]);
+            // CR 611.2a-b: the spell cast under the permission is a valid,
+            // restorable stack object.
+            Driver::request(&mut g, u64::MAX);
+            assert_eq!(zone(&g, 8), Zone::Stack);
+            checked(&g);
+            assert_recoverable((&g).into());
+        }
+    }
 }
 
 /// Inspired Sphinx and Chittering Witch count the opponents the controller

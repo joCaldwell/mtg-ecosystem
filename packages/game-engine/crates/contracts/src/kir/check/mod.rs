@@ -336,6 +336,9 @@ struct Walk<'a, 'e> {
     /// Whether each completed step of that `Seq` records a decision
     /// (CR 118.12) a later `Cond::Decision` may read.
     decisions: Vec<bool>,
+    /// Whether the node being checked is a member of that `Seq`, or inside
+    /// one through single-child control bodies only, and so may read its
+    /// earlier steps' results (core `enclosing_seq`).
     direct_sequence_member: bool,
     out: DerivedRequirements,
 }
@@ -1529,6 +1532,14 @@ impl<'a, 'e> Walk<'a, 'e> {
         result
     }
 
+    /// The body of a single-child control node (`If`, `Optional`, `IfPays`,
+    /// `UnlessPays`): it reads the steps and decisions of its enclosing
+    /// sequence before its own position (CR 608.2c). A multi-node body is a
+    /// `Seq`, which starts its own numbering.
+    fn control_body(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
+        self.node(node, in_control)
+    }
+
     fn nested(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
         let steps = std::mem::take(&mut self.steps);
         let decisions = std::mem::take(&mut self.decisions);
@@ -1588,8 +1599,17 @@ impl<'a, 'e> Walk<'a, 'e> {
                                 ..
                             })
                         );
-                    self.direct_sequence_member =
-                        final_followup || matches!(node, Node::Do(_) | Node::If { .. });
+                    // CR 608.2c: a member reads earlier steps directly or
+                    // through single-child control bodies (`control_body`).
+                    self.direct_sequence_member = final_followup
+                        || matches!(
+                            node,
+                            Node::Do(_)
+                                | Node::If { .. }
+                                | Node::Optional { .. }
+                                | Node::IfPays { .. }
+                                | Node::UnlessPays { .. }
+                        );
                     self.node(node, !(final_followup || own_recipe || own_effect))?;
                     self.steps.push(StepProducer::of(node));
                     self.decisions.push(super::records_decision(node));
@@ -1614,14 +1634,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                     && matches!(then.verb(), Some(Verb::CreateTokens { controller, count, .. })
                         if controller.is_you() && count.as_fixed().is_some())
                 {
-                    return self.nested(then, false);
+                    return self.control_body(then, false);
                 }
-                let direct = std::mem::replace(&mut self.direct_sequence_member, false);
-                self.nested(then, true)?;
+                self.control_body(then, true)?;
                 if let Some(otherwise) = otherwise {
-                    self.nested(otherwise, true)?;
+                    self.control_body(otherwise, true)?;
                 }
-                self.direct_sequence_member = direct;
                 Ok(())
             }
             Node::Optional {
@@ -1670,9 +1688,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                             "optional token creation needs a fixed controller recipe",
                         );
                     }
-                    return self.nested(child, false);
+                    return self.control_body(child, false);
                 }
-                self.nested(child, true)
+                self.control_body(child, true)
             }
             Node::ForEach { var, over, body } => {
                 let bound = match over {
@@ -1919,7 +1937,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     },
                     _ => return unaudited("unsupported resolution payment"),
                 }
-                self.nested(body, true)
+                self.control_body(body, true)
             }
             Node::Delayed {
                 event,
