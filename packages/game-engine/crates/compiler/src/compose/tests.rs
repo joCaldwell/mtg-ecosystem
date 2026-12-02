@@ -196,7 +196,7 @@ fn frozen_temporal_operands_carry_their_exact_window_and_fields() {
     };
     let dragster = dragster.condition.as_deref().unwrap();
     assert_eq!(
-        turn_facts::lower(&dragster).unwrap().query.event,
+        turn_facts::lower(dragster).unwrap().query.event,
         kir::HistoryEvent::CombatDeclaration {
             role: kir::HistoryCombatRole::Either,
             participant: kir::Pred::source(),
@@ -204,7 +204,7 @@ fn frozen_temporal_operands_carry_their_exact_window_and_fields() {
         }
     );
     assert_eq!(
-        turn_facts::lower(&dragster).unwrap().query.window,
+        turn_facts::lower(dragster).unwrap().query.window,
         kir::HistoryWindow::Combat
     );
 
@@ -3577,6 +3577,13 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
     assert_eq!(
         failure(&ability(aura, 1, |a| a["trigger"]["what"]["noun"] =
             json!("artifact"))),
+        ("account".into(), "account:ref:source-noun".into())
+    );
+    // Nor is an Equipment's "this Vehicle" (CR 301.5, 301.7).
+    let spear = card_fixture!("2202faf1-5638-46bf-8bf4-91870b669717");
+    assert_eq!(
+        failure(&ability(spear, 1, |a| a["costs"][1]["what"]["noun"] =
+            json!("vehicle"))),
         ("account".into(), "account:ref:source-noun".into())
     );
     // Without "another", the source is one of the entering creatures.
