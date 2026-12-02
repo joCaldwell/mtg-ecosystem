@@ -387,26 +387,43 @@ fn broadcast_takeover_gives_the_stolen_artifacts_haste() {
     let snapshot = g.snapshot().unwrap();
     let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
     assert_eq!(restored.snapshot().unwrap(), snapshot);
-    // A grant naming an object the control change did not capture is
-    // refused at restore.
+    // A grant naming an object the control change did not capture, with
+    // the object's own stored handles, is refused only by the sibling
+    // proof at restore.
     let mut forged = g.fork();
+    let handles: Vec<_> = (0..4)
+        .map(|v| {
+            forged.state.knowledge.visibility[v]
+                .handles
+                .handle_for(bears)
+                .unwrap()
+                .clone()
+        })
+        .collect();
     let grant = forged
         .state
         .rules
         .effects
         .iter_mut()
-        .filter(|e| matches!(&e.kind, ResolvedEffectKind::Continuous { targets, .. } if targets.contains(&myr)))
+        .filter(|e| {
+            matches!(&e.kind, ResolvedEffectKind::Continuous { targets, .. } if targets.contains(&myr))
+        })
         .max_by_key(|e| e.id)
         .unwrap();
     let ResolvedEffectKind::Continuous { targets, .. } = &mut grant.kind else {
         unreachable!()
     };
-    targets.push(bears);
-    targets.sort();
+    let at = targets.partition_point(|t| *t < bears);
+    targets.insert(at, bears);
+    grant.target_handles.splice(at * 4..at * 4, handles);
     let refused = forged
         .snapshot()
-        .and_then(|snapshot| Game::restore(g.prepared.as_ref().clone(), &snapshot).map(drop));
-    assert!(refused.is_err());
+        .and_then(|snapshot| Game::restore(g.prepared.as_ref().clone(), &snapshot).map(drop))
+        .unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "effect definition/provenance invariant"
+    );
     let r = attackers(&mut g);
     assert!(r.index(&Candidate::Object { object: myr }).is_some());
     assert!(r.index(&Candidate::Object { object: bears }).is_none());
