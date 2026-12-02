@@ -236,7 +236,8 @@ pub(super) fn reversible_receipts(receipts: &[ManaActivationUndo]) -> bool {
 
 impl RulesTxn {
     /// CR 113.10a, 613.1f: the mana abilities battlefield statics grant
-    /// `object` now, with each granting object, in timestamp order.
+    /// `object` now that no later removal took, with each granting object,
+    /// in timestamp order.
     pub(crate) fn granted_mana_abilities(
         &self,
         object: ObjectId,
@@ -251,35 +252,19 @@ impl RulesTxn {
         if self.current(object).is_ok_and(|o| o.hideaway.is_some()) {
             return Ok(vec![]);
         }
-        use mtg_contracts::kir::Change;
-        let changes =
-            self.static_changes_keyed(object, mtg_contracts::kir::Layer::Ability, sources)?;
-        // CR 613.7: a later removal of every ability takes an earlier grant,
-        // except the grants of the removing effect itself.
-        // CR 613.7m: simultaneous sources go in APNAP order; a removal
-        // precedes a grant of the same rank.
-        let order = |time: u64, key: &ability_layers::StaticKey| {
-            (time, self.current(key.source).map_or(0, |o| o.keyword_rank))
-        };
-        let removals: Vec<_> = changes
-            .iter()
-            .filter(|(_, _, c)| matches!(c, Change::RemoveAllAbilities { .. }))
-            .map(|(time, key, _)| (order(*time, key), *key))
-            .collect();
-        Ok(changes
-            .into_iter()
-            .filter(|(time, key, _)| {
-                removals
-                    .iter()
-                    .all(|(removed, remover)| remover == key || *removed <= order(*time, key))
-            })
-            .flat_map(|(_, key, change)| match change {
-                Change::AddManaAbilities { abilities } => {
-                    abilities.iter().map(|a| (key.source, a)).collect()
+        // CR 613.7: a later removal of every ability, static or resolved,
+        // takes an earlier grant (the order is `ability_rows`'s).
+        let mut granted = vec![];
+        for row in self.ability_rows(object, sources)?.0 {
+            match row {
+                ability_layers::AbilityRow::GrantMana(source, abilities) => {
+                    granted.extend(abilities.iter().map(|a| (source, a)))
                 }
-                _ => vec![],
-            })
-            .collect())
+                ability_layers::AbilityRow::RemoveAll => granted.clear(),
+                _ => {}
+            }
+        }
+        Ok(granted)
     }
     /// The printed mana abilities that still function (CR 113.10, 305.7).
     fn printed_mana_abilities(&self, object: ObjectId) -> Result<&[ManaAbility], String> {
