@@ -410,6 +410,24 @@ mod tests { fn test() { let _ = Verb::Draw { amount: 2 }; } }
         self.assertEqual(single_producer_kir_variants(sources, groups),
                          {'Verb::Draw': 'compiler/src/rules.rs:6'})
 
+    def test_single_producer_counts_constructions_in_block_arm_bodies(self):
+        groups = {group: [] for group in KIR_VARIANT_ENUMS}
+        groups['Verb'] = ['Draw', 'Fight']
+        sources = {'compiler/src/rules.rs': """
+fn lower(value: Verb) -> Verb {
+    match value {
+        Verb::Fight {} => {
+            let amount = 1;
+            Verb::Draw { amount }
+        }
+        Verb::Draw { amount } => Verb::Fight {},
+        _ => Verb::Fight {},
+    }
+}
+"""}
+        self.assertEqual(single_producer_kir_variants(sources, groups),
+                         {'Verb::Draw': 'compiler/src/rules.rs:6'})
+
     def test_private_library_routes_exclude_tests_and_event_vocabulary(self):
         self.write_guardrail_sources(self.out)
         kir = self.out / 'core/src/engine/kir'
