@@ -114,11 +114,12 @@ fn unsupported_source_and_host_neighbours_reject_where_located() {
         "account",
         "account:attached:source-moved",
     );
-    // A +1/+1 counter on an "enchanted permanent" that need not be a creature.
+    // "As long as enchanted permanent is a creature": the counters on the
+    // enchanted permanent lower (CR 122.1); the conditional static stops.
     rejected(
         frozen!("6629e5f3-ac59-48f8-b09c-3b98f59b9922"),
-        "operand",
-        "operand:object:attached:noun",
+        "static",
+        "static:conditional:is_filter",
     );
     // "This Equipment" inside an ability granted to the equipped creature
     // has no bound source there.

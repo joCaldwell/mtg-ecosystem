@@ -34,6 +34,7 @@ mod mana_spent;
 mod modal_double_faced;
 mod moved_conditions;
 mod moved_reads;
+mod noncreature_counters;
 mod per_player;
 mod permanents_mana;
 mod planeswalker;
