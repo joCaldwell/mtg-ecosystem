@@ -574,6 +574,7 @@ pub(crate) enum PlayerBinding {
     /// "That player" is the trigger's event player in this role.
     EventPlayer(kir::EventPlayerRole, Option<kir::EventObjectRole>),
     EventObject(kir::EventObjectRole),
+    EventAmount,
     DamageRecipient,
     DeathController,
     LifeGain,
@@ -592,6 +593,7 @@ impl PlayerBinding {
         matches!(
             self,
             Self::DamageRecipient
+                | Self::EventAmount
                 | Self::LifeGain
                 | Self::EventObject(kir::EventObjectRole::Damaged)
         )
@@ -603,7 +605,7 @@ impl PlayerBinding {
             Self::EventObject(role) => Some(role),
             Self::DeathController => Some(kir::EventObjectRole::Died),
             Self::DamageRecipient => Some(kir::EventObjectRole::DealtDamage),
-            Self::Unbound | Self::LifeGain => None,
+            Self::Unbound | Self::EventAmount | Self::LifeGain => None,
         }
     }
 }
@@ -1423,10 +1425,18 @@ pub(crate) fn lower_event_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fai
     let each = plain.all_of.take();
     let any = plain.any_of.take();
     let other = plain.other.take();
+    let commander = plain.commander.take();
     if other == Some(false) {
         return Err(operand("filter", "other:false"));
     }
     let mut pred = lower_filter_for(&plain, PlayerExpr::you(Context::Triggered), false)?;
+    // CR 903.3d: designation and control are independent, so leave the
+    // printed controller qualifier in the ordinary filter above.
+    if commander.is_some() {
+        pred.0.push(Atom::CommanderOf {
+            player: PlayerExpr::EachPlayer,
+        });
+    }
     if let Some(children) = each {
         if children.is_empty() {
             return Err(operand("filter", "all_of:empty"));

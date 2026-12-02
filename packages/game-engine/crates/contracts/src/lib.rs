@@ -2363,7 +2363,7 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
             if !source.0.iter().any(|a| matches!(a, Atom::Is { .. })) {
                 caps.push(Capability::FilteredDamageTriggerV1);
             }
-            if *combat && *recipient == PlayerExpr::EachPlayer {
+            if *combat && *recipient == Some(PlayerExpr::EachPlayer) {
                 Capability::DamageTriggerV1
             } else {
                 Capability::SourceDamageTriggerV2

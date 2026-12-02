@@ -39,6 +39,7 @@ impl TargetingKind {
 pub enum EventGroupBy {
     Event,
     Recipient,
+    Source,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -181,12 +182,14 @@ pub enum EventPattern {
         active: PlayerExpr,
     },
     /// CR 120.3, 510.2: an object deals positive damage to a player in
-    /// `recipient`. `combat` restricts it to combat damage. The source is
-    /// matched on its battlefield appearance as the damage is dealt.
+    /// `recipient`, or to any player or permanent when it is absent.
+    /// `combat` restricts it to combat damage. The source is matched on
+    /// its battlefield appearance as the damage is dealt.
     DealsDamage {
         source: Pred,
         combat: bool,
-        recipient: PlayerExpr,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        recipient: Option<PlayerExpr>,
     },
     /// CR 603.2c: one or more qualifying actual members form one event.
     Grouped {
@@ -342,11 +345,13 @@ impl EventPattern {
                 || match role {
                     EventPlayerRole::DamagedPlayer => matches!(
                         event,
-                        Self::DealsDamage { .. }
-                            | Self::Grouped {
-                                by: EventGroupBy::Recipient,
-                                ..
-                            }
+                        Self::DealsDamage {
+                            recipient: Some(_),
+                            ..
+                        } | Self::Grouped {
+                            by: EventGroupBy::Recipient,
+                            ..
+                        }
                     ),
                     EventPlayerRole::DefendingPlayer => matches!(event, Self::Attacks { .. }),
                     EventPlayerRole::ControllerOfEventObject => event.object_role().is_some(),
@@ -360,7 +365,13 @@ impl EventPattern {
         self.alternatives().all(|event| {
             matches!(
                 event,
-                Self::DealsDamage { .. } | Self::IsDealtDamage { .. } | Self::GainsLife { .. }
+                Self::DealsDamage { .. }
+                    | Self::Grouped {
+                        by: EventGroupBy::Source,
+                        ..
+                    }
+                    | Self::IsDealtDamage { .. }
+                    | Self::GainsLife { .. }
             )
         })
     }
@@ -536,7 +547,7 @@ fn event_players(player: &PlayerExpr) -> bool {
 /// types, supertypes, subtypes, colors, keywords, fixed power, toughness and
 /// mana value comparisons, tapped status, tokens, control by an event
 /// player expression and identity with the source or its host.
-fn event_atom(atom: &Atom, depth: usize) -> Result<(), KirError> {
+fn event_atom(atom: &Atom, depth: usize, commander: bool) -> Result<(), KirError> {
     let ok = match atom {
         Atom::Type { .. }
         | Atom::NotType { .. }
@@ -568,13 +579,15 @@ fn event_atom(atom: &Atom, depth: usize) -> Result<(), KirError> {
                 false
             } else {
                 for alternative in alternatives {
-                    event_pred(alternative, depth + 1)?;
+                    event_pred(alternative, depth + 1, commander)?;
                 }
                 true
             }
         }
+        Atom::CommanderOf { player } => {
+            commander && (*player == PlayerExpr::EachPlayer || player.is_you())
+        }
         Atom::OwnedBy { .. }
-        | Atom::CommanderOf { .. }
         | Atom::SharesCreatureTypeWith { .. }
         | Atom::Attacking
         | Atom::Blocking
@@ -599,7 +612,7 @@ fn type_comparison_set(set: &SetExpr) -> bool {
     };
     match zone {
         ZoneExpr::Battlefield | ZoneExpr::Graveyards => {
-            event_pred(filter, 0).is_ok()
+            event_pred(filter, 0, false).is_ok()
                 && !mentions(filter, Ref::Source)
                 && !mentions(filter, Ref::AttachedTo)
         }
@@ -610,11 +623,13 @@ fn type_comparison_set(set: &SetExpr) -> bool {
     }
 }
 
-fn event_pred(pred: &Pred, depth: usize) -> Result<(), KirError> {
+fn event_pred(pred: &Pred, depth: usize, commander: bool) -> Result<(), KirError> {
     if pred.0.len() > 16 {
         return Err(KirError::Unaudited("event object predicate bound".into()));
     }
-    pred.0.iter().try_for_each(|atom| event_atom(atom, depth))
+    pred.0
+        .iter()
+        .try_for_each(|atom| event_atom(atom, depth, commander))
 }
 
 /// CR 603.2: admit an event pattern. Its object predicate uses only the
@@ -622,7 +637,7 @@ fn event_pred(pred: &Pred, depth: usize) -> Result<(), KirError> {
 /// expressions. `attachment` states whether the source is an Aura or
 /// Equipment, the only sources with a host (CR 301.5, 303.4).
 pub fn check_event(pattern: &EventPattern, attachment: bool) -> Result<(), KirError> {
-    check_event_branches(pattern, attachment, 0)?;
+    check_event_branches(pattern, attachment, 0, None)?;
     if matches!(pattern, EventPattern::AnyOf { .. })
         && pattern
             .alternatives()
@@ -644,17 +659,21 @@ fn check_event_branches(
     pattern: &EventPattern,
     attachment: bool,
     depth: usize,
+    group: Option<EventGroupBy>,
 ) -> Result<(), KirError> {
     match pattern {
         EventPattern::AnyOf { first, second } if depth < 8 => {
-            check_event_branches(first, attachment, depth + 1)?;
-            return check_event_branches(second, attachment, depth + 1);
+            check_event_branches(first, attachment, depth + 1, group)?;
+            return check_event_branches(second, attachment, depth + 1, group);
         }
         EventPattern::AnyOf { .. } => {
             return Err(KirError::Unaudited("event alternative depth".into()));
         }
         EventPattern::Grouped { pattern, by } => {
-            check_event_branches(pattern, attachment, depth + 1)?;
+            if group.is_some() {
+                return Err(KirError::Scope("nested event membership".into()));
+            }
+            check_event_branches(pattern, attachment, depth + 1, Some(*by))?;
             let damage = pattern
                 .alternatives()
                 .all(|leaf| matches!(leaf, EventPattern::DealsDamage { .. }));
@@ -669,6 +688,13 @@ fn check_event_branches(
                     "event lacks a supported group membership".into(),
                 ))
             };
+        }
+        EventPattern::DealsDamage { recipient, .. }
+            if recipient.is_none() != (group == Some(EventGroupBy::Source)) =>
+        {
+            return Err(KirError::Scope(
+                "unqualified damage groups by source".into(),
+            ));
         }
         EventPattern::CounterThreshold {
             counter, threshold, ..
@@ -692,7 +718,10 @@ fn check_event_branches(
         | EventPattern::Sacrifices { player, .. }
         | EventPattern::Discards { player, .. } => &[player],
         EventPattern::BecomesTarget { by, .. } => &[by],
-        EventPattern::DealsDamage { recipient, .. } => &[recipient],
+        EventPattern::DealsDamage {
+            recipient: Some(recipient),
+            ..
+        } => &[recipient],
         _ => &[],
     };
     if let Some(player) = players.iter().find(|p| !event_players(p)) {
@@ -708,7 +737,7 @@ fn check_event_branches(
     if let EventPattern::Cast { target, .. } = pattern
         && !target.is_empty()
     {
-        event_pred(target, 0)?;
+        event_pred(target, 0, false)?;
         if mentions(target, Ref::Source) || mentions(target, Ref::AttachedTo) {
             return Err(KirError::Unaudited("cast target identity".into()));
         }
@@ -725,7 +754,7 @@ fn check_event_branches(
             BlockingSubject::Attacker => blocker,
             BlockingSubject::Blocker => attacker,
         };
-        event_pred(other, 0)?;
+        event_pred(other, 0, false)?;
         if mentions(other, Ref::Source)
             || mentions(other, Ref::AttachedTo)
             || any_atom(other, &|a| matches!(a, Atom::Tapped | Atom::Untapped))
@@ -753,7 +782,13 @@ fn check_event_branches(
         _ => pattern.object(),
     };
     if let Some(object) = object {
-        event_pred(object, 0)?;
+        // CR 903.3: these event appearances prove the physical permanent
+        // whose designation is read. Composite objects are not admitted.
+        let commander = matches!(
+            pattern,
+            EventPattern::Enters { .. } | EventPattern::Attacks { .. }
+        );
+        event_pred(object, 0, commander)?;
         if !attachment && mentions(object, Ref::AttachedTo) {
             return Err(KirError::Scope(
                 "attached-to event object without a host".into(),
