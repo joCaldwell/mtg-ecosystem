@@ -21,8 +21,9 @@
 //!   do/don't, ..." pair is [`Node::IfPays`] / [`Node::UnlessPays`] over
 //!   the next sentence.
 //!   A controller's optional sacrifice of one creature uses the same route.
-//! * CR 614.15: a typed "instead" step that changes only the amount of the
-//!   original effect is one [`Node::If`] with both branches.
+//! * CR 614.15: a typed "instead" alternative to one step, announcing and
+//!   binding nothing the step does not, is one [`Node::If`] with both
+//!   branches; no later step reads either (`self_replacement_read`).
 //! * CR 608.2c: typed "if"/"unless" is [`Node::If`] over a condition the
 //!   continuation evaluates on resolution: counts of permanents a player
 //!   controls (CR 109.5), exact turn history for graveyard casts and
@@ -76,8 +77,10 @@ enum Kind {
         path: String,
         condition: Box<ast::ConditionPays>,
     },
-    /// The step's original instruction precedes its replacement.
+    /// The step's original instructions precede its replacement's.
     Instead { path: String },
+    /// One branch of an [`Kind::Instead`] that prints several steps.
+    Branch,
 }
 
 #[derive(Clone, Debug)]
@@ -331,7 +334,8 @@ fn peel_step(
         // CR 614.15: select the event before applying either alternative.
         ast::Effect::SelfReplacement(replacement) => {
             let (original, replacement) = instead(*replacement)?;
-            steps.extend([original, replacement]);
+            let split = start + original.len();
+            steps.extend(original.into_iter().chain(replacement));
             wraps.push(Wrap {
                 sentence,
                 start,
@@ -341,6 +345,18 @@ fn peel_step(
                     path: format!("{path}/condition"),
                 },
             });
+            // Each printed branch of several steps is one sequence.
+            for (start, end) in [(start, split), (split, steps.len())] {
+                if end - start > 1 {
+                    wraps.push(Wrap {
+                        sentence,
+                        start,
+                        end,
+                        depth: 3,
+                        kind: Kind::Branch,
+                    });
+                }
+            }
         }
         _ => {
             if let Some(who) = peel_may(&mut step, path) {
@@ -427,14 +443,43 @@ pub(crate) fn announced_decider(step: &ast::Effect) -> Option<(&ast::PlayerRef, 
     Some((chooser, copy))
 }
 
-/// CR 614.15: amount-only alternatives retain the same announcement and
-/// differ only in the amount they apply. The typed comparison includes
-/// every player, source, target and effect qualifier.
-fn instead(replacement: ast::EffectSelfReplacement) -> Result<(ast::Effect, ast::Effect), Failure> {
-    let ast::EffectSelfReplacementOriginal::Effect(original) = *replacement.original else {
-        return reject("self_replacement_shape");
+/// CR 614.15, 601.2b-d: a printed alternative to one instruction (one step,
+/// or one sentence's steps) keeps its announcement: no new targets (the
+/// parser's retained-original policy) and no generic may on either side.
+/// Whether the alternative names only what the original binds is decided on
+/// their kernel nodes ([`Site::node`]).
+fn instead(
+    replacement: ast::EffectSelfReplacement,
+) -> Result<(Vec<ast::Effect>, Vec<ast::Effect>), Failure> {
+    let original = match *replacement.original {
+        ast::EffectSelfReplacementOriginal::Effect(original) => vec![*original],
+        ast::EffectSelfReplacementOriginal::InstructionSequence(sequence) => {
+            let Ok(
+                [
+                    ast::Sentence {
+                        condition: None,
+                        condition_kind: None,
+                        condition_position: None,
+                        otherwise: None,
+                        bindings: None,
+                        after_conditional: None,
+                        steps,
+                    },
+                ],
+            ) = <[ast::Sentence; 1]>::try_from(sequence.sequence)
+            else {
+                return reject("self_replacement_shape");
+            };
+            steps
+        }
     };
-    if matches!(original.as_ref(), ast::Effect::AddMana(_)) {
+    if original.is_empty() {
+        return reject("self_replacement_shape");
+    }
+    if original
+        .iter()
+        .any(|step| matches!(step, ast::Effect::AddMana(_)))
+    {
         return Err(unsupported(
             "compose.mana-replacement",
             "conditional production requires a checked mana evaluator",
@@ -452,6 +497,8 @@ fn instead(replacement: ast::EffectSelfReplacement) -> Result<(ast::Effect, ast:
         condition: _,
         instead,
         target_policy: ast::EffectSelfReplacementTargetPolicy::RetainOriginal,
+        // CR 614.15: "you may [Y] instead" performs the original when
+        // declined, which one optional alternative does not express.
         replacement_choice: None,
         ability_word: None,
     } = replacement
@@ -461,24 +508,12 @@ fn instead(replacement: ast::EffectSelfReplacement) -> Result<(ast::Effect, ast:
     let ast::EffectSelfReplacementInstead::Array(alternatives) = *instead else {
         return reject("self_replacement_shape");
     };
-    let Ok([alternative]) = <[ast::Effect; 1]>::try_from(alternatives) else {
-        return reject("self_replacement_shape");
-    };
-    let mut equivalent = alternative.clone();
-    use ast::Effect as E;
-    let (optional, amount, other) = match (original.as_ref(), &mut equivalent) {
-        (E::Damage(a), E::Damage(b)) => (a.optional, &a.amount, &mut b.amount),
-        (E::Draw(a), E::Draw(b)) => (a.optional, &a.amount, &mut b.amount),
-        (E::Mill(a), E::Mill(b)) => (a.optional, &a.amount, &mut b.amount),
-        (E::Variant99(a), E::Variant99(b)) => (a.optional, &a.amount, &mut b.amount),
-        (E::Variant111(a), E::Variant111(b)) => (a.optional, &a.amount, &mut b.amount),
-        _ => return reject("self_replacement_shape"),
-    };
-    *other = amount.clone();
-    if optional.is_some() || equivalent != *original {
+    let optional =
+        |step: &ast::Effect| may_fields!(step, effect => effect.optional.is_some(), false);
+    if alternatives.is_empty() || original.iter().chain(&alternatives).any(optional) {
         return reject("self_replacement_shape");
     }
-    Ok((*original, alternative))
+    Ok((original, alternatives))
 }
 
 /// What lowering a block's peeled control needs from its block.
@@ -532,8 +567,21 @@ impl Site<'_> {
             let Ok([original, replacement]) = <[Node; 2]>::try_from(nodes) else {
                 return reject("self_replacement_instructions");
             };
-            if !matches!((&original, &replacement), (Node::Do(_), Node::Do(_))) {
+            let actions = |node: &Node| match node {
+                Node::Seq(nodes) => nodes.iter().all(|node| matches!(node, Node::Do(_))),
+                node => matches!(node, Node::Do(_)),
+            };
+            if !actions(&original) || !actions(&replacement) {
                 return reject("self_replacement_instructions");
+            }
+            // CR 608.2c, 614.15: the alternative acts on what the original
+            // would have: every reference and step it reads, the original
+            // reads too, so it announces and binds nothing new.
+            let (Some(x), Some(y)) = (kir::reads(&original), kir::reads(&replacement)) else {
+                return reject("self_replacement_binding");
+            };
+            if !y.within(&x) {
+                return reject("self_replacement_binding");
             }
             return Ok(Node::If {
                 condition: self.condition(path, &self.printed_condition(path)?, None)?,
@@ -541,9 +589,12 @@ impl Site<'_> {
                 otherwise: Some(Box::new(original)),
             });
         }
+        if let Kind::Branch = kind {
+            return Ok(body);
+        }
         let node = Box::new(body);
         Ok(match kind {
-            Kind::Instead { .. } => unreachable!("handled before wrapping"),
+            Kind::Instead { .. } | Kind::Branch => unreachable!("handled before wrapping"),
             Kind::Optional { who } => {
                 let chooser = match who {
                     Some(path) => self.player(path)?,
@@ -1409,7 +1460,7 @@ pub(super) fn apply(
     for (unit, (index, _)) in block_units.iter().enumerate().rev() {
         first[*index] = unit;
     }
-    for (start, end, ..) in &ranges {
+    for (start, end, _, wrap) in &ranges {
         let (from, to) = (block_units[*start].0, block_units[end - 1].0);
         if first[from] == *start && first[to + 1] == *end {
             continue;
@@ -1430,10 +1481,31 @@ pub(super) fn apply(
         let (start, end) = (start - first[from], end - first[from]);
         let from_start =
             |reads: std::collections::BTreeSet<u32>| reads.range(start as u32..).next().is_some();
+        // CR 614.15: only one of the original and its alternative happens,
+        // so no later step can read either's result or decision.
+        if matches!(wrap.kind, Kind::Instead { .. })
+            && members[end..].iter().any(|member| {
+                kir::step_reads(member)
+                    .is_none_or(|reads| reads.range(start as u32..end as u32).next().is_some())
+            })
+        {
+            return reject("self_replacement_read");
+        }
         if end - start > 1
             && members[start..]
                 .iter()
                 .any(|member| kir::step_reads(member).is_none_or(from_start))
+        {
+            return reject("wrap_renumbers_reads");
+        }
+        // A body of several members is its own `Seq`, which starts its own
+        // numbering, so a member in it reading any step would be readdressed.
+        // An alternative's single members are each a control body instead.
+        if end - start > 1
+            && !matches!(wrap.kind, Kind::Instead { .. })
+            && members[start..end]
+                .iter()
+                .any(|member| kir::step_reads(member).is_none_or(|reads| !reads.is_empty()))
         {
             return reject("wrap_renumbers_reads");
         }
@@ -1651,6 +1723,16 @@ mod tests {
         start: usize,
         end: usize,
     ) -> Result<Vec<Node>, Failure> {
+        wrap_kind(Kind::Optional { who: None }, block, prefix, start, end)
+    }
+
+    fn wrap_kind(
+        kind: Kind,
+        block: Vec<Node>,
+        prefix: impl Fn(usize) -> Vec<Node>,
+        start: usize,
+        end: usize,
+    ) -> Result<Vec<Node>, Failure> {
         let step = json!({"effect": "draw", "who": {"player": "you"},
                           "amount": {"amount": "fixed", "value": 1}});
         let steps = vec![step; 4];
@@ -1661,7 +1743,7 @@ mod tests {
                 start,
                 end,
                 depth: 1,
-                kind: Kind::Optional { who: None },
+                kind,
             }],
         };
         let raw: Value = serde_json::from_str(include_str!(
@@ -1702,7 +1784,8 @@ mod tests {
     /// into one sequence; a wrap of some of its members renders in place.
     /// A wrap over several members is admitted only when no member at or
     /// after its start reads a step at or after it, since the wrap would
-    /// renumber that read (`wrap_renumbers_reads`). A wrap across a
+    /// renumber that read, and no wrapped member reads a step, since its
+    /// `Seq` body numbers from its own start (`wrap_renumbers_reads`). A wrap across a
     /// sequence's edge, or over a prefix that lowers to other units, splits
     /// an instruction (`wrap_splits_instruction`).
     #[test]
@@ -1765,6 +1848,10 @@ mod tests {
             let failure = wrap_steps(block(reads), joined(reads), 1, 3).unwrap_err();
             assert_eq!(failure.reason, "wrap_renumbers_reads", "reads {reads}");
         }
+        // Two members, one of them reading a step before the wrap: its
+        // `Seq` body would number that read from its own start. Rejected.
+        let failure = wrap_steps(block(0), joined(0), 2, 4).unwrap_err();
+        assert_eq!(failure.reason, "wrap_renumbers_reads");
         // A range across a joined sequence's edge splits it.
         let split = |k: usize| match k {
             0 => vec![],
@@ -1781,6 +1868,52 @@ mod tests {
         };
         let failure = wrap_steps(block(0), regrouped, 1, 3).unwrap_err();
         assert_eq!(failure.reason, "wrap_splits_instruction");
+    }
+
+    /// CR 614.15, 608.2c: an alternative names only what its original
+    /// binds (`self_replacement_binding`), and since only one of them
+    /// happens, no later step reads either (`self_replacement_read`).
+    #[test]
+    fn instead_alternatives_bind_nothing_new_and_are_never_read() {
+        let you = PlayerExpr::you(Context::Spell);
+        let gain = |player: PlayerExpr, n: i64| {
+            Node::Do(kir::Verb::GainLife {
+                player,
+                amount: kir::Amount::fixed(n),
+            })
+        };
+        let read = |step| {
+            Node::Do(kir::Verb::GainLife {
+                player: you.clone(),
+                amount: kir::Amount::Var {
+                    of: Ref::StepResult {
+                        step,
+                        role: kir::StepRole::Amount,
+                    },
+                },
+            })
+        };
+        let instead = || Kind::Instead {
+            path: "/effects/0/condition".into(),
+        };
+        // The alternative names a target the original does not.
+        let block = vec![gain(you.clone(), 1), gain(PlayerExpr::target(0), 3)];
+        let prefix = |k: usize| block[..k].to_vec();
+        let failure = wrap_kind(instead(), block.clone(), prefix, 0, 2).unwrap_err();
+        assert_eq!(failure.reason, "self_replacement_binding");
+        // A later step of the joined sequence reads the original or the
+        // alternative.
+        for step in [0, 1] {
+            let members = vec![gain(you.clone(), 1), gain(you.clone(), 3), read(step)];
+            let prefix = |k: usize| match k {
+                0 => vec![],
+                1 => vec![members[0].clone()],
+                k => vec![Node::Seq(members[..k].to_vec())],
+            };
+            let block = vec![Node::Seq(members.clone())];
+            let failure = wrap_kind(instead(), block, prefix, 0, 2).unwrap_err();
+            assert_eq!(failure.reason, "self_replacement_read", "reads {step}");
+        }
     }
 
     #[test]
@@ -1861,9 +1994,12 @@ mod tests {
         );
     }
 
+    /// CR 614.15, 601.2b-d: one alternative to one step peels as both
+    /// steps under one wrap; "you may [Y] instead" (whose decline performs
+    /// the original), or an alternative announcing its own targets, rejects.
     #[test]
-    fn self_replacement_changes_only_the_amount_of_the_same_action() {
-        let mut step = json!({
+    fn self_replacement_peels_each_announced_branch() {
+        let step = json!({
             "effect": "self-replacement",
             "original": {
                 "effect": "draw", "who": {"player": "you"},
@@ -1885,11 +2021,35 @@ mod tests {
             if (wrap.start, wrap.end) == (0, 2)
             && matches!(&wrap.kind, Kind::Instead { path }
                 if path == "/effects/0/steps/0/condition")));
-        step["instead"][0]["who"] = json!({"player": "each-opponent"});
-        let Err(failure) = peel_one(&step) else {
-            panic!("a replacement with a different player was admitted");
+        // CR 614.15: one sentence's steps and their printed alternative
+        // steps are each one branch.
+        let draw = |n: i64| {
+            json!({"effect": "draw", "who": {"player": "you"},
+                                   "amount": {"amount": "fixed", "value": n}})
         };
-        assert_eq!(failure.reason, "self_replacement_shape");
+        let mut sentence = step.clone();
+        sentence["original"] = json!({"sequence": [{"steps": [draw(4), draw(1)]}]});
+        sentence["instead"] = json!([draw(5), draw(2)]);
+        let peeled = peel_one(&sentence).unwrap();
+        let wraps: Vec<_> = peeled
+            .wraps
+            .iter()
+            .map(|wrap| (wrap.start, wrap.end, matches!(wrap.kind, Kind::Branch)))
+            .collect();
+        assert_eq!(wraps, [(0, 4, false), (0, 2, true), (2, 4, true)]);
+        let mut may = step.clone();
+        may["replacementChoice"] = json!({"who": {"player": "you"}, "declined": "original"});
+        let mut targets = step.clone();
+        targets["targetPolicy"] = json!("alternative-by-kicker");
+        // Two sentences replaced at once are not one instruction.
+        let mut sentences = sentence.clone();
+        sentences["original"] = json!({"sequence": [{"steps": [draw(4)]}, {"steps": [draw(1)]}]});
+        for step in [may, targets, sentences] {
+            let Err(failure) = peel_one(&step) else {
+                panic!("{step} was admitted");
+            };
+            assert_eq!(failure.reason, "self_replacement_shape");
+        }
     }
 
     #[test]

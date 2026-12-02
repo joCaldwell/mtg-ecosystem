@@ -173,6 +173,9 @@ pub(super) fn lower(
             to,
         }));
     }
+    if let Some(what) = referent::pronoun(cx, what)? {
+        return Ok(cx.act(Verb::Move { what, to }));
+    }
     // CR 400.3, 401.4: any legal permanent can move to the top. Keep
     // the existing plain-creature cell for the unqualified occurrence.
     let slot = if to == Destination::OwnerLibraryTop && is_creature_target(what) {

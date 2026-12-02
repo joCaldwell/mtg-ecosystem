@@ -29,7 +29,10 @@ pub(super) fn lower(
     // CR 301.5f, 303.4m: "destroy enchanted creature".
     let what = match attached_host(cx, what, false)? {
         Some(object) => SetExpr::One { object },
-        None => SetExpr::target(bind_permanent_target(cx.program, cx.slots, what)?),
+        None => match referent::pronoun(cx, what)? {
+            Some(pronoun) => pronoun,
+            None => SetExpr::target(bind_permanent_target(cx.program, cx.slots, what)?),
+        },
     };
     match (optional, regeneration_forbidden) {
         (false, forbidden) => match what {

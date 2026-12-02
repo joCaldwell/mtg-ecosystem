@@ -277,30 +277,39 @@ pub(crate) fn lowered(step: &ast::Effect, instruction: usize) {
         let Some(table) = block.as_mut() else {
             return;
         };
-        let mut at: Option<Option<String>> = None;
-        step.visit_operands(|relative, node| {
-            let Some(node) = typed_node(&node) else {
-                return;
-            };
-            let placed = table
-                .held(node)
-                .filter(|_| relative.starts_with('/'))
-                .and_then(|held| held.path.strip_suffix(relative).map(str::to_owned));
-            // A node a lowerer rewrote has no place; every placed node
-            // must agree.
-            let Some(placed) = placed else {
-                return;
-            };
-            at = match at.take() {
-                None => Some(Some(placed)),
-                Some(Some(path)) if path == placed => Some(Some(path)),
-                _ => Some(None),
-            };
-        });
-        if let Some(Some(path)) = at {
+        if let Some(path) = placed(table, step) {
             table.lowered.insert(path, instruction);
         }
     });
+}
+
+/// The archive path of `step`, as [`lowered`] places it.
+pub(crate) fn step_path(step: &ast::Effect) -> Option<String> {
+    BLOCK.with(|block| placed(block.borrow().as_ref()?, step))
+}
+
+fn placed(table: &Table, step: &ast::Effect) -> Option<String> {
+    let mut at: Option<Option<String>> = None;
+    step.visit_operands(|relative, node| {
+        let Some(node) = typed_node(&node) else {
+            return;
+        };
+        let placed = table
+            .held(node)
+            .filter(|_| relative.starts_with('/'))
+            .and_then(|held| held.path.strip_suffix(relative).map(str::to_owned));
+        // A node a lowerer rewrote has no place; every placed node
+        // must agree.
+        let Some(placed) = placed else {
+            return;
+        };
+        at = match at.take() {
+            None => Some(Some(placed)),
+            Some(Some(path)) if path == placed => Some(Some(path)),
+            _ => Some(None),
+        };
+    });
+    at.flatten()
 }
 
 /// The instructions from `from` on were joined into the one instruction at
