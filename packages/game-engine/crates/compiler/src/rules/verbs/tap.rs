@@ -28,7 +28,7 @@ pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruct
             what: lower_board_set(what, cx.context)?,
         }));
     }
-    if is_this_permanent(what) && cx.context != Context::Spell {
+    if crate::references::names_source(what) && cx.context != Context::Spell {
         return Ok(cx.act(Verb::Tap {
             what: SetExpr::source(),
         }));
@@ -67,7 +67,7 @@ pub(super) fn untap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
             what: lower_board_set(what, cx.context)?,
         }));
     }
-    if is_this_permanent(what) && cx.context != Context::Spell {
+    if crate::references::names_source(what) && cx.context != Context::Spell {
         return Ok(cx.act(Verb::Untap {
             what: SetExpr::source(),
         }));

@@ -446,7 +446,9 @@ fn combat_declaration(clause: &ast::ConditionCombatActionHistory) -> Option<Hist
     use ast::{
         ConditionCombatActionHistoryAction as Action, ConditionCombatActionHistoryDuring as During,
     };
-    if !matches!(clause.what.as_ref(), ast::ObjectRef::This(object) if object.noun != "spell") {
+    if !matches!(clause.what.as_ref(), ast::ObjectRef::This(object) if object.noun != "spell")
+        || !crate::references::names_source(&clause.what)
+    {
         return None;
     }
     let role = match clause.action {

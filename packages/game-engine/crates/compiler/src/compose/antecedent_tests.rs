@@ -86,13 +86,18 @@ fn lower_printed_block(
     let block = ability(raw, index);
     traced(|| {
         let (resolution, typed) = super::tests::accounted(raw, index, effects)?;
-        let ast::Ability::Triggered(triggered) = &typed else {
+        let _references = crate::references::install(&typed, resolution.block_refs(index)?);
+        // Moved, not cloned, as in composition: the table holds these nodes.
+        let ast::Ability::Triggered(triggered) = typed else {
             panic!("triggered block");
         };
-        let _references = crate::references::install(&typed, resolution.block_refs(index)?);
-        let effects = &triggered.effects;
+        let ast::AbilityTriggered {
+            trigger: mut event,
+            effects,
+            ..
+        } = *triggered;
+        let effects = &effects;
         direct_sentences(effects)?;
-        let mut event = (*triggered.trigger).clone();
         let modifiers = event.take_modifiers(false);
         let condition = block
             .get("condition")

@@ -103,7 +103,6 @@ pub(super) fn lower(
             std::slice::from_ref(&branch),
             None,
             block,
-            &|_| false,
             None,
         )
         .map_err(|_| reject())?

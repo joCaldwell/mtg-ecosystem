@@ -329,8 +329,7 @@ fn costs(raw: serde_json::Value) -> Vec<ast::Cost> {
 
 #[test]
 fn cost_terms_outside_the_table_reject_by_name() {
-    let artifact = card(CardKind::Artifact);
-    let reason = |raw| costs::lower(&artifact, &costs(raw)).unwrap_err().reason;
+    let reason = |raw| costs::lower(&costs(raw)).unwrap_err().reason;
     let fixed = |value| json!({"amount":"fixed","value":value});
     assert_eq!(
         reason(json!([{"cost":"mana","symbols":["1"],"multiplier":fixed(2)}])),
@@ -349,22 +348,19 @@ fn cost_terms_outside_the_table_reject_by_name() {
         }
         json!([{"cost":"tap-self"}, cost])
     };
-    assert!(costs::lower(&artifact, &costs(remove(false))).is_ok());
+    assert!(costs::lower(&costs(remove(false))).is_ok());
     assert_eq!(reason(remove(true)), "distributed source counter removal");
 }
 
 #[test]
 fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
-    let artifact = card(CardKind::Artifact);
     let this = |noun: &str| json!({"cost":"sacrifice","what":{"ref":"this","noun":noun}});
     assert_eq!(
-        costs::lower(&artifact, &costs(json!([{"cost":"tap-self"}]))).unwrap(),
+        costs::lower(&costs(json!([{"cost":"tap-self"}]))).unwrap(),
         ActivationCost(vec![CostTerm::TapSource])
     );
     assert_eq!(
-        costs::lower(
-            &artifact,
-            &costs(json!([{"cost":"mana","symbols":["2"]},{"cost":"tap-self"},this("artifact")]))
+        costs::lower(&costs(json!([{"cost":"mana","symbols":["2"]},{"cost":"tap-self"},this("artifact")]))
         )
         .unwrap(),
         ActivationCost(vec![
@@ -381,7 +377,7 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
     );
     // CR 701.21a: the printed source is an exact object in either type.
     assert_eq!(
-        costs::lower(&card(CardKind::Creature), &costs(json!([this("creature")]))).unwrap(),
+        costs::lower(&costs(json!([this("creature")]))).unwrap(),
         ActivationCost(vec![CostTerm::Object {
             cost: ObjectCost::Source {
                 action: ChosenCostAction::Sacrifice
@@ -389,9 +385,7 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
         }])
     );
     assert_eq!(
-        costs::lower(
-            &card(CardKind::Enchantment),
-            &costs(json!([this("enchantment")]))
+        costs::lower(&costs(json!([this("enchantment")]))
         )
         .unwrap(),
         ActivationCost(vec![CostTerm::Object {
@@ -401,13 +395,11 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
         }])
     );
     // A self reference must name one of the card's own types (CR 201.5).
-    assert!(costs::lower(&artifact, &costs(json!([this("creature")]))).is_err());
+    assert!(costs::lower(&costs(json!([this("creature")]))).is_err());
     let another = json!({"cost":"sacrifice","what":{"ref":"filter","filter":{"types":["creature"]},
         "count":{"amount":"fixed","value":1}}});
     assert!(matches!(
-        costs::lower(
-            &artifact,
-            &costs(json!([{"cost":"mana","symbols":["1"]},another]))
+        costs::lower(&costs(json!([{"cost":"mana","symbols":["1"]},another]))
         )
         .unwrap()
         .0
@@ -426,7 +418,7 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
     // Lower both subjects exactly. The activation checker separately rejects
     // combining a source sacrifice with a selected sacrifice cohort.
     assert!(matches!(
-        costs::lower(&artifact, &costs(json!([this("artifact"), another])))
+        costs::lower(&costs(json!([this("artifact"), another])))
             .unwrap()
             .0
             .as_slice(),
@@ -450,7 +442,7 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
     let others = json!({"cost":"sacrifice","what":{"ref":"filter",
         "filter":{"types":["artifact"],"other":true},"count":{"amount":"fixed","value":2}}});
     assert_eq!(
-        costs::lower(&artifact, &costs(json!([{"cost":"tap-self"},others]))).unwrap(),
+        costs::lower(&costs(json!([{"cost":"tap-self"},others]))).unwrap(),
         ActivationCost(vec![
             CostTerm::TapSource,
             CostTerm::Object {
@@ -474,9 +466,7 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
     // CR 119.4, 122.1: life and the source's +1/+1 counters are paid with the
     // other source terms.
     assert_eq!(
-        costs::lower(
-            &card(CardKind::Creature),
-            &costs(
+        costs::lower(&costs(
                 json!([{"cost":"mana","symbols":["B"]},life.clone(),counter("creature","+1/+1")])
             )
         )
@@ -495,9 +485,7 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
         ])
     );
     assert_eq!(
-        costs::lower(
-            &artifact,
-            &costs(json!([{"cost":"tap-self"},life.clone(),this("artifact")]))
+        costs::lower(&costs(json!([{"cost":"tap-self"},life.clone(),this("artifact")]))
         )
         .unwrap(),
         ActivationCost(vec![
@@ -521,7 +509,7 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
         json!([counter("creature", "-1/-1")]),
     ] {
         assert!(
-            costs::lower(&artifact, &costs(unsupported.clone())).is_err(),
+            costs::lower(&costs(unsupported.clone())).is_err(),
             "{unsupported}"
         );
     }
@@ -556,7 +544,7 @@ fn chosen_object_cost_requires_a_recorded_complete_term() {
         line.recorded_costs.clear();
         assert!(costs::printed(&terms, &line).is_err());
     }
-    assert!(costs::lower(&card(CardKind::Artifact), &costs(json!([tap, discard]))).is_err());
+    assert!(costs::lower(&costs(json!([tap, discard]))).is_err());
 }
 
 /// CR 201.5, 603.6a: "this [type]" names the source only by the card's own

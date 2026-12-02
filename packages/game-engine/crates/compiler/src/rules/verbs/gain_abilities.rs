@@ -75,7 +75,7 @@ pub(super) fn lower(
     };
     let what = if is_set(what) {
         lower_board_set(what, cx.context)?
-    } else if is_this_creature(what) {
+    } else if crate::references::names_source(what) {
         SetExpr::source()
     } else if let Some(object) = attached_host(cx, what, true)? {
         SetExpr::One { object }

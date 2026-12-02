@@ -149,6 +149,18 @@ pub(crate) fn object(node: &ast::ObjectRef) -> Option<Resolved> {
     lookup(Node::Object(node))
 }
 
+/// CR 201.5, 700.7: the account names this object node the ability's
+/// source, unscoped: "this <noun>" whose noun the account matched to the
+/// face (`compose/block_account.rs`, `source_nouns`), or the card's name.
+/// A quoted ability's "this" (its holder, CR 113.10), a node the table does
+/// not hold and any other referent are not.
+pub(crate) fn names_source(node: &ast::ObjectRef) -> bool {
+    object(node).is_some_and(|resolved| {
+        matches!(&resolved.entry, RefEntry::Ref(entry)
+            if entry.scope.is_none() && matches!(*entry.r#ref, ResolvedRef::Source(_)))
+    })
+}
+
 pub(crate) fn distinct_target(node: &ast::ObjectRef) -> Option<String> {
     BLOCK.with(|block| {
         let block = block.borrow();

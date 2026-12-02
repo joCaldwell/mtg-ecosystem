@@ -4,7 +4,7 @@ use super::*;
 
 pub(crate) fn lower_damage_subject(what: &Subject<'_>) -> Result<Pred, Failure> {
     match *what {
-        Subject::This("creature") => Ok(Pred::source()),
+        Subject::Source => Ok(Pred::source()),
         Subject::Filter(filter, 1)
             if strings(&filter.types).iter().any(|t| t == "creature")
                 && filter.properties.is_none() =>
@@ -201,7 +201,7 @@ fn type_term(
 /// or a typed creature by its controller's relation to "you".
 pub(crate) fn lower_attack_subject(what: &Subject<'_>) -> Result<Pred, Failure> {
     match *what {
-        Subject::This("creature") => Ok(Pred::source()),
+        Subject::Source => Ok(Pred::source()),
         Subject::Filter(filter, 1) => {
             let controller = match filter.control {
                 None => None,
@@ -415,13 +415,13 @@ pub(crate) fn type_terms_only(filter: &ast::ObjectFilter) -> bool {
 }
 
 /// The object one typed trigger row reads: the creature an Equipment or
-/// Aura is attached to (CR 301.5, 303.4), this permanent by noun, or one
-/// filter with a fixed count.
+/// Aura is attached to (CR 301.5, 303.4), the source the account names
+/// (CR 201.5, 700.7), or one filter with a fixed count.
 #[derive(Clone, Copy)]
 pub(crate) enum Subject<'a> {
     Equipped(&'a str),
     Enchanted(&'a str),
-    This(&'a str),
+    Source,
     Filter(&'a ast::ObjectFilter, u32),
 }
 
@@ -431,7 +431,7 @@ impl<'a> Subject<'a> {
     pub(crate) fn of(what: &'a ast::ObjectRef, shape: Shape) -> Option<Self> {
         use ast::ObjectRefVariant29Ref as Host;
         match what {
-            ast::ObjectRef::This(this) => Some(Self::This(&this.noun)),
+            ast::ObjectRef::This(_) => crate::references::names_source(what).then_some(Self::Source),
             ast::ObjectRef::Variant29(host) => Some(match host.r#ref {
                 Host::Equipped => Self::Equipped(&host.noun),
                 Host::Enchanted => Self::Enchanted(&host.noun),
@@ -3003,26 +3003,9 @@ pub(crate) fn object(what: &serde_json::Value) -> Result<ast::ObjectRef, Failure
     typed(what, "object")
 }
 
-/// CR 700.7: "this creature", the exact source.
-pub(crate) fn is_this_creature(what: &ast::ObjectRef) -> bool {
-    matches!(what, ast::ObjectRef::This(this) if this.noun == "creature")
-}
-
-/// CR 700.7: these nouns identify the ability's source incarnation. They
-/// impose no current type requirement when the effect is performed.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-pub(crate) fn is_this_permanent(what: &ast::ObjectRef) -> bool {
-    matches!(what, ast::ObjectRef::This(this) if matches!(this.noun.as_str(),
-        "creature" | "artifact" | "enchantment" | "land" | "permanent" | "Aura" | "aura"))
-}
-
 /// An "all"/"each" set operand.
 pub(crate) fn is_set(what: &ast::ObjectRef) -> bool {
     matches!(what, ast::ObjectRef::All(_) | ast::ObjectRef::Each(_))
-}
-
-pub(crate) fn is_source_creature(subject: &Subject<'_>) -> bool {
-    matches!(subject, Subject::This(noun) if *noun == "creature")
 }
 
 pub(crate) fn is_other_creature(subject: &Subject<'_>) -> bool {
@@ -3051,7 +3034,7 @@ pub(crate) fn source_counter_amount(amount: &ast::Amount) -> Result<kir::Amount,
         other => return Err(operand("amount", variant(other))),
     };
     let of = lower_counter_amount(count, |on| {
-        if is_this_permanent(on) {
+        if crate::references::names_source(on) {
             Ok(Ref::Source)
         } else {
             Err(operand("amount", "counter_count:recipient"))

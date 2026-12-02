@@ -44,7 +44,7 @@ pub(super) fn lower(
             }
         }
         set
-    } else if is_this_creature(what) {
+    } else if crate::references::names_source(what) {
         kir::SetExpr::source()
     } else if let Some(object) = attached_host(cx, what, true)? {
         SetExpr::One { object }
