@@ -93,13 +93,9 @@ pub(super) fn lower(
             Some(players) => kir::DamageTo::Players { players },
             None => recipient_player(cx, &to.r#ref)?,
         },
-        ast::DamageTarget::Them(_) => kir::DamageTo::Players {
-            players: cx
-                .player_binding
-                .event_role()
-                .map(PlayerExpr::event)
-                .ok_or_else(|| operand("damage_recipient", "unbound event player"))?,
-        },
+        // CR 608.2c: the printed "them" is no player node the block account
+        // resolves.
+        ast::DamageTarget::Them(_) => return Err(operand("damage_recipient", "them")),
         ast::DamageTarget::Each(to) => {
             // CR 608.2c: "each opponent and each permanent they control"
             // supplies a relative player domain to the second conjunct.

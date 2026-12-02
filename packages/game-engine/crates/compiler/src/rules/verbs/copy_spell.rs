@@ -3,16 +3,10 @@
 use super::*;
 
 fn player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-    if let Some(player) = referent::player(cx, who)? {
-        return Ok(player);
+    if matches!(who, ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::They(_)) {
+        return referent::player(cx, who)?.ok_or_else(|| operand("player", "unresolved"));
     }
-    lower_player_ref(
-        cx.program,
-        cx.slots,
-        who.clone(),
-        cx.context,
-        cx.player_binding.event_role(),
-    )
+    lower_player_ref(cx.program, cx.slots, who.clone(), cx.context)
 }
 
 pub(super) fn lower(

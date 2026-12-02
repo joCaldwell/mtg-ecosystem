@@ -265,7 +265,7 @@ fn activation(
         block,
         &mut BTreeMap::new(),
         Context::Activated,
-        PlayerBinding::Unbound,
+        Scope::default(),
         vars,
     )?;
     Ok(ability)
@@ -1340,7 +1340,7 @@ fn compose_face(
                             block,
                             slots,
                             Context::Spell,
-                            PlayerBinding::Unbound,
+                            Scope::default(),
                             &vars,
                         )
                     };
@@ -1414,7 +1414,7 @@ fn compose_face(
                             block,
                             &mut BTreeMap::new(),
                             Context::Activated,
-                            PlayerBinding::Unbound,
+                            Scope::default(),
                             &vars,
                         )?;
                         Ok(program)
