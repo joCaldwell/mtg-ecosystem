@@ -31,11 +31,12 @@ const FERVENT_CHARGE: &str = fixture!("6226db2b-d1a8-4c41-b802-67d3f65d2ca3");
 /// "Gain control of all artifacts your opponents control until end of turn.
 /// Untap them. They gain haste until end of turn."
 const BROADCAST_TAKEOVER: &str = fixture!("e0d221da-16cd-4399-830f-eecc9a0912eb");
-/// Its second mode: "Gain control of all creatures target opponent controls
-/// until end of turn. Untap those creatures. They gain haste until end of turn."
+/// Both modes: "Gain control of all creatures with power 4 or greater [3 or
+/// less] until end of turn. Untap those creatures. They gain haste until end
+/// of turn."
 const MOB_RULE: &str = fixture!("acca2128-6ebb-48a5-a6a2-1bc5e4aa86ce");
-/// "When Tibalt ... is turned face up, gain control of all creatures until
-/// end of turn. Untap them. They gain haste until end of turn."
+/// Tibalt, the Fiend-Blooded's −6: "Gain control of all creatures until end
+/// of turn. Untap them. They gain haste until end of turn."
 const TIBALT: &str = fixture!("ee9c57c6-41ef-4328-8417-e5a433eadf17");
 
 fn pt(g: &Game, object: ObjectId) -> (Quantity, Quantity) {

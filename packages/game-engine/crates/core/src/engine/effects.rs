@@ -11,7 +11,7 @@ use crate::engine::layers::types::Layer4;
 use mtg_contracts::kir::{
     Allowance, Amount, Atom, Change, Cmp, CombatProhibitionScope, CombatRequirement, Cond,
     HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref, Scope, SetExpr,
-    SpellCostChange, StaticRule, SubtypeFamily, SubtypeOp, Until, Verb, ZoneExpr,
+    SpellCostChange, StaticRule, StepRole, SubtypeFamily, SubtypeOp, Until, Verb, ZoneExpr,
 };
 use std::borrow::Cow;
 
@@ -2591,8 +2591,8 @@ impl RulesTxn {
                     }
                     // CR 400.7, 611.2c: a step inside an evaluated program
                     // on the exact successors a bound pool names, or on the
-                    // battlefield set a sequence's first member captures
-                    // (CR 608.2c).
+                    // battlefield set a sequence's first member captures,
+                    // or on that set read by a later member (CR 608.2c).
                     (
                         Instruction::Kernel { node, source_block },
                         ResolvedEffectKind::Continuous {
@@ -2605,7 +2605,8 @@ impl RulesTxn {
                             && local_node(node, &|node| {
                                 matches!(node, Node::Do(Verb::Continuous {
                                     what: what @ (SetExpr::Pool { pool: Ref::BoundVar { .. } }
-                                        | SetExpr::Matching { zone: ZoneExpr::Battlefield, .. }),
+                                        | SetExpr::Matching { zone: ZoneExpr::Battlefield, .. }
+                                        | SetExpr::Pool { pool: Ref::StepResult { step: 0, role: StepRole::Objects } }),
                                     changes,
                                     until,
                                 }) if *until == e.duration.until
@@ -2872,6 +2873,24 @@ impl RulesTxn {
             })
     }
 
+    /// CR 608.2c, 611.2c: a later sequence member's effect over the set
+    /// the sequence's first member captured. That member's effect came
+    /// first from the same resolution and instruction, lasts as long and
+    /// holds every target: a member between them may have removed some
+    /// objects, never added one.
+    fn captured_by_sibling(&self, effect: &ResolvedEffect, targets: &[ObjectId]) -> bool {
+        let rules = &self.state.rules;
+        rules.effects.iter().chain(&rules.pending_effects).any(|producer| {
+            producer.id < effect.id
+                && producer.origin.stack_id == effect.origin.stack_id
+                && producer.origin.cursor == effect.origin.cursor
+                && producer.origin.source_block == effect.origin.source_block
+                && producer.duration.until == effect.duration.until
+                && matches!(&producer.kind, ResolvedEffectKind::Continuous { targets: captured, .. }
+                    if targets.iter().all(|target| captured.contains(target)))
+        })
+    }
+
     fn valid_permanent_capture(&self, effect: &ResolvedEffect, targets: &[ObjectId]) -> bool {
         self.valid_set_effect_targets(effect, targets, |printed| {
             matches!(
@@ -2952,6 +2971,16 @@ impl RulesTxn {
                     zone: ZoneExpr::Battlefield,
                     ..
                 } => targets.windows(2).all(|w| w[0].card < w[1].card),
+                SetExpr::Pool {
+                    pool:
+                        Ref::StepResult {
+                            step: 0,
+                            role: StepRole::Objects,
+                        },
+                } => {
+                    targets.windows(2).all(|pair| pair[0] < pair[1])
+                        && self.captured_by_sibling(effect, targets)
+                }
                 _ => false,
             }
     }

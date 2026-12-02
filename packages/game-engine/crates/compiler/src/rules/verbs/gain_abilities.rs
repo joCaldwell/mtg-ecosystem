@@ -70,10 +70,8 @@ pub(super) fn lower(
     let what = match what {
         ast::EffectGainAbilitiesWhat::ObjectRef(what) => object_recipient(cx, what)?,
         // CR 611.2c, 608.2c: "they" is the set an earlier step captured.
-        ast::EffectGainAbilitiesWhat::Recipient(recipient) => {
-            card_result::recipient_result(cx, recipient)?
-                .ok_or_else(|| operand("grant_recipient", "step_result"))?
-        }
+        ast::EffectGainAbilitiesWhat::Recipient(_) => card_result::recipient_result(cx, what)?
+            .ok_or_else(|| operand("grant_recipient", "step_result"))?,
     };
     Ok(cx.act(continuous::effect(
         what,

@@ -155,11 +155,11 @@ pub(super) fn step_result(
 /// account resolved it to anything else.
 pub(super) fn recipient_result(
     cx: &mut StepCx<'_>,
-    recipient: &ast::EffectGainAbilitiesWhatRecipient,
+    what: &ast::EffectGainAbilitiesWhat,
 ) -> Result<Option<SetExpr>, Failure> {
     use crate::resolution::vocabulary::{RefEntry, ResolvedRef, StepResultRole};
 
-    let Some(resolved) = crate::references::recipient(recipient) else {
+    let Some(resolved) = crate::references::recipient(what) else {
         return Ok(None);
     };
     let RefEntry::Ref(entry) = &resolved.entry else {

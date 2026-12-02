@@ -43,7 +43,7 @@ enum Owned {
     Object(ast::ObjectRef),
     Player(ast::PlayerRef),
     Amount(ast::Amount),
-    Recipient(ast::EffectGainAbilitiesWhatRecipient),
+    Recipient(ast::EffectGainAbilitiesWhat),
 }
 
 #[derive(Default)]
@@ -136,6 +136,28 @@ pub(crate) fn install(ability: &ast::Ability, refs: &[RefEntry]) -> Installed {
             },
         );
     });
+    // The recipient pronoun is placed at its grant's "what".
+    ability.visit_steps(|path, step| {
+        let ast::Effect::GainAbilities(grant) = step else {
+            return;
+        };
+        if !matches!(*grant.what, ast::EffectGainAbilitiesWhat::Recipient(_)) {
+            return;
+        }
+        let path = format!("{path}/what");
+        let node = Node::Recipient(&grant.what);
+        table.nodes.insert(
+            node.address(),
+            Held {
+                node: node.owned(),
+                answer: by_path.get(path.as_str()).map(|entry| Resolved {
+                    entry: (*entry).clone(),
+                }),
+                path,
+                distinct_target: None,
+            },
+        );
+    });
     for entry in refs {
         if let RefEntry::Ref(entry) = entry
             && let ResolvedRef::Target(target) = &*entry.r#ref
@@ -213,9 +235,9 @@ pub(crate) fn distinct_target(node: &ast::ObjectRef) -> Option<String> {
 }
 
 /// The account's entry for a grant's recipient pronoun ("they gain
-/// haste") in the block lowering now.
-pub(crate) fn recipient(node: &ast::EffectGainAbilitiesWhatRecipient) -> Option<Resolved> {
-    lookup(Node::Recipient(node))
+/// haste"), the grant's `what`, in the block lowering now.
+pub(crate) fn recipient(what: &ast::EffectGainAbilitiesWhat) -> Option<Resolved> {
+    lookup(Node::Recipient(what))
 }
 
 /// The account's entry for a player node of the block lowering now.
@@ -278,8 +300,10 @@ enum Node<'a> {
     Object(&'a ast::ObjectRef),
     Player(&'a ast::PlayerRef),
     Amount(&'a ast::Amount),
-    /// "They gain haste": a grant's recipient pronoun.
-    Recipient(&'a ast::EffectGainAbilitiesWhatRecipient),
+    /// "They gain haste": a grant's recipient pronoun, held by the grant's
+    /// `what` field. The pronoun node itself is zero-sized, so every one
+    /// has the same address; the field's address is the grant's own.
+    Recipient(&'a ast::EffectGainAbilitiesWhat),
 }
 
 impl Node<'_> {
@@ -328,7 +352,6 @@ fn typed_node<'a>(node: &ast::AbilityNode<'a>) -> Option<Node<'a>> {
         ast::AbilityNode::Object(object) => Some(Node::Object(object)),
         ast::AbilityNode::Player(player) => Some(Node::Player(player)),
         ast::AbilityNode::Amount(amount) => Some(Node::Amount(amount)),
-        ast::AbilityNode::AbilityRecipient(recipient) => Some(Node::Recipient(recipient)),
         _ => None,
     }
 }
