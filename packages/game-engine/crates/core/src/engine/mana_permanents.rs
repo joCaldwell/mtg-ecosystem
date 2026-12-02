@@ -1724,7 +1724,9 @@ impl RulesTxn {
             self.rules_mut().frame = frame.clone();
             return self.revalidate_face_up_departure();
         }
-        if let frame @ Frame::AttackPayment { .. } = self.saved_frame(a.resume)? {
+        if let frame @ Frame::AttackPayment { .. } =
+            self.underlying_mana_frame(self.saved_frame(a.resume)?)?
+        {
             self.rules_mut().frame = frame.clone();
             return self.revalidate_attack_payment_departure();
         }
