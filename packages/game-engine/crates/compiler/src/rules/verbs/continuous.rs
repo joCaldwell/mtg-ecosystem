@@ -141,7 +141,7 @@ pub(super) fn control(
             _ => return Err(step("gain-control", "qualified_player")),
         },
         ast::PlayerRef::TargetPlayer(_) => {
-            lower_player_ref(cx.program, cx.slots, who.clone(), cx.context, None)?
+            lower_player_ref(cx.program, cx.slots, who.clone(), cx.context)?
         }
         ast::PlayerRef::EachPlayer(_) => return owners_regain(cx, what, until),
         other => {

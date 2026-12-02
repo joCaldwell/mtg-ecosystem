@@ -148,7 +148,7 @@ pub(super) fn successor(
     let Ok(ResolvedRef::EventObject(_)) = referent(&resolved) else {
         return Ok(None);
     };
-    let Some(role) = cx.player_binding.event_object_role() else {
+    let Some(role) = cx.event.object else {
         return Ok(None);
     };
     if !departed(role) {
@@ -218,43 +218,100 @@ pub(super) fn damage_source(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<
     }
 }
 
-/// The announced target a pronoun names, for an operand that reads only
-/// targets ("its controller" after an announced removal).
-pub(super) fn target(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
-    match resolve(cx, object)? {
-        target @ Ref::Target { .. } => Ok(target),
-        _ => Err(operand("player", "controller:unbound_target")),
+/// CR 608.2c, 608.2h: the player the block account resolved a player
+/// pronoun ("that player", "they", "their") to; `None` when the account has
+/// no entry for the node.
+pub(super) fn player(cx: &StepCx<'_>, who: &ast::PlayerRef) -> Result<Option<PlayerExpr>, Failure> {
+    references::player(who)
+        .map(|resolved| answer(cx, &resolved))
+        .transpose()
+}
+
+/// CR 608.2c: the player a filter's printed "that player controls" names,
+/// as the block account resolved the filter's word.
+pub(super) fn filter_controller(
+    cx: &StepCx<'_>,
+    filter: &ast::ObjectFilter,
+) -> Result<PlayerExpr, Failure> {
+    let resolved = references::filter_control(filter)
+        .ok_or_else(|| operand("filter", "that_player:unresolved"))?;
+    answer(cx, &resolved)
+}
+
+/// CR 506.2, 508.1b: the trigger's event names the defending player, as the
+/// attacked object's event or in its own right.
+pub(super) fn defending_player(event: EventRoles) -> bool {
+    event.object == Some(kir::EventObjectRole::Attacked)
+        || event.player == Some(kir::EventPlayerRole::DefendingPlayer)
+}
+
+/// The account's player, spelled in KIR. A target player is its slot. The
+/// trigger's event player is the role the event pattern gives its player.
+/// A player related to an object is that relation of the object's
+/// reference, read from current or last known information (CR 608.2h),
+/// except where the account's object is the trigger's event object and
+/// the relation is its controller: the trigger's description names that
+/// player as the event occurred (CR 603.2, 603.10a), which the event
+/// records. A player the account bound to a step's result or to a
+/// quantifier's variable is not named here (`player:bound_var`).
+fn answer(cx: &StepCx<'_>, resolved: &Resolved) -> Result<PlayerExpr, Failure> {
+    match &resolved.entry {
+        RefEntry::Ref(entry) => match &*entry.r#ref {
+            ResolvedRef::Target(target) => Ok(PlayerExpr::target(slot(cx, target.slot)?)),
+            ResolvedRef::EventPlayer(_) => cx
+                .event
+                .player
+                .map(PlayerExpr::event)
+                .ok_or_else(|| operand("player", "event_player:unbound")),
+            ResolvedRef::BoundVar(_) => Err(operand("player", "bound_var")),
+            ResolvedRef::StepResult(_) => Err(operand("player", "step_result")),
+            _ => Err(operand("player", "referent")),
+        },
+        RefEntry::Derived(derived) => {
+            let of = &*derived.derived.of;
+            match (derived.derived.relation, of) {
+                (PlayerRelation::Controller, ResolvedRef::EventObject(_)) => {
+                    cx.event
+                        .object
+                        .ok_or_else(|| operand("object", "event_object:unbound"))?;
+                    Ok(PlayerExpr::event(
+                        kir::EventPlayerRole::ControllerOfEventObject,
+                    ))
+                }
+                (PlayerRelation::Defending, ResolvedRef::EventObject(_))
+                    if defending_player(cx.event) =>
+                {
+                    Ok(PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer))
+                }
+                (PlayerRelation::Controller, _) => Ok(PlayerExpr::ControllerOf {
+                    object: related(cx, of)?,
+                }),
+                (PlayerRelation::Owner, _) => Ok(PlayerExpr::OwnerOf {
+                    object: related(cx, of)?,
+                }),
+                _ => Err(operand("player", "derived:relation")),
+            }
+        }
+        RefEntry::Evaluated(_) => Err(operand("player", "evaluated")),
     }
 }
 
-/// CR 608.2c, 608.2h: the player "that player" names when the account
-/// resolved it to an announced target player, or to the controller or
-/// owner of an announced target object (read from last known information
-/// once it left). Other players ("that player" an event names) are bound by
-/// the trigger's pattern; `None` leaves them to it.
-pub(super) fn player(cx: &StepCx<'_>, who: &ast::PlayerRef) -> Result<Option<PlayerExpr>, Failure> {
-    let Some(resolved) = references::player(who) else {
-        return Ok(None);
-    };
-    Ok(match &resolved.entry {
-        RefEntry::Ref(entry) => match &*entry.r#ref {
-            ResolvedRef::Target(target) => Some(PlayerExpr::target(slot(cx, target.slot)?)),
-            _ => None,
+/// The object a related player's relation reads.
+fn related(cx: &StepCx<'_>, of: &ResolvedRef) -> Result<Ref, Failure> {
+    Ok(match of {
+        ResolvedRef::Source(_) => Ref::Source,
+        ResolvedRef::Target(target) => Ref::Target {
+            slot: slot(cx, target.slot)?,
         },
-        RefEntry::Derived(derived) => {
-            let ResolvedRef::Target(target) = &*derived.derived.of else {
-                return Ok(None);
-            };
-            let object = Ref::Target {
-                slot: slot(cx, target.slot)?,
-            };
-            match derived.derived.relation {
-                PlayerRelation::Controller => Some(PlayerExpr::ControllerOf { object }),
-                PlayerRelation::Owner => Some(PlayerExpr::OwnerOf { object }),
-                _ => return Err(operand("player", "derived:relation")),
-            }
-        }
-        RefEntry::Evaluated(_) => None,
+        ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
+        ResolvedRef::EventObject(_) => Ref::EventObject {
+            role: cx
+                .event
+                .object
+                .ok_or_else(|| operand("object", "event_object:unbound"))?,
+        },
+        ResolvedRef::StepResult(_) => return Err(operand("player", "related:step_result")),
+        _ => return Err(operand("player", "related:referent")),
     })
 }
 
@@ -271,8 +328,8 @@ fn convert(cx: &StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result<Ref
         ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
         ResolvedRef::EventObject(_) => {
             let role = cx
-                .player_binding
-                .event_object_role()
+                .event
+                .object
                 .ok_or_else(|| operand("object", "event_object:unbound"))?;
             // CR 110.1: a permanent action never acts on a spell.
             if acting && role == kir::EventObjectRole::CastSpell {

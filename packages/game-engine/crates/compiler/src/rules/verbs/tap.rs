@@ -13,7 +13,7 @@ pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruct
         && present_fields(&all.filter) == ["types", "controlled_by"]
         && matches!(all.filter.types.as_deref(), Some([kind]) if kind == "creature")
     {
-        let player = lower_player_ref(cx.program, cx.slots, player.clone(), cx.context, None)?;
+        let player = lower_player_ref(cx.program, cx.slots, player.clone(), cx.context)?;
         return Ok(cx.act(Verb::Tap {
             what: SetExpr::battlefield(Pred(vec![
                 Atom::Type {
@@ -107,7 +107,7 @@ pub(super) fn attacking_opponent_untap(
     uncounted(cx)?;
     let role = kir::EventPlayerRole::AttackingOpponent;
     let reject = || operand("untap_player", "attacking_opponent_nonland_set");
-    if cx.player_binding.event_role() != Some(role)
+    if cx.event.player != Some(role)
         || !step
             .who
             .as_deref()
