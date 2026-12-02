@@ -2,9 +2,10 @@
 use super::*;
 
 impl Walk<'_, '_> {
-    /// CR 111.1-111.4, 111.10: the ability's controller, or the current or
-    /// last-known controller of an announced permanent target, creates tokens
-    /// of one exact recipe. CR 107.3, 608.2h: the count is a positive fixed
+    /// CR 111.1-111.4, 111.10: the ability's controller, the event's player,
+    /// or the current or last-known controller or owner of an announced
+    /// permanent target, the source, the event's object or the cost's object
+    /// (CR 608.2h) creates tokens of one exact recipe. CR 107.3, 608.2h: the count is a positive fixed
     /// number or a quantity the shared evaluator reads once as the step is
     /// performed (`audit_evaluated` has checked it); zero creates nothing.
     /// A positive fixed number of plain creature tokens for "you" keeps its
@@ -27,6 +28,11 @@ impl Walk<'_, '_> {
             PlayerExpr::ControllerOf {
                 object: Ref::Target { slot },
             } if self.target_has_facts(*slot) => {}
+            PlayerExpr::ControllerOf { object } | PlayerExpr::OwnerOf { object }
+                if matches!(
+                    object,
+                    Ref::Source | Ref::EventObject { .. } | Ref::CostResult { .. }
+                ) => {}
             _ => return unaudited("token controller"),
         }
         if count.as_fixed().is_some() {

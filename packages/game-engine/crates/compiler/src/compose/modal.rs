@@ -269,7 +269,7 @@ pub(super) fn append_mode(
         Context::Spell,
         Scope {
             floor,
-            ..PlayerBinding::Unbound.into()
+            ..Scope::default()
         },
         vars,
     )

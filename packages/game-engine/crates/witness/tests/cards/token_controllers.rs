@@ -1,0 +1,276 @@
+//! "Its controller creates": the creating player is a player the ability's
+//! account derives from an object it names (CR 111.1-111.2, 608.2h). The
+//! object's controller is read as the step is performed, from the object
+//! as it currently exists, or as it last existed if it has left its zone
+//! (CR 608.2h). Each board runs at quanta 1 and u64::MAX, and every
+//! resolved board is checked for state validity, a snapshot round trip and
+//! journal recovery.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use mtg_contracts::kir::{PlayerExpr, Ref, Verb};
+use mtg_core::testkit::*;
+
+macro_rules! record {
+    ($id:literal) => {
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
+    };
+}
+
+/// "Whenever a land enters, its controller creates a 1/1 green Snake
+/// creature token."
+const SEED_THE_LAND: &str = record!("75b39a67-6720-482f-935a-c142ca0f7891");
+/// "Whenever a nontoken creature enters, if this artifact is untapped, that
+/// creature's controller creates a 1/1 colorless Myr artifact creature
+/// token."
+const GENESIS_CHAMBER: &str = record!("150ab025-5cc3-4468-a724-bbba8838445d");
+/// "Return target permanent to its owner's hand."
+const BOOMERANG: &str = record!("dc4a4996-108a-4aac-850f-2d9f76403446");
+/// "Gain control of target creature an opponent controls until end of turn.
+/// Untap that creature. It gains haste until end of turn."
+const ACT_OF_AGGRESSION: &str = record!("9d7624ea-ffff-470b-928b-bbac66ddbd1c");
+/// "When this creature enters, each opponent creates a 1/1 white Human
+/// creature token."
+const SLAUGHTER_SPECIALIST: &str = record!("ab431f93-73bb-49d9-9321-a0712f096ed7");
+/// "When ~ enters, each player sacrifices half the non-God creatures they
+/// control of their choice, rounded down."
+const ZODIARK: &str = record!("f1190fb9-72a2-48f8-bc2d-61240f1e9119");
+
+const P0: PlayerId = PlayerId(0);
+const P1: PlayerId = PlayerId(1);
+
+fn lowered(raw: &str) -> Definition {
+    let result = mtg_witness::compile_pinned(raw);
+    let mtg_compiler::CompileResult::Lowered { definition } = result else {
+        panic!("frozen token-controller witness failed: {result:?}");
+    };
+    *definition
+}
+
+fn game(records: &[&str], cards: &[(&str, u8, bool)]) -> Game {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    for raw in records {
+        catalog.definitions.push(lowered(raw));
+    }
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let mut b = Board::new(catalog, "cap5-token-controllers-witness")
+        .step(TurnStep::PrecombatMain)
+        .seats(2);
+    for &(name, seat, hand) in cards {
+        b = b.permanent_or_hand(name, seat, seat, hand);
+    }
+    Game::with_trace(
+        b.libraries("Island", 6).seed([11; 32]).prepare(),
+        TraceMode::Detailed,
+    )
+}
+
+fn checked(g: &Game) {
+    g.validate_state().unwrap();
+    let snapshot = g.snapshot().unwrap();
+    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
+    assert_eq!(restored.snapshot().unwrap(), snapshot);
+    assert_recoverable(g.into());
+}
+
+/// Pass priority until seat 1 holds priority over a trigger, with card
+/// `entered` on the battlefield.
+fn to_response(g: &mut Game, entered: u32) {
+    for _ in 0..24 {
+        let d = Driver::request(g, u64::MAX);
+        assert_eq!(d.reason, Reason::Priority, "{d:?}");
+        let entered = g
+            .object_id(CardId(entered))
+            .and_then(|o| g.current(o).ok())
+            .is_some_and(|o| o.zone == Zone::Battlefield);
+        if d.player == P1 && entered && !g.state.rules.stack.is_empty() {
+            return;
+        }
+        Driver::pass(g);
+    }
+    panic!("no response window");
+}
+
+/// Pass priority at `quantum` until the stack is empty, then check.
+fn resolve(g: &mut Game, quantum: u64) {
+    for _ in 0..24 {
+        let d = Driver::request(g, quantum);
+        assert_eq!(d.reason, Reason::Priority, "{d:?}");
+        if g.state.rules.stack.is_empty() {
+            checked(g);
+            return;
+        }
+        let pass = mtg_witness::temporary::pass(&d);
+        g.respond(d.player, d.id, pass).unwrap();
+    }
+    panic!("stack did not empty");
+}
+
+/// The battlefield tokens `player` controls named `name`.
+fn tokens(g: &Game, player: PlayerId, name: &str) -> usize {
+    g.state
+        .rules
+        .objects
+        .values()
+        .filter(|o| {
+            o.zone == Zone::Battlefield
+                && o.controller == player
+                && g.state.rules.tokens.contains_key(&o.id.card)
+                && g.copiable_definition(o.id).is_ok_and(|d| d.name == name)
+        })
+        .count()
+}
+
+/// Whether a trigger creates tokens for the event object's controller,
+/// read as the step is performed (CR 608.2h).
+fn creates_for_event_objects_controller(definition: &Definition) -> bool {
+    super::has_verb(definition, |verb| {
+        matches!(
+            verb,
+            Verb::CreateTokens {
+                controller: PlayerExpr::ControllerOf {
+                    object: Ref::EventObject { .. }
+                },
+                ..
+            }
+        )
+    })
+}
+
+#[test]
+fn the_controller_of_the_event_object_creates_the_token() {
+    for raw in [SEED_THE_LAND, GENESIS_CHAMBER] {
+        assert!(creates_for_event_objects_controller(&lowered(raw)));
+    }
+}
+
+/// Seed the Land, controlled by seat 1, sees seat 0 play a Forest: the
+/// land's controller, seat 0, creates the Snake, not the trigger's
+/// controller. The land is a noncreature permanent. When seat 1 Boomerangs
+/// the Forest in response, its controller is read as it last existed on
+/// the battlefield and seat 0 still creates the Snake (CR 608.2h).
+#[test]
+fn seed_the_land_gives_the_snake_to_the_lands_controller() {
+    for quantum in [1, u64::MAX] {
+        for bounce in [false, true] {
+            let mut g = game(
+                &[SEED_THE_LAND, BOOMERANG],
+                &[
+                    ("Seed the Land", 1, false),
+                    ("Forest", 0, true),
+                    ("Boomerang", 1, true),
+                    ("Island", 1, false),
+                    ("Island", 1, false),
+                ],
+            );
+            let forest = Driver::object(&g, 1);
+            Driver::action(&mut g, Action::PlayLand { object: forest });
+            to_response(&mut g, 1);
+            if bounce {
+                let forest = Driver::object(&g, 1);
+                Driver::cast(&mut g, CardId(2));
+                Driver::pick_object(&mut g, forest);
+                Driver::pay(&mut g, &[3, 4]);
+            }
+            resolve(&mut g, quantum);
+            assert_eq!(tokens(&g, P0, "Snake Token"), 1);
+            assert_eq!(tokens(&g, P1, "Snake Token"), 0);
+            let forest = Driver::object(&g, 1);
+            let zone = g.current(forest).unwrap().zone.clone();
+            if bounce {
+                assert_eq!(zone, Zone::Hand { owner: P0 });
+            } else {
+                assert_eq!(zone, Zone::Battlefield);
+            }
+        }
+    }
+}
+
+/// Genesis Chamber, controlled by seat 1, sees seat 0's Grizzly Bears
+/// enter. Unanswered, seat 0 creates the Myr. When seat 1 takes the Bears
+/// with Act of Aggression in response, the Bears' current controller,
+/// seat 1, creates it: the owner is not the controller (CR 608.2h).
+#[test]
+fn genesis_chamber_gives_the_myr_to_the_creatures_current_controller() {
+    for quantum in [1, u64::MAX] {
+        for steal in [false, true] {
+            let mut g = game(
+                &[GENESIS_CHAMBER, ACT_OF_AGGRESSION],
+                &[
+                    ("Genesis Chamber", 1, false),
+                    ("Grizzly Bears", 0, true),
+                    ("Forest", 0, false),
+                    ("Forest", 0, false),
+                    ("Act of Aggression", 1, true),
+                    ("Mountain", 1, false),
+                    ("Mountain", 1, false),
+                    ("Mountain", 1, false),
+                    ("Mountain", 1, false),
+                    ("Mountain", 1, false),
+                ],
+            );
+            Driver::cast(&mut g, CardId(1));
+            Driver::pay(&mut g, &[2, 3]);
+            to_response(&mut g, 1);
+            let bears = Driver::object(&g, 1);
+            if steal {
+                aggression(&mut g, 4, bears, &[5, 6, 7, 8, 9]);
+            }
+            resolve(&mut g, quantum);
+            let bears = g.current(bears).unwrap();
+            assert_eq!(g.state.rules.cards[&bears.id.card].owner, P0);
+            let (taker, other) = if steal { (P1, P0) } else { (P0, P1) };
+            assert_eq!(bears.controller, taker);
+            assert_eq!(tokens(&g, taker, "Myr Token"), 1);
+            assert_eq!(tokens(&g, other, "Myr Token"), 0);
+        }
+    }
+}
+
+/// Cast Act of Aggression (`card`) on `object`, paying {R} for each
+/// Phyrexian symbol with `lands`.
+fn aggression(g: &mut Game, card: u32, object: ObjectId, lands: &[u32]) {
+    Driver::cast(g, CardId(card));
+    loop {
+        let d = Driver::request(g, u64::MAX);
+        let answer = match d.reason {
+            Reason::ManaCostChoices => {
+                let Shape::Pick { slots, .. } = &d.shape else {
+                    panic!("expected pick: {d:?}");
+                };
+                let red = d
+                    .index(&Candidate::HybridPayment {
+                        payment: HybridPayment::Mana(Color::R),
+                    })
+                    .unwrap();
+                Answer::Pick {
+                    picks: slots.iter().map(|_| vec![red]).collect(),
+                }
+            }
+            Reason::Targets { .. } => d.pick_one(&Candidate::Object { object }).unwrap(),
+            _ => break,
+        };
+        g.respond(d.player, d.id, answer).unwrap();
+    }
+    Driver::pay(g, lands);
+}
+
+/// Neighbours that keep a located rejection: an "each opponent" token
+/// controller, which names several
+/// creating players (CR 111.1), and Zodiark's "they", which the account
+/// answers with an evaluated set of players.
+#[test]
+fn other_creating_players_stay_located() {
+    for (raw, reason) in [
+        (
+            SLAUGHTER_SPECIALIST,
+            "operand:token_controller:each_opponent",
+        ),
+        (ZODIARK, "operand:player:evaluated"),
+    ] {
+        match mtg_witness::compile_pinned(raw) {
+            mtg_compiler::CompileResult::Unsupported { reason: r, .. } => assert_eq!(r, reason),
+            other => panic!("expected {reason}: {other:?}"),
+        }
+    }
+}

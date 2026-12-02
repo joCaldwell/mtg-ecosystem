@@ -55,6 +55,7 @@ mod split;
 mod step_results;
 mod subtype_pump;
 mod target_operands;
+mod token_controllers;
 mod token_creation;
 mod transform_adventure;
 mod triggers;

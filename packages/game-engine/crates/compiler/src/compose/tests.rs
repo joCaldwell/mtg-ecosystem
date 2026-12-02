@@ -3054,7 +3054,7 @@ fn delayed_registration_and_tokens_share_the_typed_effect_path() {
             3,
             &mut BTreeMap::new(),
             Context::Spell,
-            PlayerBinding::Unbound,
+            Scope::default(),
             &crate::compose::vars::VarIds::default(),
         )?;
         Ok::<_, Failure>(program.instructions)
@@ -3201,7 +3201,7 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
             0,
             &mut BTreeMap::new(),
             Context::Spell,
-            PlayerBinding::Unbound,
+            Scope::default(),
             &crate::compose::vars::VarIds::default(),
         )?;
         Ok::<_, Failure>(program)
@@ -4368,7 +4368,7 @@ fn a_step_result_whose_producer_is_not_the_preceding_instruction_rejects() {
             0,
             &mut BTreeMap::new(),
             Context::Spell,
-            PlayerBinding::Unbound,
+            Scope::default(),
             &crate::compose::vars::VarIds::default(),
         )
     };

@@ -76,7 +76,7 @@ pub(crate) fn delayed(
         body,
         source_block as usize,
         &mut BTreeMap::new(),
-        PlayerBinding::Unbound,
+        Scope::default(),
         Context::Triggered,
         // CR 603.7, 603.12: the created trigger is its own ability.
         &VarIds::default(),
@@ -189,7 +189,7 @@ pub(super) fn lower_exile_reflexive(
         std::slice::from_ref(sentence),
         source_block as usize,
         &mut BTreeMap::new(),
-        PlayerBinding::Unbound,
+        Scope::default(),
         Context::Triggered,
         // CR 603.7, 603.12: the created trigger is its own ability.
         &VarIds::default(),
@@ -271,7 +271,7 @@ pub(super) fn lower_reflexive(
         std::slice::from_ref(sentence),
         source_block as usize,
         &mut BTreeMap::new(),
-        PlayerBinding::Unbound,
+        Scope::default(),
         Context::Triggered,
         // CR 603.7, 603.12: the created trigger is its own ability.
         &VarIds::default(),
