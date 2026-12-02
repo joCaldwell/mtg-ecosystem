@@ -7,11 +7,13 @@
 //! give <=6 live resolved effects (reviewed cap16). <=24 positive combat edges.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use crate::engine::layers::types::Layer4;
 use mtg_contracts::kir::{
     Allowance, Amount, Atom, Change, Cmp, CombatProhibitionScope, CombatRequirement, Cond,
     HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref, Scope, SetExpr,
     SpellCostChange, StaticRule, SubtypeFamily, SubtypeOp, Until, Verb, ZoneExpr,
 };
+use std::borrow::Cow;
 
 macro_rules! effect_id {
     ($name:ident,$ty:ty) => {
@@ -530,7 +532,14 @@ impl RulesTxn {
     }
 
     /// A failed layer read is an error, never a smaller count.
-    pub(super) fn static_count(&self, source: &Object, set: &SetExpr) -> Result<usize, String> {
+    /// `types` is the in-progress layer-4 state a layer-4 gate reads (CR
+    /// 613.8a); `None` reads each object's layer-4 result.
+    pub(super) fn static_count(
+        &self,
+        source: &Object,
+        set: &SetExpr,
+        types: Option<&Layer4>,
+    ) -> Result<usize, String> {
         Ok(match set {
             SetExpr::One {
                 object: Ref::Source,
@@ -560,7 +569,10 @@ impl RulesTxn {
                         && (!matches!(target.zone, Zone::Graveyard { .. })
                             || !self.state.rules.tokens.contains_key(&target.id.card))
                     {
-                        let characteristics = self.structural_characteristics(target.id)?;
+                        let characteristics = match types {
+                            Some(state) => Cow::Borrowed(self.layer4_facts(state, target.id)?),
+                            None => self.structural_characteristics(target.id)?,
+                        };
                         count += usize::from(self.static_predicate(
                             filter,
                             source,
@@ -580,6 +592,7 @@ impl RulesTxn {
         &self,
         source: &Object,
         amount: &Amount,
+        types: Option<&Layer4>,
     ) -> Result<Option<Quantity>, String> {
         Ok(match amount {
             Amount::Fixed { value } => Some(value.clone()),
@@ -587,7 +600,7 @@ impl RulesTxn {
                 query,
                 history_query::HistoryContext::for_controller(source.controller),
             )?),
-            Amount::Count { set } => Some((self.static_count(source, set)? as i64).into()),
+            Amount::Count { set } => Some((self.static_count(source, set, types)? as i64).into()),
             // CR 122.1: counters of one kind on the source; a count of all
             // kinds is rejected at validation (`kir::statics`).
             Amount::CountersOn {
@@ -633,7 +646,7 @@ impl RulesTxn {
                 set,
                 stat: stat @ (Stat::Power | Stat::Toughness),
             } => (set, *stat, true),
-            _ => return self.static_amount(source, amount),
+            _ => return self.static_amount(source, amount, None),
         };
         let mut result = Quantity::zero();
         for (id, _) in self.characteristic_set(source, set)? {
@@ -735,7 +748,13 @@ impl RulesTxn {
         source: &Object,
         condition: &Cond,
     ) -> Result<bool, String> {
-        self.evaluate_condition(&CondCtx::Static { source }, condition)
+        self.evaluate_condition(
+            &CondCtx::Static {
+                source,
+                types: None,
+            },
+            condition,
+        )
     }
 
     /// The battlefield statics that exist after ability removal (CR 305.7,
@@ -913,19 +932,14 @@ impl RulesTxn {
                 }
             };
             if member {
-                matching.extend(
-                    changes
-                        .iter()
-                        .filter(|c| c.layer() == layer)
-                        .map(|change| {
-                            (
-                                source.keyword_timestamp.unwrap_or(0),
-                                key,
-                                change,
-                                affects.member(),
-                            )
-                        }),
-                );
+                matching.extend(changes.iter().filter(|c| c.layer() == layer).map(|change| {
+                    (
+                        source.keyword_timestamp.unwrap_or(0),
+                        key,
+                        change,
+                        affects.member(),
+                    )
+                }));
             }
         }
         matching.sort_by_key(|(timestamp, key, _, _)| (*timestamp, self.source_rank(key.source)));

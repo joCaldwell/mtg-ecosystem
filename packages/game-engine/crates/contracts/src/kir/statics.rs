@@ -1138,6 +1138,69 @@ fn layer_free_condition(condition: &Cond) -> bool {
     }
 }
 
+/// CR 613.1, 613.8a: a gate on a layer-4 effect that counts battlefield
+/// permanents ("as long as you control five or more enchantments"). The
+/// engine reads it against the in-progress layer-4 state, so an effect that
+/// changes what it counts is a dependency. Its counts may read only what is
+/// settled by layer 4: card types, subtypes, supertypes, token status and a
+/// bound controller (layer 2). `Ok(false)` is not a gate; a count reading a
+/// later layer (color, abilities, P/T) is rejected.
+fn layer4_gate(condition: &Cond) -> Result<bool, String> {
+    fn counted(atom: &Atom) -> bool {
+        match atom {
+            Atom::Type { .. }
+            | Atom::NotType { .. }
+            | Atom::AnyType { .. }
+            | Atom::Subtype { .. }
+            | Atom::NotSubtype { .. }
+            | Atom::Legendary
+            | Atom::NotLegendary
+            | Atom::Basic
+            | Atom::NotBasic
+            | Atom::Token
+            | Atom::NotToken => true,
+            Atom::ControlledBy { player } => player_is_bound(player),
+            _ => false,
+        }
+    }
+    Ok(match condition {
+        Cond::Compare { left, right, .. } => {
+            let mut counts = false;
+            for amount in [left, right] {
+                match amount {
+                    Amount::Fixed { .. } => {}
+                    Amount::Count {
+                        set:
+                            SetExpr::Matching {
+                                zone: ZoneExpr::Battlefield,
+                                filter,
+                            },
+                    } => {
+                        if !filter.0.iter().all(counted) {
+                            return Err("cell:static:condition:higher_layer_read".into());
+                        }
+                        counts = true;
+                    }
+                    _ => return Ok(false),
+                }
+            }
+            counts
+        }
+        Cond::Not { condition } => layer4_gate(condition)?,
+        // At least one part counts; the others read nothing layered.
+        Cond::All { conditions } => {
+            let (mut all, mut counts) = (true, false);
+            for c in conditions {
+                let gate = layer4_gate(c)?;
+                counts |= gate;
+                all &= gate || layer_free_condition(c);
+            }
+            all && counts
+        }
+        _ => false,
+    })
+}
+
 /// Scopes for type replacement and ability removal. The interpreter orders
 /// layer-4 effects by dependency (CR 613.8), so a filter may read card types
 /// and the noun of an Aura or Equipment; a filtered scope reaching other
@@ -1443,11 +1506,16 @@ impl crate::StaticAbility {
                     )
                 };
                 // CR 613.8: a layer-4 condition may read only what no layer
-                // changes (devotion reads mana costs and control).
+                // changes (devotion reads mana costs and control), or count
+                // permanents by what layer 4 itself settles (`layer4_gate`).
+                let gate = match condition {
+                    Some(c) if first_layer == Layer::Type && !removes => layer4_gate(c)?,
+                    _ => false,
+                };
                 let condition_ok = |c: &Cond| {
                     condition_supported(c)
                         && if first_layer <= Layer::Type {
-                            replaces
+                            gate || replaces
                                 && !removes
                                 && *affects == Scope::Source
                                 && layer_free_condition(c)
@@ -1496,10 +1564,9 @@ impl crate::StaticAbility {
                         Change::PowerToughness { power, toughness } => {
                             member_read(power) || member_read(toughness)
                         }
-                        Change::SetPowerToughness { power, toughness } => [power, toughness]
-                            .into_iter()
-                            .flatten()
-                            .any(member_read),
+                        Change::SetPowerToughness { power, toughness } => {
+                            [power, toughness].into_iter().flatten().any(member_read)
+                        }
                         _ => false,
                     })
                 {
@@ -1513,13 +1580,11 @@ impl crate::StaticAbility {
                         // so it never depends on a layer-7 result.
                         Change::PowerToughness { power, toughness } => {
                             creature_scope(affects, kind)
-                                && [power, toughness]
-                                    .into_iter()
-                                    .all(|n| {
-                                        n.as_fixed().is_some()
-                                            || pt_modifier_amount(n)
-                                            || member_read(n)
-                                    })
+                                && [power, toughness].into_iter().all(|n| {
+                                    n.as_fixed().is_some()
+                                        || pt_modifier_amount(n)
+                                        || member_read(n)
+                                })
                         }
                         Change::SetPowerToughness {
                             power: Some(power),

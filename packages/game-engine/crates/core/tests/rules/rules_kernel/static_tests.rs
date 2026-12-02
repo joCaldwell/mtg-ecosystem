@@ -3,7 +3,7 @@
 use super::*;
 use mtg_contracts::kir::{
     Allowance, Atom, Change, Cmp, CombatRequirement, Cond, HandSizeChange, Pred, Scope,
-    SpellCostChange, StaticRule,
+    SpellCostChange, StaticRule, ZoneExpr,
 };
 
 fn board(abilities: Vec<(&str, StaticEffect)>) -> Board {
@@ -472,4 +472,147 @@ fn static_combat_prohibition_applies_to_each_matching_attacker() {
     assert_eq!(slots.len(), 1);
     assert!(slots[0].allowed.is_empty());
     Driver::answer(&mut game, u64::MAX, decision.block(vec![]));
+}
+
+/// CR 613.1, 613.8a: a layer-4 effect's gate ("as long as you control five
+/// or more artifacts") is read against the layer-4 state it would apply to.
+/// Izzet Signet's own effect makes it a land, so the count is four and the
+/// gate is false whichever of the two has the later timestamp: the gated
+/// effect depends on the Signet's and applies after it.
+#[test]
+fn a_layer_four_gate_counts_after_the_effects_it_depends_on() {
+    let controller = PlayerExpr::static_controller();
+    let artifacts = |other: bool| {
+        let mut atoms = vec![
+            Atom::Type {
+                kind: CardKind::Artifact,
+            },
+            Atom::ControlledBy {
+                player: controller.clone(),
+            },
+        ];
+        if other {
+            atoms.push(Atom::IsNot {
+                object: Ref::Source,
+            });
+        }
+        Pred(atoms)
+    };
+    let gated = StaticEffect::Continuous {
+        affects: Scope::matching(artifacts(true)),
+        changes: vec![
+            Change::AddTypes {
+                kinds: vec![CardKind::Creature],
+            },
+            Change::SetPowerToughness {
+                power: Some(Amount::fixed(2)),
+                toughness: Some(Amount::fixed(2)),
+            },
+        ],
+        condition: Some(Cond::Compare {
+            left: Amount::Count {
+                set: SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter: artifacts(false),
+                },
+            },
+            cmp: Cmp::AtLeast,
+            right: Amount::fixed(5),
+        }),
+    };
+    let land = StaticEffect::continuous(
+        Scope::Source,
+        vec![Change::SetCardTypes {
+            kinds: vec![CardKind::Land],
+        }],
+    );
+    // Both constructed statics pass the kernel checker.
+    for (name, effect) in [("Icy Manipulator", &gated), ("Izzet Signet", &land)] {
+        let catalog = FixtureCatalog::Witness.get();
+        let mut definition = catalog
+            .definitions
+            .iter()
+            .find(|d| d.name == name)
+            .unwrap()
+            .clone();
+        definition.source_labels = None;
+        definition.static_abilities.push(StaticAbility {
+            functioning_zone: FunctioningZone::Battlefield,
+            effect: effect.clone(),
+        });
+        definition.capabilities = definition.requirements();
+        definition.validate().unwrap();
+    }
+    let statics = || {
+        board(vec![
+            ("Icy Manipulator", gated.clone()),
+            ("Izzet Signet", land.clone()),
+        ])
+    };
+    let relics = |game: &Game, cards: &[u32]| {
+        cards
+            .iter()
+            .map(|card| {
+                let c = characteristics(game, *card);
+                (c.has_type(CardKind::Creature), c.power)
+            })
+            .collect::<Vec<_>>()
+    };
+    // The gated effect is older; the Signet enters later.
+    let mut game = Game::new(
+        statics()
+            .card("Icy Manipulator", 0, 0, Zone::Battlefield)
+            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
+            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
+            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
+            .card("Izzet Signet", 0, 0, hand(0))
+            .card("Forest", 0, 0, Zone::Battlefield)
+            .card("Forest", 0, 0, Zone::Battlefield)
+            .libraries("Forest", 2)
+            .prepare(),
+    );
+    Driver::cast(&mut game, CardId(4));
+    Driver::pay(&mut game, &[5, 6]);
+    pass_round(&mut game);
+    let signet = characteristics(&game, 4);
+    assert!(signet.has_type(CardKind::Land) && !signet.has_type(CardKind::Artifact));
+    assert_eq!(relics(&game, &[1, 2, 3]), vec![(false, None); 3]);
+    // The gated effect enters later.
+    let mut game = Game::new(
+        statics()
+            .card("Izzet Signet", 0, 0, Zone::Battlefield)
+            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
+            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
+            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
+            .card("Icy Manipulator", 0, 0, hand(0))
+            .card("Forest", 0, 0, Zone::Battlefield)
+            .card("Forest", 0, 0, Zone::Battlefield)
+            .card("Forest", 0, 0, Zone::Battlefield)
+            .card("Forest", 0, 0, Zone::Battlefield)
+            .libraries("Forest", 2)
+            .prepare(),
+    );
+    Driver::cast(&mut game, CardId(4));
+    Driver::pay(&mut game, &[5, 6, 7, 8]);
+    pass_round(&mut game);
+    assert!(game.current(Driver::object(&game, 4)).unwrap().zone == Zone::Battlefield);
+    assert_eq!(relics(&game, &[1, 2, 3]), vec![(false, None); 3]);
+    // A fifth artifact meets the gate: the other artifacts are 2/2
+    // creatures, and the Signet, a land, is not among them.
+    let game = Game::new(
+        statics()
+            .card("Izzet Signet", 0, 0, Zone::Battlefield)
+            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
+            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
+            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
+            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
+            .card("Icy Manipulator", 0, 0, Zone::Battlefield)
+            .libraries("Forest", 2)
+            .prepare(),
+    );
+    assert_eq!(
+        relics(&game, &[1, 2, 3, 4]),
+        vec![(true, Some(2.into())); 4]
+    );
+    assert!(!characteristics(&game, 0).has_type(CardKind::Creature));
 }

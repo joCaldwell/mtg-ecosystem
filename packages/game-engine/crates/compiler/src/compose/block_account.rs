@@ -4320,7 +4320,10 @@ mod tests {
             "with":{"operand":"object","what":{"ref":"it"}}}]);
         for (ability, code) in [(condition, "ref:evaluated"), (filter, "ref:unbound")] {
             let refs = test_refs(ability, true);
-            assert!(refs.as_ref().is_err_and(|e| e.0 == code), "{code}: {refs:?}");
+            assert!(
+                refs.as_ref().is_err_and(|e| e.0 == code),
+                "{code}: {refs:?}"
+            );
         }
         // Nor does a granted ability, which keeps its own account.
         let mut granted = opalescence;
@@ -4330,7 +4333,9 @@ mod tests {
             "effects":[{"steps":[{"effect":"sacrifice","who":{"player":"you"},"what":{"ref":"it"}}]}]}}]});
         let refs = test_refs(granted, true);
         assert!(
-            refs.as_ref().map_or(true, |refs| !refs.iter().any(|row| row["ref"]["ref"] == "bound-var")),
+            refs.as_ref().map_or(true, |refs| !refs
+                .iter()
+                .any(|row| row["ref"]["ref"] == "bound-var")),
             "{refs:?}"
         );
     }
