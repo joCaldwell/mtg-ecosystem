@@ -615,6 +615,7 @@ impl RulesTxn {
                     .rules
                     .tokens
                     .contains_key(&object.before.object.card),
+                commander: None,
                 live: true,
             };
             if ((cost.another || reserve_source_tap && cost.action == Tap)

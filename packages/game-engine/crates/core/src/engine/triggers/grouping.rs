@@ -9,6 +9,7 @@
 //! parent node in the same batch, the only shape one simultaneous publication
 //! has; no two members describe the same entrant or damage hit; each member
 //! matches a branch of the pattern, and recipient grouping names its player.
+//! Source grouping requires every hit to name the same source incarnation.
 //! Restore proves only that the saved members are a shape one publication
 //! could produce, not that they are its complete matching set, that the first
 //! is its first matching member, or that a shared parent was simultaneous
@@ -36,8 +37,10 @@ pub(super) fn damage_holds(
     };
     damage.amount > Quantity::zero()
         && (!*combat || kind == DamageKind::Combat)
-        && matches!(damage.recipient, DamageRecipient::Player { player }
-            if player_in(recipient, Some(player), controller))
+        && recipient.as_ref().is_none_or(|recipient| {
+            matches!(damage.recipient, DamageRecipient::Player { player }
+                if player_in(recipient, Some(player), controller))
+        })
         // CR 609.7: identity tests still work if the source left the
         // battlefield. Characteristics read its actual battlefield appearance.
         && if pred.reads_characteristics() {
@@ -68,13 +71,21 @@ impl RulesTxn {
             .iter()
             .find(|member| member.id == *id)
             .ok_or("missing grouped event member")?;
-        let player = match by {
-            EventGroupBy::Event => None,
-            EventGroupBy::Recipient => match damage_player(seed) {
-                Some(player) => Some(player),
-                None => return Ok(None),
-            },
-        };
+        let player = (by == EventGroupBy::Recipient)
+            .then(|| damage_player(seed))
+            .flatten();
+        let source = (by == EventGroupBy::Source)
+            .then(|| damage_source(seed))
+            .flatten();
+        if (by == EventGroupBy::Recipient && player.is_none())
+            || (by == EventGroupBy::Source && source.is_none())
+        {
+            return Ok(None);
+        }
+        // CR 120.9, 603.2c, 510.2: one occurrence per source, even when its
+        // simultaneous damage hits multiple players or permanents. See the
+        // Hidetsugu Consumes All // Vessel of the All-Consuming entry:
+        // https://magic.wizards.com/en/news/feature/kamigawa-neon-dynasty-release-notes-2022-02-09
         // A group is only emitted from its first matching member. The group
         // boundary comes from settlement, so ordered siblings are independent.
         if self
@@ -89,7 +100,9 @@ impl RulesTxn {
                 Some(group) => member.group.as_ref() == Some(group),
                 None => member.group.is_none() && member.id.occurrence == seed.id.occurrence,
             };
-            same_group && player.is_none_or(|player| damage_player(member) == Some(player))
+            same_group
+                && player.is_none_or(|player| damage_player(member) == Some(player))
+                && source.is_none_or(|source| damage_source(member) == Some(source))
         }) {
             if let Some(witness) = self.grouped_member(member, pattern, controller, identity)? {
                 if matching.is_empty() && member.id != seed.id {
@@ -122,6 +135,14 @@ impl RulesTxn {
         let Some(first) = members.first() else {
             return Ok(false);
         };
+        let damage_source = if *by == EventGroupBy::Source {
+            let Some(source) = witnessed_damage_source(&first.witness) else {
+                return Ok(false);
+            };
+            Some(source)
+        } else {
+            None
+        };
         if members.len() > self.damage_limit()
             || player.is_some() != (*by == EventGroupBy::Recipient)
             || members.windows(2).any(|pair| pair[0].id >= pair[1].id)
@@ -140,6 +161,8 @@ impl RulesTxn {
                     || parent(&member.id) != parent(&first.id)))
                 || !member_key(&member.witness).is_some_and(|key| seen.insert(key))
                 || player.is_some_and(|player| member.witness.binding_player() != Some(player))
+                || damage_source
+                    .is_some_and(|source| witnessed_damage_source(&member.witness) != Some(source))
                 || matches!(&member.witness, TriggerEventWitness::ZoneChange { member: id, .. }
                     if *id != member.id)
                 || !pattern.alternatives().any(|branch| {
@@ -253,6 +276,12 @@ impl RulesTxn {
             facts,
             token: self.state.rules.tokens.contains_key(&facts.object.card),
             live: self.is_live(facts.controller),
+            commander: self
+                .state
+                .rules
+                .commanders
+                .history(facts.object.card)
+                .map(|h| h.owner),
         }
     }
 }
@@ -288,5 +317,19 @@ fn damage_player(member: &Actual) -> Option<PlayerId> {
     match hit.recipient {
         DamageRecipient::Player { player } => Some(player),
         DamageRecipient::Permanent { .. } => None,
+    }
+}
+
+fn damage_source(member: &Actual) -> Option<ObjectId> {
+    match member.facet(FacetKind::Damage)? {
+        Facet::Damage { hit, .. } => Some(hit.source.object),
+        _ => None,
+    }
+}
+
+pub(super) fn witnessed_damage_source(witness: &TriggerEventWitness) -> Option<ObjectId> {
+    match witness {
+        TriggerEventWitness::DamageDealt { damage, .. } => Some(damage.source.object),
+        _ => None,
     }
 }
