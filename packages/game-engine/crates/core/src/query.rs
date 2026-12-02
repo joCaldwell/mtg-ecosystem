@@ -14,12 +14,15 @@
 //! state. Target legality additionally needs hexproof, shroud, protection, a
 //! required filter and per-ability restrictions, which stay with the core.
 use crate::{PermittedView, PlayerId, PlayerStatus, VisibleObject, Zone};
-use mtg_contracts::kir::{Amount, Atom, Cmp, CounterKind, PlayerExpr, Pred, Ref, ZoneExpr};
+use mtg_contracts::kir::{
+    Amount, Atom, Cmp, CounterKind, HistoryQuery, PlayerExpr, Pred, Ref, ZoneExpr,
+};
 use mtg_contracts::{
     CardKind, Characteristics, CreaturePowerFilter, KeywordAbility, PermanentFilter, Quantity,
     TargetDomain,
 };
 use std::borrow::Cow;
+use std::convert::Infallible;
 
 /// Three-valued answer: `Unknown` when a needed fact is hidden from the reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,7 +139,10 @@ pub fn matches_permanent_filter(
     you: PlayerId,
     filter: &PermanentFilter,
 ) -> Tri {
-    matches_permanent_filter_with_source(object, you, filter, None)
+    matches_permanent_filter_with_source(object, you, filter, None, |_, _, _| {
+        Ok::<_, Infallible>(Tri::Unknown)
+    })
+    .unwrap_or_else(|never| match never {})
 }
 
 /// The targeting invocation's source facts a permanent filter can read.
@@ -151,18 +157,19 @@ pub(crate) struct TargetSource<'a> {
 
 /// The caller can bind the source facts for a targeting invocation; without
 /// them, source-relative terms are unknown.
-pub(crate) fn matches_permanent_filter_with_source(
+pub(crate) fn matches_permanent_filter_with_source<E>(
     object: &impl ObjectFacts,
     you: PlayerId,
     filter: &PermanentFilter,
     source: Option<TargetSource<'_>>,
-) -> Tri {
+    history: impl Fn(&HistoryQuery, Cmp, &Quantity) -> Result<Tri, E>,
+) -> Result<Tri, E> {
     let is_source = source.map(|source| source.is_source);
     if !present(object)
         || (filter.opponent && object.controller() == you)
         || (filter.tapped && !object.tapped())
     {
-        return Tri::No;
+        return Ok(Tri::No);
     }
     let mut typed = known(object.current(), |c| {
         !matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
@@ -173,31 +180,33 @@ pub(crate) fn matches_permanent_filter_with_source(
                 .iter()
                 .any(|color| filter.non_colors.contains(color))
     });
-    if let Some(predicate) = &filter.predicate {
-        typed = predicate.0.iter().fold(typed, |result, atom| {
-            let matched = match (atom, is_source) {
+    if typed != Tri::No
+        && let Some(predicate) = &filter.predicate
+    {
+        typed = typed.and(match_pred(predicate, &|atom| {
+            Ok(match (atom, is_source) {
                 (
                     Atom::IsNot {
                         object: Ref::Source,
                     },
                     Some(is_source),
                 ) => (!is_source).into(),
+                (Atom::History { query, cmp, value }, _) => history(query, *cmp, value)?,
                 _ => matches_atom(object, you, atom),
-            };
-            result.and(matched)
-        });
+            })
+        })?);
     }
     if typed == Tri::No {
-        return Tri::No;
+        return Ok(Tri::No);
     }
     let Some(bound) = &filter.power else {
-        return typed;
+        return Ok(typed);
     };
     let source_power = match (bound, source) {
-        (CreaturePowerFilter::LessThanSource {}, None) => return typed.and(Tri::Unknown),
+        (CreaturePowerFilter::LessThanSource {}, None) => return Ok(typed.and(Tri::Unknown)),
         (_, source) => source.and_then(|source| source.power),
     };
-    typed.and(known(object.derived(), |c| {
+    Ok(typed.and(known(object.derived(), |c| {
         c.has_type(CardKind::Creature)
             && c.power.as_ref().is_some_and(|power| match bound {
                 CreaturePowerFilter::AtLeast { value } => power >= value,
@@ -208,7 +217,7 @@ pub(crate) fn matches_permanent_filter_with_source(
                     source_power.map_or_else(|| power.is_negative(), |source| power < source)
                 }
             })
-    }))
+    })))
 }
 
 /// The players a kernel predicate may name without reading an invocation.
@@ -313,21 +322,42 @@ pub fn matches_atom(object: &impl ObjectFacts, you: PlayerId, atom: &Atom) -> Tr
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
         | Atom::History { .. } => Tri::Unknown,
-        Atom::AnyOf { alternatives } => alternatives.iter().fold(Tri::No, |found, pred| {
-            match (found, matches_pred(object, you, pred)) {
-                (Tri::Yes, _) | (_, Tri::Yes) => Tri::Yes,
-                (Tri::No, Tri::No) => Tri::No,
-                _ => Tri::Unknown,
-            }
-        }),
+        Atom::AnyOf { alternatives } => match_alternatives(alternatives, &|atom| {
+            Ok::<_, Infallible>(matches_atom(object, you, atom))
+        })
+        .unwrap_or_else(|never| match never {}),
     }
 }
 
 /// CR 608.2h: whether an object satisfies every conjunct of a kernel
 /// predicate, relative to `you`. Zone membership is the caller's question.
 pub fn matches_pred(object: &impl ObjectFacts, you: PlayerId, pred: &Pred) -> Tri {
-    pred.0.iter().fold(Tri::Yes, |all, atom| {
-        all.and(matches_atom(object, you, atom))
+    match_pred(pred, &|atom| {
+        Ok::<_, Infallible>(matches_atom(object, you, atom))
+    })
+    .unwrap_or_else(|never| match never {})
+}
+
+fn match_pred<E>(pred: &Pred, leaf: &impl Fn(&Atom) -> Result<Tri, E>) -> Result<Tri, E> {
+    pred.0.iter().try_fold(Tri::Yes, |all, atom| {
+        let matched = match atom {
+            Atom::AnyOf { alternatives } => match_alternatives(alternatives, leaf)?,
+            _ => leaf(atom)?,
+        };
+        Ok(all.and(matched))
+    })
+}
+
+fn match_alternatives<E>(
+    alternatives: &[Pred],
+    leaf: &impl Fn(&Atom) -> Result<Tri, E>,
+) -> Result<Tri, E> {
+    alternatives.iter().try_fold(Tri::No, |found, pred| {
+        Ok(match (found, match_pred(pred, leaf)?) {
+            (Tri::Yes, _) | (_, Tri::Yes) => Tri::Yes,
+            (Tri::No, Tri::No) => Tri::No,
+            _ => Tri::Unknown,
+        })
     })
 }
 

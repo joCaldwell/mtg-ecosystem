@@ -14,8 +14,8 @@ impl SearchWorldWitness {
         assert!(matches!(board.state.rules.frame, Frame::Priority));
         assert!(board.state.rules.stack.is_empty());
         assert!(board.state.rules.passes.is_empty());
-        assert_eq!(board.state.rules.active, Some(PlayerId(0)));
-        assert_eq!(board.state.rules.priority, PlayerId(0));
+        let active = board.state.rules.active.expect("fresh precombat main");
+        assert_eq!(board.state.rules.priority, active);
         let mut root = board.fork();
         let config = MatchConfig {
             profile: "commander-foundations-v1".into(),

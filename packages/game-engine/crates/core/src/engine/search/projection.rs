@@ -96,6 +96,8 @@ enum ProjectedHistoryFact {
         role: HistoryCombatRole,
         participant: Box<ProjectedAppearance>,
         defender: Option<PlayerId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        counterparts: Vec<ProjectedAppearance>,
     },
     Damaged {
         source: Box<ProjectedAppearance>,
@@ -168,11 +170,21 @@ impl SampledWorldProjection {
                     role,
                     participant,
                     defender,
-                } => HistoryFact::Declared {
-                    role: *role,
-                    participant: participant.install(objects)?,
-                    defender: *defender,
-                },
+                    counterparts,
+                } => {
+                    let mut counterparts = counterparts
+                        .iter()
+                        .map(|appearance| appearance.install(objects).map(|facts| *facts))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    // Sample IDs may have a different order than the live IDs.
+                    counterparts.sort_by_key(|appearance| appearance.object);
+                    HistoryFact::Declared {
+                        role: *role,
+                        participant: participant.install(objects)?,
+                        defender: *defender,
+                        counterparts,
+                    }
+                }
                 ProjectedHistoryFact::Damaged {
                     source,
                     combat,
@@ -477,10 +489,17 @@ impl RulesTxn {
                         role,
                         participant,
                         defender,
+                        counterparts,
                     } => ProjectedHistoryFact::Declared {
                         role: *role,
                         participant: project(participant, "declaration")?,
                         defender: *defender,
+                        counterparts: counterparts
+                            .iter()
+                            .map(|appearance| {
+                                project(appearance, "declaration.counterparts").map(|facts| *facts)
+                            })
+                            .collect::<Result<_, _>>()?,
                     },
                     HistoryFact::Damaged {
                         source,

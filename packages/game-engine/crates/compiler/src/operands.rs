@@ -1876,7 +1876,7 @@ pub(crate) fn bind_optional_target_group(
 fn lower_target_filter(
     filter: &ast::ObjectFilter,
 ) -> Result<(TargetDomain, PermanentFilter), Failure> {
-    const TERMS: [&str; 22] = [
+    const TERMS: [&str; 23] = [
         "cls",
         "types",
         "all_of",
@@ -1899,6 +1899,7 @@ fn lower_target_filter(
         "properties",
         "other",
         "counter_constraints",
+        "combat_history",
     ];
     if let Some(field) = present_fields(filter)
         .into_iter()
@@ -1983,6 +1984,9 @@ fn lower_target_filter(
     target_characteristic_atoms(filter, &mut atoms)?;
     lower_color_cardinality(filter, &mut atoms)?;
     lower_counter_constraints(filter, "target_filter", &mut atoms)?;
+    if let Some(history) = &filter.combat_history {
+        atoms.push(target_combat_history(history)?);
+    }
     if token {
         atoms.push(Atom::Token);
     }
@@ -2104,7 +2108,7 @@ fn target_alternative(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
     if let Some(field) = present_fields(filter).into_iter().find(|field| {
         !matches!(
             *field,
-            "types" | "status" | "colors" | "subtypes" | "supertypes"
+            "types" | "status" | "colors" | "subtypes" | "supertypes" | "combat_history"
         )
     }) {
         return Err(operand("target_filter", format!("any_of:{field}")));
@@ -2119,10 +2123,75 @@ fn target_alternative(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
         atoms.push(status_atom(status)?);
     }
     target_characteristic_atoms(filter, &mut atoms)?;
+    if let Some(history) = &filter.combat_history {
+        atoms.push(target_combat_history(history)?);
+    }
     if atoms.is_empty() {
         return Err(operand("target_filter", "any_of:alternative"));
     }
     Ok(Pred(atoms))
+}
+
+/// CR 509.1g–h, 601.2c, 608.2b: read the committed pair in either role.
+fn target_combat_history(history: &ast::ObjectFilterCombatHistory) -> Result<Atom, Failure> {
+    use ast::{
+        ObjectFilterCombatHistory as History, PlayerFilterDamageHistoryWindowDuringDuring as During,
+    };
+    use kir::{
+        HistoryAggregate, HistoryCombatRole, HistoryEvent, HistoryPlayer, HistoryQuery,
+        HistoryWindow,
+    };
+
+    let unsupported = || operand("target_filter", "combat_history:unproved_block_relation");
+    let (role, during, counterpart) = match history {
+        History::Blocked(clause) => (
+            HistoryCombatRole::Blocker,
+            clause.during,
+            clause.attacker.as_deref(),
+        ),
+        History::WasBlocked(clause) => (
+            HistoryCombatRole::Attacker,
+            clause.during,
+            clause.blocker.as_deref(),
+        ),
+        History::Attacked(_) => return Err(unsupported()),
+    };
+    let Some(ast::ObjectRef::Filter(counterpart)) = counterpart else {
+        return Err(unsupported());
+    };
+    let ast::ObjectRefFilter {
+        filter,
+        count,
+        up_to,
+        group_constraints,
+        random,
+    } = counterpart.as_ref();
+    if fixed_count(count) != Some(1)
+        || up_to.is_some()
+        || group_constraints.is_some()
+        || random.is_some()
+    {
+        return Err(unsupported());
+    }
+    Ok(Atom::History {
+        query: Box::new(HistoryQuery {
+            window: match during {
+                During::ThisTurn => HistoryWindow::Turn,
+                During::ThisCombat => HistoryWindow::Combat,
+            },
+            event: HistoryEvent::CombatDeclaration {
+                role,
+                participant: Pred::default(),
+                counterpart: Some(lower_card_filter(filter)?),
+                defender: None,
+                candidate: true,
+            },
+            player: HistoryPlayer::Any,
+            aggregate: HistoryAggregate::Exists {},
+        }),
+        cmp: kir::Cmp::AtLeast,
+        value: Quantity::from(1),
+    })
 }
 
 /// CR 110.5, 506.4, 509.1g: a permanent's current status term.
