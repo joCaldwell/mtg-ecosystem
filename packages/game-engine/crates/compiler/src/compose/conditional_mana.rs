@@ -98,16 +98,9 @@ pub(super) fn lower(
             return Err(reject());
         }
         let branch = core_sentence(vec![leaf.clone()], None)?;
-        lower_mana_ability(
-            costs,
-            std::slice::from_ref(&branch),
-            None,
-            block,
-            &|_| false,
-            None,
-        )
-        .map_err(|_| reject())?
-        .ok_or_else(reject)
+        lower_mana_ability(costs, std::slice::from_ref(&branch), None, block, None)
+            .map_err(|_| reject())?
+            .ok_or_else(reject)
     };
     let mut ability = production(original)?;
     let replacement = production(instead)?.production;

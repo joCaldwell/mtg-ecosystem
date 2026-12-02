@@ -5,8 +5,11 @@ use super::*;
 pub(super) fn lower(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
     uncounted(cx)?;
     let object = match what {
-        ast::ObjectRef::SelfObject(_) if cx.context != Context::Spell => kir::Ref::Source,
-        ast::ObjectRef::This(this) if this.noun == "creature" && cx.context != Context::Spell => {
+        // CR 701.19a: any permanent regenerates; the runtime shields the
+        // source while it is on the battlefield (`regeneration_target`).
+        ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
+            if crate::references::names_source(what) && cx.context != Context::Spell =>
+        {
             kir::Ref::Source
         }
         ast::ObjectRef::Variant29(_) | ast::ObjectRef::Fortified(_) => {

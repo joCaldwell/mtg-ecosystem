@@ -88,8 +88,11 @@ fn fighter(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<kir::Ref, Fai
         ast::ObjectRef::Target(_) => Ok(kir::Ref::Target {
             slot: bind_creature_target(cx.program, cx.slots, object)?,
         }),
-        ast::ObjectRef::SelfObject(_) if cx.context != Context::Spell => Ok(kir::Ref::Source),
-        ast::ObjectRef::This(this) if this.noun == "creature" && cx.context != Context::Spell => {
+        // CR 701.14b: a fighter that is not a creature on the battlefield at
+        // resolution deals and is dealt no damage; the runtime checks both.
+        ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
+            if crate::references::names_source(object) && cx.context != Context::Spell =>
+        {
             Ok(kir::Ref::Source)
         }
         _ => Err(step("fight", "participant")),

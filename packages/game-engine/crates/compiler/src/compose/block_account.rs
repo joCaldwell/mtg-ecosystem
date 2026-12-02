@@ -226,6 +226,9 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
             Ok(refs) => refs,
             Err(decline) => return Ok(Err(decline)),
         };
+        if let Err(decline) = source_nouns(&paths, &source.type_line, permanent) {
+            return Ok(Err(decline));
+        }
         let fields = SpanFields::new(typed);
         let spans = match spans(typed, &fields, &line.text) {
             Ok(spans) => spans,
@@ -405,6 +408,44 @@ impl<'a> ScalarEvidence<'a> {
             x_symbols,
         }
     }
+}
+
+/// CR 201.5, 700.7: "this <noun>" names the source, whatever qualities it
+/// has when the instruction is performed. Which object the phrase
+/// identifies is decided here, once, from the face's own type line
+/// (CR 205.2-205.3): the noun is one of its card types or subtypes, or
+/// "permanent" on a permanent face (CR 110.4). A noun that says more than
+/// identity keeps its own reader: "spell", "card" (CR 108.2), "token",
+/// "emblem" and "ability" (CR 113.1c). Any other noun (a type the card
+/// gives itself, another face's type, a misparse) is no proof that the
+/// phrase is the source. A quoted ability's "this" is its holder
+/// (CR 113.10), whose types the face does not print.
+fn source_nouns(paths: &AbilityPaths<'_>, type_line: &str, permanent: bool) -> Proof<()> {
+    let words = || type_line.split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '\''));
+    for (path, node) in paths.nodes() {
+        let ast::AbilityNode::Object(ast::ObjectRef::This(this)) = node else {
+            continue;
+        };
+        if in_quoted(path) {
+            continue;
+        }
+        let noun = this.noun.as_str();
+        let names = matches!(noun, "spell" | "card" | "token" | "emblem" | "ability")
+            || (noun == "permanent" && permanent)
+            || words().any(|word| word.eq_ignore_ascii_case(noun));
+        if !names {
+            return Err(no("ref:source-noun"));
+        }
+    }
+    Ok(())
+}
+
+/// CR 113.10: `path` is inside an ability a static grants in quotes.
+fn in_quoted(path: &str) -> bool {
+    path.match_indices("/ability")
+        .map(|(at, found)| &path[..at + found.len()])
+        .filter(|prefix| path[prefix.len()..].is_empty() || path[prefix.len()..].starts_with('/'))
+        .any(quoted_at)
 }
 
 /// CR 110.4: a permanent card's main types (before its subtypes).
