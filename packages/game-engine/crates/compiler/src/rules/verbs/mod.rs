@@ -309,6 +309,7 @@ fn pilot_filter_relative(
     filter: &ast::ObjectFilter,
     relative_player: Option<&PlayerExpr>,
 ) -> Result<Pred, Failure> {
+    let printed = filter;
     let mut filter = filter.clone();
     let controller = match filter.control {
         Some(ast::ObjectFilterControl::ThatPlayer) => {
@@ -320,14 +321,18 @@ fn pilot_filter_relative(
                     .ok_or_else(|| operand("filter", "unbound event player"))?,
             )
         }
-        _ => filter
-            .controlled_by
-            .take()
-            .map(|who| match (&*who, relative_player) {
-                (ast::PlayerRef::They(_), Some(player)) => Ok(player.clone()),
-                _ => pilot_player(cx, &who),
-            })
-            .transpose()?,
+        // The account answers for the printed node, not the copy.
+        _ => {
+            filter.controlled_by = None;
+            printed
+                .controlled_by
+                .as_deref()
+                .map(|who| match (who, relative_player) {
+                    (ast::PlayerRef::They(_), Some(player)) => Ok(player.clone()),
+                    _ => pilot_player(cx, who),
+                })
+                .transpose()?
+        }
     };
     let other = match filter.other.take() {
         Some(false) => return Err(operand("filter", "other:false")),
@@ -414,13 +419,7 @@ fn pilot_each_filter(
     subject: Option<&PlayerExpr>,
 ) -> Result<Amount, Failure> {
     let factor = fixed_positive_amount(factor)?;
-    let count = pilot_count(
-        cx,
-        &ast::AmountCount {
-            of: Box::new(filter.clone()),
-        },
-        subject,
-    )?;
+    let count = pilot_count(cx, filter, subject)?;
     Ok(if factor == Quantity::from(1) {
         count
     } else {
@@ -433,28 +432,29 @@ fn pilot_each_filter(
 
 fn pilot_count(
     cx: &mut StepCx<'_>,
-    count: &ast::AmountCount,
+    of: &ast::ObjectFilter,
     subject: Option<&PlayerExpr>,
 ) -> Result<Amount, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-    if let Some(chosen) = &count.of.chosen_type
+    if let Some(chosen) = &of.chosen_type
         && let Some(var) = cx.chosen_creature_type
     {
-        if chosen.kind.is_some() || count.of.zone.is_some() {
+        if chosen.kind.is_some() || of.zone.is_some() {
             return Err(operand("result", "qualified_chosen_creature_type"));
         }
-        let mut filter = (*count.of).clone();
+        let mut filter = of.clone();
         filter.chosen_type = None;
+        let filter = crate::references::copied(of, filter);
         let set = SetExpr::battlefield(pilot_filter_relative(cx, &filter, subject)?);
         cx.chosen_creature_type_read = true;
         return Ok(Amount::CountChosenCreatureType { set, var });
     }
-    if let Some(amount) = card_result::linked_count(cx, &count.of)? {
+    if let Some(amount) = card_result::linked_count(cx, of)? {
         return Ok(amount);
     }
     // CR 402.3, 404.1, 608.2c,h: an explicit owner, or the sole named
     // subject of the instruction, identifies whose zone to count.
-    let owner = match count.of.zone.as_deref() {
+    let owner = match of.zone.as_deref() {
         Some(ast::ZoneRef {
             zone: ast::Zone::Graveyard | ast::Zone::Hand,
             owner: Some(owner),
@@ -467,7 +467,7 @@ fn pilot_count(
         },
         _ => None,
     };
-    lower_count_with(count, cx.context, owner, |filter| {
+    lower_count_with(of, cx.context, owner, |filter| {
         pilot_measure_filter(cx, filter, subject)
     })
 }
@@ -554,7 +554,7 @@ fn pilot_amount_relative(
         ast::Amount::CounterCount(count) => {
             crate::operands::lower_counter_amount(count, |on| pilot_object(cx, on))
         }
-        ast::Amount::Count(count) => pilot_count(cx, count, subject),
+        ast::Amount::Count(count) => pilot_count(cx, &count.of, subject),
         ast::Amount::AttributeExtremum(extremum) => {
             crate::operands::lower_greatest(extremum, cx.context, "amount", |filter| {
                 pilot_measure_filter(cx, filter, subject)
@@ -688,7 +688,7 @@ fn pilot_x_binding(
         } else {
             None
         };
-        let value = pilot_count(cx, count, subject.as_ref())?;
+        let value = pilot_count(cx, &count.of, subject.as_ref())?;
         if cx.result_from.is_some() {
             return Err(operand("bindings", "linked_result_lifetime"));
         }
@@ -808,16 +808,21 @@ pub(crate) fn append_spell_effects(
                     ) =>
             {
                 let next = sentences.next().expect("peeked");
-                joined = ast::Sentence {
+                let printed: Vec<&ast::Effect> = sentence.steps.iter().chain(&next.steps).collect();
+                let mut copy = crate::references::Copied::new(ast::Sentence {
                     condition: None,
                     condition_kind: None,
                     condition_position: None,
                     bindings: None,
-                    steps: [sentence.steps.as_slice(), &next.steps].concat(),
+                    steps: printed.iter().map(|&step| step.clone()).collect(),
                     otherwise: None,
                     after_conditional: None,
-                };
-                &joined
+                });
+                for (index, step) in printed.into_iter().enumerate() {
+                    copy.register(step, |joined| &joined.steps[index]);
+                }
+                joined = copy;
+                &*joined
             }
             _ => sentence,
         };
@@ -826,7 +831,7 @@ pub(crate) fn append_spell_effects(
             Some(object) if target_group::names_chosen(sentence) => {
                 chosen = target_group::announce_chosen(sentence, object);
                 declared = None;
-                &chosen
+                &chosen[0]
             }
             _ => sentence,
         };
@@ -1145,7 +1150,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
     // it; the optional wrap then names that slot as the chooser.
     if let Some((chooser, copy)) = compose::control::announced_decider(s) {
         pilot_player(cx, chooser)?;
-        crate::references::copied(s, &copy);
+        let copy = crate::references::copied(s, copy);
         return lower_step(cx, &copy);
     }
     use ast::Effect as E;

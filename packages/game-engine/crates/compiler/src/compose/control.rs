@@ -53,52 +53,61 @@ fn reject<T>(detail: &str) -> Result<T, Failure> {
 /// sentence `sentence`. `depth` orders wraps over the same range: a
 /// sentence condition encloses a group, which encloses a step choice.
 #[derive(Clone, Debug)]
-struct Wrap {
+struct Wrap<'e> {
     sentence: usize,
     start: usize,
     end: usize,
     depth: u8,
-    kind: Kind,
+    kind: Kind<'e>,
 }
 
+/// The printed nodes a wrap reads are the block's own (installed) nodes.
 #[derive(Clone, Debug)]
-enum Kind {
+enum Kind<'e> {
     /// The chooser's printed player path, or the imperative "you".
     Optional { who: Option<String> },
     /// `path` points to the condition in the printed reference account.
-    Condition { path: String, unless: bool },
+    Condition {
+        path: String,
+        condition: &'e ast::Condition,
+        unless: bool,
+    },
     /// The exact preceding typed payment and its printed reference paths.
     Pays {
         path: String,
-        step: PaymentStep,
+        step: PaymentStep<'e>,
         unless: bool,
         /// The reading sentence's printed decider; `None` is "you".
         decider: Option<String>,
     },
     UnlessPays {
         path: String,
-        condition: Box<ast::ConditionPays>,
+        condition: &'e ast::ConditionPays,
     },
     /// The step's original instructions precede its replacement's.
-    Instead { path: String },
+    Instead {
+        path: String,
+        condition: &'e ast::Condition,
+    },
     /// One branch of an [`Kind::Instead`] that prints several steps.
     Branch,
 }
 
-#[derive(Clone, Debug)]
-enum PaymentStep {
-    Pay(Box<ast::EffectPayCost>),
-    Sacrifice(Box<ast::EffectSacrifice>),
+#[derive(Clone, Copy, Debug)]
+enum PaymentStep<'e> {
+    Pay(&'e ast::EffectPayCost),
+    Sacrifice(&'e ast::EffectSacrifice),
 }
 
 /// A block's sentences with their control peeled off.
-pub(super) struct Peeled {
-    /// The core sentences: printed steps, groups flattened, without control.
-    pub sentences: Vec<ast::Sentence>,
-    wraps: Vec<Wrap>,
+pub(super) struct Peeled<'e> {
+    /// The core sentences: printed steps, groups flattened, without
+    /// control. Each step is a registered copy of its printed step.
+    pub sentences: crate::references::Copied<Vec<ast::Sentence>>,
+    wraps: Vec<Wrap<'e>>,
 }
 
-impl Peeled {
+impl Peeled<'_> {
     pub(super) fn is_plain(&self) -> bool {
         self.wraps.is_empty()
     }
@@ -106,28 +115,33 @@ impl Peeled {
 
 /// Peel every control construct off a block's printed sentences.
 ///
-/// The printed sentences are moved, not copied, so each reference node
-/// keeps the identity the block's account table answers for
+/// The printed sentences are borrowed: each core step is a copy registered
+/// against its printed step, and its sentence's bindings against the
+/// printed sentence's, so the block's account table answers for both
 /// (`crate::references`).
-pub(super) fn peel(effects: Vec<ast::Sentence>) -> Result<Peeled, Failure> {
-    if shows_prefix(&effects)
-        || private_selection(&effects)
-        || crate::rules::reveal::top_card_pair(&effects)
+pub(super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled<'_>, Failure> {
+    if shows_prefix(effects)
+        || private_selection(effects)
+        || crate::rules::reveal::top_card_pair(effects)
     {
-        direct_sentences(&effects)?;
+        direct_sentences(effects)?;
         return Ok(Peeled {
-            sentences: effects,
+            sentences: crate::references::copied_sentences(effects, effects.to_vec()),
             wraps: vec![],
         });
     }
     let mut sentences = Vec::with_capacity(effects.len());
+    // Each core sentence's printed sentence, and each core step's printed
+    // step, by core position.
+    let mut printed_sentences = Vec::with_capacity(effects.len());
+    let mut printed_steps = Vec::new();
     let mut wraps = Vec::new();
-    let mut printed = effects.into_iter().enumerate().peekable();
+    let mut printed = effects.iter().enumerate().peekable();
     // The printed optional payment an "if you do/don't" sentence reads.
     let mut payment = None;
     while let Some((index, sentence)) = printed.next() {
         if let Some((step, unless, named)) =
-            paid_sentence(&sentence, printed.peek().map(|(_, next)| next))
+            paid_sentence(sentence, printed.peek().map(|(_, next)| *next))
         {
             payment = Some(Kind::Pays {
                 path: format!("/effects/{index}/steps/0"),
@@ -142,7 +156,7 @@ pub(super) fn peel(effects: Vec<ast::Sentence>) -> Result<Peeled, Failure> {
             condition,
             condition_kind,
             condition_position,
-            steps: printed_steps,
+            steps: sentence_steps,
             otherwise: None,
             bindings,
             after_conditional: None,
@@ -150,8 +164,8 @@ pub(super) fn peel(effects: Vec<ast::Sentence>) -> Result<Peeled, Failure> {
         else {
             return reject("sentence_shape");
         };
-        let mut steps = Vec::with_capacity(printed_steps.len());
-        for (j, step) in printed_steps.into_iter().enumerate() {
+        let mut steps = Vec::with_capacity(sentence_steps.len());
+        for (j, step) in sentence_steps.iter().enumerate() {
             peel_step(
                 step,
                 &format!("/effects/{index}/steps/{j}"),
@@ -169,12 +183,12 @@ pub(super) fn peel(effects: Vec<ast::Sentence>) -> Result<Peeled, Failure> {
                 depth: 0,
                 kind,
             });
-        } else if let Some(condition) = condition {
+        } else if let Some(condition) = condition.as_deref() {
             let condition_kind =
                 condition_kind.ok_or_else(|| unsupported("compose.control", "condition_kind"))?;
             let unless = condition_kind == ast::SentenceConditionKind::Unless;
             let path = format!("/effects/{index}/condition");
-            let kind = match *condition {
+            let kind = match condition {
                 ast::Condition::Pays(condition) => {
                     if !unless {
                         return reject("condition:pays");
@@ -184,7 +198,11 @@ pub(super) fn peel(effects: Vec<ast::Sentence>) -> Result<Peeled, Failure> {
                     }
                     Kind::UnlessPays { path, condition }
                 }
-                _ => Kind::Condition { path, unless },
+                _ => Kind::Condition {
+                    path,
+                    condition,
+                    unless,
+                },
             };
             if steps.is_empty() {
                 return reject("empty_condition");
@@ -199,7 +217,26 @@ pub(super) fn peel(effects: Vec<ast::Sentence>) -> Result<Peeled, Failure> {
         } else if condition_kind.is_some() || condition_position.is_some() {
             return reject("condition_kind");
         }
-        sentences.push(core_sentence(steps, bindings)?);
+        let (steps, printed): (Vec<_>, Vec<_>) = steps.into_iter().unzip();
+        printed_steps.extend(
+            printed
+                .into_iter()
+                .enumerate()
+                .map(|(j, step)| (core_index, j, step)),
+        );
+        printed_sentences.push(sentence);
+        sentences.push(core_sentence(steps, bindings.clone())?);
+    }
+    let mut sentences = crate::references::Copied::new(sentences);
+    for (core, j, step) in printed_steps {
+        sentences.register(step, |sentences| &sentences[core].steps[j]);
+    }
+    for (core, sentence) in printed_sentences.into_iter().enumerate() {
+        sentences.register_where(
+            sentence,
+            |sentences| &sentences[core],
+            |path| path.starts_with("/bindings/"),
+        );
     }
     Ok(Peeled { sentences, wraps })
 }
@@ -227,10 +264,10 @@ fn private_selection(effects: &[ast::Sentence]) -> bool {
 /// followed by an "If [they] do" or "If [they] don't" sentence, is the
 /// payment that sentence performs on. An intervening action cannot supply
 /// this dependency, and the clause reads the choice to pay.
-fn paid_sentence(
-    sentence: &ast::Sentence,
+fn paid_sentence<'e>(
+    sentence: &'e ast::Sentence,
     next: Option<&ast::Sentence>,
-) -> Option<(PaymentStep, bool, bool)> {
+) -> Option<(PaymentStep<'e>, bool, bool)> {
     let next = next?;
     let (who, outcome) = decision_read(next.condition.as_deref()?)?;
     let unless = match outcome {
@@ -265,7 +302,7 @@ fn paid_sentence(
                     .first_unread_field(&["who", "optional", "decidedBy", "costs"])
                     .is_none() =>
         {
-            PaymentStep::Pay(pay.clone())
+            PaymentStep::Pay(pay)
         }
         // CR 608.2c, 701.21a: "[Player] sacrifices a creature [of their
         // choice]. If [they] do": the sentence performs on whether the
@@ -280,20 +317,21 @@ fn paid_sentence(
                     .first_unread_field(&["who", "optional", "decidedBy", "what", "chosenBy"])
                     .is_none() =>
         {
-            PaymentStep::Sacrifice(sacrifice.clone())
+            PaymentStep::Sacrifice(sacrifice)
         }
         _ => return None,
     };
     Some((step, unless, who.is_some()))
 }
 
-/// Append one typed printed step's core steps, recording its choice.
-fn peel_step(
-    mut step: ast::Effect,
+/// Append one typed printed step's core steps, each with the printed step
+/// it copies, recording its choice.
+fn peel_step<'e>(
+    step: &'e ast::Effect,
     path: &str,
     sentence: usize,
-    steps: &mut Vec<ast::Effect>,
-    wraps: &mut Vec<Wrap>,
+    steps: &mut Vec<(ast::Effect, &'e ast::Effect)>,
+    wraps: &mut Vec<Wrap<'e>>,
 ) -> Result<(), Failure> {
     let start = steps.len();
     match step {
@@ -309,7 +347,7 @@ fn peel_step(
                 duration: None,
                 who: _,
                 steps: inner,
-            } = *group
+            } = &**group
             else {
                 return reject("optional_group_shape");
             };
@@ -328,16 +366,21 @@ fn peel_step(
                     who: Some(format!("{path}/who")),
                 },
             });
-            for (k, child) in inner.into_iter().enumerate() {
+            for (k, child) in inner.iter().enumerate() {
                 peel_step(child, &format!("{path}/steps/{k}"), sentence, steps, wraps)?;
             }
             wraps[at].end = steps.len();
         }
         // CR 614.15: select the event before applying either alternative.
         ast::Effect::SelfReplacement(replacement) => {
-            let (original, replacement) = instead(*replacement)?;
+            let (original, alternatives) = instead(replacement)?;
             let split = start + original.len();
-            steps.extend(original.into_iter().chain(replacement));
+            steps.extend(
+                original
+                    .into_iter()
+                    .chain(alternatives)
+                    .map(|step| (step.clone(), step)),
+            );
             wraps.push(Wrap {
                 sentence,
                 start,
@@ -345,6 +388,7 @@ fn peel_step(
                 depth: 2,
                 kind: Kind::Instead {
                     path: format!("{path}/condition"),
+                    condition: &replacement.condition,
                 },
             });
             // Each printed branch of several steps is one sequence.
@@ -361,7 +405,8 @@ fn peel_step(
             }
         }
         _ => {
-            if let Some(who) = peel_may(&mut step, path) {
+            let mut core = step.clone();
+            if let Some(who) = peel_may(&mut core, path) {
                 wraps.push(Wrap {
                     sentence,
                     start,
@@ -370,7 +415,7 @@ fn peel_step(
                     kind: Kind::Optional { who },
                 });
             }
-            steps.push(step);
+            steps.push((core, step));
         }
     }
     Ok(())
@@ -451,28 +496,26 @@ pub(crate) fn announced_decider(step: &ast::Effect) -> Option<(&ast::PlayerRef, 
 /// Whether the alternative names only what the original binds is decided on
 /// their kernel nodes ([`Site::node`]).
 fn instead(
-    replacement: ast::EffectSelfReplacement,
-) -> Result<(Vec<ast::Effect>, Vec<ast::Effect>), Failure> {
-    let original = match *replacement.original {
-        ast::EffectSelfReplacementOriginal::Effect(original) => vec![*original],
+    replacement: &ast::EffectSelfReplacement,
+) -> Result<(Vec<&ast::Effect>, Vec<&ast::Effect>), Failure> {
+    let original: Vec<&ast::Effect> = match &*replacement.original {
+        ast::EffectSelfReplacementOriginal::Effect(original) => vec![&**original],
         ast::EffectSelfReplacementOriginal::InstructionSequence(sequence) => {
-            let Ok(
-                [
-                    ast::Sentence {
-                        condition: None,
-                        condition_kind: None,
-                        condition_position: None,
-                        otherwise: None,
-                        bindings: None,
-                        after_conditional: None,
-                        steps,
-                    },
-                ],
-            ) = <[ast::Sentence; 1]>::try_from(sequence.sequence)
+            let [
+                ast::Sentence {
+                    condition: None,
+                    condition_kind: None,
+                    condition_position: None,
+                    otherwise: None,
+                    bindings: None,
+                    after_conditional: None,
+                    steps,
+                },
+            ] = sequence.sequence.as_slice()
             else {
                 return reject("self_replacement_shape");
             };
-            steps
+            steps.iter().collect()
         }
     };
     if original.is_empty() {
@@ -507,12 +550,18 @@ fn instead(
     else {
         return reject("self_replacement_shape");
     };
-    let ast::EffectSelfReplacementInstead::Array(alternatives) = *instead else {
+    let ast::EffectSelfReplacementInstead::Array(alternatives) = &**instead else {
         return reject("self_replacement_shape");
     };
     let optional =
         |step: &ast::Effect| may_fields!(step, effect => effect.optional.is_some(), false);
-    if alternatives.is_empty() || original.iter().chain(&alternatives).any(optional) {
+    let alternatives: Vec<&ast::Effect> = alternatives.iter().collect();
+    if alternatives.is_empty()
+        || original
+            .iter()
+            .chain(&alternatives)
+            .any(|step| optional(step))
+    {
         return reject("self_replacement_shape");
     }
     Ok((original, alternatives))
@@ -572,25 +621,6 @@ impl Site<'_> {
             .ok_or_else(|| unsupported("compose.control", "unbound_player"))
     }
 
-    /// Read the original operand at its certified reference path. The core
-    /// steps may have canonicalized source references before peeling.
-    fn printed_condition(&self, path: &str) -> Result<ast::Condition, Failure> {
-        let (mut seen, mut found) = (false, None);
-        self.typed.visit_nodes(|at, node| {
-            if at == path {
-                seen = true;
-                if let (None, ast::AbilityNode::Condition(condition)) = (&found, node) {
-                    found = Some(condition);
-                }
-            }
-        });
-        match found {
-            Some(condition) => Ok(condition.clone()),
-            None if seen => Err(unsupported("compose.control", "condition_shape")),
-            None => Err(invalid("compose.control", "missing condition")),
-        }
-    }
-
     fn node(
         &self,
         kind: &Kind,
@@ -598,7 +628,7 @@ impl Site<'_> {
         siblings: &[Node],
         uses_result: &mut bool,
     ) -> Result<Node, Failure> {
-        if let Kind::Instead { path } = kind {
+        if let Kind::Instead { path, condition } = kind {
             let Node::Seq(nodes) = body else {
                 return reject("self_replacement_instructions");
             };
@@ -622,7 +652,7 @@ impl Site<'_> {
                 return reject("self_replacement_binding");
             }
             return Ok(Node::If {
-                condition: self.condition(path, &self.printed_condition(path)?, None)?,
+                condition: self.condition(path, condition, None)?,
                 then: Box::new(replacement),
                 otherwise: Some(Box::new(original)),
             });
@@ -731,9 +761,12 @@ impl Site<'_> {
                 payment: payment(&condition.cost)?,
                 node,
             },
-            Kind::Condition { path, unless } => {
-                let printed = self.printed_condition(path)?;
-                let condition = self.condition(path, &printed, Some((siblings, uses_result)))?;
+            Kind::Condition {
+                path,
+                condition,
+                unless,
+            } => {
+                let condition = self.condition(path, condition, Some((siblings, uses_result)))?;
                 Node::If {
                     condition: if *unless {
                         Cond::Not {
@@ -1389,15 +1422,18 @@ pub(super) fn admitted(
 }
 
 /// The core sentences before step `step` of sentence `sentence`.
-fn prefix(sentences: &[ast::Sentence], sentence: usize, step: usize) -> Vec<ast::Sentence> {
+fn prefix(
+    sentences: &[ast::Sentence],
+    sentence: usize,
+    step: usize,
+) -> crate::references::Copied<Vec<ast::Sentence>> {
     let mut out = sentences[..sentence].to_vec();
     if step > 0 {
         let mut partial = sentences[sentence].clone();
         partial.steps.truncate(step);
         out.push(partial);
     }
-    crate::references::copied_sentences(sentences, &out);
-    out
+    crate::references::copied_sentences(sentences, out)
 }
 
 /// The block's units: each member of a top-level sequence, and each other
@@ -1553,7 +1589,7 @@ pub(super) fn apply(
     struct Tree<'w> {
         start: usize,
         end: usize,
-        kind: Option<&'w Kind>,
+        kind: Option<&'w Kind<'w>>,
         children: Vec<Tree<'w>>,
     }
     fn insert<'w>(
@@ -1744,12 +1780,14 @@ mod tests {
     use crate::step_shape::reads_x;
     use serde_json::{Value, json};
 
-    fn peel_printed(effects: &[Value]) -> Result<Peeled, Failure> {
+    /// The peeled control borrows its printed sentences: a test's live as
+    /// long as the test process.
+    fn peel_printed(effects: &[Value]) -> Result<Peeled<'static>, Failure> {
         let typed: Vec<ast::Sentence> = effects
             .iter()
             .map(|value| ast::Sentence::deserialize(value).unwrap())
             .collect();
-        peel(typed)
+        peel(Vec::leak(typed))
     }
 
     /// `apply` over one sentence of four steps that lowers as
@@ -1775,7 +1813,9 @@ mod tests {
                           "amount": {"amount": "fixed", "value": 1}});
         let steps = vec![step; 4];
         let peeled = Peeled {
-            sentences: vec![ast::Sentence::deserialize(json!({ "steps": steps })).unwrap()],
+            sentences: crate::references::Copied::new(vec![
+                ast::Sentence::deserialize(json!({ "steps": steps })).unwrap(),
+            ]),
             wraps: vec![Wrap {
                 sentence: 0,
                 start,
@@ -2013,8 +2053,11 @@ mod tests {
                 },
             })
         };
+        let condition: ast::Condition =
+            serde_json::from_value(serde_json::json!({"condition": "your-turn"})).unwrap();
         let instead = || Kind::Instead {
             path: "/effects/0/condition".into(),
+            condition: &condition,
         };
         // A later step of the joined sequence reads the original or the
         // alternative.
@@ -2060,7 +2103,7 @@ mod tests {
         declined["condition"] = json!({"condition": "you-dont"});
         let peeled = peel_printed(&[pay.clone(), paid.clone(), pay.clone(), declined]).unwrap();
         let typed_draw = ast::Sentence::deserialize(&draw).unwrap();
-        assert_eq!(peeled.sentences, [typed_draw.clone(), typed_draw]);
+        assert_eq!(*peeled.sentences, [typed_draw.clone(), typed_draw]);
         assert!(matches!(peeled.wraps.as_slice(), [first, second]
             if first.sentence == 0 && second.sentence == 1
             && matches!(&first.kind, Kind::Pays { path, unless: false, .. }
@@ -2134,7 +2177,7 @@ mod tests {
         let peeled = peel_one(&step).unwrap();
         assert!(matches!(peeled.wraps.as_slice(), [wrap]
             if (wrap.start, wrap.end) == (0, 2)
-            && matches!(&wrap.kind, Kind::Instead { path }
+            && matches!(&wrap.kind, Kind::Instead { path, .. }
                 if path == "/effects/0/steps/0/condition")));
         // CR 614.15: one sentence's steps and their printed alternative
         // steps are each one branch.

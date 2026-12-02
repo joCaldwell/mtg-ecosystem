@@ -129,9 +129,7 @@ fn quoted_ability(
     if modal::declared(effects) {
         return Err(quoted());
     }
-    let copy = effects.to_vec();
-    crate::references::copied_sentences(effects, &copy);
-    let peeled = control::peel(copy)?;
+    let peeled = control::peel(effects)?;
     if !peeled.is_plain() {
         return Err(quoted());
     }
@@ -822,9 +820,7 @@ fn compose_face(
     let exile_pair = linked_exile::pair(&typed_blocks);
     let mut has_mode_cost = false;
     for (block, ability) in canonical.into_iter().enumerate() {
-        // CR 608.2c: the account answers what each of this block's
-        // reference nodes names while it lowers.
-        let _references = crate::references::install(&ability, resolution.block_refs(block)?);
+        let refs = resolution.block_refs(block)?;
         // The block is one ability: one id space for its bound variables.
         let vars = VarIds::default();
         // `lower` stops at the first failing block; `blockers` records the
@@ -855,27 +851,46 @@ fn compose_face(
                     keywords::admit(keyword)?;
                 }
             }
+            // CR 603.2c: a trigger's turn window, ordinal and grouping are
+            // read apart from its event, before the account table borrows
+            // the block.
+            let trigger_modifiers = match &mut ability {
+                ast::Ability::Triggered(ability) if !spell_kind => Some(
+                    trigger_limit(ability.limit.as_deref()).map(|once_each_turn| {
+                        (
+                            once_each_turn,
+                            ability.trigger.take_modifiers(once_each_turn),
+                        )
+                    }),
+                ),
+                _ => None,
+            };
+            // CR 608.2c: the account answers what each of this block's
+            // reference nodes names while it lowers. The table borrows the
+            // block's final tree, so none of its nodes moves or frees while
+            // it answers.
+            let _references = crate::references::install(&ability, refs);
             printed::numbers_printed(line, &typed_blocks[block], &segments)?;
             printed::amass_printed(line, &typed_blocks[block], &segments)?;
             let (activated, triggered) = (definition.activated.len(), definition.triggered.len());
             // A spell's printed blocks share one program; each announces its own
             // targets after the earlier blocks' (CR 601.2c).
             let spell_targets = definition.spell.as_ref().map_or(0, |p| p.targets.len());
-            match ability {
+            match &ability {
                 ast::Ability::Keywords(ability) => {
                     let ast::AbilityKeywords {
                         ability_word: word,
                         keywords: listed,
-                    } = *ability;
+                    } = &**ability;
                     // Every keyword of the block in order, `None` for ward.
                     let names: Vec<Option<String>> = listed
                         .iter()
                         .map(|k| (k.keyword != "ward").then(|| k.keyword.replace('-', " ")))
                         .collect();
                     let (wards, keywords): (Vec<_>, Vec<_>) =
-                        listed.into_iter().partition(|k| k.keyword == "ward");
+                        listed.iter().cloned().partition(|k| k.keyword == "ward");
                     let text = &result.lines[block].text;
-                    let rules_text = ability_word(&word, text)?;
+                    let rules_text = ability_word(word, text)?;
                     // CR 702.116a, 702.141a: the whole keyword needs a
                     // simultaneous cohort with captured incarnations.
                     if let Some(retired) = keywords
@@ -1249,16 +1264,16 @@ fn compose_face(
                     let ast::AbilityStatic {
                         ability_word: word,
                         effect,
-                    } = *ability;
-                    let text = ability_word(&word, &result.lines[block].text)?;
-                    if let Some(rule) = keywords::graveyard_redirect(&effect, text) {
+                    } = &**ability;
+                    let text = ability_word(word, &result.lines[block].text)?;
+                    if let Some(rule) = keywords::graveyard_redirect(effect, text) {
                         definition.static_abilities.push(rule?);
                         labels.statics.push(label);
-                    } else if let Some(cda) = rules::characteristic_pt(&effect) {
+                    } else if let Some(cda) = rules::characteristic_pt(effect) {
                         definition.static_abilities.push(cda?);
                         labels.statics.push(label);
                         return Ok(());
-                    } else if let Some(cda) = rules::every_creature_type_cda(&effect) {
+                    } else if let Some(cda) = rules::every_creature_type_cda(effect) {
                         cda?;
                         if kind != CardKind::Creature {
                             return Err(unsupported("static", "static:cda-types:noncreature"));
@@ -1267,7 +1282,7 @@ fn compose_face(
                         return Ok(());
                     } else {
                         let quoted = |ability: &ast::Ability| quoted_ability(ability, block, kind);
-                        let abilities = lower_static(&effect, &StaticSite { quoted: &quoted })?;
+                        let abilities = lower_static(effect, &StaticSite { quoted: &quoted })?;
                         labels.statics.extend(abilities.iter().map(|_| label));
                         definition.static_abilities.extend(abilities);
                     }
@@ -1278,12 +1293,12 @@ fn compose_face(
                         effects,
                         variable_constraints,
                         cleaved,
-                    } = *ability;
+                    } = &**ability;
                     check_block_fields(&[
                         ("variableConstraints", variable_constraints.is_some()),
                         ("cleaved", cleaved.is_some()),
                     ])?;
-                    ability_word(&word, &result.lines[block].text)?;
+                    ability_word(word, &result.lines[block].text)?;
                     slots.clear();
                     let site = control::Site {
                         resolution,
@@ -1292,7 +1307,7 @@ fn compose_face(
                         context: Context::Spell,
                         vars: &vars,
                     };
-                    if modal::declared(&effects) {
+                    if modal::declared(effects) {
                         if definition.modal_spell.is_some() {
                             return Err(unsupported(
                                 "compose.effects",
@@ -1301,7 +1316,7 @@ fn compose_face(
                         }
                         let program = definition.spell.as_ref().expect("spell program");
                         definition.modal_spell = Some(modal::lower(
-                            &effects,
+                            effects,
                             program.timing,
                             &result.lines[block].text,
                             &site,
@@ -1355,7 +1370,7 @@ fn compose_face(
                         restriction,
                         cost_modifications,
                         permission,
-                    } = *ability;
+                    } = &**ability;
                     check_block_fields(&[
                         ("restriction", restriction.is_some()),
                         ("costModifications", cost_modifications.is_some()),
@@ -1365,11 +1380,11 @@ fn compose_face(
                     // CR 107.3a: a [-X] cost announces X on activation, which
                     // the loyalty payment does not read.
                     let text = &result.lines[block].text;
-                    let ast::AbilityLoyaltyCost { sign, amount } = *cost;
-                    let ast::AbilityLoyaltyCostAmount::Number(amount) = *amount else {
+                    let ast::AbilityLoyaltyCost { sign, amount } = &**cost;
+                    let ast::AbilityLoyaltyCostAmount::Number(amount) = **amount else {
                         return Err(unsupported("compose.cost", "loyalty cost with X"));
                     };
-                    let sign = match *sign {
+                    let sign = match **sign {
                         ast::AbilityLoyaltyCostSign::N1 => 1,
                         ast::AbilityLoyaltyCostSign::Minus1 => -1,
                         ast::AbilityLoyaltyCostSign::N0 => 0,
@@ -1452,7 +1467,7 @@ fn compose_face(
                         payment_restriction,
                         keyword,
                         permission,
-                    } = *ability;
+                    } = &**ability;
                     check_block_fields(&[
                         ("variableConstraints", variable_constraints.is_some()),
                         ("variableDefinitions", variable_definitions.is_some()),
@@ -1460,7 +1475,7 @@ fn compose_face(
                         ("keyword", keyword.is_some()),
                         ("permission", permission.is_some()),
                     ])?;
-                    ability_word(&word, &result.lines[block].text)?;
+                    ability_word(word, &result.lines[block].text)?;
                     let cost_changes = cost_modifications
                         .iter()
                         .flatten()
@@ -1481,7 +1496,7 @@ fn compose_face(
                         .map(|_| ManaActivationRestriction::OnceEachTurn);
                     // CR 602.2b, 700.2: the stack routes choose modes as
                     // the ability is activated.
-                    if modal::declared(&effects) {
+                    if modal::declared(effects) {
                         if !cost_changes.is_empty() {
                             return Err(unsupported(
                                 "compose.block",
@@ -1497,14 +1512,14 @@ fn compose_face(
                             vars: &vars,
                         };
                         let (mut ability, modal) = modal::lower_ability(
-                            &effects,
+                            effects,
                             text,
                             modal::Header::Activated,
                             &site,
                             |sentences| {
                                 direct_sentences(sentences)?;
                                 activation(
-                                    &costs,
+                                    costs,
                                     sentences,
                                     timing,
                                     block,
@@ -1528,7 +1543,7 @@ fn compose_face(
                     }
                     if immediate
                         && let Some(mana) =
-                            conditional_mana::lower(&effects, &costs, block, &|path| {
+                            conditional_mana::lower(effects, costs, block, &|path| {
                                 resolution.control_player(
                                     block,
                                     &typed_blocks[block],
@@ -1558,7 +1573,7 @@ fn compose_face(
                         }
                         Some(
                             lower_mana_ability(
-                                &costs,
+                                costs,
                                 &peeled.sentences,
                                 mana_restriction,
                                 block,
@@ -1576,7 +1591,7 @@ fn compose_face(
                             return Err(unsupported("compose.block", "mana ability cost change"));
                         }
                         if mana.costs.chosen().is_some() {
-                            costs::printed(&costs, &result.lines[block])?;
+                            costs::printed(costs, &result.lines[block])?;
                         }
                         if spell_kind
                             || timing != SpellTiming::Instant
@@ -1603,14 +1618,7 @@ fn compose_face(
                         definition.mana_abilities.push(mana);
                     } else {
                         let lower = |sentences: &[ast::Sentence]| {
-                            activation(
-                                &costs,
-                                sentences,
-                                timing,
-                                block,
-                                &result.lines[block],
-                                &vars,
-                            )
+                            activation(costs, sentences, timing, block, &result.lines[block], &vars)
                         };
                         let mut ability = lower(&peeled.sentences)?;
                         if spell_kind && ability.functioning_zone == FunctioningZone::Battlefield {
@@ -1656,8 +1664,8 @@ fn compose_face(
                         optional,
                         cost_modifications,
                         variable_constraints,
-                    } = *ability;
-                    ability_word(&word, &result.lines[block].text)?;
+                    } = &**ability;
+                    ability_word(word, &result.lines[block].text)?;
                     for (field, present) in [
                         ("optional", optional.is_some()),
                         ("cost-modifications", cost_modifications.is_some()),
@@ -1674,14 +1682,14 @@ fn compose_face(
                         .spell
                         .as_mut()
                         .ok_or_else(|| unsupported("additional-cost", "source"))?;
-                    costs::spell_additional(&costs, &result.lines[block].text, spell)?;
+                    costs::spell_additional(costs, &result.lines[block].text, spell)?;
                 }
                 ast::Ability::Chapter(ability) => {
                     let ast::AbilityChapter {
                         chapters,
                         ability_word,
                         effects,
-                    } = *ability;
+                    } = &**ability;
                     let site = control::Site {
                         resolution,
                         index: block,
@@ -1691,9 +1699,9 @@ fn compose_face(
                     };
                     let abilities = sagas::chapters(
                         &card,
-                        chapters,
-                        &ability_word,
-                        &effects,
+                        chapters.clone(),
+                        ability_word,
+                        effects,
                         &result.lines[block].text,
                         &site,
                     )?;
@@ -1706,19 +1714,19 @@ fn compose_face(
                     let ast::AbilityTriggered {
                         ability_word: word,
                         condition,
-                        trigger: mut event,
+                        trigger: event,
                         effects,
-                        limit,
+                        limit: _,
                         variable_constraints,
                         action_limit,
-                    } = *ability;
+                    } = &**ability;
                     check_block_fields(&[
                         ("variableConstraints", variable_constraints.is_some()),
                         ("actionLimit", action_limit.is_some()),
                     ])?;
-                    let once_each_turn = trigger_limit(limit.as_deref())?;
-                    let modifiers = event.take_modifiers(once_each_turn);
-                    ability_word(&word, &result.lines[block].text)?;
+                    let (once_each_turn, modifiers) = trigger_modifiers
+                        .ok_or_else(|| invalid("compose.block", "trigger modifiers"))??;
+                    ability_word(word, &result.lines[block].text)?;
                     printed::intervening_if(
                         &result.lines[block].text,
                         &typed_blocks[block],
@@ -1726,7 +1734,7 @@ fn compose_face(
                     )?;
                     // CR 603.3c, 700.2: modes are chosen as the trigger is
                     // put on the stack.
-                    if modal::declared(&effects) {
+                    if modal::declared(effects) {
                         let text = &result.lines[block].text;
                         let site = control::Site {
                             resolution,
@@ -1736,7 +1744,7 @@ fn compose_face(
                             vars: &vars,
                         };
                         let (mut ability, modal) = modal::lower_ability(
-                            &effects,
+                            effects,
                             text,
                             modal::Header::Triggered,
                             &site,
@@ -1744,7 +1752,7 @@ fn compose_face(
                                 direct_sentences(sentences)?;
                                 trigger(
                                     &card,
-                                    &event,
+                                    event,
                                     &modifiers,
                                     TriggerBody::Effects(sentences),
                                     condition.as_deref(),
@@ -1776,7 +1784,7 @@ fn compose_face(
                         }
                         trigger(
                             &card,
-                            &event,
+                            event,
                             &modifiers,
                             TriggerBody::ReturnFromLinkedExile,
                             condition.as_deref(),
@@ -1784,11 +1792,11 @@ fn compose_face(
                             &vars,
                         )?
                     } else if let Some(body) =
-                        resolution_triggers::reflexive(&effects, &site, &result.lines[block].text)?
+                        resolution_triggers::reflexive(effects, &site, &result.lines[block].text)?
                     {
                         trigger(
                             &card,
-                            &event,
+                            event,
                             &modifiers,
                             body,
                             condition.as_deref(),
@@ -1800,7 +1808,7 @@ fn compose_face(
                         let lower = |sentences: &[ast::Sentence]| {
                             trigger(
                                 &card,
-                                &event,
+                                event,
                                 &modifiers,
                                 TriggerBody::Effects(sentences),
                                 condition.as_deref(),
