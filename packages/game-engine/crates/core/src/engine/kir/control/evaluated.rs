@@ -303,8 +303,9 @@ impl RulesTxn {
         task: &Task,
         step: u32,
     ) -> Result<StepDecision, String> {
-        let mut parent = task.clone();
-        let current = parent.path.pop().ok_or("decision outside sequence")?;
+        let (mut parent, current) = self
+            .enclosing_seq(task)
+            .ok_or("decision outside sequence")?;
         let (Node::Seq(nodes), _) = self.node_at(&parent)? else {
             return Err("decision outside sequence".into());
         };
@@ -328,9 +329,30 @@ impl RulesTxn {
             .ok_or_else(|| "decision step was not decided".into())
     }
 
-    fn read_step_result(&self, task: &Task, step: u32) -> Result<Option<&StepResult>, String> {
+    /// CR 608.2c: the sequence whose earlier steps a reader at `task` reads,
+    /// and the reader's member index in it. The reader is a member of that
+    /// sequence, or sits inside one member through single-child control
+    /// bodies only (`If`, `Optional`, `IfPays`, `UnlessPays`); it never
+    /// reads across another sequence, a `ForEach` or a `Choose`.
+    fn enclosing_seq(&self, task: &Task) -> Option<(Task, u32)> {
         let mut parent = task.clone();
-        let current = parent.path.pop().ok_or("step result outside sequence")?;
+        loop {
+            let current = parent.path.pop()?;
+            match self.node_at(&parent).ok()?.0 {
+                Node::Seq(_) => return Some((parent, current)),
+                Node::If { .. }
+                | Node::Optional { .. }
+                | Node::IfPays { .. }
+                | Node::UnlessPays { .. } => {}
+                _ => return None,
+            }
+        }
+    }
+
+    fn read_step_result(&self, task: &Task, step: u32) -> Result<Option<&StepResult>, String> {
+        let (mut parent, current) = self
+            .enclosing_seq(task)
+            .ok_or("step result outside sequence")?;
         let (Node::Seq(nodes), _) = self.node_at(&parent)? else {
             return Err("step result outside sequence".into());
         };

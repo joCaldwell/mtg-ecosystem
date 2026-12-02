@@ -108,7 +108,9 @@ reject, CR 608.2b), accepted operand classes and added capabilities.
 - **Projections.** A step binds only a declared projection of a dominating
   performed step; each `(verb, StepRole)` has exactly one, and it is the actual
   result after replacement. `Ref::StepResult` resolves to one unambiguous
-  earlier producer. **Absent is not zero:** a producer that did not run yields
+  earlier producer: a member of the reader's nearest enclosing `Seq`, reached
+  only through `If`, `Optional`, `IfPays` and `UnlessPays` bodies (decision
+  reads too; CR 608.2c). **Absent is not zero:** a producer that did not run yields
   `Resolved::Absent` with its reason; one that ran and affected nothing yields
   an empty result.
 - **Last-known information** answers a read and never authorizes acting on a

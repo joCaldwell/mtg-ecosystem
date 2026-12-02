@@ -276,6 +276,17 @@ pub fn target_slots(node: &Node) -> BTreeSet<u32> {
     walk.out.target_slots
 }
 
+/// The steps a node reads by index (CR 608.2c, 118.12): step results, live,
+/// counted and moved results, and decisions, nested ones included. `None`
+/// when the scan could not inspect an operand, so a guard has no proof of
+/// what the node reads.
+pub fn step_reads(node: &Node) -> Option<BTreeSet<u32>> {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    walk.node(node, false).ok()?;
+    Some(walk.step_reads)
+}
+
 /// Whether a program can distinguish the subjects of a grouped trigger
 /// (CR 603.2c). If an operand could not be inspected, the fold has no proof.
 pub fn reads_event_subject(program: &SpellProgram) -> bool {
@@ -329,6 +340,8 @@ struct Walk<'a, 'e> {
     scan: bool,
     /// When scanning event subjects, whether any reference was found.
     event_subject: Option<bool>,
+    /// When scanning, every step index read ([`step_reads`]).
+    step_reads: BTreeSet<u32>,
     /// Variables bound by enclosing `ForEach`/`Choose` nodes, with their kind.
     bound: Vec<(u32, RefKind)>,
     /// Completed steps of the innermost enclosing `Seq`.
@@ -336,6 +349,9 @@ struct Walk<'a, 'e> {
     /// Whether each completed step of that `Seq` records a decision
     /// (CR 118.12) a later `Cond::Decision` may read.
     decisions: Vec<bool>,
+    /// Whether the node being checked is a member of that `Seq`, or inside
+    /// one through single-child control bodies only, and so may read its
+    /// earlier steps' results (core `enclosing_seq`).
     direct_sequence_member: bool,
     out: DerivedRequirements,
 }
@@ -408,6 +424,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             steps: Vec::new(),
             decisions: Vec::new(),
             direct_sequence_member: false,
+            step_reads: BTreeSet::new(),
             out: DerivedRequirements::default(),
         }
     }
@@ -421,6 +438,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             steps: Vec::new(),
             decisions: Vec::new(),
             direct_sequence_member: false,
+            step_reads: BTreeSet::new(),
             out: DerivedRequirements::default(),
         }
     }
@@ -458,6 +476,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             match reference {
                 Ref::Target { slot } => {
                     self.out.target_slots.insert(*slot);
+                }
+                Ref::StepResult { step, .. } => {
+                    self.step_reads.insert(*step);
                 }
                 Ref::EventObject { .. } | Ref::EventPlayer { .. } => {
                     if let Some(found) = &mut self.event_subject {
@@ -1182,7 +1203,12 @@ impl<'a, 'e> Walk<'a, 'e> {
             // players, and the holder is read from the game state.
             Cond::Designated { .. } => Ok(()),
             // CR 118.12: [`super::check_cond`] asks the scope for the step.
-            Cond::Decision { .. } => Ok(()),
+            Cond::Decision { step, .. } => {
+                if self.scan {
+                    self.step_reads.insert(*step);
+                }
+                Ok(())
+            }
             Cond::Not { condition } => self.condition_operands(condition),
             Cond::All { conditions } => conditions
                 .iter()
@@ -1529,6 +1555,14 @@ impl<'a, 'e> Walk<'a, 'e> {
         result
     }
 
+    /// The body of a single-child control node (`If`, `Optional`, `IfPays`,
+    /// `UnlessPays`): it reads the steps and decisions of its enclosing
+    /// sequence before its own position (CR 608.2c). A multi-node body is a
+    /// `Seq`, which starts its own numbering.
+    fn control_body(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
+        self.node(node, in_control)
+    }
+
     fn nested(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
         let steps = std::mem::take(&mut self.steps);
         let decisions = std::mem::take(&mut self.decisions);
@@ -1588,8 +1622,17 @@ impl<'a, 'e> Walk<'a, 'e> {
                                 ..
                             })
                         );
-                    self.direct_sequence_member =
-                        final_followup || matches!(node, Node::Do(_) | Node::If { .. });
+                    // CR 608.2c: a member reads earlier steps directly or
+                    // through single-child control bodies (`control_body`).
+                    self.direct_sequence_member = final_followup
+                        || matches!(
+                            node,
+                            Node::Do(_)
+                                | Node::If { .. }
+                                | Node::Optional { .. }
+                                | Node::IfPays { .. }
+                                | Node::UnlessPays { .. }
+                        );
                     self.node(node, !(final_followup || own_recipe || own_effect))?;
                     self.steps.push(StepProducer::of(node));
                     self.decisions.push(super::records_decision(node));
@@ -1614,14 +1657,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                     && matches!(then.verb(), Some(Verb::CreateTokens { controller, count, .. })
                         if controller.is_you() && count.as_fixed().is_some())
                 {
-                    return self.nested(then, false);
+                    return self.control_body(then, false);
                 }
-                let direct = std::mem::replace(&mut self.direct_sequence_member, false);
-                self.nested(then, true)?;
+                self.control_body(then, true)?;
                 if let Some(otherwise) = otherwise {
-                    self.nested(otherwise, true)?;
+                    self.control_body(otherwise, true)?;
                 }
-                self.direct_sequence_member = direct;
                 Ok(())
             }
             Node::Optional {
@@ -1670,9 +1711,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                             "optional token creation needs a fixed controller recipe",
                         );
                     }
-                    return self.nested(child, false);
+                    return self.control_body(child, false);
                 }
-                self.nested(child, true)
+                self.control_body(child, true)
             }
             Node::ForEach { var, over, body } => {
                 let bound = match over {
@@ -1919,7 +1960,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     },
                     _ => return unaudited("unsupported resolution payment"),
                 }
-                self.nested(body, true)
+                self.control_body(body, true)
             }
             Node::Delayed {
                 event,
@@ -1989,6 +2030,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             Node::Reflexive { when, program } => {
                 if self.scan {
+                    if let ReflexiveWhen::Moved { step, .. } = when {
+                        self.step_reads.insert(*step);
+                    }
                     if self.event_subject.is_some() {
                         self.program(program)?;
                     }
