@@ -321,6 +321,7 @@ pub fn matches_atom(object: &impl ObjectFacts, you: PlayerId, atom: &Atom) -> Tr
         | Atom::IsNot { .. }
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
+        | Atom::ChosenValue { .. }
         | Atom::History { .. } => Tri::Unknown,
         Atom::AnyOf { alternatives } => match_alternatives(alternatives, &|atom| {
             Ok::<_, Infallible>(matches_atom(object, you, atom))

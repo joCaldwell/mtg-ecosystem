@@ -2,8 +2,8 @@
 //! and iterations save their remaining work on the same stack as rule frames.
 //! No snapshot supplies an executable node.
 //!
-//! A creature-type choice binds a name from CR 205.3m for its child to read
-//! (CR 608.2d). A singleton optional effect is skipped when its chooser leaves
+//! A value choice binds a CR 205.3m creature type or CR 205.2a card type for
+//! its child to read (CR 608.2d). A singleton optional effect is skipped when its chooser leaves
 //! (CR 800.4a). When each player or each opponent may draw, collect choices
 //! in APNAP order and show earlier answers to the next chooser. Then draw in
 //! APNAP order, keeping card identities private. A later instruction can read
@@ -11,7 +11,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_contracts::kir::{
-    Cond, CreatureType, Domain, ManaRequirement, ResolutionCost, Resolved, StepDecision,
+    ChoiceDomain, ChosenValue, Cond, CreatureType, Domain, ManaRequirement, ResolutionCost,
+    Resolved, StepDecision, ValueDomain,
 };
 mod evaluated;
 mod procedure;
@@ -23,7 +24,36 @@ enum Binding {
     Player(PlayerId),
     Objects(Vec<ObjectId>),
     Revealed(Vec<ObjectId>),
-    CreatureType(CreatureType),
+    /// CR 608.2d: a named value, not an object.
+    Value(ChosenValue),
+}
+
+/// CR 608.2c-d: `filter` with each value an enclosing choice bound read as
+/// the one type atom that value names ([`ChosenValue::atom`]), the same
+/// reading a source-linked choice gets.
+fn bound_values(task: &Task, filter: &Pred) -> Result<Pred, String> {
+    fn bind(pred: &mut Pred, task: &Task) -> Result<(), String> {
+        for atom in &mut pred.0 {
+            match atom {
+                Atom::ChosenValue { var } => {
+                    let Some(Binding::Value(value)) = task.bindings.get(var) else {
+                        return Err("missing chosen value".into());
+                    };
+                    *atom = value.atom();
+                }
+                Atom::AnyOf { alternatives } => {
+                    for alternative in alternatives {
+                        bind(alternative, task)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    let mut pred = filter.clone();
+    bind(&mut pred, task)?;
+    Ok(pred)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,7 +88,8 @@ enum AskKind {
         remaining: Vec<PlayerId>,
         choices: Vec<(PlayerId, bool)>,
     },
-    CreatureType {
+    /// CR 608.2d: name one value of the node's domain.
+    Value {
         chooser: PlayerId,
     },
     ObjectPayment {
@@ -219,7 +250,7 @@ impl Task {
             }) => remaining.first().map(|(owner, _)| *owner).or(controller),
             Stage::Run | Stage::AwaitProcedure | Stage::Complete { .. } | Stage::Step(_) => None,
             Stage::Ask(AskKind::Optional { chooser })
-            | Stage::Ask(AskKind::CreatureType { chooser })
+            | Stage::Ask(AskKind::Value { chooser })
             | Stage::Ask(AskKind::Pick { chooser, .. }) => Some(chooser),
             Stage::Ask(AskKind::OptionalDraws { ref remaining, .. }) => remaining.first().copied(),
             Stage::Ask(AskKind::PayLife { payer, .. })
@@ -295,7 +326,6 @@ impl RulesTxn {
                 },
                 Node::ForEach { body, .. }
                 | Node::Choose { body, .. }
-                | Node::ChooseCreatureType { body, .. }
                 | Node::RevealTop { body, .. }
                 | Node::Optional { node: body, .. }
                 | Node::UnlessPays { node: body, .. }
@@ -371,7 +401,7 @@ impl RulesTxn {
         filter: &Pred,
     ) -> Result<Vec<ObjectId>, String> {
         let mut owners = vec![];
-        let mut rest = filter.clone();
+        let mut rest = bound_values(task, filter)?;
         rest.0.retain(|atom| match atom {
             Atom::OwnedBy {
                 player:
@@ -672,18 +702,33 @@ impl RulesTxn {
                 ),
             ));
         }
-        if matches!(task.stage, Stage::Ask(AskKind::CreatureType { .. })) {
-            return Ok(Some(
-                self.pick(
-                    player,
-                    Reason::ChooseCreatureType,
-                    CreatureType::all()
-                        .map(|kind| Candidate::CreatureType { kind })
-                        .collect(),
-                    1,
-                    1,
-                ),
-            ));
+        if matches!(task.stage, Stage::Ask(AskKind::Value { .. })) {
+            let (
+                Node::Choose {
+                    domain: ChoiceDomain::Value { kind },
+                    ..
+                },
+                _,
+            ) = self.node_at(task)?
+            else {
+                return Err("missing value choice node".into());
+            };
+            let candidates = match kind {
+                ValueDomain::CreatureType => CreatureType::all()
+                    .map(|kind| Candidate::CreatureType { kind })
+                    .collect(),
+                ValueDomain::CardType { among } => among
+                    .iter()
+                    .map(|&kind| Candidate::CardType { kind })
+                    .collect(),
+            };
+            return Ok(Some(self.pick(
+                player,
+                Reason::ChooseValue { kind: kind.kind() },
+                candidates,
+                1,
+                1,
+            )));
         }
         if let Stage::Ask(AskKind::OptionalDraws { choices, .. }) = &task.stage {
             return Ok(Some(self.pick_flags(
@@ -892,8 +937,12 @@ impl RulesTxn {
                 Ok(())
             }
             (
-                Stage::Ask(AskKind::CreatureType { chooser }),
-                Node::ChooseCreatureType { chooser: named, .. },
+                Stage::Ask(AskKind::Value { chooser }),
+                Node::Choose {
+                    chooser: named,
+                    domain: ChoiceDomain::Value { .. },
+                    ..
+                },
             ) if self.control_players(task, named)? == [*chooser] => Ok(()),
             (
                 Stage::Ask(AskKind::OptionalDraws { remaining, choices }),
@@ -980,9 +1029,12 @@ impl RulesTxn {
                 }),
                 Node::Choose {
                     chooser: named,
-                    from,
-                    minimum: admitted_minimum,
-                    maximum: admitted_maximum,
+                    domain:
+                        ChoiceDomain::Objects {
+                            set: from,
+                            minimum: admitted_minimum,
+                            maximum: admitted_maximum,
+                        },
                     ..
                 },
             ) if minimum <= maximum
@@ -1031,7 +1083,12 @@ impl RulesTxn {
                 return self.return_kernel(task.resume);
             }
             let object = pending.ok_or("missing required object choice")?.object()?;
-            let Node::Choose { var, from, .. } = &node else {
+            let Node::Choose {
+                var,
+                domain: ChoiceDomain::Objects { set: from, .. },
+                ..
+            } = &node
+            else {
                 return Err("missing choose node".into());
             };
             if !remaining.contains(&object) || !self.control_objects(&task, from)?.contains(&object)
@@ -1096,20 +1153,30 @@ impl RulesTxn {
             };
             return self.decide(task, &node, able, paid);
         }
-        if let Stage::Ask(AskKind::CreatureType { chooser }) = task.stage {
+        if let Stage::Ask(AskKind::Value { chooser }) = task.stage {
             let input = self.rules_mut().pending.take();
             if !self.is_live(chooser) {
                 return self.return_kernel(task.resume);
             }
-            let input = input.ok_or("missing creature type decision")?;
-            let Candidate::CreatureType { kind } = input.one()? else {
-                return Err("expected a creature type".into());
+            let input = input.ok_or("missing value decision")?;
+            let value = match input.one()? {
+                Candidate::CreatureType { kind } => ChosenValue::CreatureType { kind: *kind },
+                Candidate::CardType { kind } => ChosenValue::CardType { kind: *kind },
+                _ => return Err("expected a chosen value".into()),
             };
-            let Node::ChooseCreatureType { var, .. } = node else {
-                return Err("missing creature type choice node".into());
+            let Node::Choose {
+                var,
+                domain: ChoiceDomain::Value { kind },
+                ..
+            } = node
+            else {
+                return Err("missing value choice node".into());
             };
+            if !value.within(&kind) {
+                return Err("chosen value outside its domain".into());
+            }
             let mut child = task.child(0);
-            child.bindings.insert(var, Binding::CreatureType(*kind));
+            child.bindings.insert(var, Binding::Value(value));
             self.install_kernel(child);
             return Ok(());
         }
@@ -1187,7 +1254,7 @@ impl RulesTxn {
                 | Stage::AwaitProcedure
                 | Stage::Step(_)
                 | Stage::Complete { .. }
-                | Stage::Ask(AskKind::CreatureType { .. })
+                | Stage::Ask(AskKind::Value { .. })
                 | Stage::Ask(AskKind::ObjectPayment { .. }) => {
                     return Err("unexpected kernel input".into());
                 }
@@ -1265,11 +1332,15 @@ impl RulesTxn {
                     }),
                 )?;
             }
-            Node::ChooseCreatureType { chooser, .. } => {
+            Node::Choose {
+                chooser,
+                domain: ChoiceDomain::Value { .. },
+                ..
+            } => {
                 let Some(chooser) = self.chooser(&task, chooser)? else {
                     return self.return_kernel(task.resume);
                 };
-                task.stage = Stage::Ask(AskKind::CreatureType { chooser });
+                task.stage = Stage::Ask(AskKind::Value { chooser });
                 self.install_kernel(task);
             }
             Node::RevealTop {
@@ -1331,9 +1402,12 @@ impl RulesTxn {
             Node::Choose {
                 var,
                 chooser,
-                from,
-                minimum,
-                maximum,
+                domain:
+                    ChoiceDomain::Objects {
+                        set: from,
+                        minimum,
+                        maximum,
+                    },
                 ..
             } => {
                 let Some(player) = self.chooser(&task, chooser)? else {
@@ -1468,6 +1542,7 @@ impl RulesTxn {
     /// * Draw, life: a live player and a positive amount. An empty library
     ///   does not make a draw impossible (CR 121.3, 608.2d).
     /// * Mill: a live player whose library holds the whole amount (CR 701.17b).
+    /// * A value choice: always (CR 608.2d).
     fn performable(&self, task: &Task, node: &Node) -> Result<bool, String> {
         Ok(match node {
             Node::Seq(nodes) => {
@@ -1491,6 +1566,11 @@ impl RulesTxn {
                     && self.copy_operand_present(self.kernel_root()?, *what)?
             }
             Node::Do(verb) if verb.is_evaluated() => self.evaluated_performable(task, verb)?,
+            // CR 608.2d: a value from a nonempty domain can always be chosen.
+            Node::Choose {
+                domain: ChoiceDomain::Value { .. },
+                ..
+            } => true,
             // The checker admits optional bodies of the verbs above only
             // (`kir::optional_feasible`).
             _ => return Err("optional body outside kir::optional_feasible".into()),
@@ -1626,7 +1706,11 @@ impl RulesTxn {
             let mut child = task.child(0);
             let binding = match self.node_at(&task)?.0 {
                 Node::Choose {
-                    from: SetExpr::Revealed { .. },
+                    domain:
+                        ChoiceDomain::Objects {
+                            set: SetExpr::Revealed { .. },
+                            ..
+                        },
                     ..
                 } => Binding::Revealed(selected),
                 _ => Binding::Objects(selected),

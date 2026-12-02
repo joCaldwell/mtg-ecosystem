@@ -7,6 +7,7 @@ use mtg_contracts::{
 use mtg_core::{
     Candidate, Decision, PermittedView, PlayerTargetEntity, Reason, Slot, Viewer, Zone, query,
 };
+use mtg_contracts::kir::ValueKind;
 use std::cmp::Reverse;
 
 /// CR 607.2d, 613.4c: only the linked choice feeds this fixed stat reduction.
@@ -55,7 +56,10 @@ pub(super) fn pick<'a>(
         Reason::Replacement {
             affected: Some(PlayerTargetEntity::Object { object }),
         } => Some(object),
-        Reason::Replacement { .. } | Reason::ChooseCreatureType => None,
+        Reason::Replacement { .. }
+        | Reason::ChooseValue {
+            kind: ValueKind::CreatureType,
+        } => None,
         _ => return None,
     };
     let filter = subject.and_then(|subject| {
@@ -93,7 +97,12 @@ pub(super) fn pick<'a>(
         .objects
         .iter()
         .filter(|object| {
-            matches!(decision.reason, Reason::ChooseCreatureType)
+            matches!(
+                decision.reason,
+                Reason::ChooseValue {
+                    kind: ValueKind::CreatureType
+                }
+            )
                 && object.zone == Zone::Battlefield
                 && object.controller == view.viewer
                 && !object.phased_out

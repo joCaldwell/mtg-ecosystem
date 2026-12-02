@@ -3992,14 +3992,17 @@ fn public_reveals_lower_from_typed_steps_and_reject_their_neighbours() {
         panic!("{node:?}");
     };
     let kir::Node::Choose {
-        from:
-            kir::SetExpr::Revealed {
-                var: 0,
-                except: None,
-                ..
+        domain:
+            kir::ChoiceDomain::Objects {
+                set:
+                    kir::SetExpr::Revealed {
+                        var: 0,
+                        except: None,
+                        ..
+                    },
+                minimum,
+                maximum,
             },
-        minimum,
-        maximum,
         ..
     } = body.as_ref()
     else {
@@ -4083,7 +4086,11 @@ fn a_reveal_inside_an_enclosing_binder_takes_the_next_ids() {
     };
     let kir::Node::Choose {
         var: 2,
-        from: kir::SetExpr::Revealed { var: 1, .. },
+        domain:
+            kir::ChoiceDomain::Objects {
+                set: kir::SetExpr::Revealed { var: 1, .. },
+                ..
+            },
         body,
         ..
     } = *body

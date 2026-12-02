@@ -924,6 +924,7 @@ impl RulesTxn {
     ) -> Result<Resolved<Vec<ObjectId>>, String> {
         let mut controllers: Option<Vec<PlayerId>> = None;
         let mut rest = Vec::new();
+        let filter = &super::bound_values(task, filter)?;
         for atom in &filter.0 {
             match atom {
                 Atom::ControlledBy { player }
@@ -1038,19 +1039,6 @@ impl RulesTxn {
                 Resolved::Present(objects) => Quantity::from(objects.len() as i64),
                 Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
             },
-            Amount::CountChosenCreatureType { set, var } => {
-                let Some(Binding::CreatureType(kind)) = task.bindings.get(var) else {
-                    return Err("missing chosen creature type".into());
-                };
-                let Resolved::Present(objects) = self.evaluated_objects(task, set)? else {
-                    return Ok(Resolved::Absent(AbsentReason::NotPerformed));
-                };
-                let mut count = 0i64;
-                for object in objects {
-                    count += i64::from(self.characteristics(object)?.has_subtype(kind.name()));
-                }
-                Quantity::from(count)
-            }
             Amount::Count {
                 set:
                     SetExpr::Matching {
@@ -1933,7 +1921,18 @@ impl RulesTxn {
                     };
                     scope.insert(*var, kind);
                 }
-                Node::Choose { var, from, .. } => {
+                Node::Choose {
+                    var,
+                    domain: ChoiceDomain::Value { .. },
+                    ..
+                } => {
+                    scope.insert(*var, kir::RefKind::ChosenValue);
+                }
+                Node::Choose {
+                    var,
+                    domain: ChoiceDomain::Objects { set: from, .. },
+                    ..
+                } => {
                     let kind = if matches!(from, SetExpr::Revealed { .. }) {
                         kir::RefKind::RevealedLibrary
                     } else {
@@ -1946,9 +1945,6 @@ impl RulesTxn {
                     if let Some(until) = until {
                         scope.insert(until.found, kir::RefKind::RevealedLibrary);
                     }
-                }
-                Node::ChooseCreatureType { var, .. } => {
-                    scope.insert(*var, kir::RefKind::CreatureType);
                 }
                 _ => {}
             }
@@ -1972,7 +1968,7 @@ impl RulesTxn {
                     kind == kir::RefKind::RevealedLibrary
                         && objects.iter().collect::<BTreeSet<_>>().len() == objects.len()
                 }
-                Some(Binding::CreatureType(_)) => kind == kir::RefKind::CreatureType,
+                Some(Binding::Value(_)) => kind == kir::RefKind::ChosenValue,
                 None => false,
             };
             if !valid {

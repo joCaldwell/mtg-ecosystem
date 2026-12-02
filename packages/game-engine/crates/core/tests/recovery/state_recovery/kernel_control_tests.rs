@@ -1,7 +1,7 @@
 //! Exercise audited continuations and the interpreter's interactive choice path.
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Cond, Context, Domain, Node, PlayerExpr, Pred, Ref, ResolutionCost, SetExpr, Verb,
+    Amount, ChoiceDomain, Cond, Context, Domain, Node, PlayerExpr, Pred, Ref, ResolutionCost, SetExpr, Verb,
     ZoneExpr,
 };
 
@@ -30,9 +30,11 @@ fn scenario() -> Prepared {
     let choose = Node::Choose {
         var: 3,
         chooser: controller(),
-        from: candidates.clone(),
-        minimum: Amount::fixed(1),
-        maximum: Amount::fixed(1),
+        domain: ChoiceDomain::Objects {
+            set: candidates.clone(),
+            minimum: Amount::fixed(1),
+            maximum: Amount::fixed(1),
+        },
         body: Box::new(gain(controller(), Amount::Count { set: chosen })),
     };
     let unless = |payment| Node::UnlessPays {
@@ -235,9 +237,11 @@ fn a_nested_verb_keeps_its_own_player_choice_and_returns_to_the_sequence() {
         Node::Choose {
             var: 3,
             chooser: controller(),
-            from: candidates,
-            minimum: size.clone(),
-            maximum: size,
+            domain: ChoiceDomain::Objects {
+                set: candidates,
+                minimum: size.clone(),
+                maximum: size,
+            },
             body: Box::new(gain(
                 controller(),
                 Amount::Count {
@@ -683,9 +687,11 @@ fn a_forced_graveyard_choice_iterates_only_matching_cards() {
     let node = Node::Choose {
         var: 0,
         chooser: controller(),
-        from,
-        minimum: size.clone(),
-        maximum: size,
+        domain: ChoiceDomain::Objects {
+            set: from,
+            minimum: size.clone(),
+            maximum: size,
+        },
         body: Box::new(Node::ForEach {
             var: 1,
             over: Domain::Objects {

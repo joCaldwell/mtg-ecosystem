@@ -907,6 +907,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Amass(_)
                 | E::Become(_)
                 | E::Cant(_)
+                | E::CardType(_)
                 | E::Color(_)
                 | E::CombatRule(_)
                 | E::CopyStackObject(_)
