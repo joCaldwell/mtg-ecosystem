@@ -4390,6 +4390,55 @@ mod tests {
 
     /// CR 201.5, 604.2: what a static ability's condition checks is no
     /// antecedent for "other"; an object its effect names still is.
+    /// CR 611.3a, 613.1: Opalescence's "its mana value" names each member
+    /// of the static's described set as the change applies to it. A
+    /// mention in the static's condition, in the set's own filter or in a
+    /// granted ability names no member.
+    #[test]
+    fn a_static_change_names_each_member_of_its_set() {
+        let mana_value = json!({"amount":"attribute","of":{"ref":"it"},"attribute":"mana-value"});
+        let opalescence = json!({"kind":"static","effect":{"static":"modify",
+            "what":{"ref":"each","filter":{"other":true,"nonSubtypes":["Aura"],"types":["enchantment"]}},
+            "modifiers":[{"modifier":"types","change":{"cardTypes":{"operation":"add","types":["creature"]}}},
+                {"modifier":"base-pt","power":mana_value,"toughness":mana_value,
+                "valueScope":"each-affected-object"}]}});
+        let refs = test_refs(opalescence.clone(), true).unwrap();
+        for stat in ["power", "toughness"] {
+            let row = json!({"path":format!("/effect/modifiers/1/{stat}/of"),
+                "ref":{"ref":"bound-var","id":"/effect/what"}});
+            assert!(refs.contains(&row), "{refs:?}");
+        }
+        // The static's condition reads no member.
+        let mut condition = opalescence.clone();
+        condition["effect"]["condition"] = json!({"condition":"is-filter",
+            "what":{"ref":"it"},"filter":{"subtypes":["Wall"]}});
+        // Nor does the set's own filter, where the set is not yet named.
+        let mut filter = opalescence.clone();
+        filter["effect"]["what"]["filter"]["characteristicRelations"] = json!([{
+            "relation":"shared-value","characteristic":"color",
+            "with":{"operand":"object","what":{"ref":"it"}}}]);
+        for (ability, code) in [(condition, "ref:evaluated"), (filter, "ref:unbound")] {
+            let refs = test_refs(ability, true);
+            assert!(
+                refs.as_ref().is_err_and(|e| e.0 == code),
+                "{code}: {refs:?}"
+            );
+        }
+        // Nor does a granted ability, which keeps its own account.
+        let mut granted = opalescence;
+        granted["effect"]["modifiers"][1] = json!({"modifier":"abilities","abilities":[{
+            "gained":"quoted","ability":{"kind":"activated",
+            "costs":[{"cost":"mana","symbols":["7"]}],
+            "effects":[{"steps":[{"effect":"sacrifice","who":{"player":"you"},"what":{"ref":"it"}}]}]}}]});
+        let refs = test_refs(granted, true);
+        assert!(
+            refs.as_ref().map_or(true, |refs| !refs
+                .iter()
+                .any(|row| row["ref"]["ref"] == "bound-var")),
+            "{refs:?}"
+        );
+    }
+
     #[test]
     fn other_skips_a_static_conditions_object() {
         let commander = json!({"ref":"commander","owner":{"player":"you"},

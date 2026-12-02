@@ -28,6 +28,7 @@
 //! reproduce `passed`. A trigger's committed-cast operand is re-derived
 //! from the actual movement and cast and checked against the recorded value.
 use super::*;
+use crate::engine::layers::types::Layer4;
 use crate::query::{self, ObjectFacts, Tri};
 use history_query::HistoryContext;
 use mtg_contracts::CardKind as Kind;
@@ -74,8 +75,12 @@ pub(super) struct TriggerRead<'a> {
 
 /// The site a condition is read at, with the bindings that site supplies.
 pub(super) enum CondCtx<'a> {
+    /// CR 604.1: a static's condition. `types` is the in-progress layer-4
+    /// state when the condition gates a layer-4 effect (CR 613.1d, 613.8a);
+    /// otherwise counts read each object's layer-4 result.
     Static {
         source: &'a Object,
+        types: Option<&'a Layer4>,
     },
     Trigger(TriggerRead<'a>),
     Resolution {
@@ -108,7 +113,7 @@ impl CondCtx<'_> {
     /// The player "you" denotes.
     fn you(&self, txn: &RulesTxn) -> Result<PlayerId, String> {
         Ok(match self {
-            Self::Static { source } => source.controller,
+            Self::Static { source, .. } => source.controller,
             Self::Trigger(read) => read.controller,
             Self::Resolution { .. } => txn.entry(txn.kernel_root()?.stack_id)?.controller,
             Self::Activation { player, .. } => *player,
@@ -483,8 +488,8 @@ impl Walk<'_, '_, '_> {
     fn read_leaf(&self, cond: &Cond) -> Result<Option<bool>, String> {
         let txn = self.txn;
         Ok(match (self.ctx, cond) {
-            (CondCtx::Static { source }, Cond::Exists { set }) => {
-                Some(txn.static_count(source, set)? > 0)
+            (CondCtx::Static { source, types }, Cond::Exists { set }) => {
+                Some(txn.static_count(source, set, *types)? > 0)
             }
             (CondCtx::Resolution { task }, Cond::Exists { set }) => {
                 Some(!txn.control_objects(task, set)?.is_empty())
@@ -493,7 +498,7 @@ impl Walk<'_, '_, '_> {
                 Some(txn.entry_count(entrant, set)? > 0)
             }
             (_, Cond::Exists { set }) => Some(self.current_count(set)? > 0),
-            (CondCtx::Static { source }, Cond::ActivePlayer { player }) => Some(
+            (CondCtx::Static { source, .. }, Cond::ActivePlayer { player }) => Some(
                 txn.state
                     .rules
                     .active
@@ -502,7 +507,7 @@ impl Walk<'_, '_, '_> {
             // CR 725.3: whether a player in `players` holds the designation
             // now; with no holder, nobody does (CR 725.1).
             (
-                CondCtx::Static { source },
+                CondCtx::Static { source, .. },
                 Cond::Designated {
                     designation,
                     players,
@@ -553,6 +558,7 @@ impl Walk<'_, '_, '_> {
                     let facts = triggers::Frozen {
                         facts: read.last_known,
                         token: txn.state.rules.tokens.contains_key(&read.source.card),
+                        commander: None,
                         live: false,
                     };
                     Some(query::matches_pred(&facts, read.controller, filter) == Tri::Yes)
@@ -617,6 +623,7 @@ impl Walk<'_, '_, '_> {
                                 let facts = triggers::Frozen {
                                     facts,
                                     token: txn.state.rules.tokens.contains_key(&id.card),
+                                    commander: None,
                                     live: false,
                                 };
                                 Some(query::matches_pred(&facts, you, filter) == Tri::Yes)
@@ -632,7 +639,7 @@ impl Walk<'_, '_, '_> {
 
     fn read_amount(&self, amount: &Amount) -> Result<Option<Quantity>, String> {
         match self.ctx {
-            CondCtx::Static { source } => self.txn.static_amount(source, amount),
+            CondCtx::Static { source, types } => self.txn.static_amount(source, amount, *types),
             CondCtx::Resolution { task } => self.txn.control_amount(task, amount).map(Some),
             CondCtx::Entry { entrant } => self.txn.entry_amount(entrant, amount).map(Some),
             CondCtx::Trigger(_) | CondCtx::Activation { .. } => self.current_amount(amount),

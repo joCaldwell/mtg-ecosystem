@@ -62,7 +62,7 @@ pub trait ObjectFacts {
     fn zone(&self) -> Zone;
     fn owner(&self) -> Option<PlayerId>;
     /// CR 903.3: whether the card was designated for this player's deck.
-    fn commander_for(&self, _player: PlayerId) -> Tri {
+    fn commander_for(&self, _player: Option<PlayerId>) -> Tri {
         Tri::Unknown
     }
     fn controller(&self) -> PlayerId;
@@ -263,7 +263,10 @@ pub fn matches_atom(object: &impl ObjectFacts, you: PlayerId, atom: &Atom) -> Tr
             atom.matches_characteristics(c).unwrap()
         }),
         Atom::ControlledBy { player } => controlled_by(object, you, player),
-        Atom::CommanderOf { player } if player.is_you() => object.commander_for(you),
+        Atom::CommanderOf { player } if player.is_you() => object.commander_for(Some(you)),
+        Atom::CommanderOf {
+            player: PlayerExpr::EachPlayer,
+        } => object.commander_for(None),
         Atom::CommanderOf { .. } => Tri::Unknown,
         // CR 106.6, 903.3: only a mana-spent trigger's frozen witness answers it.
         Atom::SharesCreatureTypeWith { .. } => Tri::Unknown,
@@ -356,7 +359,7 @@ pub fn matches_zone_pred(
             if object.phased_out() {
                 Tri::No
             } else {
-                object.commander_for(you)
+                object.commander_for(Some(you))
             }
         }
         ZoneExpr::Battlefield => matches_battlefield_pred(object, you, pred),

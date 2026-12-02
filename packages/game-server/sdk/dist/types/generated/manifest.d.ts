@@ -1636,6 +1636,13 @@ export type Scope =
     }
   | {
       filter: Pred;
+      /**
+       * CR 611.3a, 613.1: the variable bound to each object a static
+       * continuous effect applies to while its changes are read
+       * (`Ref::BoundVar`), as in "its mana value". Only a static
+       * `Continuous` effect's `affects` binds one.
+       */
+      member?: number | null;
       scope: "matching";
     }
   | {
@@ -1932,7 +1939,7 @@ export type EventPattern =
   | {
       combat: boolean;
       event: "deals_damage";
-      recipient: PlayerExpr;
+      recipient?: PlayerExpr | null;
       source: Pred;
     }
   | {
@@ -1975,7 +1982,7 @@ export type BeginningStep =
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "EventGroupBy".
  */
-export type EventGroupBy = "event" | "recipient";
+export type EventGroupBy = "event" | "recipient" | "source";
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "ReflexiveWhen".

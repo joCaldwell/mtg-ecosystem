@@ -123,12 +123,7 @@ fn quoted_mana_grants_lower_with_distinct_recipients() {
     };
     let lantern = find("Chromatic Lantern");
     let (scope, abilities) = grant(lantern);
-    assert_eq!(
-        *scope,
-        Scope::Matching {
-            filter: Pred(vec![land.clone(), you])
-        }
-    );
+    assert_eq!(*scope, Scope::matching(Pred(vec![land.clone(), you])));
     // The printed ability stays printed; the quoted one is granted only.
     assert_eq!(lantern.mana_abilities.len(), 1);
     for a in abilities.iter().chain(&lantern.mana_abilities) {
@@ -139,11 +134,9 @@ fn quoted_mana_grants_lower_with_distinct_recipients() {
     let (scope, _) = grant(find("Gemhide Sliver"));
     assert_eq!(
         *scope,
-        Scope::Matching {
-            filter: Pred(vec![Atom::Subtype {
-                subtype: "Sliver".into()
-            }])
-        }
+        Scope::matching(Pred(vec![Atom::Subtype {
+            subtype: "Sliver".into()
+        }]))
     );
     let (scope, _) = grant(find("Abundant Growth"));
     assert_eq!(
@@ -434,7 +427,7 @@ fn unadmitted_mana_grant_shapes_reject() {
         let StaticEffect::Continuous { affects, .. } = effect else {
             unreachable!()
         };
-        let Scope::Matching { filter } = affects else {
+        let Scope::Matching { filter, .. } = affects else {
             unreachable!()
         };
         filter.0.push(Atom::Untapped);

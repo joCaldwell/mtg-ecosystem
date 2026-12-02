@@ -667,6 +667,33 @@ impl Walker<'_> {
         }
     }
 
+    /// Whether the mention at `path` names each member of the static
+    /// effect's described set at `at`: the block is a static, `at` is the
+    /// subject of a `modify` effect, and the mention is in one of its
+    /// changes, outside a condition and outside a quoted ability (which
+    /// keeps its own account). The set's own filter and the static's
+    /// condition are not changes, so they keep `ref:evaluated`.
+    fn member_of(&self, at: &str, path: &str) -> bool {
+        let Some(effect) = at.strip_suffix("/what") else {
+            return false;
+        };
+        let Some(rest) = path.strip_prefix(effect) else {
+            return false;
+        };
+        self.kind == "static"
+            && self.tree.nodes(effect).any(|node| {
+                matches!(
+                    node,
+                    ast::AbilityNode::StaticEffect(ast::StaticEffect::Modify(_))
+                )
+            })
+            && rest.starts_with("/modifiers/")
+            && !rest.split('/').any(|segment| segment == "condition")
+            && !(effect.len() + 1..path.len())
+                .filter(|&end| path.as_bytes()[end] == b'/')
+                .any(|end| self.paths.ability(&path[..end]).is_some())
+    }
+
     /// Stage 3: the mention's referent and tier. `None` is a mention that
     /// names no object (a player).
     fn referent(&self, anaphor: &Anaphor<'_>, named: &Named, at: &str) -> Proof<Option<Referent>> {
@@ -717,6 +744,13 @@ impl Walker<'_> {
             // A selection an instruction evaluates in a description, or
             // its own instruction is still choosing, has members only that
             // instruction can bind.
+            // CR 611.3a, 613.1: in a static, a mention in a change of the
+            // effect whose described set it names reads each member as the
+            // change applies to it ("each other non-Aura enchantment ...
+            // its mana value").
+            Named::Selection if self.member_of(at, path) => {
+                referent(Ok(super::bound_var(at)), Tier::Acted)
+            }
             Named::Selection if !acted => return Err(no("ref:evaluated")),
             Named::Selection => {
                 referent(Ok(step_result(at, StepResultRole::Selection)), Tier::Acted)

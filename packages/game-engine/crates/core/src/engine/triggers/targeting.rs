@@ -66,6 +66,7 @@ impl RulesTxn {
             let facts = Frozen {
                 facts: &target,
                 token: self.state.rules.tokens.contains_key(&subject.card),
+                commander: None,
                 live: target_controller_live,
             };
             for object in self

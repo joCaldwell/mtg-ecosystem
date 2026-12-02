@@ -54,13 +54,13 @@ impl ObjectFacts for DerivedObject<'_> {
         let card = self.game.state.rules.cards.get(&self.object.id.card)?;
         Some(card.owner)
     }
-    fn commander_for(&self, player: PlayerId) -> Tri {
+    fn commander_for(&self, player: Option<PlayerId>) -> Tri {
         self.game
             .state
             .rules
             .commanders
             .history(self.object.id.card)
-            .is_some_and(|history| history.owner == player)
+            .is_some_and(|history| player.is_none_or(|player| history.owner == player))
             .into()
     }
     fn controller(&self) -> PlayerId {
