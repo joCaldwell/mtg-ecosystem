@@ -27,11 +27,30 @@ fn lowered(raw: &str) -> Definition {
     *definition
 }
 
+/// "Creatures you control have \"{T}: Add one mana of any color.\""
+const CRYPTOLITH_RITE: &str =
+    include_str!("../../../../../tests/fixtures/cards/043f869d-b11c-4c0d-9591-2bf0df7bde55.json");
+/// "All creatures lose all abilities and have base power and toughness 1/1."
+const HUMILITY: &str =
+    include_str!("../../../../../tests/fixtures/cards/ed7bdb3e-5c51-4547-9266-76a791e0b2b0.json");
+/// "When this creature enters, tap target creature an opponent controls. It
+/// loses all abilities until end of turn."
+const MERFOLK_TRICKSTER: &str =
+    include_str!("../../../../../tests/fixtures/cards/f712aed5-d6e0-45d3-ae20-518b765ce9da.json");
+
 fn catalog() -> Catalog {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog
-        .definitions
-        .extend([LANTERN, GEMHIDE, GROWTH].map(lowered));
+    catalog.definitions.extend(
+        [
+            LANTERN,
+            GEMHIDE,
+            GROWTH,
+            CRYPTOLITH_RITE,
+            HUMILITY,
+            MERFOLK_TRICKSTER,
+        ]
+        .map(lowered),
+    );
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
@@ -476,4 +495,99 @@ fn unadmitted_mana_grant_shapes_reject() {
         });
     });
     assert!(guarded.is_err());
+}
+
+/// Answer targets with `target`, pass priority and stop on an empty stack.
+fn settle_on(g: &mut Game, target: ObjectId) {
+    for _ in 0..40 {
+        let r = Driver::request(g, u64::MAX);
+        let answer = match &r.reason {
+            Reason::Targets { .. } => {
+                r.entity_targets(vec![TargetEntity::Object { object: target }])
+            }
+            Reason::Priority if g.state.rules.stack.is_empty() => return,
+            Reason::Priority => mtg_witness::temporary::pass(&r),
+            x => panic!("settle {x:?}"),
+        };
+        g.respond(r.player, r.id, answer).unwrap();
+    }
+    panic!("stack did not settle");
+}
+
+/// The granted mana abilities each battlefield object publishes to seat 0.
+fn published(g: &Game, object: ObjectId) -> usize {
+    let QueryResult::Complete(QueryValue::Observation(view)) =
+        g.observe(PlayerId(0), Budget::unlimited())
+    else {
+        panic!("observation");
+    };
+    let handle = g
+        .visible_object(PlayerId(0), g.current(object).unwrap())
+        .unwrap()
+        .unwrap()
+        .handle;
+    view.view
+        .objects
+        .iter()
+        .find(|o| o.handle == handle)
+        .map_or(0, |o| o.granted_mana.len())
+}
+
+/// CR 613.7, 611.2c: Merfolk Trickster's resolved "loses all abilities"
+/// is later than both Gemhide grants on seat 1's Sliver, so it takes them;
+/// the Sliver's own static stops existing, so seat 0's Sliver keeps only
+/// its own grant (CR 613.6, 613.8a). A Gemhide that enters after the
+/// effect began grants its ability to the frogged Sliver too (CR 613.7).
+#[test]
+fn a_resolved_removal_takes_earlier_mana_grants_only() {
+    let mut g = game(&[
+        ("Gemhide Sliver", 0, false),
+        ("Gemhide Sliver", 1, false),
+        ("Merfolk Trickster", 0, true),
+        ("Island", 0, false),
+        ("Island", 0, false),
+        ("Gemhide Sliver", 0, true),
+        ("Forest", 0, false),
+        ("Forest", 0, false),
+    ]);
+    let mine = Driver::object(&g, 0);
+    let theirs = Driver::object(&g, 1);
+    assert_eq!(g.granted_mana_abilities(theirs).len(), 2);
+    Driver::cast(&mut g, CardId(2));
+    Driver::pay(&mut g, &[3, 4]);
+    settle_on(&mut g, theirs);
+    assert!(g.current(theirs).unwrap().tapped);
+    assert!(g.granted_mana_abilities(theirs).is_empty());
+    assert_eq!(published(&g, theirs), 0);
+    assert!(g.mana_abilities(theirs).unwrap().is_empty());
+    assert_eq!(g.granted_mana_abilities(mine).len(), 1);
+    assert_eq!(published(&g, mine), 1);
+    checked(&g);
+
+    Driver::cast(&mut g, CardId(5));
+    Driver::pay(&mut g, &[6, 7]);
+    settle_on(&mut g, theirs);
+    assert_eq!(g.granted_mana_abilities(theirs).len(), 1);
+    assert_eq!(g.granted_mana_abilities(mine).len(), 2);
+    checked(&g);
+}
+
+/// CR 613.7: Humility's removal takes Cryptolith Rite's grant when the
+/// Rite is earlier, and the Rite's grant survives when it is later.
+#[test]
+fn humility_takes_an_earlier_rite_grant_and_not_a_later_one() {
+    for (order, expected) in [
+        (["Cryptolith Rite", "Humility"], 0),
+        (["Humility", "Cryptolith Rite"], 1),
+    ] {
+        let g = game(&[
+            (order[0], 0, false),
+            (order[1], 0, false),
+            ("Grizzly Bears", 0, false),
+        ]);
+        let bears = Driver::object(&g, 2);
+        assert_eq!(g.granted_mana_abilities(bears).len(), expected, "{order:?}");
+        assert_eq!(published(&g, bears), expected, "{order:?}");
+        checked(&g);
+    }
 }
