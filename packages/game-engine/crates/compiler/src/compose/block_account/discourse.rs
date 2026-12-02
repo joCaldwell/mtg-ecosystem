@@ -40,8 +40,22 @@
 //! variable),
 //! `ref:unrepresented` (a referent with no accounted role yet: a trigger
 //! object besides its subject, a grouped event, a delayed trigger's event)
-//! and `ref:moved` (liveness). Players resolve through
-//! [`Walker::that_player`]; "other" through [`Walker::other`].
+//! and `ref:moved` (liveness). "Other" resolves through [`Walker::other`].
+//!
+//! A **player anaphor** ("that player", "the player", "they", "their") is
+//! resolved by [`Walker::player_antecedent`] once the walk has recorded
+//! every player mention ([`PlayerRow`]): the trigger's event player, target
+//! players, a target's controller or owner, the defending player and each
+//! group's member. "You" is a role, never a mention. In order:
+//!
+//! 1. **Decision.** The subject of "if [that player / they] does" is the
+//!    preceding decision's decider (CR 118.12).
+//! 2. **Subject.** "They" or "their" in an instruction's operand names the
+//!    instruction's own third-person subject.
+//! 3. **Position.** Otherwise the one referent mentioned before it in
+//!    printed order (CR 608.2c), in its own mode, outside its own phrase; a
+//!    group's member only within its own instruction. A mention or anaphor
+//!    the printed evidence does not locate rejects as `ref:unplaced`.
 
 use super::*;
 
@@ -79,6 +93,33 @@ pub(super) enum Candidate {
     /// event occurred or as it was targeted, and "target card from an
     /// opponent's graveyard" the opponent who owns it.
     Related(PlayerRelation, ResolvedRef),
+}
+
+/// A player mention (CR 608.2c): what it names, or why this account
+/// cannot name it yet.
+#[derive(Clone)]
+pub(super) struct PlayerRow {
+    pub(super) at: String,
+    pub(super) named: Result<Candidate, &'static str>,
+    /// A member of a group the mention evaluates ("each opponent"): in
+    /// scope only within its own instruction.
+    pub(super) member: bool,
+}
+
+/// How a player anaphor finds its antecedent.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Pronoun {
+    /// "They", "their": its own instruction's subject first.
+    Personal,
+    /// "That player", "the player".
+    Demonstrative,
+}
+
+/// A player anaphor, resolved once the block's mentions are all recorded.
+#[derive(Clone)]
+pub(super) struct PlayerAnaphor {
+    pub(super) path: String,
+    pub(super) pronoun: Pronoun,
 }
 
 /// An object anaphor and its agreement features.
@@ -133,17 +174,178 @@ impl PartialEq for Referent {
 }
 
 impl Walker<'_> {
-    /// CR 603.2: "that player" is the trigger's player, or the one target
-    /// player the block named, while no instruction evaluated a player
-    /// selection.
-    pub(super) fn that_player(&self) -> Proof<Candidate> {
-        let [player] = self.players.as_slice() else {
-            return Err(no("player:that-player:ambiguous"));
-        };
-        if self.evaluated_players {
-            return Err(no("player:that-player:selection"));
+    /// CR 608.2c: what a player anaphor names (module docs).
+    pub(super) fn player_antecedent(&self, anaphor: &PlayerAnaphor) -> Proof<Candidate> {
+        let path = anaphor.path.as_str();
+        // CR 118.12, 608.2c: the subject of "if [that player / they / the
+        // player] does / doesn't / can't" is the preceding decision's one
+        // decider, as accounted at its own printed path.
+        if let Some(decider) = self.decision_subject(path) {
+            return Ok(decider);
         }
-        Ok(player.clone())
+        // A personal pronoun in an instruction's operand names that
+        // instruction's own printed subject ("target opponent exiles a
+        // creature they control and their graveyard").
+        if anaphor.pronoun == Pronoun::Personal
+            && let Some(subject) = self.own_subject(path)?
+        {
+            return Ok(subject);
+        }
+        let (option, _) = mode_split(path);
+        let mut candidates: Vec<&Result<Candidate, &'static str>> = vec![];
+        let mut unplaced = false;
+        for row in &self.player_rows {
+            let at = row.at.as_str();
+            // CR 700.2: another mode's players are not this mode's; a
+            // description does not name the player it describes.
+            let (at_option, _) = mode_split(at);
+            if (!at_option.is_empty() && at_option != option) || within(at, path) {
+                continue;
+            }
+            // CR 608.2c: a group's member exists only within the
+            // instruction that names the group, outside the group's phrase.
+            if row.member && !instruction(at).is_some_and(|step| within(step, path)) {
+                continue;
+            }
+            match self.before(at, path) {
+                Some(true) => {}
+                Some(false) => continue,
+                None => {
+                    unplaced = true;
+                    continue;
+                }
+            }
+            if !candidates.iter().any(|c| match (c, &row.named) {
+                (Ok(a), Ok(b)) => a == b,
+                _ => false,
+            }) {
+                candidates.push(&row.named);
+            }
+        }
+        if unplaced {
+            return Err(no("ref:unplaced"));
+        }
+        match candidates.as_slice() {
+            [] => Err(no("ref:unbound")),
+            [only] => (*only).clone().map_err(no),
+            _ => Err(no("ref:ambiguous")),
+        }
+    }
+
+    /// CR 608.2c: whether the mention at `at` is printed before `path`;
+    /// `None` when the printed evidence does not order them. A node the
+    /// evidence does not locate (or a scalar field) lies within its
+    /// nearest located ancestor, so it is ordered only against mentions
+    /// outside that ancestor; a trigger condition is printed first
+    /// (CR 603.1).
+    fn before(&self, at: &str, path: &str) -> Option<bool> {
+        let trigger = |p: &str| within("/trigger", p);
+        if trigger(at) != trigger(path) {
+            return Some(trigger(at));
+        }
+        let (mention, from, exact) = self.locate(at)?;
+        let (anaphor, to, anaphor_exact) = self.locate(path)?;
+        if !(exact && anaphor_exact) && (within(mention, anaphor) || within(anaphor, mention)) {
+            return None;
+        }
+        Some(from < to)
+    }
+
+    /// The node that places `path`: itself when the printed evidence
+    /// locates it, else its nearest located ancestor; with that node's
+    /// start and whether it is `path` itself.
+    fn locate<'p>(&self, path: &'p str) -> Option<(&'p str, usize, bool)> {
+        let mut at = path;
+        loop {
+            if let Some(Some(start)) = self.starts.get(at) {
+                return Some((at, *start, at == path));
+            }
+            at = at.rsplit_once('/')?.0;
+        }
+    }
+
+    /// The player an instruction's printed subject names, when `path` lies
+    /// in one of its other operands: the step's `who`, or, in a sentence
+    /// binding, the one `who` every step of the sentence prints. `None`
+    /// when there is no such third-person subject ("you", whose zones are
+    /// "your", is not one).
+    fn own_subject(&self, path: &str) -> Proof<Option<Candidate>> {
+        // "Target opponent may have ~ deal 4 damage to them": a step that
+        // prints no player of its own has its decider as its subject.
+        let subject = |step: &str| {
+            let who = format!("{step}/who");
+            if self.paths.player(&who).is_some() {
+                who
+            } else {
+                format!("{step}/decidedBy")
+            }
+        };
+        let subjects: Vec<String> = match step_of(path) {
+            Some(step) => vec![subject(step)],
+            None => {
+                let Some(sentence) = path
+                    .strip_prefix("/effects/")
+                    .and_then(|path| path.split_once("/bindings/"))
+                    .map(|(index, _)| index)
+                    .filter(|index| index.parse::<usize>().is_ok())
+                else {
+                    return Ok(None);
+                };
+                let sentence = format!("/effects/{sentence}");
+                let Some(steps) = self.paths.sentence(&sentence).map(|s| s.steps.len()) else {
+                    return Ok(None);
+                };
+                (0..steps)
+                    .map(|i| subject(&format!("{sentence}/steps/{i}")))
+                    .collect()
+            }
+        };
+        let mut named: Option<Candidate> = None;
+        for subject in &subjects {
+            if within(subject, path) {
+                return Ok(None);
+            }
+            let who = match self.paths.player(subject) {
+                None | Some(ast::PlayerRef::You(_)) => return Ok(None),
+                Some(who) => who,
+            };
+            // A counted player selection may name several players.
+            if matches!(who,
+                ast::PlayerRef::TargetPlayer(t) if t.count.is_some())
+                || matches!(who, ast::PlayerRef::TargetOpponent(t) if t.count.is_some())
+            {
+                return Err(no("ref:ambiguous"));
+            }
+            let entry = self.out.iter().find(|entry| entry_path(entry) == subject);
+            let candidate =
+                if let Some(subject) = self.player_anaphors.iter().find(|a| a.path == *subject) {
+                    self.player_antecedent(subject)?
+                } else if matches!(entry, Some(RefEntry::Evaluated(_)))
+                    && matches!(
+                        who,
+                        ast::PlayerRef::Controller(_) | ast::PlayerRef::Owner(_)
+                    )
+                {
+                    // "Its controller searches their library": the one player
+                    // the instruction evaluated.
+                    Candidate::Named(step_result(subject.clone(), StepResultRole::Selection))
+                } else if let Some(row) = self.player_rows.iter().find(|row| row.at == *subject) {
+                    row.named.clone().map_err(no)?
+                } else {
+                    match entry {
+                        Some(RefEntry::Ref(row)) => Candidate::Named((*row.r#ref).clone()),
+                        Some(RefEntry::Derived(d)) => {
+                            Candidate::Related(d.derived.relation, (*d.derived.of).clone())
+                        }
+                        _ => return Ok(None),
+                    }
+                };
+            if named.as_ref().is_some_and(|named| *named != candidate) {
+                return Err(no("ref:ambiguous"));
+            }
+            named = Some(candidate);
+        }
+        Ok(named)
     }
 
     /// CR 608.2c: what an object anaphor names (module docs).
@@ -1057,6 +1259,11 @@ impl Walker<'_> {
 }
 
 /// One referent per entity, at its most salient mention.
+/// `inner` is `outer` or lies within it.
+fn within(outer: &str, inner: &str) -> bool {
+    inner == outer || inner.starts_with(&format!("{outer}/"))
+}
+
 fn push(candidates: &mut Vec<Referent>, candidate: Referent) {
     match candidates.iter_mut().find(|c| **c == candidate) {
         Some(existing) => {
