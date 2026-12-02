@@ -83,20 +83,11 @@ impl RulesTxn {
             .is_ok_and(|o| o.present_on_battlefield() && o.counter_kinds().next().is_some())
     }
 
-    /// CR 122.1: P/T and keyword counters go on battlefield creatures here;
-    /// other kinds on any present permanent.
-    pub(super) fn counter_recipient(
-        &self,
-        object: ObjectId,
-        counter: &CounterKind,
-    ) -> Result<bool, String> {
-        if counter.needs_creature() {
-            self.is_battlefield_creature(object)
-        } else {
-            Ok(self
-                .current(object)
-                .is_ok_and(Object::present_on_battlefield))
-        }
+    /// CR 122.1: counters of every kind go on any present permanent; the
+    /// P/T and keyword kinds act only while it is a creature (CR 122.1a-b).
+    pub(super) fn counter_recipient(&self, object: ObjectId) -> bool {
+        self.current(object)
+            .is_ok_and(Object::present_on_battlefield)
     }
 
     /// CR 701.34a: one more counter of each kind the permanent has.
@@ -423,7 +414,7 @@ impl RulesTxn {
             let receives = if uses_existing_counters {
                 self.has_object_counters(m.object)
             } else {
-                self.counter_recipient(m.object, &m.counter)?
+                self.counter_recipient(m.object)
             };
             if !receives {
                 continue;

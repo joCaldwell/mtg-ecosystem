@@ -623,8 +623,7 @@ impl Walk<'_, '_> {
                     // CR 122.1: a kind without P/T or keyword meaning may sit
                     // on any permanent the target domain admits.
                     TargetDomain::BattlefieldPermanent
-                    | TargetDomain::ControlledBattlefieldPermanent
-                        if !counter.needs_creature() => {}
+                    | TargetDomain::ControlledBattlefieldPermanent => {}
                     _ => return unaudited("counter target domain"),
                 },
                 _ => return unaudited("counter recipient"),

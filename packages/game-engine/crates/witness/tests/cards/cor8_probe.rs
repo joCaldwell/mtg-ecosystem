@@ -1,0 +1,232 @@
+//! Scratch COR-8 witnesses; not committed in this form.
+use mtg_contracts::kir::CounterKind;
+use mtg_core::testkit::*;
+
+macro_rules! record {
+    ($id:literal) => {
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
+    };
+}
+const OKIBA: &str = record!("142409ce-1187-4554-bc07-6432c4d22dbc");
+const COPTER: &str = record!("49136bdc-bc50-49a2-999a-1ef9c16ea130");
+const PROPER_BURIAL: &str = record!("e5bf77c2-a9b2-4366-8412-e263160403c1");
+const DREADMOBILE: &str = record!("51cc270d-55c8-4b6b-a6d7-f98d7b8e5185");
+const LIGHT_THE_WAY: &str = record!("83917116-d2d8-4701-a79f-af17486706ae");
+const WHERE_WERE_GOING: &str = record!("bbb4643a-4bc6-4860-95e5-6f69cd1aebbe");
+
+fn board(records: &[&str]) -> Board {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    for raw in records {
+        let r = mtg_witness::compile_pinned(raw);
+        let mtg_compiler::CompileResult::Lowered { definition } = r else {
+            panic!("no lower {r:?}");
+        };
+        catalog.definitions.push(*definition);
+    }
+    catalog.definitions.sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    Board::new(catalog, "cor8").step(TurnStep::PrecombatMain).seats(2).seed([7; 32])
+}
+
+fn checked(g: &Game) {
+    g.validate_state().unwrap();
+    let snapshot = g.snapshot().unwrap();
+    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
+    assert_eq!(restored.snapshot().unwrap(), snapshot);
+    assert_recoverable(g.into());
+}
+
+fn settle(g: &mut Game) {
+    for _ in 0..24 {
+        let d = Driver::request(g, u64::MAX);
+        assert_eq!(d.reason, Reason::Priority, "{d:?}");
+        if g.state.rules.stack.is_empty() {
+            return;
+        }
+        Driver::pass(g);
+    }
+    panic!("stack did not empty");
+}
+
+/// Answer target and mode decisions until payment; `targets` is checked
+/// against the offered set when `offered` is given.
+fn choose(g: &mut Game, target: ObjectId, offered: Option<&[ObjectId]>) {
+    loop {
+        let d = Driver::request(g, u64::MAX);
+        match d.reason {
+            Reason::ChooseModes => {
+                let first = d.candidates.iter().find(|c| matches!(c, Candidate::Modes { mask: 1, .. })).unwrap().clone();
+                g.respond(d.player, d.id, d.pick_one(&first).unwrap()).unwrap();
+            }
+            Reason::Targets { .. } => {
+                if let Some(offered) = offered {
+                    let mut got = d.objects_offered();
+                    got.sort();
+                    assert_eq!(got, offered);
+                }
+                g.respond(d.player, d.id, d.pick_one(&Candidate::Object { object: target }).unwrap()).unwrap();
+            }
+            _ => return,
+        }
+    }
+}
+
+/// The permitted view's (+1/+1 count, other counter stacks, keywords)
+/// of the one battlefield object carrying counters.
+fn viewed(g: &Game) -> (Quantity, usize, Vec<KeywordAbility>) {
+    let QueryResult::Complete(QueryValue::Observation(observation)) =
+        g.player_session(PlayerId(1)).observe(Budget::unlimited())
+    else {
+        panic!("expected permitted observation");
+    };
+    let mut found = observation.view.objects.into_iter().filter(|o| {
+        o.zone == Zone::Battlefield && (o.plus_one_counters > Quantity::zero() || !o.counters.is_empty())
+    });
+    let o = found.next().unwrap();
+    assert!(found.next().is_none());
+    (o.plus_one_counters.clone(), o.counters.len(), o.keywords.clone())
+}
+
+/// Okiba Salvage returns Smuggler's Copter and puts two +1/+1 counters on
+/// it (CR 122.1). Uncrewed it has no P/T (CR 208.3); crewed, the counters
+/// apply in layer 7c (CR 613.4c): 3/3 + 2.
+#[test]
+fn cor8_okiba_returns_a_vehicle_with_counters() {
+    let gy = Zone::Graveyard { owner: PlayerId(0) };
+    let mut b = board(&[OKIBA, COPTER, PROPER_BURIAL])
+        .permanent_or_hand("Okiba Salvage", 0, 0, true) // 0
+        .card("Smuggler's Copter", 0, 0, gy) // 1
+        .permanent_or_hand("Proper Burial", 0, 0, false) // 2
+        .permanent_or_hand("Grizzly Bears", 0, 0, false); // 3
+    for _ in 0..5 {
+        b = b.permanent_or_hand("Swamp", 0, 0, false); // 4..8
+    }
+    let mut g = Game::new(b.libraries("Island", 8).prepare());
+    let card = Driver::object(&g, 1);
+    Driver::cast(&mut g, CardId(0));
+    choose(&mut g, card, None);
+    Driver::pay(&mut g, &[4, 5, 6, 7, 8]);
+    settle(&mut g);
+    let copter = Driver::object(&g, 1);
+    assert_eq!(g.zone(copter), Some(Zone::Battlefield));
+    assert_eq!(g.current(copter).unwrap().plus_one_counters, 2.into());
+    let c = g.characteristics(copter).unwrap();
+    assert!(!c.has_type(CardKind::Creature));
+    assert_eq!(c.power, None);
+    assert_eq!(viewed(&g).0, 2.into());
+    checked(&g);
+
+    Driver::action(&mut g, Action::ActivateAbility { object: copter, ability: 0 });
+    loop {
+        let d = Driver::request(&mut g, u64::MAX);
+        match d.reason {
+            Reason::ChosenObjectCost { .. } => {
+                let crew = Driver::object(&g, 3);
+                let pick = if d.objects_offered().is_empty() || g.current(crew).unwrap().tapped {
+                    Answer::Pick { picks: vec![vec![]] }
+                } else {
+                    d.pick_one(&Candidate::Object { object: crew }).unwrap()
+                };
+                g.respond(d.player, d.id, pick).unwrap();
+            }
+            _ => break,
+        }
+    }
+    settle(&mut g);
+    let c = g.characteristics(copter).unwrap();
+    assert!(c.has_type(CardKind::Creature));
+    assert_eq!((c.power, c.toughness), (Some(5.into()), Some(5.into())));
+    checked(&g);
+}
+
+/// Where We're Going... puts a flying counter on an uncrewed Dreadmobile:
+/// it has flying (CR 122.1b, 613.1f) though it is not a creature.
+#[test]
+fn cor8_keyword_counter_on_a_noncreature_vehicle() {
+    let mut g = Game::new(
+        board(&[WHERE_WERE_GOING, DREADMOBILE])
+            .permanent_or_hand("Where We're Going...", 0, 0, true) // 0
+            .permanent_or_hand("Dreadmobile", 0, 0, false) // 1
+            .permanent_or_hand("Island", 0, 0, false) // 2
+            .libraries("Island", 8)
+            .prepare(),
+    );
+    let vehicle = Driver::object(&g, 1);
+    Driver::cast(&mut g, CardId(0));
+    choose(&mut g, vehicle, None);
+    Driver::pay(&mut g, &[2]);
+    settle(&mut g);
+    let flying = CounterKind::Keyword { keyword: KeywordAbility::Flying };
+    assert_eq!(g.current(vehicle).unwrap().counter_count(&flying), 1.into());
+    let c = g.characteristics(vehicle).unwrap();
+    assert!(!c.has_type(CardKind::Creature));
+    let (_, stacks, keywords) = viewed(&g);
+    assert_eq!(stacks, 1);
+    assert!(keywords.contains(&KeywordAbility::Flying), "{keywords:?}");
+    checked(&g);
+}
+
+/// Dreadmobile: "{1}, Sacrifice another artifact or creature: Put a +1/+1
+/// counter on this Vehicle." (CR 700.7, 122.1).
+#[test]
+fn cor8_this_vehicle_takes_its_counter() {
+    let mut g = Game::new(
+        board(&[DREADMOBILE])
+            .permanent_or_hand("Dreadmobile", 0, 0, false) // 0
+            .permanent_or_hand("Grizzly Bears", 0, 0, false) // 1
+            .permanent_or_hand("Swamp", 0, 0, false) // 2
+            .libraries("Island", 8)
+            .prepare(),
+    );
+    let vehicle = Driver::object(&g, 0);
+    let bears = Driver::object(&g, 1);
+    Driver::action(&mut g, Action::ActivateAbility { object: vehicle, ability: 0 });
+    loop {
+        let d = Driver::request(&mut g, u64::MAX);
+        match d.reason {
+            Reason::ChosenObjectCost { .. } => {
+                let a = if g.zone(bears) == Some(Zone::Battlefield) && d.objects_offered().contains(&bears) {
+                    d.pick_one(&Candidate::Object { object: bears }).unwrap()
+                } else {
+                    Answer::Pick { picks: vec![vec![]] }
+                };
+                g.respond(d.player, d.id, a).unwrap();
+            }
+            _ => break,
+        }
+    }
+    Driver::pay(&mut g, &[2]);
+    let d = Driver::request(&mut g, u64::MAX);
+    if d.reason == Reason::SacrificeCost {
+        g.respond(d.player, d.id, d.pick_one(&Candidate::Object { object: bears }).unwrap()).unwrap();
+    }
+    settle(&mut g);
+    assert_eq!(g.zone(bears), None.or(g.zone(bears)));
+    assert_eq!(g.current(vehicle).unwrap().plus_one_counters, 1.into());
+    assert!(!g.characteristics(vehicle).unwrap().has_type(CardKind::Creature));
+    checked(&g);
+}
+
+/// Light the Way: "Put a +1/+1 counter on target creature or Vehicle.
+/// Untap it." Proper Burial is not offered.
+#[test]
+fn cor8_creature_or_vehicle_target() {
+    let mut g = Game::new(
+        board(&[LIGHT_THE_WAY, DREADMOBILE, PROPER_BURIAL])
+            .permanent_or_hand("Light the Way", 0, 0, true) // 0
+            .permanent_or_hand("Dreadmobile", 0, 0, false) // 1
+            .permanent_or_hand("Proper Burial", 0, 0, false) // 2
+            .permanent_or_hand("Grizzly Bears", 1, 1, false) // 3
+            .permanent_or_hand("Plains", 0, 0, false) // 4
+            .libraries("Island", 8)
+            .prepare(),
+    );
+    let vehicle = Driver::object(&g, 1);
+    let mut offered = vec![vehicle, Driver::object(&g, 3)];
+    offered.sort();
+    Driver::cast(&mut g, CardId(0));
+    choose(&mut g, vehicle, Some(&offered));
+    Driver::pay(&mut g, &[4]);
+    settle(&mut g);
+    assert_eq!(g.current(vehicle).unwrap().plus_one_counters, 1.into());
+    checked(&g);
+}

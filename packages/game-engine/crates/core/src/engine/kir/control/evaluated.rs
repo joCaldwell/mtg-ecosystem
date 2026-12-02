@@ -1276,8 +1276,8 @@ impl RulesTxn {
                 self.damage_source_facts(task, source)?.is_some()
                     && !self.evaluated_recipients(task, to)?.is_empty()
             }
-            Evaluated::Counters { on, counter, .. } => {
-                !self.counter_recipients(task, on, counter)?.is_empty()
+            Evaluated::Counters { on, .. } => {
+                !self.counter_recipients(task, on)?.is_empty()
             }
             Evaluated::Move { .. } => unreachable!("moves return early"),
             Evaluated::TapStatus { what, tap } => {

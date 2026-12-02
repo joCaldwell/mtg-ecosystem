@@ -14,6 +14,7 @@ mod costs;
 mod counted_amounts;
 mod counted_results;
 mod counter_regeneration;
+mod cor8_probe;
 mod counters;
 mod damage_sources;
 mod damage_triggers;
