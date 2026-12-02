@@ -317,30 +317,29 @@ impl Walker<'_> {
                 return Err(no("ref:ambiguous"));
             }
             let entry = self.out.iter().find(|entry| entry_path(entry) == subject);
-            let candidate = if let Some(subject) =
-                self.player_anaphors.iter().find(|a| a.path == *subject)
-            {
-                self.player_antecedent(subject)?
-            } else if matches!(entry, Some(RefEntry::Evaluated(_)))
-                && matches!(
-                    who,
-                    ast::PlayerRef::Controller(_) | ast::PlayerRef::Owner(_)
-                )
-            {
-                // "Its controller searches their library": the one player
-                // the instruction evaluated.
-                Candidate::Named(step_result(subject.clone(), StepResultRole::Selection))
-            } else if let Some(row) = self.player_rows.iter().find(|row| row.at == *subject) {
-                row.named.clone().map_err(no)?
-            } else {
-                match entry {
-                    Some(RefEntry::Ref(row)) => Candidate::Named((*row.r#ref).clone()),
-                    Some(RefEntry::Derived(d)) => {
-                        Candidate::Related(d.derived.relation, (*d.derived.of).clone())
+            let candidate =
+                if let Some(subject) = self.player_anaphors.iter().find(|a| a.path == *subject) {
+                    self.player_antecedent(subject)?
+                } else if matches!(entry, Some(RefEntry::Evaluated(_)))
+                    && matches!(
+                        who,
+                        ast::PlayerRef::Controller(_) | ast::PlayerRef::Owner(_)
+                    )
+                {
+                    // "Its controller searches their library": the one player
+                    // the instruction evaluated.
+                    Candidate::Named(step_result(subject.clone(), StepResultRole::Selection))
+                } else if let Some(row) = self.player_rows.iter().find(|row| row.at == *subject) {
+                    row.named.clone().map_err(no)?
+                } else {
+                    match entry {
+                        Some(RefEntry::Ref(row)) => Candidate::Named((*row.r#ref).clone()),
+                        Some(RefEntry::Derived(d)) => {
+                            Candidate::Related(d.derived.relation, (*d.derived.of).clone())
+                        }
+                        _ => return Ok(None),
                     }
-                    _ => return Ok(None),
-                }
-            };
+                };
             if named.as_ref().is_some_and(|named| *named != candidate) {
                 return Err(no("ref:ambiguous"));
             }

@@ -4437,10 +4437,7 @@ mod tests {
         let mut counted = ability;
         counted["effects"][0]["steps"][0]["who"]["count"] = json!({"amount":"fixed","value":2});
         for unproved in [different, counted] {
-            assert_eq!(
-                test_refs(unproved, false).unwrap_err().0,
-                "ref:ambiguous"
-            );
+            assert_eq!(test_refs(unproved, false).unwrap_err().0, "ref:ambiguous");
         }
     }
 

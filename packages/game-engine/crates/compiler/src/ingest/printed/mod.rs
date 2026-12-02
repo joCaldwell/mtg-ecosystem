@@ -83,7 +83,7 @@ impl ArchivedResult {
                 ok: true,
                 ability: line.ability.clone().unwrap_or(Value::Null),
                 recorded_costs: line.recorded_costs.clone(),
-                    node_starts: line.node_starts.clone(),
+                node_starts: line.node_starts.clone(),
             })
             .collect();
         let asts: Vec<&Value> = lines.iter().map(|line| &line.ability).collect();

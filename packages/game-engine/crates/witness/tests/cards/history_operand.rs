@@ -185,11 +185,7 @@ fn independent_limits_still_report_the_printed_clause_that_blocks_the_card() {
         // CR 608.2h: "if it has two or more velocity counters" reads the
         // Vehicle itself, which no target slot binds.
         (DRAGSTER, "compose.control", "unbound_previous_card"),
-        (
-            DESECRATE_REALITY,
-            "account",
-            "account:ref:evaluated",
-        ),
+        (DESECRATE_REALITY, "account", "account:ref:evaluated"),
         (
             ELDEST_REBORN,
             "composition",

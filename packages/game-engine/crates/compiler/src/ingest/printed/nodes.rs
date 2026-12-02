@@ -22,7 +22,9 @@ fn path(node: &PrintedNode) -> &str {
 /// The step a path lies in (`/effects/N/steps/M`, through member steps).
 fn step_of(path: &str) -> Option<&str> {
     fn index(rest: &str) -> Option<&str> {
-        let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+        let digits = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
         (digits > 0).then(|| &rest[digits..])
     }
     let mut rest = index(path.strip_prefix("/effects/")?)?;
@@ -169,8 +171,9 @@ impl<'a> BlockNodes<'a> {
         for node in self.entries {
             let anchor = match node {
                 PrintedNode::Alias(alias) => starts.get(&alias.of).copied().flatten(),
-                PrintedNode::Implicit(implicit) => step_of(&implicit.path)
-                    .and_then(|step| starts.get(step).copied().flatten()),
+                PrintedNode::Implicit(implicit) => {
+                    step_of(&implicit.path).and_then(|step| starts.get(step).copied().flatten())
+                }
                 _ => continue,
             };
             starts.insert(path(node).to_owned(), anchor);
