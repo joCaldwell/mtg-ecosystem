@@ -101,6 +101,8 @@ pub(crate) fn trigger_player_binding(condition: &TriggerCondition) -> PlayerBind
         PlayerBinding::EventPlayer(kir::EventPlayerRole::ControllerOfEventObject, Some(role))
     } else if let Some(role) = condition.pattern().object_role() {
         PlayerBinding::EventObject(role)
+    } else if condition.pattern().supplies_amount() {
+        PlayerBinding::EventAmount
     } else {
         PlayerBinding::Unbound
     }

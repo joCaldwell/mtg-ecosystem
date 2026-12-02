@@ -367,7 +367,21 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 && only(trigger, &["what", "combat", "to", "grouping", "recipients"])
                 && damage.combat != Some(false) =>
         {
-            grouped_damage(damage)
+            grouped_damage(
+                damage,
+                if damage.recipients.is_some() {
+                    kir::EventGroupBy::Event
+                } else {
+                    kir::EventGroupBy::Recipient
+                },
+            )
+        }
+        T::DealsDamage(damage)
+            if damage.to.is_none()
+                && damage.combat != Some(false)
+                && only(trigger, &["what", "combat"]) =>
+        {
+            grouped_damage(damage, kir::EventGroupBy::Source)
         }
         T::DealsDamage(damage) => {
             let to_any = matches!(damage.to.as_deref(), Some(ast::TriggerDealsDamageTo::Any));
@@ -395,7 +409,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                     Ok(EventPattern::DealsDamage {
                         source: lower_damage_subject(&what)?,
                         combat: true,
-                        recipient: PlayerExpr::EachPlayer,
+                        recipient: Some(PlayerExpr::EachPlayer),
                     })
                 })
             } else if damage.combat.is_none() && damage.grouping.is_none() && to_opponent {
@@ -403,7 +417,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                     Ok(EventPattern::DealsDamage {
                         source: lower_damage_subject(&what)?,
                         combat: false,
-                        recipient: PlayerExpr::EachOpponent,
+                        recipient: Some(PlayerExpr::EachOpponent),
                     })
                 })
             } else {
@@ -421,7 +435,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 Ok(Some(EventPattern::DealsDamage {
                     source: subject(&damage.what)?,
                     combat: true,
-                    recipient: PlayerExpr::EachPlayer,
+                    recipient: Some(PlayerExpr::EachPlayer),
                 }))
             })
         }
@@ -714,26 +728,25 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
     }
 }
 
-fn grouped_damage(damage: &ast::TriggerDealsDamage) -> Result<EventPattern, Failure> {
-    use kir::EventGroupBy;
-
+fn grouped_damage(
+    damage: &ast::TriggerDealsDamage,
+    by: kir::EventGroupBy,
+) -> Result<EventPattern, Failure> {
     let recipient = match damage.to.as_deref() {
         Some(ast::TriggerDealsDamageTo::Any) => Some(PlayerExpr::EachPlayer),
         Some(ast::TriggerDealsDamageTo::PlayerRef(player)) => event_player(player),
         _ => None,
+    };
+    if recipient.is_none() && by != kir::EventGroupBy::Source {
+        return Err(trigger_field("deals-damage", "to"));
     }
-    .ok_or_else(|| trigger_field("deals-damage", "to"))?;
     Ok(EventPattern::Grouped {
         pattern: Box::new(EventPattern::DealsDamage {
             source: subject(&damage.what)?,
             combat: damage.combat == Some(true),
             recipient,
         }),
-        by: if damage.recipients.is_some() {
-            EventGroupBy::Event
-        } else {
-            EventGroupBy::Recipient
-        },
+        by,
     })
 }
 
@@ -806,7 +819,7 @@ fn attached_event(
         Host::CombatDamageToPlayer => EventPattern::DealsDamage {
             source: object,
             combat: true,
-            recipient: PlayerExpr::EachPlayer,
+            recipient: Some(PlayerExpr::EachPlayer),
         },
     })
 }
@@ -1017,6 +1030,14 @@ fn subject(what: &ast::ObjectRef) -> Result<Pred, Failure> {
     match what {
         ast::ObjectRef::This(_) if crate::references::names_source(what) => Ok(Pred::source()),
         ast::ObjectRef::SelfObject(_) => Ok(Pred::source()),
+        ast::ObjectRef::Commander(commander)
+            if matches!(&*commander.count, ast::Amount::Fixed(n) if n.value == 1)
+                && matches!(&*commander.owner, ast::PlayerRef::You(_)) =>
+        {
+            Ok(Pred(vec![Atom::CommanderOf {
+                player: PlayerExpr::you(Context::Triggered),
+            }]))
+        }
         ast::ObjectRef::Filter(f)
             if f.up_to.is_none()
                 && f.group_constraints.is_none()
