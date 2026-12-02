@@ -74,6 +74,8 @@ pub(super) fn lower(condition: &ast::Condition) -> Option<Check> {
                                 role: HistoryCombatRole::Attacker,
                                 participant: Pred::default(),
                                 defender: None,
+                                counterpart: None,
+                                candidate: false,
                             },
                             HistoryPlayer::Controller,
                         )
@@ -470,6 +472,8 @@ fn combat_declaration(clause: &ast::ConditionCombatActionHistory) -> Option<Hist
                 object: kir::Ref::Source,
             }]),
             defender: None,
+            counterpart: None,
+            candidate: false,
         },
         aggregate: HistoryAggregate::Exists {},
     })

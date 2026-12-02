@@ -1183,7 +1183,7 @@ impl RulesTxn {
             }
             delta.merge(&self.reduce_history(members)?);
             let mut declaration =
-                |role, participant: ObjectBefore, defender| -> Result<(), String> {
+                |role, participant: ObjectBefore, defender, counterparts| -> Result<(), String> {
                     let member = u32::try_from(delta.records.len())
                         .map_err(|_| "history declaration member limit")?;
                     delta.records.push(self.history_record(
@@ -1196,6 +1196,7 @@ impl RulesTxn {
                             role,
                             participant: Box::new((&participant).into()),
                             defender,
+                            counterparts,
                         },
                     ));
                     Ok(())
@@ -1206,12 +1207,24 @@ impl RulesTxn {
                     Attacker,
                     before.object_before(*attacker)?,
                     planeswalker.is_none().then_some(*defender),
+                    vec![],
                 )?;
             }
-            let mut seen = BTreeSet::new();
+            let mut attackers_by_blocker = BTreeMap::<_, BTreeSet<_>>::new();
+            for (blocker, attacker) in &occurrence.actual.blocks {
+                attackers_by_blocker
+                    .entry(*blocker)
+                    .or_default()
+                    .insert(*attacker);
+            }
+            // Keep the existing first-seen row order and declaration IDs.
             for (blocker, _) in &occurrence.actual.blocks {
-                if seen.insert(*blocker) {
-                    declaration(Blocker, before.object_before(*blocker)?, None)?;
+                if let Some(attackers) = attackers_by_blocker.remove(blocker) {
+                    let counterparts = attackers
+                        .into_iter()
+                        .map(|attacker| Ok((&before.object_before(attacker)?).into()))
+                        .collect::<Result<_, String>>()?;
+                    declaration(Blocker, before.object_before(*blocker)?, None, counterparts)?;
                 }
             }
         }

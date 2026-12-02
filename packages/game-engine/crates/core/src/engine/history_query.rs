@@ -79,6 +79,9 @@ pub enum HistoryFact {
         role: HistoryCombatRole,
         participant: Box<HistoryAppearance>,
         defender: Option<PlayerId>,
+        /// CR 509.1g–h: attackers paired with this blocker at declaration.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        counterparts: Vec<HistoryAppearance>,
     },
     Damaged {
         source: Box<HistoryAppearance>,
@@ -202,6 +205,7 @@ impl HistoryLedger {
 pub(super) struct HistoryContext<'a> {
     pub controller: PlayerId,
     pub source: Option<ObjectId>,
+    pub candidate: Option<ObjectId>,
     pub candidate_controller: Option<PlayerId>,
     pub event_player: Option<PlayerId>,
     pub event: Option<&'a HistoryId>,
@@ -214,6 +218,7 @@ impl HistoryContext<'_> {
         Self {
             controller,
             source: None,
+            candidate: None,
             candidate_controller: None,
             event_player: None,
             event: None,
@@ -338,9 +343,24 @@ impl RulesTxn {
                         role,
                         participant,
                         defender,
+                        counterparts,
                     },
                 ) => {
                     self.validate_history_appearance(participant, record.turn)?;
+                    for counterpart in counterparts {
+                        self.validate_history_appearance(counterpart, record.turn)?;
+                        if counterpart.zone != Zone::Battlefield
+                            || !valid_player(counterpart.controller)
+                            || !counterpart.characteristics.has_type(CardKind::Creature)
+                            || counterpart.object.is_some_and(|other| {
+                                participant
+                                    .object
+                                    .is_some_and(|object| object.card == other.card)
+                            })
+                        {
+                            return Err(invalid());
+                        }
+                    }
                     record
                         .combat
                         .is_some_and(|batch| batch <= id.occurrence.batch)
@@ -348,6 +368,13 @@ impl RulesTxn {
                         && participant.zone == Zone::Battlefield
                         && participant.controller == record.player
                         && *role != HistoryCombatRole::Either
+                        && (*role == HistoryCombatRole::Blocker) != counterparts.is_empty()
+                        // Sampled rows can retain several anonymous public
+                        // appearances. Identified members remain canonical.
+                        && counterparts
+                            .iter()
+                            .filter_map(|appearance| appearance.object.map(|object| object.card))
+                            .is_sorted_by(|left, right| left < right)
                         && defender.is_none_or(|player| {
                             *role == HistoryCombatRole::Attacker && valid_player(player)
                         })
@@ -526,6 +553,16 @@ impl RulesTxn {
         query: &HistoryQuery,
         context: HistoryContext<'_>,
     ) -> Result<Quantity, String> {
+        if matches!(
+            query.event,
+            HistoryEvent::CombatDeclaration {
+                candidate: true,
+                ..
+            }
+        ) && context.candidate.is_none()
+        {
+            return Err("block history requires an object candidate".into());
+        }
         let rules = &self.state.rules;
         if query.window == HistoryWindow::Game {
             if !query.command_zone_casts() {
@@ -653,12 +690,12 @@ impl RulesTxn {
         context: &HistoryContext<'_>,
     ) -> bool {
         let actor = record.player;
+        // CR 701.27: transforming changes the face, not the incarnation.
+        let same_incarnation = |id: ObjectId| ObjectId {
+            face: CardFace::Front,
+            ..id
+        };
         let appearance_holds = |filter: &Pred, appearance: &HistoryAppearance| {
-            // CR 701.27: transforming changes the face, not the incarnation.
-            let same_incarnation = |id: ObjectId| ObjectId {
-                face: CardFace::Front,
-                ..id
-            };
             triggers::predicate_holds(
                 filter,
                 appearance.object.map(same_incarnation),
@@ -710,12 +747,50 @@ impl RulesTxn {
                 HistoryEvent::CombatDeclaration {
                     role,
                     participant,
+                    counterpart: Some(counterpart),
+                    candidate: true,
+                    ..
+                },
+                HistoryFact::Declared {
+                    role: HistoryCombatRole::Blocker,
+                    participant: blocker,
+                    counterparts,
+                    ..
+                },
+            ) => {
+                // CR 400.7, 506.4, 509.1g–h: this is the committed pair.
+                // The You Cannot Pass! ruling reads characteristics at declaration.
+                // https://magic.wizards.com/en/news/feature/the-lord-of-the-rings-tales-of-middle-earth-release-notes
+                let is_candidate = |appearance: &HistoryAppearance| {
+                    appearance.object.is_some()
+                        && appearance.object.map(same_incarnation)
+                            == context.candidate.map(same_incarnation)
+                        && appearance_holds(participant, appearance)
+                };
+                (matches!(role, HistoryCombatRole::Blocker | HistoryCombatRole::Either)
+                    && is_candidate(blocker)
+                    && counterparts
+                        .iter()
+                        .any(|attacker| appearance_holds(counterpart, attacker)))
+                    || (matches!(
+                        role,
+                        HistoryCombatRole::Attacker | HistoryCombatRole::Either
+                    ) && appearance_holds(counterpart, blocker)
+                        && counterparts.iter().any(is_candidate))
+            }
+            (
+                HistoryEvent::CombatDeclaration {
+                    role,
+                    participant,
                     defender,
+                    counterpart: None,
+                    candidate: false,
                 },
                 HistoryFact::Declared {
                     role: actual_role,
                     participant: appearance,
                     defender: attacked,
+                    ..
                 },
             ) => {
                 (*role == HistoryCombatRole::Either || role == actual_role)
@@ -868,6 +943,8 @@ mod tests {
                 role: HistoryCombatRole::Either,
                 participant: Pred::source(),
                 defender: None,
+                counterpart: None,
+                candidate: false,
             },
             HistoryPlayer::Any,
         );
@@ -901,6 +978,30 @@ mod tests {
             game.read_history(&query, context(blocker)).unwrap(),
             1.into()
         );
+        let mut relation = HistoryQuery {
+            window: HistoryWindow::Combat,
+            event: HistoryEvent::CombatDeclaration {
+                role: HistoryCombatRole::Attacker,
+                participant: Pred::creatures(),
+                defender: None,
+                counterpart: Some(Pred::creatures()),
+                candidate: true,
+            },
+            player: HistoryPlayer::Any,
+            aggregate: HistoryAggregate::Exists {},
+        };
+        assert!(relation.check().is_err());
+        let read = |game: &Game, query: &HistoryQuery| {
+            game.read_history(
+                query,
+                HistoryContext {
+                    candidate: Some(attacker),
+                    ..HistoryContext::for_controller(PlayerId(0))
+                },
+            )
+            .unwrap()
+        };
+        assert_eq!(read(&game, &relation), 1.into());
         while game.state.rules.turn.step == TurnStep::EndCombat {
             Driver::pass(&mut game);
             Driver::request(&mut game, 1);
@@ -915,6 +1016,13 @@ mod tests {
             1.into()
         );
         assert_recoverable((&game).into());
+        // This scenario has one scheduled combat. Start an extra combat
+        // window directly to check the distinct ledger scope (CR 500.8).
+        assert_eq!(read(&game, &relation), 0.into());
+        game.rules_mut().history.combat = Some(game.state.rules.next_batch_id);
+        assert_eq!(read(&game, &relation), 0.into());
+        relation.window = HistoryWindow::Turn;
+        assert_eq!(read(&game, &relation), 1.into());
     }
 }
 

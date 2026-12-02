@@ -200,25 +200,38 @@ impl RulesTxn {
         source_power: Option<&Quantity>,
         spec: &TargetSpec,
     ) -> Result<bool, String> {
-        Ok(self.targetable_by(object, controller)?
-            && (spec.domain != TargetDomain::ControlledBattlefieldPermanent
-                || self
-                    .current(object)
-                    .is_ok_and(|o| o.controller == controller))
-            && spec.filter.as_ref().is_some_and(|filter| {
-                self.current(object).is_ok_and(|current| {
-                    crate::query::matches_permanent_filter_with_source(
-                        &self.object_facts(current),
-                        controller,
-                        filter,
-                        Some(crate::query::TargetSource {
-                            is_source: source == Some(object),
-                            power: source_power,
-                        }),
-                    )
-                    .is_yes()
-                })
-            }))
+        if !self.targetable_by(object, controller)? {
+            return Ok(false);
+        }
+        let (Some(filter), Ok(current)) = (&spec.filter, self.current(object)) else {
+            return Ok(false);
+        };
+        if spec.domain == TargetDomain::ControlledBattlefieldPermanent
+            && current.controller != controller
+        {
+            return Ok(false);
+        }
+        Ok(crate::query::matches_permanent_filter_with_source(
+            &self.object_facts(current),
+            controller,
+            filter,
+            Some(crate::query::TargetSource {
+                is_source: source == Some(object),
+                power: source_power,
+            }),
+            |query, cmp, value| {
+                let observed = self.read_history(
+                    query,
+                    history_query::HistoryContext {
+                        candidate: Some(object),
+                        source,
+                        ..history_query::HistoryContext::for_controller(controller)
+                    },
+                )?;
+                Ok::<_, String>(condition::compare(&observed, cmp, value).into())
+            },
+        )?
+        .is_yes())
     }
 
     pub(crate) fn eligible_stack_targets_for(
