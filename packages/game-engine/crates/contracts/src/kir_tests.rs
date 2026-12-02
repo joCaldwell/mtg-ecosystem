@@ -537,7 +537,19 @@ fn step_and_decision_reads_pass_through_single_child_control_bodies() {
         },
         body: Box::new(result(0)),
     };
-    assert!(scoped(&Node::Seq(vec![first.clone(), each])));
+    assert!(scoped(&Node::Seq(vec![first.clone(), each.clone()])));
+    // The compiler's wrap guard reads the same steps: results and decisions,
+    // nested ones included, conservatively across scopes.
+    let reads =
+        |node: &Node| crate::kir::step_reads(node).map(|s| s.into_iter().collect::<Vec<_>>());
+    assert_eq!(reads(&first), Some(vec![]));
+    assert_eq!(reads(&when(optional(result(2)))), Some(vec![2]));
+    assert_eq!(reads(&decided), Some(vec![0]));
+    assert_eq!(reads(&each), Some(vec![0]));
+    assert_eq!(
+        reads(&Node::Seq(vec![result(1), when(result(3))])),
+        Some(vec![1, 3])
+    );
 }
 
 /// CR 608.2h, 701.21a: an amount measures an earlier step's object only

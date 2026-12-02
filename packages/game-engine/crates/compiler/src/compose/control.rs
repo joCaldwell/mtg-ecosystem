@@ -1328,33 +1328,6 @@ fn units(instructions: &[Instruction]) -> Vec<(usize, &Node)> {
     out
 }
 
-/// Every sibling step index a node names (CR 608.2c): result, live-result,
-/// moved-result and decision reads. Nested sequences and programs are
-/// included, so this over-approximates the node's reads of its own
-/// sequence; a guard over it can only reject more.
-fn step_reads(node: &Node) -> Vec<u64> {
-    fn walk(value: &serde_json::Value, out: &mut Vec<u64>) {
-        match value {
-            serde_json::Value::Object(map) => {
-                for (key, value) in map {
-                    match (key.as_str(), value.as_u64()) {
-                        ("step", Some(step)) => out.push(step),
-                        _ => walk(value, out),
-                    }
-                }
-            }
-            serde_json::Value::Array(values) => values.iter().for_each(|v| walk(v, out)),
-            _ => {}
-        }
-    }
-    let mut out = vec![];
-    walk(
-        &serde_json::to_value(node).expect("kernel nodes serialize"),
-        &mut out,
-    );
-    out
-}
-
 /// Nest the block's lowered instructions (`instructions[base..]`) under
 /// their control. `count` lowers a prefix of the core sentences and returns
 /// its instructions; each wrap's range is read, in units, from the prefixes
@@ -1453,12 +1426,14 @@ pub(super) fn apply(
         }
         // CR 608.2c: a wrap over several members becomes one member, which
         // would renumber every later read of a step at or after its start.
+        // A member whose reads cannot be inspected has no such proof.
         let (start, end) = (start - first[from], end - first[from]);
+        let from_start =
+            |reads: std::collections::BTreeSet<u32>| reads.range(start as u32..).next().is_some();
         if end - start > 1
             && members[start..]
                 .iter()
-                .flat_map(step_reads)
-                .any(|step| step >= start as u64)
+                .any(|member| kir::step_reads(member).is_none_or(from_start))
         {
             return reject("wrap_renumbers_reads");
         }
