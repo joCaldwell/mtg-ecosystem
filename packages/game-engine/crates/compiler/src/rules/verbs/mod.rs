@@ -1097,7 +1097,13 @@ pub(crate) fn append_spell_effects(
                 at += 2;
                 continue;
             }
-            let instruction = lower_step(&mut cx, s)?;
+            // CR 614.15: an alternative lowers as though its original never
+            // happened, since only one of them does; the original's own
+            // instruction then precedes it again.
+            let original = set_aside_original(&mut cx, s);
+            let instruction = lower_step(&mut cx, s);
+            cx.program.instructions.extend(original);
+            let instruction = instruction?;
             if cx.x.is_some() && !cx.x_consumed {
                 return Err(unsupported("bindings", "unconsumed count binding"));
             }
@@ -1115,6 +1121,19 @@ pub(crate) fn append_spell_effects(
     // A declaration no instruction announced (a measured prefix) leaves its
     // slots unbound; the target proof then rejects the block (CR 601.2c).
     Ok(())
+}
+
+/// The original's own instruction, set aside while its printed "instead"
+/// alternative `step` lowers (CR 614.15): the last instruction, when the
+/// account placed `step` as an alternative and its original there.
+fn set_aside_original(cx: &mut StepCx<'_>, step: &ast::Effect) -> Option<Instruction> {
+    let path = crate::references::step_path(step)?;
+    let original = format!("{}/original", path.strip_suffix("/instead/0")?);
+    let at = crate::references::instruction_of(&original)?;
+    if at + 1 != cx.program.instructions.len() {
+        return None;
+    }
+    cx.program.instructions.pop()
 }
 
 /// The dispatch table: one row per AST effect, with no default row. A row
