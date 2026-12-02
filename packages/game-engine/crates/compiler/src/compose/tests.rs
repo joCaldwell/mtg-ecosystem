@@ -4585,10 +4585,10 @@ fn keleth_commander_attack_clause_lowers_with_event_time_control() {
 fn nakia_commander_entry_clause_lowers_with_its_controllers_designation() {
     const NAKIA: &str =
         include_str!("../../../../tests/fixtures/cards/3f2ab9ff-10b8-494a-be7a-2fce172f62a3.json");
-    let failure = lower_current(NAKIA).unwrap_err();
-    assert_eq!(failure.reason, "operand:creature_target:all_of");
-    // CR 903.3d. Keep Reach and the exact commander entry clause. The
-    // unrelated activated ability is currently refused.
+    // The whole card lowers: "target creature or Vehicle" takes its
+    // counters whether or not the Vehicle is a creature (CR 122.1).
+    lower_current(NAKIA).unwrap();
+    // CR 903.3d. Keep Reach and the exact commander entry clause.
     let clause = edit_source(NAKIA, |row| {
         let source = row["source"]["oracle_text"].as_str().unwrap();
         row["source"]["oracle_text"] = source.lines().take(2).collect::<Vec<_>>().join("\n").into();
