@@ -4594,13 +4594,13 @@ fn composite_commander_sources_keep_located_admission_rejections() {
             include_str!(
                 "../../../../tests/fixtures/cards/bce7e45d-b2c5-43aa-91a6-3a3c24f30850.json"
             ),
-            "layout_meld",
+            "layout:meld",
         ),
         (
             include_str!(
                 "../../../../tests/fixtures/cards/e9137b54-3464-4f57-95e3-f94bf2ac854e.json"
             ),
-            "layout_mutate",
+            "layout:mutate",
         ),
     ];
     for (raw, reason) in cases {

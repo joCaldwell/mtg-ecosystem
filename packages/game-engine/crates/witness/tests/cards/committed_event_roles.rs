@@ -291,7 +291,10 @@ fn a_single_publication_groups_distinct_sources_separately() {
         forged.state_sha256 = digest(&forged.state).unwrap();
         let mut structural = g.fork();
         structural.state = forged.state.clone();
-        assert!(structural.validate_trigger_state().is_err());
+        assert_eq!(
+            structural.validate_trigger_state().unwrap_err(),
+            "snapshot trigger event witness invariant",
+        );
         let json = mtg_contracts::canonical(&forged).unwrap();
         assert!(Game::restore(g.prepared.as_ref().clone(), &json).is_err());
     });
@@ -508,6 +511,7 @@ fn a_token_copy_of_the_commander_does_not_match_the_designation() {
     let token = g.object_id(copy).unwrap();
     assert_eq!(g.current(token).unwrap().zone, Zone::Battlefield);
     assert!(g.state.rules.tokens.contains_key(&copy));
+    assert!(g.commander_ledger().history(copy).is_none());
     assert_eq!(g.state.rules.stack.len(), 1);
     assert_eq!(g.top().unwrap().id, original);
     assert_eq!(g.state.rules.monarch, None);
