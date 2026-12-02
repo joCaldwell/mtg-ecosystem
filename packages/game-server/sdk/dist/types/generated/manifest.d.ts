@@ -133,6 +133,10 @@ export type Atom =
       atom: "source_chosen_creature_type";
     }
   | {
+      atom: "chosen_value";
+      var: number;
+    }
+  | {
       atom: "controlled_by";
       player: PlayerExpr;
     }
@@ -605,11 +609,6 @@ export type Amount =
       such_that?: PlayerTest | null;
     }
   | {
-      amount: "count_chosen_creature_type";
-      set: SetExpr;
-      var: number;
-    }
-  | {
       amount: "stat_of";
       object: Ref;
       stat: Stat;
@@ -915,16 +914,7 @@ export type Node =
       choose: {
         body: Node;
         chooser: PlayerExpr;
-        from: SetExpr;
-        maximum: Amount;
-        minimum: Amount;
-        var: number;
-      };
-    }
-  | {
-      choose_creature_type: {
-        body: Node;
-        chooser: PlayerExpr;
+        domain: ChoiceDomain;
         var: number;
       };
     }
@@ -1687,6 +1677,47 @@ export type Domain =
       over: "objects";
       set: SetExpr;
     };
+/**
+ * CR 608.2d: what a resolving [`Node::Choose`] chooses from.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "ChoiceDomain".
+ */
+export type ChoiceDomain =
+  | {
+      domain: "objects";
+      maximum: Amount;
+      minimum: Amount;
+      set: SetExpr;
+    }
+  | {
+      domain: "value";
+      kind: ValueDomain;
+    };
+/**
+ * The kinds of value a resolution choice names.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "ValueDomain".
+ */
+export type ValueDomain =
+  | {
+      value: "creature_type";
+    }
+  | {
+      among: CardTypeName[];
+      value: "card_type";
+    };
+/**
+ * CR 205.2a: every card type a player can name, including those no
+ * admitted object has (battle and kindred cards are rejected at
+ * admission, so naming one matches nothing).
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "CardTypeName".
+ */
+export type CardTypeName =
+  "artifact" | "battle" | "creature" | "enchantment" | "instant" | "kindred" | "land" | "planeswalker" | "sorcery";
 /**
  * The instruction performed on the selected subjects.
  *

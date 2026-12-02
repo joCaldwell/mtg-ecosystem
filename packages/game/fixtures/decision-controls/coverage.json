@@ -1,6 +1,6 @@
 {
   "protocol_version": 2,
-  "protocol_schema_sha256": "0a08e1e36b581998b7631264d40176fd3a15793b9095cdeedf3827cdda948fcf",
+  "protocol_schema_sha256": "2352b59beb838716b8503908f9638eb923f472ffb23f3f0f6fb8e1a681e47a9c",
   "opening_provenance_sha256": "ebbd290ed649cb7e0ef4d9e11633aa61b662c527362a7e851b7ec9714caac723",
   "shapes": [
     "combat_distribute",
@@ -24,8 +24,8 @@
     "attackers",
     "blockers",
     "bottom_opening",
-    "choose_creature_type",
     "choose_modes",
+    "choose_value",
     "chosen_object_cost",
     "combat_damage",
     "commander_return",
@@ -62,6 +62,7 @@
   "candidates": [
     "action",
     "additional_cost",
+    "card_type",
     "color",
     "cost_term",
     "creature_type",
