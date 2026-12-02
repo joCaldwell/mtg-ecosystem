@@ -1023,7 +1023,7 @@ impl RulesTxn {
         };
         let scope = match affects {
             Scope::Source => PlayScope::Exact(std::slice::from_ref(source)),
-            Scope::Matching { filter } => PlayScope::Filter(filter),
+            Scope::Matching { filter, .. } => PlayScope::Filter(filter),
             Scope::Attachment { .. } => return None,
         };
         Some(PlayPermission {

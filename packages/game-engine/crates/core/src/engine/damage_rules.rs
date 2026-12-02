@@ -237,7 +237,7 @@ impl RulesTxn {
                         &self.damage_source_appearance(d)?,
                     )
             }
-            Scope::Matching { filter } => self.damage_fact_matches(
+            Scope::Matching { filter, .. } => self.damage_fact_matches(
                 filter,
                 holder.controller,
                 Some(holder.id),

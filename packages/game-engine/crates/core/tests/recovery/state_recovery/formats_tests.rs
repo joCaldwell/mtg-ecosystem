@@ -30,7 +30,7 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "5adaeab63c3791ddb989bad56aaf3333a0d701344cc34e945410ce712d552362",
+    "be61291fcdb08aef2131b641f300cc9b3e9386188abc5a02e4e96dfd4ef46a3d",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
@@ -237,16 +237,14 @@ fn granted_mana() -> Game {
     relic.static_abilities.push(mtg_contracts::StaticAbility {
         functioning_zone: mtg_contracts::FunctioningZone::Battlefield,
         effect: StaticEffect::continuous(
-            Scope::Matching {
-                filter: Pred(vec![
-                    Atom::Type {
-                        kind: CardKind::Land,
-                    },
-                    Atom::ControlledBy {
-                        player: mtg_contracts::kir::PlayerExpr::static_controller(),
-                    },
-                ]),
-            },
+            Scope::matching(Pred(vec![
+                Atom::Type {
+                    kind: CardKind::Land,
+                },
+                Atom::ControlledBy {
+                    player: mtg_contracts::kir::PlayerExpr::static_controller(),
+                },
+            ])),
             vec![Change::AddManaAbilities {
                 abilities: vec![mtg_contracts::ManaAbility {
                     spend_restriction: None,
@@ -1053,7 +1051,7 @@ fn suspended_attack_payment() -> Game {
     relic.static_abilities = vec![StaticAbility {
         functioning_zone: FunctioningZone::Battlefield,
         effect: StaticEffect::rule(StaticRule::AttackCost {
-            affects: Scope::Matching { filter },
+            affects: Scope::matching(filter),
             defender: PlayerExpr::static_controller(),
             mana: ManaCost {
                 generic: 1.into(),

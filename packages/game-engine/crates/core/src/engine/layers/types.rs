@@ -11,8 +11,9 @@
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::super::ability_layers::{StaticKey, first_layer};
+use super::super::condition::CondCtx;
 use super::super::*;
-use mtg_contracts::kir::{Change, Layer, Scope, SubtypeFamily, SubtypeOp};
+use mtg_contracts::kir::{Change, Cond, Layer, Scope, SubtypeFamily, SubtypeOp};
 use std::borrow::Cow;
 
 /// The layer-4 result of one object.
@@ -236,6 +237,7 @@ pub(in crate::engine) enum EffKind<'a> {
         source: &'a Object,
         affects: &'a Scope,
         changes: &'a [Change],
+        condition: Option<&'a Cond>,
     },
 }
 
@@ -344,10 +346,9 @@ impl RulesTxn {
             else {
                 continue;
             };
-            // Admitted layer-4 conditions read nothing a layer changes.
-            if first_layer(changes) != Some(Layer::Type)
-                || !self.condition_holds(source, condition.as_ref())?
-            {
+            // A condition is read with the effect's recipients, in
+            // `layer4_application`.
+            if first_layer(changes) != Some(Layer::Type) {
                 continue;
             }
             effects.push(Eff {
@@ -362,6 +363,7 @@ impl RulesTxn {
                     source,
                     affects,
                     changes,
+                    condition: condition.as_ref(),
                 },
             });
         }
@@ -428,22 +430,34 @@ impl RulesTxn {
         Ok(normal(run(a, b)?) != normal(run(b, a)?))
     }
 
+    /// An object's characteristics in the in-progress layer-4 `state`: its
+    /// copiable values until a layer-4 effect reaches it.
+    pub(in crate::engine) fn layer4_facts<'s>(
+        &'s self,
+        state: &'s Layer4,
+        target: ObjectId,
+    ) -> Result<&'s Characteristics, String> {
+        Ok(match state.entries.get(&target) {
+            Some(e) => &e.facts,
+            None => &self.copiable_definition(target)?.characteristics,
+        })
+    }
+
     /// What `effect` does in `state` (CR 613.8a): each recipient with,
     /// for each of its layer-4 changes in order, whether that change takes
     /// effect there. Empty when its source no longer has the ability
-    /// (CR 305.7).
+    /// (CR 305.7) or its condition is false in `state`: the condition is
+    /// read with the layer-4 state the effect would apply to, so an effect
+    /// that changes what it counts is a dependency (CR 613.1, 613.8a). The
+    /// recipients fixed here keep the effect in its later layers without
+    /// re-reading the condition (CR 613.6).
     pub(in crate::engine) fn layer4_application(
         &self,
         effect: &Eff<'_>,
         state: &Layer4,
     ) -> Result<Application, String> {
-        let facts = |target: ObjectId| -> Result<&Characteristics, String> {
-            Ok(match state.entries.get(&target) {
-                Some(e) => &e.facts,
-                None => &self.copiable_definition(target)?.characteristics,
-            })
-        };
-        let (source, affects, changes) = match &effect.kind {
+        let facts = |target: ObjectId| self.layer4_facts(state, target);
+        let (source, affects, changes, condition) = match &effect.kind {
             EffKind::Resolved { targets, .. } => {
                 return Ok(targets.iter().map(|t| (*t, vec![])).collect());
             }
@@ -451,10 +465,22 @@ impl RulesTxn {
                 source,
                 affects,
                 changes,
+                condition,
                 ..
-            } => (*source, *affects, *changes),
+            } => (*source, *affects, *changes, *condition),
         };
         if state.entries.get(&source.id).is_some_and(|e| e.removed) {
+            return Ok(vec![]);
+        }
+        if let Some(condition) = condition
+            && !self.evaluate_condition(
+                &CondCtx::Static {
+                    source,
+                    types: Some(state),
+                },
+                condition,
+            )?
+        {
             return Ok(vec![]);
         }
         let mut recipients = vec![];

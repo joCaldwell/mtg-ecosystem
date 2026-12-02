@@ -202,7 +202,7 @@ fn intervening_history_keeps_other_frozen_blockers() {
             .iter()
             .any(|a| matches!(&a.effect,
         mtg_contracts::StaticEffect::Continuous {
-            affects: mtg_contracts::kir::Scope::Matching { filter }, ..
+            affects: mtg_contracts::kir::Scope::Matching { filter, .. }, ..
         } if filter.0.iter().any(|atom| matches!(atom, mtg_contracts::kir::Atom::AnyOf { .. }))))
     );
     crate::account_rejects(

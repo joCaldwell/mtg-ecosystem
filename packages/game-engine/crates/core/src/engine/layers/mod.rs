@@ -177,21 +177,14 @@ mod tests {
             definition.source_labels = None;
             definition.static_abilities.push(StaticAbility {
                 functioning_zone: FunctioningZone::Battlefield,
-                effect: StaticEffect::continuous(
-                    Scope::Matching {
-                        filter: Pred::creatures(),
-                    },
-                    vec![change],
-                ),
+                effect: StaticEffect::continuous(Scope::matching(Pred::creatures()), vec![change]),
             });
             if id == 1 {
                 definition.static_abilities.push(StaticAbility {
                     functioning_zone: FunctioningZone::Battlefield,
                     effect: StaticEffect::Rule {
                         rule: StaticRule::Combat {
-                            affects: Scope::Matching {
-                                filter: Pred::creatures(),
-                            },
+                            affects: Scope::matching(Pred::creatures()),
                             requirement: CombatRequirement::CantAttack,
                         },
                         condition: None,

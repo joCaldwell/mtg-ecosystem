@@ -1357,11 +1357,9 @@ fn natures_revolt_animates_lands_after_song_of_the_dryads() {
 fn land_type_grants_lower_exactly_and_forged_shapes_reject() {
     use mtg_contracts::kir::{Atom, Pred, SubtypeFamily, SubtypeOp};
     type Edit<'a> = &'a dyn Fn(&mut Scope, &mut Vec<Change>);
-    let lands = Scope::Matching {
-        filter: Pred(vec![Atom::Type {
-            kind: CardKind::Land,
-        }]),
-    };
+    let lands = Scope::matching(Pred(vec![Atom::Type {
+        kind: CardKind::Land,
+    }]));
     let edited = |d: &Definition, edit: Edit| {
         let mut d = d.clone();
         let StaticEffect::Continuous {
@@ -1411,11 +1409,9 @@ fn land_type_grants_lower_exactly_and_forged_shapes_reject() {
     ));
     let change = "cell:static:continuous-change";
     let creatures = |scope: &mut Scope, _: &mut Vec<Change>| {
-        *scope = Scope::Matching {
-            filter: Pred(vec![Atom::Type {
-                kind: CardKind::Creature,
-            }]),
-        };
+        *scope = Scope::matching(Pred(vec![Atom::Type {
+            kind: CardKind::Creature,
+        }]));
     };
     let subtypes = |list: &'static [&'static str]| {
         move |_: &mut Scope, changes: &mut Vec<Change>| {
@@ -1448,7 +1444,7 @@ fn land_type_grants_lower_exactly_and_forged_shapes_reject() {
     }
     // CR 613.8: a layer-4 scope reads types only; a color is layer 5.
     let colored = |scope: &mut Scope, _: &mut Vec<Change>| {
-        let Scope::Matching { filter } = scope else {
+        let Scope::Matching { filter, .. } = scope else {
             unreachable!()
         };
         filter.0.push(Atom::Color { color: Color::G });
