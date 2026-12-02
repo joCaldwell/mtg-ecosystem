@@ -2587,6 +2587,8 @@ pub(super) fn triggered(
                             role: kir::HistoryCombatRole::Attacker,
                             participant: Pred::default(),
                             defender: Some(kir::HistoryPlayer::Opponents),
+                            counterpart: None,
+                            candidate: false,
                         },
                         aggregate: kir::HistoryAggregate::DistinctDefenders {},
                     }
