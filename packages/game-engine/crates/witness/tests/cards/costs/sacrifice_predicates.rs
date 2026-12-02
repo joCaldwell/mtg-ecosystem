@@ -241,18 +241,28 @@ fn ooze_garden_clause_only_excludes_oozes_from_the_cost() {
 }
 
 #[test]
-fn unaudited_keyword_and_source_reference_costs_still_reject() {
-    for (record, name) in [
-        (FLAMEWRIGHT, "Flamewright"),
-        (UNBRIDLED_GROWTH, "Unbridled Growth"),
-    ] {
-        let result = mtg_witness::compile_pinned(record);
-        assert!(
-            matches!(result, mtg_compiler::CompileResult::Unsupported { ref path, ref reason }
-            if path == "cost" && reason == "unsupported complete sacrifice filter"),
-            "{name}: {result:?}"
-        );
-    }
+fn unaudited_keyword_costs_still_reject() {
+    let result = mtg_witness::compile_pinned(FLAMEWRIGHT);
+    assert!(
+        matches!(result, mtg_compiler::CompileResult::Unsupported { ref path, ref reason }
+        if path == "cost" && reason == "unsupported complete sacrifice filter"),
+        "Flamewright: {result:?}"
+    );
+}
+
+/// CR 201.5, 700.7: Unbridled Growth's "Sacrifice this Aura" names the
+/// Aura itself, a word of its type line, so the cost is the source.
+#[test]
+fn this_aura_sacrifice_is_a_source_cost() {
+    let result = mtg_witness::compile_pinned(UNBRIDLED_GROWTH);
+    let mtg_compiler::CompileResult::Lowered { definition } = result else {
+        panic!("Unbridled Growth must lower: {result:?}");
+    };
+    assert!(definition.activated.iter().any(|ability| {
+        ability
+            .cost
+            .has_source_object_cost(mtg_contracts::ChosenCostAction::Sacrifice)
+    }));
 }
 
 #[test]

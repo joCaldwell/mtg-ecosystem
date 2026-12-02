@@ -160,8 +160,9 @@ pub(super) fn lower(
             to,
         }));
     }
-    // CR 400.7: "this <permanent>" names the source's battlefield incarnation.
-    if is_this_permanent(what) && cx.context != Context::Spell {
+    // CR 700.7: the account binds "this <noun>" to the source; a source that
+    // left through its trigger is the event object, read above.
+    if crate::references::names_source(what) && cx.context != Context::Spell {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::source(),
             to,

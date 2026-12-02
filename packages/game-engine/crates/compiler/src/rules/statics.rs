@@ -47,9 +47,7 @@ pub(crate) fn every_creature_type_cda(effect: &ast::StaticEffect) -> Option<Resu
         return None;
     };
     Some(
-        if matches!(&*x.what, ast::ObjectRef::This(this) if this.noun == "creature")
-            && every_creature_type(&x.change)
-        {
+        if crate::references::names_source(&x.what) && every_creature_type(&x.change) {
             Ok(())
         } else {
             Err(gap("cda-types"))
@@ -85,9 +83,7 @@ pub(crate) fn characteristic_pt(
     Some((|| {
         let (mut power, mut toughness) = (None, None);
         for part in parts {
-            if !matches!(&*part.what, ast::ObjectRef::SelfObject(_))
-                && !matches!(&*part.what, ast::ObjectRef::This(this) if this.noun == "creature")
-            {
+            if !crate::references::names_source(&part.what) {
                 return Err(gap("cda-pt:source"));
             }
             let value = cda_value(&part.value)?;
@@ -273,7 +269,7 @@ pub(crate) fn kicked_entry_counters(
         return None;
     };
     (clause.otherwise.is_none()
-        && entry_source(&kicked.what)
+        && crate::references::names_source(&kicked.what)
         && kicked.kicker_cost.is_none()
         && kicked.comparison.op == ast::ComparisonOp::Ge
         && matches!(&*kicked.comparison.value, ast::Amount::Fixed(n) if n.value == 1)
@@ -294,10 +290,7 @@ pub(crate) fn lower_static(
     use ast::StaticEffect as S;
     let one = match effect {
         S::EntersTapped(x) => {
-            if !matches!(&*x.what, ast::ObjectRef::SelfObject(_))
-                && !matches!(&*x.what, ast::ObjectRef::This(x) if matches!(x.noun.as_str(),
-                    "permanent" | "creature" | "artifact" | "enchantment" | "aura" | "land"))
-            {
+            if !crate::references::names_source(&x.what) {
                 return Err(gap("enters-tapped:source"));
             }
             let effect = match (x.condition.as_deref(), x.condition_kind) {
@@ -468,7 +461,7 @@ pub(crate) fn lower_static(
             else {
                 return Err(gap("entry-choice:with-counters"));
             };
-            if !entry_source(what) {
+            if !crate::references::names_source(what) {
                 return Err(gap("entry-choice:source"));
             }
             let choice = entry_choice(effects).ok_or_else(|| gap("entry-choice:as-enters"))?;
@@ -477,9 +470,7 @@ pub(crate) fn lower_static(
         S::AsTurnedFaceUp(_) => return Err(gap("as-turned-face-up")),
         S::AsTransforms(_) => return Err(gap("as-transforms")),
         S::EntryChoice(x) => {
-            if !matches!(&*x.what, ast::ObjectRef::SelfObject(_))
-                && !matches!(&*x.what, ast::ObjectRef::This(x) if x.noun == "land")
-            {
+            if !crate::references::names_source(&x.what) {
                 return Err(gap("entry-choice:source"));
             }
             if !matches!(&*x.who, ast::PlayerRef::You(_)) {
@@ -590,7 +581,7 @@ pub(crate) fn lower_static(
         S::EntersWithAbilities(_) => return Err(gap("enters-with-abilities")),
         S::UntapStepSuppression(_) => return Err(gap("untap-step-suppression")),
         S::EntersWithCounters(x) => {
-            if !entry_source(&x.what)
+            if !crate::references::names_source(&x.what)
                 || x.additional.is_some()
                 || x.condition.is_some()
                 || x.condition_kind.is_some()
@@ -613,13 +604,15 @@ pub(crate) fn lower_static(
             let per = match x.multiplier.as_deref() {
                 None => None,
                 Some(ast::Amount::Count(amount)) => {
+                    // The account answers for the printed node, not a copy.
+                    if let Some(exclusion) = amount.of.other_than.as_deref()
+                        && !matches!(exclusion, ast::ObjectFilterOtherThan::ObjectRef(source)
+                            if crate::references::names_source(source))
+                    {
+                        return Err(gap("enters-with-counters:count-exclusion"));
+                    }
                     let mut terms = (*amount.of).clone();
-                    if let Some(exclusion) = terms.other_than.take() {
-                        if !matches!(*exclusion, ast::ObjectFilterOtherThan::ObjectRef(ref source)
-                            if entry_source(source))
-                        {
-                            return Err(gap("enters-with-counters:count-exclusion"));
-                        }
+                    if terms.other_than.take().is_some() {
                         terms.other = Some(true);
                     }
                     let set = counted_set(&terms, None)?;
@@ -638,7 +631,9 @@ pub(crate) fn lower_static(
                     }
                     Some(set)
                 }
-                Some(ast::Amount::KickerCount(amount)) if entry_source(&amount.of) => {
+                Some(ast::Amount::KickerCount(amount))
+                    if crate::references::names_source(&amount.of) =>
+                {
                     return Ok(vec![ability(
                         Battlefield,
                         StaticEffect::EntersWithCostCounters {
@@ -662,12 +657,6 @@ pub(crate) fn lower_static(
         S::CrewContribution(_) => return Err(gap("crew-contribution")),
     };
     Ok(vec![one])
-}
-
-fn entry_source(what: &ast::ObjectRef) -> bool {
-    matches!(what, ast::ObjectRef::SelfObject(_))
-        || matches!(what, ast::ObjectRef::This(x) if matches!(x.noun.as_str(),
-            "permanent" | "creature" | "artifact" | "enchantment" | "aura" | "land" | "planeswalker"))
 }
 
 /// CR 614.1c, 614.12a: the entering permanent's controller makes a
@@ -772,14 +761,8 @@ fn entry_choice(effects: &[ast::Sentence]) -> Option<kir::EntryChoiceSpec> {
 fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure> {
     use ast::ObjectRef as R;
     match what {
-        R::This(x)
-            if (spell && x.noun == "spell")
-                || (!spell
-                    && matches!(
-                        x.noun.as_str(),
-                        "creature" | "artifact" | "enchantment" | "land" | "permanent"
-                    )) =>
-        {
+        // CR 700.7: the account's source; "this spell" only on the stack.
+        R::This(x) if crate::references::names_source(what) && (x.noun == "spell") == spell => {
             Ok(Scope::Source)
         }
         R::SelfObject(_) => Ok(Scope::Source),
@@ -2211,12 +2194,7 @@ fn bare_keyword(k: &ast::KeywordInstance, name: &str) -> bool {
 fn damage_source_scope(what: &ast::ObjectRef) -> Result<Scope, Failure> {
     use ast::ObjectRef as R;
     match what {
-        R::This(x)
-            if matches!(
-                x.noun.as_str(),
-                "creature" | "artifact" | "enchantment" | "land" | "permanent"
-            ) =>
-        {
+        R::This(x) if x.noun != "spell" && crate::references::names_source(what) => {
             Ok(Scope::Source)
         }
         R::SelfObject(_) => Ok(Scope::Source),

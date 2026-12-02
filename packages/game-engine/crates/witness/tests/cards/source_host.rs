@@ -135,6 +135,8 @@ fn unsupported_source_and_host_neighbours_reject_where_located() {
         "parameterized keyword",
     );
     // An Aura granting its host a quoted ability stays a static-grant gap.
+    // Its quoted "this creature" names the holder (CR 113.10), not the Aura,
+    // so the account's noun check passes it.
     rejected(
         frozen!("020225db-5623-49c2-8cdf-1ec2a05b8b0a"),
         "static",
@@ -580,4 +582,119 @@ fn an_unattached_equipment_pump_captures_nothing() {
     assert_eq!(g.characteristics(forest).unwrap().power, None);
     assert!(g.state.rules.effects.is_empty());
     checked(&g);
+}
+
+const LIGHTNING_SPEAR: &str = frozen!("2202faf1-5638-46bf-8bf4-91870b669717");
+const BRIAR_SHIELD: &str = frozen!("9d437391-d476-4976-8714-6a1d3185ab52");
+
+/// CR 201.5, 700.7: "this <noun>" names the source when the noun is a word
+/// of its printed type line, a subtype included.
+#[test]
+fn this_noun_names_the_source_by_its_type_line() {
+    let sacrifices_source = |definition: &mtg_contracts::Definition| {
+        definition.activated.iter().any(|ability| {
+            ability
+                .cost
+                .has_source_object_cost(mtg_contracts::ChosenCostAction::Sacrifice)
+        })
+    };
+    for (name, raw) in [
+        ("Lightning Spear", LIGHTNING_SPEAR),
+        ("Briar Shield", BRIAR_SHIELD),
+    ] {
+        assert!(
+            sacrifices_source(&lowered(name, raw)),
+            "{name} sacrifices its source"
+        );
+    }
+    let copter = frozen!("49136bdc-bc50-49a2-999a-1ef9c16ea130");
+    assert!(mentions(&lowered("Smuggler's Copter", copter), Ref::Source));
+}
+
+fn sacrifice_ability(g: &Game, card: u32) -> u32 {
+    let definition = g.definition(CardId(card)).unwrap();
+    let found = definition.activated.iter().position(|ability| {
+        ability
+            .cost
+            .has_source_object_cost(mtg_contracts::ChosenCostAction::Sacrifice)
+    });
+    found.unwrap() as u32
+}
+
+/// Two Lightning Spears; the second is activated. "Sacrifice this
+/// Equipment" sacrifices that one, and "it" deals the damage (CR 700.7,
+/// 608.2h). The first stays on the battlefield.
+#[test]
+fn this_equipment_sacrifices_the_activated_equipment() {
+    for quantum in [1, u64::MAX] {
+        let mut g = game(
+            &[("Lightning Spear", LIGHTNING_SPEAR)],
+            &[
+                ("Lightning Spear", 0, false),
+                ("Lightning Spear", 0, false),
+                ("Grizzly Bears", 1, false),
+                ("Mountain", 0, false),
+                ("Mountain", 0, false),
+                ("Mountain", 0, false),
+            ],
+        );
+        let bears = Driver::object(&g, 2);
+        let ability = sacrifice_ability(&g, 1);
+        let object = Driver::object(&g, 1);
+        Driver::action(&mut g, Action::ActivateAbility { object, ability });
+        mtg_witness::equipped::pay_to_priority(
+            &mut g,
+            quantum,
+            vec![TargetEntity::Object { object: bears }],
+        );
+        checked(&g);
+        mtg_witness::equipped::pay_and_resolve(&mut g, quantum, vec![]);
+        let zone = |g: &Game, card| g.current(Driver::object(g, card)).unwrap().zone;
+        assert_eq!(zone(&g, 0), Zone::Battlefield);
+        assert_eq!(zone(&g, 1), Zone::Graveyard { owner: PlayerId(0) });
+        assert_eq!(zone(&g, 2), Zone::Graveyard { owner: PlayerId(1) });
+        checked(&g);
+    }
+}
+
+/// Briar Shield and Armor of Faith enchant the same Grizzly Bears.
+/// "Sacrifice this Aura" sacrifices Briar Shield, not the other Aura, and
+/// its host still gets +3/+3 (CR 700.7, 113.7a, 608.2h).
+#[test]
+fn this_aura_sacrifices_the_activated_aura() {
+    for quantum in [1, u64::MAX] {
+        let mut g = game(
+            &[
+                ("Briar Shield", BRIAR_SHIELD),
+                ("Armor of Faith", ARMOR_OF_FAITH),
+            ],
+            &[
+                ("Briar Shield", 0, true),
+                ("Armor of Faith", 0, true),
+                ("Grizzly Bears", 0, false),
+                ("Forest", 0, false),
+                ("Plains", 0, false),
+            ],
+        );
+        let bears = Driver::object(&g, 2);
+        enchant(&mut g, 0, bears);
+        enchant(&mut g, 1, bears);
+        assert_eq!(pt(&g, bears), (4.into(), 4.into()));
+        let ability = sacrifice_ability(&g, 0);
+        let object = Driver::object(&g, 0);
+        Driver::action(&mut g, Action::ActivateAbility { object, ability });
+        mtg_witness::equipped::pay_to_priority(&mut g, quantum, vec![]);
+        checked(&g);
+        mtg_witness::equipped::pay_and_resolve(&mut g, quantum, vec![]);
+        assert_eq!(
+            g.current(Driver::object(&g, 0)).unwrap().zone,
+            Zone::Graveyard { owner: PlayerId(0) }
+        );
+        assert_eq!(
+            g.current(Driver::object(&g, 1)).unwrap().attached_to,
+            Some(AttachmentHost::Object(bears))
+        );
+        assert_eq!(pt(&g, bears), (6.into(), 6.into()));
+        checked(&g);
+    }
 }

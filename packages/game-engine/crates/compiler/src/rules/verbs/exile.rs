@@ -26,12 +26,7 @@ pub(super) fn lower_until(
     let ast::EffectExileUntilUntil::LeavesBattlefield(leave) = until.as_ref() else {
         return Err(step("exile-until", "linked_return_on_designation"));
     };
-    if !cx.event_is_source
-        || !matches!(
-            &*leave.what,
-            ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_)
-        )
-    {
+    if !cx.event_is_source || !crate::references::names_source(&leave.what) {
         return Err(step("exile-until", "departing_source_incarnation"));
     }
     let [target @ ast::ObjectRef::Target(_)] = what.as_slice() else {
