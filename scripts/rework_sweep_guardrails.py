@@ -259,18 +259,20 @@ def single_producer_kir_variants(sources, groups):
                 if (glyph == '{' and previous and previous[0] == '=>'
                         and not code[previous[1] + 2:token.start()].strip()):
                     arm_bodies.add(token.start())
+                # A matches! argument scope carries a distinct marker so a bare
+                # matches! token that opens a block is not mistaken for one.
                 scopes.append([(glyph, token.start()),
-                               ('matches!', token.end())] if previous and previous[0] == 'matches!'
+                               ('matches-args', token.end())] if previous and previous[0] == 'matches!'
                               else [(glyph, token.start())])
             elif glyph in ('}', ')', ']') and len(scopes) > 1:
-                if len(scope) > 1 and scope[1][0] == 'matches!' and scope[1][1] != scope[0][1] + 1:
+                if len(scope) > 1 and scope[1][0] == 'matches-args' and scope[1][1] != scope[0][1] + 1:
                     excluded.append((scope[1][1], token.start()))
                 scopes.pop()
                 if glyph == '}' and scope[0][1] in arm_bodies:
                     scopes[-1].append((glyph, token.start()))
-            elif glyph == ',' and len(scope) > 1 and scope[1][0] == 'matches!':
+            elif glyph == ',' and len(scope) > 1 and scope[1][0] == 'matches-args':
                 if scope[1][1] == scope[0][1] + 1:
-                    scope[1] = ('matches!', token.end())
+                    scope[1] = ('matches-args', token.end())
             elif glyph == '=>':
                 excluded.append((scope[-1][1] + 1 if scope else 0, token.start()))
                 scope.append((glyph, token.start()))
