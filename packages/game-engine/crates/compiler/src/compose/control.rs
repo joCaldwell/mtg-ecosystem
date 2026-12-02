@@ -275,8 +275,10 @@ fn optional_value_choice(sentence: &ast::Sentence) -> bool {
 
 /// "If you do, [one step]" with nothing else the sentence binds or prints.
 fn choice_reader(sentence: &ast::Sentence) -> bool {
-    matches!(sentence.condition.as_deref(), Some(ast::Condition::YouDo(_)))
-        && sentence.condition_kind == Some(ast::SentenceConditionKind::If)
+    matches!(
+        sentence.condition.as_deref(),
+        Some(ast::Condition::YouDo(_))
+    ) && sentence.condition_kind == Some(ast::SentenceConditionKind::If)
         && sentence.condition_position.is_none()
         && sentence.otherwise.is_none()
         && sentence.after_conditional.is_none()

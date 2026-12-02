@@ -1,5 +1,6 @@
 //! Rank linked entry and resolution choices from the chooser's deck and permitted board.
 use super::definition;
+use mtg_contracts::kir::ValueKind;
 use mtg_contracts::{
     CardKind, Catalog, Characteristics, Color, Definition,
     kir::{Atom, Change, Scope, StaticEffect},
@@ -7,7 +8,6 @@ use mtg_contracts::{
 use mtg_core::{
     Candidate, Decision, PermittedView, PlayerTargetEntity, Reason, Slot, Viewer, Zone, query,
 };
-use mtg_contracts::kir::ValueKind;
 use std::cmp::Reverse;
 
 /// CR 607.2d, 613.4c: only the linked choice feeds this fixed stat reduction.
@@ -102,8 +102,7 @@ pub(super) fn pick<'a>(
                 Reason::ChooseValue {
                     kind: ValueKind::CreatureType
                 }
-            )
-                && object.zone == Zone::Battlefield
+            ) && object.zone == Zone::Battlefield
                 && object.controller == view.viewer
                 && !object.phased_out
         })

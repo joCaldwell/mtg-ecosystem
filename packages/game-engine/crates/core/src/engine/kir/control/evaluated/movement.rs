@@ -162,12 +162,12 @@ impl RulesTxn {
                     &super::super::bound_values(task, filter)?,
                 )?
                 .0
-                    .into_iter()
-                    .filter(|id| {
-                        self.current(*id)
-                            .is_ok_and(|o| o.zone == Zone::Graveyard { owner })
-                    })
-                    .collect()
+                .into_iter()
+                .filter(|id| {
+                    self.current(*id)
+                        .is_ok_and(|o| o.zone == Zone::Graveyard { owner })
+                })
+                .collect()
             }
             _ => return Err("move set has no audited evaluation".into()),
         };

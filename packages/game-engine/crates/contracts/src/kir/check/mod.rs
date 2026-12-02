@@ -1800,7 +1800,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 if let ValueDomain::CardType { among } = value
                     && (among.is_empty()
-                        || among.iter().collect::<std::collections::BTreeSet<_>>().len()
+                        || among
+                            .iter()
+                            .collect::<std::collections::BTreeSet<_>>()
+                            .len()
                             != among.len())
                 {
                     return kind("card type choice needs distinct types");
@@ -2817,9 +2820,9 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
         Node::Optional { node, .. } | Node::UnlessPays { node, .. } | Node::IfPays { node, .. } => {
             visit_verbs_in(node, enter_triggers, visit)
         }
-        Node::ForEach { body, .. }
-        | Node::Choose { body, .. }
-        | Node::RevealTop { body, .. } => visit_verbs_in(body, enter_triggers, visit),
+        Node::ForEach { body, .. } | Node::Choose { body, .. } | Node::RevealTop { body, .. } => {
+            visit_verbs_in(body, enter_triggers, visit)
+        }
         Node::Delayed { program, .. } | Node::Reflexive { program, .. } if enter_triggers => {
             for Instruction::Kernel { node, .. } in &program.instructions {
                 visit_verbs_in(node, enter_triggers, visit);

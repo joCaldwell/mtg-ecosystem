@@ -1,8 +1,8 @@
 //! Control nodes: sequencing, guards, choices and repetition.
 use super::*;
 use crate::{
-    CardKind, ChosenCostAction, ChosenObjectCost, ColorHybridSymbol, CostTerm, HybridPayment, ManaCost,
-    ObjectCost, SpellProgram,
+    CardKind, ChosenCostAction, ChosenObjectCost, ColorHybridSymbol, CostTerm, HybridPayment,
+    ManaCost, ObjectCost, SpellProgram,
 };
 
 // ---------------------------------------------------------------------------

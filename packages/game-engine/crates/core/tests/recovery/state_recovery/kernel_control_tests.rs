@@ -1,8 +1,8 @@
 //! Exercise audited continuations and the interpreter's interactive choice path.
 use super::*;
 use mtg_contracts::kir::{
-    Amount, ChoiceDomain, Cond, Context, Domain, Node, PlayerExpr, Pred, Ref, ResolutionCost, SetExpr, Verb,
-    ZoneExpr,
+    Amount, ChoiceDomain, Cond, Context, Domain, Node, PlayerExpr, Pred, Ref, ResolutionCost,
+    SetExpr, Verb, ZoneExpr,
 };
 
 fn controller() -> PlayerExpr {
