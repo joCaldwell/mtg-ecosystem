@@ -604,13 +604,15 @@ pub(crate) fn lower_static(
             let per = match x.multiplier.as_deref() {
                 None => None,
                 Some(ast::Amount::Count(amount)) => {
-                    let mut terms = (*amount.of).clone();
-                    if let Some(exclusion) = terms.other_than.take() {
-                        if !matches!(*exclusion, ast::ObjectFilterOtherThan::ObjectRef(ref source)
+                    // The account answers for the printed node, not a copy.
+                    if let Some(exclusion) = amount.of.other_than.as_deref()
+                        && !matches!(exclusion, ast::ObjectFilterOtherThan::ObjectRef(source)
                             if crate::references::names_source(source))
-                        {
-                            return Err(gap("enters-with-counters:count-exclusion"));
-                        }
+                    {
+                        return Err(gap("enters-with-counters:count-exclusion"));
+                    }
+                    let mut terms = (*amount.of).clone();
+                    if terms.other_than.take().is_some() {
                         terms.other = Some(true);
                     }
                     let set = counted_set(&terms, None)?;
