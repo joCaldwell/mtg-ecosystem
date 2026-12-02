@@ -4497,3 +4497,106 @@ fn designation_reads_admit_one_holder_test_and_reject_each_and_unread_designatio
         );
     }
 }
+
+#[test]
+fn keleth_commander_attack_clause_lowers_with_event_time_control() {
+    const KELETH: &str =
+        include_str!("../../../../tests/fixtures/cards/6df7f4b4-a3a8-44d0-845f-84304bf6a3f8.json");
+    let failure = lower_current(KELETH).unwrap_err();
+    assert_eq!(failure.reason, "keyword:partner");
+    // CR 903.3d. Check the exact trigger and its body on their own.
+    let clause = edit_source(KELETH, |row| {
+        let face = &mut row["faces"][0]["result"];
+        let line = face["lines"][0].clone();
+        face["lines"] = json!([line]);
+        face["abilities"] = json!([line["ability"]]);
+        row["source"]["oracle_text"] = line["text"].clone();
+    });
+    let definition = lower_current(&clause).unwrap();
+    let [ability] = definition.triggered.as_slice() else {
+        panic!("expected one commander trigger");
+    };
+    let EventPattern::Attacks { attacker } = ability.condition.pattern() else {
+        panic!("expected an attack");
+    };
+    assert!(attacker.0.contains(&Atom::CommanderOf {
+        player: PlayerExpr::EachPlayer,
+    }));
+    assert!(attacker.0.contains(&Atom::ControlledBy {
+        player: PlayerExpr::you(Context::Triggered),
+    }));
+    assert!(matches!(
+        ability.program.instructions.as_slice(),
+        [Instruction::Kernel {
+            node: kir::Node::Do(Verb::PutCounters {
+                on: SetExpr::One {
+                    object: Ref::EventObject {
+                        role: kir::EventObjectRole::Attacked
+                    }
+                },
+                counter: kir::CounterKind::PlusOnePlusOne,
+                ..
+            }),
+            ..
+        }]
+    ));
+}
+
+#[test]
+fn nakia_commander_entry_clause_lowers_with_its_controllers_designation() {
+    const NAKIA: &str =
+        include_str!("../../../../tests/fixtures/cards/3f2ab9ff-10b8-494a-be7a-2fce172f62a3.json");
+    let failure = lower_current(NAKIA).unwrap_err();
+    assert_eq!(failure.reason, "operand:creature_target:all_of");
+    // CR 903.3d. Keep Reach and the exact commander entry clause. The
+    // unrelated activated ability is currently refused.
+    let clause = edit_source(NAKIA, |row| {
+        let source = row["source"]["oracle_text"].as_str().unwrap();
+        row["source"]["oracle_text"] = source.lines().take(2).collect::<Vec<_>>().join("\n").into();
+        let face = &mut row["faces"][0]["result"];
+        face["lines"].as_array_mut().unwrap().truncate(2);
+        face["abilities"].as_array_mut().unwrap().truncate(2);
+    });
+    let definition = lower_current(&clause).unwrap();
+    let [ability] = definition.triggered.as_slice() else {
+        panic!("expected one commander trigger");
+    };
+    assert_eq!(
+        ability.condition.pattern(),
+        &EventPattern::Enters {
+            object: Pred(vec![Atom::CommanderOf {
+                player: PlayerExpr::you(Context::Triggered)
+            }]),
+        }
+    );
+    assert!(matches!(ability.program.instructions.as_slice(),
+        [Instruction::Kernel { node: kir::Node::Do(Verb::SetDesignation {
+            designation: kir::PlayerDesignation::Monarch, holder,
+        }), .. }] if holder.is_you()
+    ));
+}
+
+/// CR 903.3b-c: the physical-card designation lookup cannot represent
+/// the components of a melded or merged permanent.
+#[test]
+fn composite_commander_sources_keep_located_admission_rejections() {
+    let cases = [
+        (
+            include_str!(
+                "../../../../tests/fixtures/cards/bce7e45d-b2c5-43aa-91a6-3a3c24f30850.json"
+            ),
+            "layout_meld",
+        ),
+        (
+            include_str!(
+                "../../../../tests/fixtures/cards/e9137b54-3464-4f57-95e3-f94bf2ac854e.json"
+            ),
+            "layout_mutate",
+        ),
+    ];
+    for (raw, reason) in cases {
+        let failure = lower_current(raw).unwrap_err();
+        assert_eq!(failure.path, "source.layout");
+        assert_eq!(failure.reason, reason);
+    }
+}

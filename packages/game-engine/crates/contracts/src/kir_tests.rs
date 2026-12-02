@@ -2629,3 +2629,34 @@ fn another_player_decides_only_as_one_player() {
     check(&discard(PlayerExpr::you(Context::Spell)), &spell(&opponent)).unwrap();
     assert!(unaudited(&discard(PlayerExpr::target(0)), &opponent));
 }
+
+#[test]
+fn unqualified_damage_groups_supply_amount_without_a_recipient_or_object() {
+    let damage = |recipient| EventPattern::DealsDamage {
+        source: Pred::source(),
+        combat: true,
+        recipient,
+    };
+    let grouped = |by, pattern| EventPattern::Grouped {
+        by,
+        pattern: Box::new(pattern),
+    };
+    let source = grouped(EventGroupBy::Source, damage(None));
+    check_event(&source, false).unwrap();
+    assert!(source.supplies_amount());
+    assert!(!source.supplies_player(EventPlayerRole::DamagedPlayer));
+    assert!(!source.supplies_object(EventObjectRole::DealtDamage));
+
+    assert!(check_event(&damage(None), false).is_err());
+    for by in [EventGroupBy::Event, EventGroupBy::Recipient] {
+        assert!(check_event(&grouped(by, damage(None)), false).is_err());
+        check_event(&grouped(by, damage(Some(PlayerExpr::EachPlayer))), false).unwrap();
+    }
+    assert!(
+        check_event(
+            &grouped(EventGroupBy::Source, damage(Some(PlayerExpr::EachPlayer))),
+            false,
+        )
+        .is_err()
+    );
+}

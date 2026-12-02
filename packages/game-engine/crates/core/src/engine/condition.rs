@@ -553,6 +553,7 @@ impl Walk<'_, '_, '_> {
                     let facts = triggers::Frozen {
                         facts: read.last_known,
                         token: txn.state.rules.tokens.contains_key(&read.source.card),
+                        commander: None,
                         live: false,
                     };
                     Some(query::matches_pred(&facts, read.controller, filter) == Tri::Yes)
@@ -617,6 +618,7 @@ impl Walk<'_, '_, '_> {
                                 let facts = triggers::Frozen {
                                     facts,
                                     token: txn.state.rules.tokens.contains_key(&id.card),
+                                    commander: None,
                                     live: false,
                                 };
                                 Some(query::matches_pred(&facts, you, filter) == Tri::Yes)

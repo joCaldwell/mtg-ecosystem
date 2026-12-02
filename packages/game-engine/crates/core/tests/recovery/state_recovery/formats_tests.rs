@@ -30,11 +30,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "5adaeab63c3791ddb989bad56aaf3333a0d701344cc34e945410ce712d552362",
+    "d8cc183c1b55a9d8d2f5be9b2090899fe4574c4ead16c8bb5445b9c5641a5bae",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "68ee1df4734ebbde376c9a2b3f0b80fa7d38f172b3a9e4dd3b1406b6016336c4",
+    "9f60e8ac334c80ad22eb0876c1b2bca2517867f69a1bf21686653e4f58a5e14d",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2073,6 +2073,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             suspended_copy_targets(),
             suspended_repeated_mana(),
             suspended_attack_payment(),
+            source_grouped_damage_shape(),
         ])
         .chain(suspended_replacement_order())
         .chain(suspended_activation_orders())
@@ -2957,4 +2958,74 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
         WORK_PIN,
         &shape_digest(&samples),
     );
+}
+
+/// CR 120.9 and 603.2c: one group retains both kinds of committed recipient
+/// alongside the quantity bound for the resolving trigger.
+fn source_grouped_damage_shape() -> Game {
+    use mtg_contracts::kir::{EventGroupBy, EventPattern};
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let source = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Grizzly Bears")
+        .unwrap();
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    program.instructions = vec![Instruction::act(
+        Verb::GainLife {
+            player: PlayerExpr::you(Context::Triggered),
+            amount: Amount::Var {
+                of: Ref::EventAmount,
+            },
+        },
+        0,
+    )];
+    source.triggered.push(TriggeredAbility {
+        chapter: None,
+        functioning_zone: FunctioningZone::Battlefield,
+        condition: TriggerCondition::on(EventPattern::Grouped {
+            pattern: Box::new(EventPattern::DealsDamage {
+                source: Pred::source(),
+                combat: false,
+                recipient: None,
+            }),
+            by: EventGroupBy::Source,
+        }),
+        program,
+        modal: None,
+    });
+    source.source_labels = None;
+    source.capabilities = source.requirements();
+    let mut g = Game::new(
+        Board::new(catalog, "source-grouped-damage-shape")
+            .card("Grizzly Bears", 0, 0, Zone::Battlefield)
+            .card("Grizzly Bears", 1, 1, Zone::Battlefield)
+            .prepare(),
+    );
+    let source = Driver::object(&g, 0);
+    let object = Driver::object(&g, 1);
+    g.commit_combat_damage(
+        [
+            DamageRecipient::Player {
+                player: PlayerId(1),
+            },
+            DamageRecipient::Permanent { object },
+        ]
+        .into_iter()
+        .map(|recipient| DamageOccurrence {
+            source,
+            controller: PlayerId(0),
+            recipient,
+            amount: 1.into(),
+        })
+        .collect(),
+    )
+    .unwrap();
+    let [trigger] = g.state.rules.pending_triggers.as_slice() else {
+        panic!("expected one damage group")
+    };
+    assert!(
+        matches!(&trigger.witness, TriggerEventWitness::Grouped { player: None, members } if members.len() == 2)
+    );
+    g
 }
