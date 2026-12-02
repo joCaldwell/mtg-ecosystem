@@ -2712,11 +2712,6 @@ fn unlowered_mirror_shapes_reject_at_their_owner() {
             card_fixture!("16de96d0-a58e-42a7-9a13-45358542a246"),
             "operand:filter:characteristic_relations",
         ),
-        // Exalted Angel: "Whenever this creature deals damage".
-        (
-            card_fixture!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2"),
-            "trigger:deals-damage:to",
-        ),
         // Sidisi, Brood Tyrant: creature cards put into your graveyard from your library.
         (
             card_fixture!("3fad7072-21e3-446e-a28f-615038c8bfea"),
@@ -2807,8 +2802,8 @@ fn unreviewed_triggers_reject_at_their_field() {
             .unwrap_err()
             .reason
     };
-    // A deals-damage trigger with no recipient, a controller qualifier past
-    // the enters form, and a form no reviewed lowerer reads.
+    // The recipient-specific typed row requires a recipient. Source groups
+    // lower through the object row, as the Exalted Angel dispatch test shows.
     assert_eq!(
         reason(json!({"trigger": "deals-damage", "what": {"ref": "this", "noun": "creature"}})),
         "trigger:deals-damage:to"
@@ -3523,21 +3518,27 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
     assert_eq!(*condition(cases[2].0).pattern(), EventPattern::self_dies());
     assert_eq!(*condition(cases[3].0).pattern(), EventPattern::self_dies());
 
-    // Located rejections on whole cards: a first-time-each-turn target and a
-    // damage trigger with no recipient.
-    for (raw, expected) in [
+    // Exalted Angel observes all simultaneous damage from its own appearance.
+    assert_eq!(
+        *condition(card_fixture!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2")).pattern(),
+        EventPattern::Grouped {
+            pattern: Box::new(EventPattern::DealsDamage {
+                source: kir::Pred::source(),
+                combat: false,
+                recipient: None,
+            }),
+            by: kir::EventGroupBy::Source,
+        }
+    );
+    // A first-time-each-turn target trigger still has a located rejection.
+    let trapper = card_fixture!("5b0a4530-6e19-41a2-9ea6-e4c8cf85b6c4");
+    assert_eq!(
+        failure(trapper),
         (
-            card_fixture!("5b0a4530-6e19-41a2-9ea6-e4c8cf85b6c4"),
-            ("compose.block", "trigger:occurrence:becomes_target"),
-        ),
-        (
-            card_fixture!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2"),
-            ("abilities.trigger", "trigger:deals-damage:to"),
-        ),
-    ] {
-        let (path, reason) = failure(raw);
-        assert_eq!((path.as_str(), reason.as_str()), expected);
-    }
+            "compose.block".into(),
+            "trigger:occurrence:becomes_target".into()
+        )
+    );
 
     // Synthetic negative neighbours, one field away from a witness.
     let ability = |raw: &str, i: usize, change: fn(&mut serde_json::Value)| {
@@ -3545,12 +3546,11 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
             change(&mut row["faces"][0]["result"]["abilities"][i])
         })
     };
-    let (mummy, aura, attendant, crawler, trapper, mine, elder, ambusher) = (
+    let (mummy, aura, attendant, crawler, mine, elder, ambusher) = (
         cases[0].0,
         cases[3].0,
         cases[6].0,
         cases[10].0,
-        card_fixture!("5b0a4530-6e19-41a2-9ea6-e4c8cf85b6c4"),
         cases[16].0,
         cases[14].0,
         cases[17].0,
