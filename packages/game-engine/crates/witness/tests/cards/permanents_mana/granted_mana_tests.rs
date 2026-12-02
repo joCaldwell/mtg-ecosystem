@@ -573,21 +573,35 @@ fn a_resolved_removal_takes_earlier_mana_grants_only() {
 }
 
 /// CR 613.7: Humility's removal takes Cryptolith Rite's grant when the
-/// Rite is earlier, and the Rite's grant survives when it is later.
+/// Rite is earlier, and the Rite's grant survives when it is later. The
+/// later card is cast, so its timestamp is the later one.
 #[test]
 fn humility_takes_an_earlier_rite_grant_and_not_a_later_one() {
-    for (order, expected) in [
-        (["Cryptolith Rite", "Humility"], 0),
-        (["Humility", "Cryptolith Rite"], 1),
+    for (first, later, lands, expected) in [
+        ("Cryptolith Rite", "Humility", "Plains", 0),
+        ("Humility", "Cryptolith Rite", "Forest", 1),
     ] {
-        let g = game(&[
-            (order[0], 0, false),
-            (order[1], 0, false),
+        let mut g = game(&[
+            (first, 0, false),
             ("Grizzly Bears", 0, false),
+            (later, 0, true),
+            (lands, 0, false),
+            (lands, 0, false),
+            (lands, 0, false),
+            (lands, 0, false),
         ]);
-        let bears = Driver::object(&g, 2);
-        assert_eq!(g.granted_mana_abilities(bears).len(), expected, "{order:?}");
-        assert_eq!(published(&g, bears), expected, "{order:?}");
+        let bears = Driver::object(&g, 1);
+        Driver::cast(&mut g, CardId(2));
+        let cost = if later == "Humility" { 4 } else { 2 };
+        Driver::pay(&mut g, &[3, 4, 5, 6][..cost]);
+        for _ in g.live_players() {
+            Driver::pass(&mut g);
+        }
+        Driver::request(&mut g, u64::MAX);
+        assert!(g.state.rules.stack.is_empty(), "{later}");
+        assert_eq!(g.characteristics(bears).unwrap().power, Some(1.into()));
+        assert_eq!(g.granted_mana_abilities(bears).len(), expected, "{later}");
+        assert_eq!(published(&g, bears), expected, "{later}");
         checked(&g);
     }
 }
