@@ -1635,10 +1635,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                                 ..
                             })
                         );
-                    if own_effect {
-                        if let Node::Do(Verb::Continuous { until, .. }) = node {
-                            own_until = Some(until);
-                        }
+                    if own_effect && let Node::Do(Verb::Continuous { until, .. }) = node {
+                        own_until = Some(until);
                     }
                     // CR 608.2c, 611.2c: a later member may be a continuous
                     // instruction over the set that first member captured
