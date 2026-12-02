@@ -118,6 +118,7 @@ struct TriggerMember<'a> {
     subject: Option<ObjectId>,
     damage: Option<DamageId>,
     group_player: Option<PlayerId>,
+    group_source: Option<ObjectId>,
 }
 
 #[derive(Default)]
@@ -225,6 +226,7 @@ fn spent_on(spell: &Pred, cast: &CastOccurrence, you: PlayerId) -> bool {
     let facts = Frozen {
         facts: &cast.spell,
         token: false,
+        commander: None,
         live: true,
     };
     let identity = |_: &Ref| None;
@@ -328,7 +330,7 @@ impl EventBinding {
     fn validate(&self, game: &RulesTxn, witness: &TriggerEventWitness) -> Result<(), String> {
         let expected = witness.binding_subject();
         if self.player != witness.binding_player()
-            || self.amount.as_ref() != witness.event_amount()
+            || self.amount != witness.event_amount()
             || self.object.as_ref().map(|facts| facts.object) != expected
             || self
                 .player
@@ -718,10 +720,24 @@ impl TriggerEventWitness {
     }
 
     /// CR 603.2, 608.2h: the number the event carried ("that much").
-    pub(super) fn event_amount(&self) -> Option<&Quantity> {
+    pub(super) fn event_amount(&self) -> Option<Quantity> {
         match self {
-            Self::DamageDealt { damage, .. } => Some(&damage.amount),
-            Self::PermanentDamaged { amount, .. } | Self::LifeGained { amount, .. } => Some(amount),
+            Self::DamageDealt { damage, .. } => Some(damage.amount.clone()),
+            Self::PermanentDamaged { amount, .. } | Self::LifeGained { amount, .. } => {
+                Some(amount.clone())
+            }
+            // CR 120.9: sum the positive damage the occurrence grouped.
+            Self::Grouped { members, .. } => {
+                members
+                    .iter()
+                    .try_fold(Quantity::zero(), |mut total, member| {
+                        let Self::DamageDealt { damage, .. } = &member.witness else {
+                            return None;
+                        };
+                        total.add(&damage.amount);
+                        Some(total)
+                    })
+            }
             _ => None,
         }
     }
@@ -769,6 +785,7 @@ pub(super) struct Frozen<'a> {
     pub(super) facts: &'a ObjectBefore,
     pub(super) token: bool,
     pub(super) live: bool,
+    pub(super) commander: Option<PlayerId>,
 }
 
 impl ObjectFacts for Frozen<'_> {
@@ -777,6 +794,11 @@ impl ObjectFacts for Frozen<'_> {
     }
     fn owner(&self) -> Option<PlayerId> {
         Some(self.facts.owner)
+    }
+    fn commander_for(&self, player: Option<PlayerId>) -> Tri {
+        self.commander
+            .is_some_and(|owner| player.is_none_or(|player| owner == player))
+            .into()
     }
     fn controller(&self) -> PlayerId {
         self.facts.controller
@@ -951,6 +973,7 @@ pub fn damage_matches(
         let appearance = match_source.map(|facts| Frozen {
             facts,
             token: false,
+            commander: None,
             live: true,
         });
         pattern.object().is_some_and(Pred::reads_characteristics) == appearance.is_some()
@@ -1269,7 +1292,7 @@ impl RulesTxn {
                     hit,
                     ..
                 }) = member.facet(FacetKind::Damage)
-                    && matches!(hit.recipient, DamageRecipient::Player { .. })
+                    && hit.amount > Quantity::zero()
                 {
                     witnesses.push(TriggerEventWitness::DamageDealt {
                         kind: *kind,
@@ -1676,7 +1699,6 @@ impl RulesTxn {
             None
         };
         let mut event_binding = None;
-        let token = |object: ObjectId| observers.state.rules.tokens.contains_key(&object.card);
         // Filled once per actual entry, only for observers that need its characteristics.
         let mut entry_facts = None;
         // CR 702.29c: the discarded card observes its own discard from the
@@ -1742,11 +1764,7 @@ impl RulesTxn {
                             matches!(&witness, TriggerEventWitness::CounterChanged { change, holder, .. }
                                 if change.counter == *counter
                                     && change.crosses(*threshold, *increasing)
-                                    && holds(pred, Some(&Frozen {
-                                        facts: holder,
-                                        token: token(holder.object),
-                                        live: observers.is_live(holder.controller),
-                                    }), you, holder.object, &identity))
+                                    && holds(pred, Some(&observers.frozen_event_fact(holder)), you, holder.object, &identity))
                         }
                         EventPattern::Enters { object: pred } => {
                             enters && {
@@ -1759,11 +1777,7 @@ impl RulesTxn {
                                     }
                                     let entrant =
                                         entry_facts.as_ref().ok_or("missing entrant facts")?;
-                                    let facts = Frozen {
-                                        facts: entrant,
-                                        token: token(subject),
-                                        live: observers.is_live(entrant.controller),
-                                    };
+                                    let facts = observers.frozen_event_fact(entrant);
                                     let found = entrant.zone == Zone::Battlefield
                                         && holds(pred, Some(&facts), you, subject, &identity);
                                     if found {
@@ -1801,11 +1815,8 @@ impl RulesTxn {
                         }
                         EventPattern::Attacks { attacker: pred } => {
                             matches!(&witness, TriggerEventWitness::CreatureAttacked { attacker, .. }
-                            if holds(pred, Some(&Frozen {
-                                facts: attacker,
-                                token: token(attacker.object),
-                                live: observers.is_live(attacker.controller),
-                            }), you, attacker.object, &identity))
+                            if holds(pred, Some(&observers.frozen_event_fact(attacker)),
+                                you, attacker.object, &identity))
                         }
                         EventPattern::AttachedPlayerAttacked => {
                             matches!(&witness, TriggerEventWitness::PlayerAttacked { defender, .. }
@@ -1815,11 +1826,7 @@ impl RulesTxn {
                             attack_declaration_holds(pattern, &witness, you, |attacker, pred| {
                                 holds(
                                     pred,
-                                    Some(&Frozen {
-                                        facts: attacker,
-                                        token: token(attacker.object),
-                                        live: observers.is_live(attacker.controller),
-                                    }),
+                                    Some(&observers.frozen_event_fact(attacker)),
                                     you,
                                     attacker.object,
                                     &identity,
@@ -1837,11 +1844,7 @@ impl RulesTxn {
                                 EventPattern::AttacksAlone { .. } => *alone,
                                 EventPattern::AttacksWithGreaterPower { .. } => *outpowered,
                                 _ => *most_life,
-                            } && holds(pred, Some(&Frozen {
-                                facts: attacker,
-                                token: token(attacker.object),
-                                live: observers.is_live(attacker.controller),
-                            }), you, attacker.object, &identity))
+                            } && holds(pred, Some(&observers.frozen_event_fact(attacker)), you, attacker.object, &identity))
                         }
                         EventPattern::Cast {
                             caster,
@@ -1862,16 +1865,12 @@ impl RulesTxn {
                                 && holds(spell, Some(&Frozen {
                                     facts: &cast.spell,
                                     token: false,
-                                    live: observers.is_live(cast.caster),
+                                    commander: None, live: observers.is_live(cast.caster),
                                 }), you, cast.spell.object, &identity))
                         }
                         EventPattern::AttacksUnblocked { attacker: pred } => {
                             matches!(&witness, TriggerEventWitness::AttackerUnblocked { attacker, .. }
-                            if holds(pred, Some(&Frozen {
-                                facts: attacker,
-                                token: token(attacker.object),
-                                live: observers.is_live(attacker.controller),
-                            }), you, attacker.object, &identity))
+                            if holds(pred, Some(&observers.frozen_event_fact(attacker)), you, attacker.object, &identity))
                         }
                         EventPattern::Draws { player, .. } => {
                             matches!(&witness, TriggerEventWitness::CardDrawn { player: drawing, .. }
@@ -1945,11 +1944,7 @@ impl RulesTxn {
                             matches!(&witness, TriggerEventWitness::Sacrificed { player: actor, object: sacrificed, .. }
                             if player_in(player, Some(*actor), you)
                                 && sacrificed.zone == Zone::Battlefield
-                                && holds(pred, Some(&Frozen {
-                                    facts: sacrificed,
-                                    token: token(sacrificed.object),
-                                    live: observers.is_live(sacrificed.controller),
-                                }), you, sacrificed.object, &identity))
+                                && holds(pred, Some(&observers.frozen_event_fact(sacrificed)), you, sacrificed.object, &identity))
                         }
                         EventPattern::LeavesBattlefield {
                             object: pred,
@@ -1969,11 +1964,7 @@ impl RulesTxn {
                         }
                         EventPattern::Blocks { blocker: pred } => {
                             matches!(&witness, TriggerEventWitness::Blocked { blocker: facts, .. }
-                            if holds(pred, Some(&Frozen {
-                                facts,
-                                token: token(facts.object),
-                                live: observers.is_live(facts.controller),
-                            }), you, facts.object, &identity))
+                            if holds(pred, Some(&observers.frozen_event_fact(facts)), you, facts.object, &identity))
                         }
                         // CR 509.3b, 509.3d, 509.3f: one pair, both creatures as
                         // they were declared.
@@ -2005,11 +1996,7 @@ impl RulesTxn {
                                     .all(|(pred, facts)| {
                                         holds(
                                             pred,
-                                            Some(&Frozen {
-                                                facts,
-                                                token: token(facts.object),
-                                                live: observers.is_live(facts.controller),
-                                            }),
+                                            Some(&observers.frozen_event_fact(facts)),
                                             you,
                                             facts.object,
                                             &identity,
@@ -2019,11 +2006,7 @@ impl RulesTxn {
                         }
                         EventPattern::BecomesBlocked { attacker: pred } => {
                             matches!(&witness, TriggerEventWitness::BecameBlocked { attacker: facts, .. }
-                            if holds(pred, Some(&Frozen {
-                                facts,
-                                token: token(facts.object),
-                                live: observers.is_live(facts.controller),
-                            }), you, facts.object, &identity))
+                            if holds(pred, Some(&observers.frozen_event_fact(facts)), you, facts.object, &identity))
                         }
                         EventPattern::IsDealtDamage {
                             object: pred,
@@ -2031,11 +2014,7 @@ impl RulesTxn {
                         } => {
                             matches!(&witness, TriggerEventWitness::PermanentDamaged { kind, recipient: facts, .. }
                             if (!*combat || *kind == DamageKind::Combat)
-                                && holds(pred, Some(&Frozen {
-                                    facts,
-                                    token: token(facts.object),
-                                    live: observers.is_live(facts.controller),
-                                }), you, facts.object, &identity))
+                                && holds(pred, Some(&observers.frozen_event_fact(facts)), you, facts.object, &identity))
                         }
                         EventPattern::BecomesTarget { .. } | EventPattern::AnyOf { .. } => false,
                     };
@@ -2141,7 +2120,7 @@ impl RulesTxn {
                         if event_binding.is_none() {
                             event_binding = Some(EventBinding {
                                 player: witness.binding_player(),
-                                amount: witness.event_amount().cloned(),
+                                amount: witness.event_amount(),
                                 last_known: None,
                                 object_handles: vec![],
                                 object: damage_match_source
@@ -2367,7 +2346,7 @@ impl RulesTxn {
     ) -> Result<EventBinding, String> {
         Ok(EventBinding {
             player: witness.binding_player(),
-            amount: witness.event_amount().cloned(),
+            amount: witness.event_amount(),
             last_known: None,
             object_handles: vec![],
             object: witness
@@ -3115,13 +3094,11 @@ impl RulesTxn {
                 _ => None,
             }
         };
-        let token = |object: ObjectId| self.state.rules.tokens.contains_key(&object.card);
         // CR 800.4a: the frozen facts are the object's at the event, when its
         // controller was in the game; a later departure does not undo them.
         let frozen = |facts| Frozen {
-            facts,
-            token: token(facts.object),
             live: true,
+            ..self.frozen_event_fact(facts)
         };
         // CR 700.4: a pattern that names a creature reviewed the dying or
         // entering card as a creature card.
@@ -3238,7 +3215,14 @@ impl RulesTxn {
                         .cards
                         .get(&fact.object.card)
                         .is_some_and(|c| c.owner == fact.owner)
-                    && matches!(damage.recipient, DamageRecipient::Player { player } if player.0 < 4)
+                    && match damage.recipient {
+                        DamageRecipient::Player { player } => self.state.rules.original_seating.contains(&player),
+                        DamageRecipient::Permanent { object } => {
+                            self.state.rules.cards.contains_key(&object.card)
+                                && self.state.rules.objects.get(&object.card)
+                                    .is_none_or(|current| object.incarnation <= current.id.incarnation)
+                        }
+                    }
                     && pattern.object().is_some_and(Pred::reads_characteristics) == match_source.is_some()
                     && grouping::damage_holds(
                         pattern,
@@ -3664,7 +3648,7 @@ impl RulesTxn {
                                         &identity(f.object))
                             }))
                             && holds(spell, Some(&Frozen { facts: &cast.spell, token: false,
-                                live: true }), controller,
+                                commander: None, live: true }), controller,
                                 cast.spell.object, &identity(cast.spell.object)))
                         }
                     }
@@ -3869,6 +3853,7 @@ impl RulesTxn {
     }
 
     fn validate_trigger_occurrence<'a>(
+        &self,
         source: Option<ObjectId>,
         face: CardFace,
         ability: EffectiveTriggerAbility,
@@ -3888,6 +3873,25 @@ impl RulesTxn {
             TriggerEventWitness::Grouped { player, .. } => *player,
             _ => None,
         };
+        let group_source = match (source, witness) {
+            (Some(source), TriggerEventWitness::Grouped { members, .. })
+                if matches!(ability, EffectiveTriggerAbility::Intrinsic { .. })
+                    && matches!(
+                        self.effective_trigger(source, face, ability)?
+                            .condition
+                            .pattern(),
+                        EventPattern::Grouped {
+                            by: kir::EventGroupBy::Source,
+                            ..
+                        }
+                    ) =>
+            {
+                members
+                    .first()
+                    .and_then(|member| grouping::witnessed_damage_source(&member.witness))
+            }
+            _ => None,
+        };
         if !seen.members.insert(TriggerMember {
             source,
             face,
@@ -3896,6 +3900,7 @@ impl RulesTxn {
             subject,
             damage: damage_member,
             group_player,
+            group_source,
         }) {
             return Err("snapshot duplicate trigger occurrence".into());
         }
@@ -4105,7 +4110,7 @@ impl RulesTxn {
                     trigger.match_condition.as_ref(),
                 )?;
             }
-            Self::validate_trigger_occurrence(
+            self.validate_trigger_occurrence(
                 trigger.source,
                 trigger.source_face,
                 trigger.ability,
@@ -4133,7 +4138,7 @@ impl RulesTxn {
                 ..
             } = &entry.kind
             {
-                Self::validate_trigger_occurrence(
+                self.validate_trigger_occurrence(
                     entry.source,
                     entry.program_face(),
                     *ability,

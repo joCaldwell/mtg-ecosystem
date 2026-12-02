@@ -2712,11 +2712,6 @@ fn unlowered_mirror_shapes_reject_at_their_owner() {
             card_fixture!("16de96d0-a58e-42a7-9a13-45358542a246"),
             "operand:filter:characteristic_relations",
         ),
-        // Exalted Angel: "Whenever this creature deals damage".
-        (
-            card_fixture!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2"),
-            "trigger:deals-damage:to",
-        ),
         // Sidisi, Brood Tyrant: creature cards put into your graveyard from your library.
         (
             card_fixture!("3fad7072-21e3-446e-a28f-615038c8bfea"),
@@ -2807,8 +2802,8 @@ fn unreviewed_triggers_reject_at_their_field() {
             .unwrap_err()
             .reason
     };
-    // A deals-damage trigger with no recipient, a controller qualifier past
-    // the enters form, and a form no reviewed lowerer reads.
+    // The recipient-specific typed row requires a recipient. Source groups
+    // lower through the object row, as the Exalted Angel dispatch test shows.
     assert_eq!(
         reason(json!({"trigger": "deals-damage", "what": {"ref": "this", "noun": "creature"}})),
         "trigger:deals-damage:to"
@@ -3523,21 +3518,27 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
     assert_eq!(*condition(cases[2].0).pattern(), EventPattern::self_dies());
     assert_eq!(*condition(cases[3].0).pattern(), EventPattern::self_dies());
 
-    // Located rejections on whole cards: a first-time-each-turn target and a
-    // damage trigger with no recipient.
-    for (raw, expected) in [
+    // Exalted Angel observes all simultaneous damage from its own appearance.
+    assert_eq!(
+        *condition(card_fixture!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2")).pattern(),
+        EventPattern::Grouped {
+            pattern: Box::new(EventPattern::DealsDamage {
+                source: kir::Pred::source(),
+                combat: false,
+                recipient: None,
+            }),
+            by: kir::EventGroupBy::Source,
+        }
+    );
+    // A first-time-each-turn target trigger still has a located rejection.
+    let trapper = card_fixture!("5b0a4530-6e19-41a2-9ea6-e4c8cf85b6c4");
+    assert_eq!(
+        failure(trapper),
         (
-            card_fixture!("5b0a4530-6e19-41a2-9ea6-e4c8cf85b6c4"),
-            ("compose.block", "trigger:occurrence:becomes_target"),
-        ),
-        (
-            card_fixture!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2"),
-            ("abilities.trigger", "trigger:deals-damage:to"),
-        ),
-    ] {
-        let (path, reason) = failure(raw);
-        assert_eq!((path.as_str(), reason.as_str()), expected);
-    }
+            "compose.block".into(),
+            "trigger:occurrence:becomes_target".into()
+        )
+    );
 
     // Synthetic negative neighbours, one field away from a witness.
     let ability = |raw: &str, i: usize, change: fn(&mut serde_json::Value)| {
@@ -3545,12 +3546,11 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
             change(&mut row["faces"][0]["result"]["abilities"][i])
         })
     };
-    let (mummy, aura, attendant, crawler, trapper, mine, elder, ambusher) = (
+    let (mummy, aura, attendant, crawler, mine, elder, ambusher) = (
         cases[0].0,
         cases[3].0,
         cases[6].0,
         cases[10].0,
-        card_fixture!("5b0a4530-6e19-41a2-9ea6-e4c8cf85b6c4"),
         cases[16].0,
         cases[14].0,
         cases[17].0,
@@ -4504,5 +4504,108 @@ fn designation_reads_admit_one_holder_test_and_reject_each_and_unread_designatio
             code(&edit(raw, condition, "designation", "initiative")),
             initiative
         );
+    }
+}
+
+#[test]
+fn keleth_commander_attack_clause_lowers_with_event_time_control() {
+    const KELETH: &str =
+        include_str!("../../../../tests/fixtures/cards/6df7f4b4-a3a8-44d0-845f-84304bf6a3f8.json");
+    let failure = lower_current(KELETH).unwrap_err();
+    assert_eq!(failure.reason, "keyword:partner");
+    // CR 903.3d. Check the exact trigger and its body on their own.
+    let clause = edit_source(KELETH, |row| {
+        let face = &mut row["faces"][0]["result"];
+        let line = face["lines"][0].clone();
+        face["lines"] = json!([line]);
+        face["abilities"] = json!([line["ability"]]);
+        row["source"]["oracle_text"] = line["text"].clone();
+    });
+    let definition = lower_current(&clause).unwrap();
+    let [ability] = definition.triggered.as_slice() else {
+        panic!("expected one commander trigger");
+    };
+    let EventPattern::Attacks { attacker } = ability.condition.pattern() else {
+        panic!("expected an attack");
+    };
+    assert!(attacker.0.contains(&Atom::CommanderOf {
+        player: PlayerExpr::EachPlayer,
+    }));
+    assert!(attacker.0.contains(&Atom::ControlledBy {
+        player: PlayerExpr::you(Context::Triggered),
+    }));
+    assert!(matches!(
+        ability.program.instructions.as_slice(),
+        [Instruction::Kernel {
+            node: kir::Node::Do(Verb::PutCounters {
+                on: SetExpr::One {
+                    object: Ref::EventObject {
+                        role: kir::EventObjectRole::Attacked
+                    }
+                },
+                counter: kir::CounterKind::PlusOnePlusOne,
+                ..
+            }),
+            ..
+        }]
+    ));
+}
+
+#[test]
+fn nakia_commander_entry_clause_lowers_with_its_controllers_designation() {
+    const NAKIA: &str =
+        include_str!("../../../../tests/fixtures/cards/3f2ab9ff-10b8-494a-be7a-2fce172f62a3.json");
+    let failure = lower_current(NAKIA).unwrap_err();
+    assert_eq!(failure.reason, "operand:creature_target:all_of");
+    // CR 903.3d. Keep Reach and the exact commander entry clause. The
+    // unrelated activated ability is currently refused.
+    let clause = edit_source(NAKIA, |row| {
+        let source = row["source"]["oracle_text"].as_str().unwrap();
+        row["source"]["oracle_text"] = source.lines().take(2).collect::<Vec<_>>().join("\n").into();
+        let face = &mut row["faces"][0]["result"];
+        face["lines"].as_array_mut().unwrap().truncate(2);
+        face["abilities"].as_array_mut().unwrap().truncate(2);
+    });
+    let definition = lower_current(&clause).unwrap();
+    let [ability] = definition.triggered.as_slice() else {
+        panic!("expected one commander trigger");
+    };
+    assert_eq!(
+        ability.condition.pattern(),
+        &EventPattern::Enters {
+            object: Pred(vec![Atom::CommanderOf {
+                player: PlayerExpr::you(Context::Triggered)
+            }]),
+        }
+    );
+    assert!(matches!(ability.program.instructions.as_slice(),
+        [Instruction::Kernel { node: kir::Node::Do(Verb::SetDesignation {
+            designation: kir::PlayerDesignation::Monarch, holder,
+        }), .. }] if holder.is_you()
+    ));
+}
+
+/// CR 903.3b-c: the physical-card designation lookup cannot represent
+/// the components of a melded or merged permanent.
+#[test]
+fn composite_commander_sources_keep_located_admission_rejections() {
+    let cases = [
+        (
+            include_str!(
+                "../../../../tests/fixtures/cards/bce7e45d-b2c5-43aa-91a6-3a3c24f30850.json"
+            ),
+            "layout:meld",
+        ),
+        (
+            include_str!(
+                "../../../../tests/fixtures/cards/e9137b54-3464-4f57-95e3-f94bf2ac854e.json"
+            ),
+            "layout:mutate",
+        ),
+    ];
+    for (raw, reason) in cases {
+        let failure = lower_current(raw).unwrap_err();
+        assert_eq!(failure.path, "source.layout");
+        assert_eq!(failure.reason, reason);
     }
 }

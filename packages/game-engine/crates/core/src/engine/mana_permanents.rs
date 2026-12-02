@@ -362,6 +362,7 @@ impl RulesTxn {
                 let facts = super::triggers::Frozen {
                     facts: &receipt.source,
                     token: self.state.rules.tokens.contains_key(&object.card),
+                    commander: None,
                     live: true,
                 };
                 !ability.taps_source()

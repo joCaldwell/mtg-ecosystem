@@ -609,7 +609,7 @@ fn enchantment_damage_observer(base: &Definition) -> Definition {
             kind: CardKind::Enchantment,
         }]),
         combat: false,
-        recipient: PlayerExpr::EachOpponent,
+        recipient: Some(PlayerExpr::EachOpponent),
     });
     d.triggered[0].program.instructions = vec![Instruction::Kernel {
         node: kir::Node::Do(Verb::Draw {
@@ -676,7 +676,7 @@ fn other_source_damage_observer(base: &Definition) -> Definition {
             object: kir::Ref::Source,
         }]),
         combat: false,
-        recipient: PlayerExpr::EachOpponent,
+        recipient: Some(PlayerExpr::EachOpponent),
     });
     d.capabilities = d.requirements();
     d.validate().unwrap();

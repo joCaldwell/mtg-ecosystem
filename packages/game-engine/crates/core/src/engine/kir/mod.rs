@@ -463,6 +463,7 @@ impl RulesTxn {
                     let card = triggers::Frozen {
                         facts,
                         token: false,
+                        commander: None,
                         live: false,
                     };
                     crate::query::matches_zone_pred(&card, you, &ZoneExpr::Graveyards, filter)
