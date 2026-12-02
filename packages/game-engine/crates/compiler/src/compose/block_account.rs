@@ -132,7 +132,7 @@ use crate::rules::each_other_player;
 
 mod discourse;
 mod object_evidence;
-use discourse::{Anaphor, Candidate, Named};
+use discourse::{Anaphor, Candidate, Named, PlayerAnaphor, PlayerRow, Pronoun};
 
 /// The account Rust proves for `card` with each face's typed abilities,
 /// decoded once, or the located shape it declines, which rejects the card.
@@ -217,6 +217,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
         let refs = match refs(
             &paths,
             &tree,
+            &line.node_starts,
             permanent,
             source.mana_cost.contains("{X}"),
             &linked,
@@ -1240,6 +1241,10 @@ enum KeywordCost {
     Payer(You),
     /// A static keyword.
     Static,
+    /// CR 702.21a: ward is a triggered ability ("you" is its controller)
+    /// whose cost the player whose spell or ability targets the permanent
+    /// pays.
+    Ward,
 }
 
 fn keyword_cost(keyword: &str) -> KeywordCost {
@@ -1252,14 +1257,14 @@ fn keyword_cost(keyword: &str) -> KeywordCost {
         // alternative or additional cost a keyword prints.
         "buyback" | "dash" | "entwine" | "escalate" | "escape" | "evoke" | "flashback"
         | "kicker" | "multikicker" | "overload" | "spectacle" | "disturb" => {
-            KeywordCost::Payer(You::Role(ControllerRole::ProspectiveCaster))
+            KeywordCost::Payer(ControllerRole::ProspectiveCaster)
         }
         // CR 116.2c, 702.37c: turning a face-down permanent up is the
         // special-action player's.
-        "megamorph" | "morph" => KeywordCost::Payer(You::Role(ControllerRole::SpecialActionPlayer)),
+        "megamorph" | "morph" => KeywordCost::Payer(ControllerRole::SpecialActionPlayer),
         // CR 702.21a: ward's cost is paid by the player whose spell or
         // ability targets the permanent.
-        "ward" => KeywordCost::Payer(You::Prospective),
+        "ward" => KeywordCost::Ward,
         _ => KeywordCost::Static,
     }
 }
@@ -1329,11 +1334,27 @@ fn letters(key: &str) -> bool {
     !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphabetic())
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum You {
-    Role(ControllerRole),
-    /// A prospective controller this account does not bind.
-    Prospective,
+/// CR 109.5: the player "you" names in the part of the block being walked.
+type You = ControllerRole;
+
+/// CR 118.12a: who pays the costs being walked, when not the controller.
+#[derive(Clone)]
+enum Payer {
+    Ref(ResolvedRef),
+    /// The player accounted at a condition's printed `who`, read once the
+    /// block's player anaphors are resolved.
+    As(String),
+}
+
+/// A row the walk copies from another path's accounted player once the
+/// block's player anaphors are resolved: a cost's payer, or a member
+/// instruction's player printed as its group's subject.
+#[derive(Clone)]
+struct RowCopy {
+    to: String,
+    from: String,
+    /// A payer must be one named player (CR 118.12a).
+    payer: bool,
 }
 
 #[derive(Clone)]
@@ -1345,11 +1366,18 @@ struct Walker<'a> {
     trigger: Option<&'a ast::Trigger>,
     /// The trigger matches one or more objects at once.
     grouped: bool,
-    /// The players "that player" may name: the trigger's, then each target
-    /// player.
-    players: Vec<Candidate>,
-    /// An instruction evaluated a player selection.
-    evaluated_players: bool,
+    /// CR 608.2c: each accounted node's printed start (`None` when the
+    /// printed evidence does not locate it).
+    starts: &'a BTreeMap<String, Option<usize>>,
+    /// The block's player mentions, in walk order.
+    player_rows: Vec<PlayerRow>,
+    /// The block's player anaphors, resolved after the walk, in walk order.
+    player_anaphors: Vec<PlayerAnaphor>,
+    /// Rows copied from another path once the anaphors are resolved.
+    copies: Vec<RowCopy>,
+    /// The instructions of delayed triggers: a derived player there is
+    /// unproved (CR 603.7c).
+    delayed: Vec<String>,
     /// The face's entry choices other blocks make.
     linked: &'a [Choice],
     /// The one object the face's spell additional cost records.
@@ -1363,8 +1391,8 @@ struct Walker<'a> {
     x_announced: bool,
     /// The sentence binding that defines X ("where X is ..."), in scope.
     bound_x: Option<String>,
-    /// A keyword cost's payer other than a controller.
-    payer: Option<ResolvedRef>,
+    /// A keyword cost's or a condition's payer other than a controller.
+    payer: Option<Payer>,
     /// The source moves to another zone outside its trigger.
     moved: bool,
     /// An instruction, not a cost, moves the source: a later read of it is
@@ -1401,8 +1429,6 @@ struct Walker<'a> {
     /// Members walked ahead of a later-ranked sibling that holds an object
     /// ([`Walker::ordered`]): the printed order between them is unproved.
     unordered: usize,
-    /// Zone owners printed "their", named by their instruction's subject.
-    their: Vec<String>,
     /// The printed subjects of the steps that group the instructions being
     /// walked, innermost last.
     subjects: Vec<(String, &'a ast::PlayerRef)>,
@@ -1547,17 +1573,17 @@ fn one_decider(player: &ast::PlayerRef) -> bool {
 /// names, by the trigger's kernel role (CR 500.1: a step's player is the
 /// active player; CR 601.2, 602.2: the caster or activator) or else its
 /// discriminant.
-fn event_player(trigger: &ast::Trigger) -> Option<ResolvedRef> {
+fn event_player(trigger: &ast::Trigger) -> Option<(&'static str, Candidate)> {
     use ast::{PlayerRef, Trigger, TriggerDealsDamageTo, TriggerVariant37Whose, TurnOwner};
     let named = |who: &PlayerRef| matches!(who, PlayerRef::APlayer(_) | PlayerRef::AnOpponent(_));
-    let role = match trigger {
-        Trigger::Cast(cast) if named(&cast.who) => "caster",
-        Trigger::Draws(draws) if named(&draws.who) => "draws",
+    let (at, role) = match trigger {
+        Trigger::Cast(cast) if named(&cast.who) => ("/trigger/who", "caster"),
+        Trigger::Draws(draws) if named(&draws.who) => ("/trigger/who", "draws"),
         Trigger::DealsDamage(damage)
             if damage.recipients.is_none()
                 && damage.to.as_deref() == Some(&TriggerDealsDamageTo::Any) =>
         {
-            "deals-damage"
+            ("/trigger/to", "deals-damage")
         }
         Trigger::Variant37(phase)
             if matches!(
@@ -1565,22 +1591,28 @@ fn event_player(trigger: &ast::Trigger) -> Option<ResolvedRef> {
                 TriggerVariant37Whose::TurnOwner(TurnOwner::EachPlayer | TurnOwner::EachOpponent)
             ) =>
         {
-            "active-player"
+            ("/trigger/whose", "active-player")
         }
         _ => return None,
     };
-    Some(event_player_ref(role))
+    Some((at, Candidate::Named(event_player_ref(role))))
 }
 
 /// CR 603.2, 608.2h: "whenever a creature an opponent controls dies, that
 /// player ...": the one opponent a single event object's description
 /// names is the player who controlled it as the event occurred.
-fn event_controller(paths: &AbilityPaths<'_>, trigger: &ast::Trigger) -> Option<Candidate> {
+fn event_controller(
+    paths: &AbilityPaths<'_>,
+    trigger: &ast::Trigger,
+) -> Option<(&'static str, Candidate)> {
     let filter = paths.filter("/trigger/what/filter")?;
     (filter.control == Some(ast::ObjectFilterControl::Opponent) && !trigger.grouped()).then(|| {
-        Candidate::Related(
-            PlayerRelation::Controller,
-            event_object(crate::resolution::event_tag(trigger)),
+        (
+            "/trigger/what",
+            Candidate::Related(
+                PlayerRelation::Controller,
+                event_object(crate::resolution::event_tag(trigger)),
+            ),
         )
     })
 }
@@ -1606,19 +1638,15 @@ fn target_relation(target: &ast::ObjectRefTarget) -> Option<PlayerRelation> {
         .map(|_| PlayerRelation::Owner)
 }
 
-fn controller(you: You) -> Proof<ResolvedRef> {
-    match you {
-        You::Role(role) => Ok(ResolvedRef::Controller(Box::new(ResolvedRefController {
-            role,
-        }))),
-        You::Prospective => Err(no("player:prospective")),
-    }
+fn controller(role: You) -> ResolvedRef {
+    ResolvedRef::Controller(Box::new(ResolvedRefController { role }))
 }
 
 /// The block's reference account, sorted by path.
 fn refs(
     paths: &AbilityPaths<'_>,
     tree: &Tree<'_>,
+    starts: &BTreeMap<String, Option<usize>>,
     permanent: bool,
     x_cost: bool,
     linked: &[Choice],
@@ -1685,19 +1713,26 @@ fn refs(
         kind,
         trigger,
         grouped: trigger.is_some_and(ast::Trigger::grouped),
-        players: match typed {
+        starts,
+        player_rows: match typed {
             ast::Ability::Triggered(block) => event_player(&block.trigger)
-                .map(Candidate::Named)
                 .into_iter()
                 .chain(event_controller(paths, &block.trigger))
+                .map(|(at, named)| PlayerRow {
+                    at: at.to_owned(),
+                    named: Ok(named),
+                    member: false,
+                })
                 .collect(),
             _ => vec![],
         },
+        player_anaphors: vec![],
+        copies: vec![],
+        delayed: vec![],
         linked,
         cost_sacrifice,
         choices: vec![],
         evidence: &evidence,
-        evaluated_players: false,
         permanent,
         x_announced,
         bound_x: None,
@@ -1718,7 +1753,6 @@ fn refs(
         source_event: false,
         refined: vec![],
         unordered: 0,
-        their: vec![],
         subjects: vec![],
         permanent_targets: vec![],
         kicked: None,
@@ -1729,11 +1763,8 @@ fn refs(
     if !decisions_linked(paths) {
         return Err(no("decision:unlinked"));
     }
-    walker.walk(0, You::Role(role))?;
-    for path in std::mem::take(&mut walker.their) {
-        let subject = their(paths, &path, &walker.out)?;
-        walker.out.push(subject);
-    }
+    walker.walk(0, role)?;
+    walker.resolve_players()?;
     // CR 113.10: a granted ability's references belong to its own scope.
     if walker
         .out
@@ -1746,79 +1777,6 @@ fn refs(
     let mut out = walker.out;
     out.sort_by(|a, b| entry_path(a).cmp(entry_path(b)));
     Ok(out)
-}
-
-/// CR 109.5: a zone owner printed "their" names the one third-person
-/// player its instruction's subject names: the step's printed `who`, or, in
-/// a sentence binding, the one `who` every step of the sentence prints. An
-/// unprinted subject ("its owner's library" prints the same word), "you"
-/// (whose zones are "your"), a subject of several players (each owns their
-/// own zone) and one chosen or evaluated as it resolves are not accounted.
-fn their(paths: &AbilityPaths<'_>, path: &str, out: &[RefEntry]) -> Proof<RefEntry> {
-    if !paths.their_zone(path) {
-        return Err(no("relation:owner=their"));
-    }
-    let steps: Vec<String> = match step_of(path) {
-        Some(step) => vec![step.to_owned()],
-        None => {
-            let (sentence, _) = path
-                .strip_prefix("/effects/")
-                .and_then(|path| path.split_once("/bindings/"))
-                .filter(|(index, _)| index.parse::<usize>().is_ok())
-                .ok_or_else(|| no("relation:owner=their"))?;
-            let sentence_path = format!("/effects/{sentence}");
-            let sentence = paths
-                .sentence(&sentence_path)
-                .ok_or_else(|| no("relation:owner=their"))?;
-            (0..sentence.steps.len())
-                .map(|i| format!("{sentence_path}/steps/{i}"))
-                .collect()
-        }
-    };
-    let named = steps
-        .iter()
-        .map(|step| {
-            let subject = format!("{step}/who");
-            let who = paths.player(&subject)?;
-            // A counted player selection may name several players.
-            match who {
-                ast::PlayerRef::TargetPlayer(target) if target.count.is_some() => return None,
-                ast::PlayerRef::TargetOpponent(target) if target.count.is_some() => return None,
-                _ => {}
-            }
-            let entry = out.iter().find(|entry| entry_path(entry) == subject)?;
-            // "Its controller searches their library": the one player the
-            // instruction evaluated.
-            if matches!(entry, RefEntry::Evaluated(_)) {
-                matches!(
-                    who,
-                    ast::PlayerRef::Controller(_) | ast::PlayerRef::Owner(_)
-                )
-                .then_some(())?;
-                return Some(reference_entry(
-                    path.to_owned(),
-                    step_result(subject, StepResultRole::Selection),
-                ));
-            }
-            let mut entry = entry.clone();
-            *path_and_scope(&mut entry).0 = path.to_owned();
-            Some(entry)
-        })
-        .collect::<Option<Vec<_>>>()
-        .unwrap_or_default();
-    match named.as_slice() {
-        [first, rest @ ..]
-            if rest.iter().all(|v| v == first)
-                && match first {
-                    RefEntry::Ref(row) => !matches!(&*row.r#ref, ResolvedRef::Controller(_)),
-                    RefEntry::Derived(_) => true,
-                    RefEntry::Evaluated(_) => false,
-                } =>
-        {
-            Ok(first.clone())
-        }
-        _ => Err(no("relation:owner=their")),
-    }
 }
 
 /// Whether `path` lies in an instruction after the step at `step`: a later
@@ -1932,6 +1890,104 @@ impl<'a> Walker<'a> {
         })
     }
 
+    /// A player mention at `at`: what it names, or why this account
+    /// cannot name it. The first mention recorded at a path stands.
+    fn player_row(&mut self, at: &str, named: Result<Candidate, &'static str>) {
+        if !self.negated(at) && !self.player_rows.iter().any(|row| row.at == at) {
+            self.player_rows.push(PlayerRow {
+                at: at.to_owned(),
+                named,
+                member: false,
+            });
+        }
+    }
+
+    /// The member of a group the instruction at `at` evaluates.
+    fn member_row(&mut self, at: &str) {
+        if !self.negated(at) && !self.player_rows.iter().any(|row| row.at == at) {
+            self.player_rows.push(PlayerRow {
+                at: at.to_owned(),
+                named: Err("ref:evaluated"),
+                member: true,
+            });
+        }
+    }
+
+    /// A player inside a negated condition ("if there is no monarch") is
+    /// no mention: a negation introduces nothing a later phrase can name.
+    fn negated(&self, at: &str) -> bool {
+        let mut path = at;
+        while let Some((parent, _)) = path.rsplit_once('/') {
+            if matches!(self.paths.condition(parent), Some(ast::Condition::Not(_))) {
+                return true;
+            }
+            path = parent;
+        }
+        false
+    }
+
+    fn player_anaphor(&mut self, path: &str, pronoun: Pronoun) {
+        self.player_anaphors.push(PlayerAnaphor {
+            path: path.to_owned(),
+            pronoun,
+        });
+    }
+
+    fn pay(&mut self, at: String, payer: &Payer) {
+        match payer {
+            Payer::Ref(payer) => self.refer(at, payer.clone()),
+            Payer::As(from) => self.copies.push(RowCopy {
+                to: at,
+                from: from.clone(),
+                payer: true,
+            }),
+        }
+    }
+
+    /// CR 608.2c: resolves the block's player anaphors in walk order, each
+    /// seeing those before it, then copies the rows that repeat them.
+    fn resolve_players(&mut self) -> Proof<()> {
+        for index in 0..self.player_anaphors.len() {
+            let candidate = self.player_antecedent(&self.player_anaphors[index])?;
+            let path = self.player_anaphors[index].path.clone();
+            match candidate {
+                Candidate::Named(player) => self.refer(path, player),
+                // CR 603.7c: a delayed trigger's derived player is unproved.
+                Candidate::Related(..)
+                    if self.delayed.iter().any(|d| path.starts_with(d.as_str())) =>
+                {
+                    return Err(no("scope:nested-ability"));
+                }
+                Candidate::Related(relation, of) => self.derive(path, relation, of),
+            }
+        }
+        self.player_anaphors.clear();
+        for copy in std::mem::take(&mut self.copies) {
+            let rows: Vec<RefEntry> = self
+                .out
+                .iter()
+                .filter_map(|entry| {
+                    let rest = entry_path(entry).strip_prefix(copy.from.as_str())?;
+                    if !(rest.is_empty() || rest.starts_with('/')) {
+                        return None;
+                    }
+                    let mut row = entry.clone();
+                    *path_and_scope(&mut row).0 = format!("{}{rest}", copy.to);
+                    Some(row)
+                })
+                .collect();
+            // CR 118.12a: a payer is one named player.
+            if copy.payer
+                && !matches!(rows.as_slice(),
+                    [RefEntry::Ref(row)] if row.path == copy.to && row.scope.is_none())
+            {
+                return Err(no("payer:condition"));
+            }
+            self.out.extend(rows);
+        }
+        Ok(())
+    }
+
     fn evaluated(&mut self, path: String) {
         self.out
             .push(RefEntry::Evaluated(Box::new(RefEntryEvaluated {
@@ -1957,6 +2013,15 @@ impl<'a> Walker<'a> {
             || !path.starts_with(&format!("{group}/steps/"))
         {
             return false;
+        }
+        if self.player_anaphors.iter().any(|a| a.path == *subject) {
+            let from = subject.clone();
+            self.copies.push(RowCopy {
+                to: path.to_owned(),
+                from,
+                payer: false,
+            });
+            return true;
         }
         let copies: Vec<_> = self
             .out
@@ -1990,7 +2055,24 @@ impl<'a> Walker<'a> {
             .ability(path)
             .ok_or_else(|| no("scope:granted-ability"))?;
         let tree = Tree::new(typed, None);
-        for mut entry in refs(&AbilityPaths::new(typed), &tree, true, false, &[], None)? {
+        // Its printed starts, at its own paths.
+        let starts: BTreeMap<String, Option<usize>> = self
+            .starts
+            .iter()
+            .filter_map(|(at, start)| {
+                let rest = at.strip_prefix(path)?;
+                (rest.is_empty() || rest.starts_with('/')).then(|| (rest.to_owned(), *start))
+            })
+            .collect();
+        for mut entry in refs(
+            &AbilityPaths::new(typed),
+            &tree,
+            &starts,
+            true,
+            false,
+            &[],
+            None,
+        )? {
             // Its references and scopes are paths in the granting block.
             let implicit_scope = match &mut entry {
                 RefEntry::Ref(row) => {
@@ -2069,12 +2151,15 @@ impl<'a> Walker<'a> {
             }
             let mut body = self.clone();
             body.slots.clear();
-            body.players.clear();
+            body.player_rows.clear();
+            body.player_anaphors.clear();
+            body.copies.clear();
             body.permanent_targets.clear();
             body.named
                 .retain(|(named, _)| matches!(named, Named::EventObject { .. }));
             let before = body.out.len();
             body.object(index, you)?;
+            body.resolve_players()?;
             let inner = format!("{path}/effects/");
             for mut entry in body.out.drain(before..) {
                 if entry_path(&entry).starts_with(&inner) {
@@ -2102,6 +2187,7 @@ impl<'a> Walker<'a> {
                 self.delayed_events.push(format!("{path}/effects/"));
                 self.delayed_events.push(format!("{path}/condition/"));
             }
+            self.delayed.push(format!("{path}/"));
             self.object(index, you)?;
             let inner = format!("{path}/");
             if self.slots.len() > slots
@@ -2192,18 +2278,15 @@ impl<'a> Walker<'a> {
         }
         match relation(field, word) {
             Relation::Controller => {
-                let you = controller(you)?;
+                let you = controller(you);
                 self.refer(path.to_owned(), you);
             }
             Relation::Derived(relation) => {
-                let of = controller(you)?;
+                let of = controller(you);
                 self.derive(path.to_owned(), relation, of);
             }
-            Relation::Their => self.their.push(path.to_owned()),
-            Relation::ThatPlayer => match self.that_player()? {
-                Candidate::Named(player) => self.refer(path.to_owned(), player),
-                Candidate::Related(relation, of) => self.derive(path.to_owned(), relation, of),
-            },
+            Relation::Their => self.player_anaphor(path, Pronoun::Personal),
+            Relation::ThatPlayer => self.player_anaphor(path, Pronoun::Demonstrative),
             // The library or hand of the moved object's owner.
             Relation::ZoneOwner
                 if path.ends_with("/to/owner") || path.ends_with("/library/owner") => {}
@@ -2299,19 +2382,20 @@ impl<'a> Walker<'a> {
         let rider_entry = tree
             .nodes(path)
             .any(|node| matches!(node, AbilityNode::RiderEntry(_)));
-        // Statics whose player is a prospective controller or caster.
-        if matches!(
-            static_effect,
-            Some(ast::StaticEffect::AlternativeCost(_) | ast::StaticEffect::EntryCopy(_))
-        ) {
-            you = You::Prospective;
+        // CR 109.5, 118.9, 601.2b: "you" of an alternative cost is the
+        // player casting the spell; CR 614.12, 707.9: of an entry copy, the
+        // player the permanent enters under.
+        match static_effect {
+            Some(ast::StaticEffect::AlternativeCost(_)) => you = ControllerRole::ProspectiveCaster,
+            Some(ast::StaticEffect::EntryCopy(_)) => you = ControllerRole::EnteringController,
+            _ => {}
         }
         // CR 109.5, 614.12: the permanents a static's entry replacement
         // applies to are filtered from its controller's view; only what
         // happens as one enters is its entering controller's.
         let applies_to = you;
         if static_effect.is_some_and(enters_replacement) || rider_entry {
-            you = You::Role(ControllerRole::EnteringController);
+            you = ControllerRole::EnteringController;
         }
         let holds_static = static_effect.is_some() || rider_entry;
         if tree.nodes(path).any(|node| {
@@ -2423,13 +2507,13 @@ impl<'a> Walker<'a> {
                 ));
             }
             you = match class {
-                KeywordCost::Payer(You::Prospective) => {
-                    self.payer = Some(event_player_ref("becomes-target"));
-                    You::Prospective
+                KeywordCost::Ward => {
+                    self.payer = Some(Payer::Ref(event_player_ref("becomes-target")));
+                    ControllerRole::AbilityController
                 }
                 KeywordCost::Payer(role) => role,
-                KeywordCost::Ability => You::Role(ControllerRole::AbilityController),
-                KeywordCost::Static => You::Role(ControllerRole::StaticController),
+                KeywordCost::Ability => ControllerRole::AbilityController,
+                KeywordCost::Static => ControllerRole::StaticController,
             };
         }
         // CR 400.7: a moved object is a new object; a source a cost moved
@@ -2510,10 +2594,7 @@ impl<'a> Walker<'a> {
                         && !in_trigger
                         && let Some(relation) = target_relation(target)
                     {
-                        let candidate = Candidate::Related(relation, target_ref(slot));
-                        if !self.players.contains(&candidate) {
-                            self.players.push(candidate);
-                        }
+                        self.player_row(path, Ok(Candidate::Related(relation, target_ref(slot))));
                     }
                     self.refer(path.to_owned(), target_ref(slot));
                     let named = if in_trigger {
@@ -2716,99 +2797,82 @@ impl<'a> Walker<'a> {
         } else if let Some(printed) = printed_ref {
             return Err(Decline(format!("ref:{printed}")));
         } else if let Some(printed) = tree.word(index, "player") {
-            use ast::PlayerRef;
-            match self.paths.player(path) {
-                Some(PlayerRef::You(_)) => {
-                    let you = controller(you)?;
+            use ast::PlayerRef as P;
+            let Some(player) = self.paths.player(path) else {
+                return Err(Decline(format!("player:{printed}")));
+            };
+            let in_trigger = path.starts_with("/trigger");
+            match player {
+                P::You(_) => {
+                    let you = controller(you);
                     self.refer(path.to_owned(), you);
                 }
-                Some(PlayerRef::TargetPlayer(_) | PlayerRef::TargetOpponent(_)) => {
+                P::TargetPlayer(_) | P::TargetOpponent(_) => {
                     let slot = self.target(path)?;
                     self.refer(path.to_owned(), target_ref(slot));
                     self.named.push((Named::Player, path.to_owned()));
-                    let candidate = Candidate::Named(target_ref(slot));
-                    if !self.players.contains(&candidate) {
-                        self.players.push(candidate);
-                    }
+                    self.player_row(path, Ok(Candidate::Named(target_ref(slot))));
                 }
                 // CR 608.2c: "the owner of target permanent" is one player
                 // a later "that player" or "they" may name.
-                Some(player @ (PlayerRef::Controller(_) | PlayerRef::Owner(_)))
-                    if !path.starts_with("/trigger")
+                P::Controller(_) | P::Owner(_)
+                    if !in_trigger
                         && matches!(
                             self.paths.object(&format!("{path}/of")),
                             Some(ObjectRef::Target(_))
                         ) =>
                 {
                     self.evaluated(path.to_owned());
-                    let relation = if matches!(player, PlayerRef::Owner(_)) {
+                    let relation = if matches!(player, P::Owner(_)) {
                         PlayerRelation::Owner
                     } else {
                         PlayerRelation::Controller
                     };
                     let slot = self.target(&format!("{path}/of"))?;
-                    let candidate = Candidate::Related(relation, target_ref(slot));
-                    if !self.players.contains(&candidate) {
-                        self.players.push(candidate);
-                    }
+                    self.player_row(path, Ok(Candidate::Related(relation, target_ref(slot))));
                 }
-                Some(
-                    PlayerRef::APlayer(_)
-                    | PlayerRef::AnOpponent(_)
-                    | PlayerRef::Controller(_)
-                    | PlayerRef::EachOpponent(_)
-                    | PlayerRef::EachPlayer(_)
-                    | PlayerRef::Owner(_),
-                ) => {
+                // CR 608.2c: a player chosen or evaluated as the
+                // instruction resolves needs a bound variable; a trigger's
+                // player other than its event's has no accounted role.
+                P::APlayer(_) | P::AnOpponent(_) | P::Controller(_) | P::Owner(_) => {
                     self.evaluated(path.to_owned());
-                    if !path.starts_with("/trigger") {
-                        self.evaluated_players = true;
-                    }
+                    let code = if in_trigger {
+                        "ref:unrepresented"
+                    } else {
+                        "ref:evaluated"
+                    };
+                    self.player_row(path, Err(code));
+                }
+                // A member of the group an instruction evaluates is in
+                // scope only within that instruction.
+                P::EachOpponent(_) | P::EachPlayer(_) => {
+                    self.evaluated(path.to_owned());
+                    self.member_row(path);
                 }
                 // Its base and filter are the phrase itself: each player,
                 // less the controller.
-                Some(player) if each_other_player(player) => {
+                player if each_other_player(player) => {
                     self.evaluated(path.to_owned());
                     self.evaluated(format!("{path}/base"));
-                    if !path.starts_with("/trigger") {
-                        self.evaluated_players = true;
-                    }
+                    self.member_row(path);
                     return Ok(());
                 }
                 // CR 608.2c: "each player sacrifices all permanents they
                 // control": "they" in an each-player instruction's object
                 // is that instruction's own player, read per member.
-                Some(PlayerRef::They(_)) if each_player_operand(self.paths, path) => {
+                P::They(_) if each_player_operand(self.paths, path) => {
                     self.evaluated(path.to_owned());
                 }
-                // CR 118.12, 608.2c: the subject of "if [that player / they
-                // / the player] does / doesn't / can't" is the preceding
-                // decision's one decider, as accounted at its own printed
-                // path. This departs from the single-candidate rule below
-                // only for that subject; with no accounted decider it falls
-                // through to that rule.
-                Some(PlayerRef::ThatPlayer(_) | PlayerRef::They(_) | PlayerRef::ThePlayer(_))
-                    if let Some(decider) = self.decision_subject(path) =>
-                {
-                    match decider {
-                        Candidate::Named(player) => self.refer(path.to_owned(), player),
-                        Candidate::Related(relation, of) => {
-                            self.derive(path.to_owned(), relation, of);
-                        }
-                    }
+                // CR 608.2c: resolved once every mention is recorded.
+                P::They(_) => self.player_anaphor(path, Pronoun::Personal),
+                P::ThatPlayer(_) | P::ThePlayer(_) => {
+                    self.player_anaphor(path, Pronoun::Demonstrative);
                 }
-                // CR 603.2: "that player" is the trigger's player, or the one
-                // target player the block named.
-                Some(PlayerRef::ThatPlayer(_) | PlayerRef::They(_)) => match self.that_player()? {
-                    Candidate::Named(player) => self.refer(path.to_owned(), player),
-                    Candidate::Related(relation, of) => {
-                        self.derive(path.to_owned(), relation, of);
-                    }
-                },
                 // CR 506.2, 508.1b: the defending player is the player the
                 // attacking creature attacks: the attacker of an attack or
-                // block trigger's event, or a static's source.
-                Some(PlayerRef::DefendingPlayer(_)) => {
+                // block trigger's event, or a static's source. Combat
+                // groupings and other triggers' defenders are S3's and S7's.
+                P::DefendingPlayer(_) => {
                     let of = match (self.kind, self.trigger) {
                         (
                             "triggered",
@@ -2821,11 +2885,12 @@ impl<'a> Walker<'a> {
                         ("static", _) => source(),
                         _ => return Err(no("player:defending-player")),
                     };
-                    self.derive(path.to_owned(), PlayerRelation::Defending, of);
+                    self.derive(path.to_owned(), PlayerRelation::Defending, of.clone());
+                    self.player_row(path, Ok(Candidate::Related(PlayerRelation::Defending, of)));
                 }
                 // CR 102.2-102.3, 608.2h: the players a count reads, each by
                 // its own measure; the base and filter are walked as members.
-                Some(PlayerRef::Filtered(_))
+                P::Filtered(_)
                     if path.strip_suffix("/of").is_some_and(|count| {
                         tree.nodes(count).any(|node| {
                             matches!(node, AbilityNode::Amount(ast::Amount::PlayerCount(_)))
@@ -2834,7 +2899,32 @@ impl<'a> Walker<'a> {
                 {
                     self.evaluated(path.to_owned());
                 }
-                _ => return Err(Decline(format!("player:{printed}"))),
+                // Located boundaries, each with its owner: filtered groups,
+                // "each opponent of", "those players" and "a player" groups
+                // (CAP-5 PRs 3 and 5); the chosen player, "any one of" and
+                // "a player of choice" (S2); the enchanted player (S4); the
+                // attacking player (S3); an event's player in a replacement
+                // or prevention (S5); the monarch and the initiative
+                // (designations); "your team" (CR 102.3-102.4); "that player
+                // or that permanent's controller" (a union of sorts); the
+                // active player and a definite player (no accounted role).
+                P::Filtered(_)
+                | P::EachOpponentOf(_)
+                | P::ThosePlayers(_)
+                | P::Group(_)
+                | P::ChosenPlayer(_)
+                | P::AnyOneOf(_)
+                | P::PlayerOfChoice(_)
+                | P::EnchantedPlayer(_)
+                | P::AttackingPlayer(_)
+                | P::ReplacementEventPlayer(_)
+                | P::PreventionEventPlayer(_)
+                | P::TheMonarch(_)
+                | P::TheInitiativeHolder(_)
+                | P::YourTeam(_)
+                | P::ThatPlayerOrController(_)
+                | P::ActivePlayer(_)
+                | P::Definite(_) => return Err(Decline(format!("player:{printed}"))),
             }
         } else if field == Some("to")
             && let Some(to) = tree.nodes(path).find_map(|node| match node {
@@ -2864,21 +2954,17 @@ impl<'a> Walker<'a> {
             match self.paths.condition(path) {
                 Some(ast::Condition::Pays(pays)) => match &*pays.who {
                     ast::PlayerRef::You(_) => {}
-                    ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::They(_) => {
-                        let Candidate::Named(payer) = self.that_player()? else {
-                            return Err(no("payer:condition"));
-                        };
-                        self.payer = Some(payer);
-                    }
                     // "Unless its controller pays": the controller the
                     // condition evaluates is the payer.
                     ast::PlayerRef::Controller(_) => {
-                        self.payer = Some(step_result(
+                        self.payer = Some(Payer::Ref(step_result(
                             format!("{path}/who"),
                             StepResultRole::Selection,
-                        ));
+                        )));
                     }
-                    _ => return Err(no("payer:condition")),
+                    // Any other payer is the one player accounted at the
+                    // condition's printed `who`, once its anaphors resolve.
+                    _ => self.payer = Some(Payer::As(format!("{path}/who"))),
                 },
                 Some(ast::Condition::AlternativeCostPaid(_) | ast::Condition::Variant27(_)) => {
                     return Err(no("payer:condition"));
@@ -2902,9 +2988,9 @@ impl<'a> Walker<'a> {
             }
             let payer = match &self.payer {
                 Some(payer) => payer.clone(),
-                None => controller(you)?,
+                None => Payer::Ref(controller(you)),
             };
-            self.refer(format!("{path}/payer"), payer.clone());
+            self.pay(format!("{path}/payer"), &payer);
             let zone = match cost {
                 Some(ast::Cost::Mill(_)) => true,
                 Some(ast::Cost::Discard(discard)) => {
@@ -2913,7 +2999,7 @@ impl<'a> Walker<'a> {
                 _ => false,
             };
             if zone {
-                self.refer(format!("{path}/zone-owner"), payer);
+                self.pay(format!("{path}/zone-owner"), &payer);
             }
             // CR 107.5, 107.6: {T} and {Q} are this object's own.
             if matches!(cost, Some(ast::Cost::TapSelf(_) | ast::Cost::UntapSelf(_))) {
@@ -2926,7 +3012,7 @@ impl<'a> Walker<'a> {
             .nodes(path)
             .any(|node| matches!(node, AbilityNode::Trigger(ast::Trigger::YouAttack(_))))
         {
-            let you = controller(you)?;
+            let you = controller(you);
             self.refer(format!("{path}/who"), you);
         }
         let your_turn = tree.nodes(path).any(|node| {
@@ -2949,7 +3035,7 @@ impl<'a> Walker<'a> {
             )
         });
         if your_turn {
-            let you = controller(you)?;
+            let you = controller(you);
             self.refer(format!("{path}/whose"), you);
         }
         let implicit_who = match effect {
@@ -2959,7 +3045,7 @@ impl<'a> Walker<'a> {
             _ => false,
         };
         if implicit_who {
-            let you = controller(you)?;
+            let you = controller(you);
             self.refer(format!("{path}/who"), you);
         }
         let mut owners = vec![];
@@ -3714,11 +3800,23 @@ mod tests {
         row["faces"][0]["result"]["abilities"][0].clone()
     }
 
+    /// JSON fixtures carry no printed evidence: their nodes are taken as
+    /// printed in tree order.
+    fn tree_starts(tree: &Tree<'_>) -> BTreeMap<String, Option<usize>> {
+        tree.objects
+            .iter()
+            .enumerate()
+            .map(|(at, object)| (object.path.clone(), Some(at)))
+            .collect()
+    }
+
     fn test_refs(ability: Value, permanent: bool) -> Proof<Vec<Value>> {
         let typed = ast::Ability::deserialize(&ability).unwrap();
+        let tree = Tree::new(&typed, None);
         Ok(refs(
             &AbilityPaths::new(&typed),
-            &Tree::new(&typed, None),
+            &tree,
+            &tree_starts(&tree),
             permanent,
             false,
             &[],
@@ -3764,8 +3862,9 @@ mod tests {
     fn proved(raw: &str, permanent: bool) -> Proof<Value> {
         let line = text(raw);
         let typed = ast::Ability::deserialize(&first_ability(raw)).unwrap();
+        let tree = Tree::new(&typed, None);
         Ok(json!({
-            "refs": refs(&AbilityPaths::new(&typed), &Tree::new(&typed, None), permanent, false, &[], None)?,
+            "refs": refs(&AbilityPaths::new(&typed), &tree, &tree_starts(&tree), permanent, false, &[], None)?,
             "steps": resolution::step_entries(&typed).unwrap(),
             "spans": spans(&typed, &SpanFields::new(&typed), &line)?,
         }))
@@ -4099,7 +4198,7 @@ mod tests {
                 "of": {"ref": "event-object", "role": "deals-damage"}}})));
         assert_eq!(
             test_refs(gix(they.clone(), they), true).unwrap_err().0,
-            "player:that-player:ambiguous"
+            "ref:ambiguous"
         );
     }
 
@@ -4387,10 +4486,7 @@ mod tests {
         let mut counted = ability;
         counted["effects"][0]["steps"][0]["who"]["count"] = json!({"amount":"fixed","value":2});
         for unproved in [different, counted] {
-            assert_eq!(
-                test_refs(unproved, false).unwrap_err().0,
-                "relation:owner=their"
-            );
+            assert_eq!(test_refs(unproved, false).unwrap_err().0, "ref:ambiguous");
         }
     }
 

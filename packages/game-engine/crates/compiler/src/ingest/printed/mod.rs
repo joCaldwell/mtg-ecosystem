@@ -25,6 +25,8 @@ pub(in crate::ingest) struct ArchivedResult {
 pub(in crate::ingest) struct ArchivedLine {
     #[serde(skip)]
     recorded_costs: std::collections::BTreeMap<usize, std::ops::Range<usize>>,
+    #[serde(skip)]
+    node_starts: std::collections::BTreeMap<String, Option<usize>>,
     text: String,
     pub(in crate::ingest) ok: bool,
     pub(in crate::ingest) ability: Option<Value>,
@@ -63,6 +65,7 @@ impl ArchivedResult {
                     ok: line.ok,
                     ability: line.ability.clone().unwrap_or(Value::Null),
                     recorded_costs: line.recorded_costs.clone(),
+                    node_starts: line.node_starts.clone(),
                 })
                 .collect(),
         })
@@ -80,6 +83,7 @@ impl ArchivedResult {
                 ok: true,
                 ability: line.ability.clone().unwrap_or(Value::Null),
                 recorded_costs: line.recorded_costs.clone(),
+                node_starts: line.node_starts.clone(),
             })
             .collect();
         let asts: Vec<&Value> = lines.iter().map(|line| &line.ability).collect();
@@ -286,6 +290,7 @@ fn verify_face(
                 let nodes = nodes::BlockNodes::verify(ast, &block.nodes, first..end, &lines)?;
                 facts::verify(&block.facts, &nodes, &lines, first..end)?;
                 legacy.recorded_costs = nodes.recorded_costs(first, n_start, &lines);
+                legacy.node_starts = nodes.starts(n_start, &lines);
             }
             PrintedBlock::Failed(block)
                 if !legacy.ok
