@@ -43,6 +43,7 @@ enum Owned {
     Object(ast::ObjectRef),
     Player(ast::PlayerRef),
     Amount(ast::Amount),
+    Recipient(ast::EffectGainAbilitiesWhatRecipient),
 }
 
 #[derive(Default)]
@@ -58,6 +59,9 @@ struct Table {
     /// The program instruction each step path lowered to, as the block
     /// lowers (CR 608.2c: the objects that instruction affected).
     lowered: HashMap<String, usize>,
+    /// Each step joined into a result-sharing sequence: the instruction
+    /// holding that sequence and the step's member index in it.
+    joined: HashMap<String, (usize, usize)>,
 }
 
 impl Table {
@@ -105,9 +109,11 @@ pub(crate) fn install(ability: &ast::Ability, refs: &[RefEntry]) -> Installed {
             return;
         };
         let answer = match node {
-            Node::Object(_) | Node::Player(_) => by_path.get(path).map(|entry| Resolved {
-                entry: (*entry).clone(),
-            }),
+            Node::Object(_) | Node::Player(_) | Node::Recipient(_) => {
+                by_path.get(path).map(|entry| Resolved {
+                    entry: (*entry).clone(),
+                })
+            }
             Node::Amount(_) => None,
         };
         let distinct_target = if let Node::Object(ast::ObjectRef::Target(target)) = node
@@ -164,6 +170,12 @@ pub(crate) fn distinct_target(node: &ast::ObjectRef) -> Option<String> {
         let slot = table.held(Node::Object(node))?.distinct_target?;
         table.selections.get(&slot).cloned()
     })
+}
+
+/// The account's entry for a grant's recipient pronoun ("they gain
+/// haste") in the block lowering now.
+pub(crate) fn recipient(node: &ast::EffectGainAbilitiesWhatRecipient) -> Option<Resolved> {
+    lookup(Node::Recipient(node))
 }
 
 /// The account's entry for a player node of the block lowering now.
@@ -226,6 +238,8 @@ enum Node<'a> {
     Object(&'a ast::ObjectRef),
     Player(&'a ast::PlayerRef),
     Amount(&'a ast::Amount),
+    /// "They gain haste": a grant's recipient pronoun.
+    Recipient(&'a ast::EffectGainAbilitiesWhatRecipient),
 }
 
 impl Node<'_> {
@@ -234,6 +248,7 @@ impl Node<'_> {
             Self::Object(node) => key(node),
             Self::Player(node) => key(node),
             Self::Amount(node) => key(node),
+            Self::Recipient(node) => key(node),
         }
     }
 
@@ -242,6 +257,7 @@ impl Node<'_> {
             (Self::Object(a), Self::Object(b)) => a == b,
             (Self::Player(a), Self::Player(b)) => a == b,
             (Self::Amount(a), Self::Amount(b)) => a == b,
+            (Self::Recipient(a), Self::Recipient(b)) => a == b,
             _ => false,
         }
     }
@@ -252,6 +268,7 @@ impl Node<'_> {
             (Self::Object(a), Owned::Object(b)) => a == b,
             (Self::Player(a), Owned::Player(b)) => a == b,
             (Self::Amount(a), Owned::Amount(b)) => a == b,
+            (Self::Recipient(a), Owned::Recipient(b)) => a == b,
             _ => false,
         }
     }
@@ -261,6 +278,7 @@ impl Node<'_> {
             Self::Object(node) => Owned::Object(node.clone()),
             Self::Player(node) => Owned::Player(node.clone()),
             Self::Amount(node) => Owned::Amount(node.clone()),
+            Self::Recipient(node) => Owned::Recipient(node.clone()),
         }
     }
 }
@@ -270,6 +288,7 @@ fn typed_node<'a>(node: &ast::AbilityNode<'a>) -> Option<Node<'a>> {
         ast::AbilityNode::Object(object) => Some(Node::Object(object)),
         ast::AbilityNode::Player(player) => Some(Node::Player(player)),
         ast::AbilityNode::Amount(amount) => Some(Node::Amount(amount)),
+        ast::AbilityNode::AbilityRecipient(recipient) => Some(Node::Recipient(recipient)),
         _ => None,
     }
 }
@@ -317,9 +336,49 @@ pub(crate) fn lowered(step: &ast::Effect, instruction: usize) {
 pub(crate) fn joined(from: usize) {
     BLOCK.with(|block| {
         if let Some(table) = block.borrow_mut().as_mut() {
-            table.lowered.retain(|_, instruction| *instruction < from);
+            let Table {
+                lowered, joined, ..
+            } = table;
+            lowered.retain(|step, instruction| {
+                if *instruction < from {
+                    return true;
+                }
+                joined.insert(step.clone(), (from, *instruction - from));
+                false
+            });
         }
     });
+}
+
+/// The instruction at `instruction` is a sequence earlier steps were joined
+/// into, so a later reader of one of its members extends it.
+pub(crate) fn is_joined(instruction: usize) -> bool {
+    BLOCK.with(|block| {
+        block.borrow().as_ref().is_some_and(|table| {
+            table
+                .joined
+                .values()
+                .any(|(joined, _)| *joined == instruction)
+        })
+    })
+}
+
+/// The joined sequence holding the account's step that encloses `path`,
+/// and that step's member index in it.
+pub(crate) fn member_enclosing(path: &str) -> Option<(usize, usize)> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let table = block.as_ref()?;
+        table
+            .joined
+            .iter()
+            .filter(|(step, _)| {
+                path.strip_prefix(step.as_str())
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            })
+            .max_by_key(|(step, _)| step.len())
+            .map(|(_, member)| *member)
+    })
 }
 
 /// The program instruction the account's step `step` (an archive path)

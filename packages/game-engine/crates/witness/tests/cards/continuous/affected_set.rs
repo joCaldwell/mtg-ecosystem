@@ -28,6 +28,15 @@ const SYNCHRONIZED_STRIKE: &str = fixture!("59d9070c-dc60-420e-aa0e-32cfb97dfe88
 const JOIN_FORCES: &str = fixture!("6f8bf849-890e-4fc7-981f-37ff4b4fb844");
 /// "Whenever a creature you control attacks, it gets +2/+2 until end of turn."
 const FERVENT_CHARGE: &str = fixture!("6226db2b-d1a8-4c41-b802-67d3f65d2ca3");
+/// "Gain control of all artifacts your opponents control until end of turn.
+/// Untap them. They gain haste until end of turn."
+const BROADCAST_TAKEOVER: &str = fixture!("e0d221da-16cd-4399-830f-eecc9a0912eb");
+/// Its second mode: "Gain control of all creatures target opponent controls
+/// until end of turn. Untap those creatures. They gain haste until end of turn."
+const MOB_RULE: &str = fixture!("acca2128-6ebb-48a5-a6a2-1bc5e4aa86ce");
+/// "When Tibalt ... is turned face up, gain control of all creatures until
+/// end of turn. Untap them. They gain haste until end of turn."
+const TIBALT: &str = fixture!("ee9c57c6-41ef-4328-8417-e5a433eadf17");
 
 fn pt(g: &Game, object: ObjectId) -> (Quantity, Quantity) {
     let c = g.characteristics(object).unwrap();
@@ -299,4 +308,49 @@ fn a_continuous_effect_on_an_off_battlefield_event_object_rejects() {
     // checker directly.
     let error = definition_tiers(&died).unwrap_err().to_string();
     assert!(error.contains("continuous event object zone"), "{error}");
+}
+
+/// CR 611.2c, 608.2c: "they gain haste" reads the set the control change
+/// captured, as "untap them" does, so a second reader joins the same
+/// sequence. Mob Rule and Tibalt lower through the same rows.
+#[test]
+fn a_second_reader_of_a_captured_set_lowers() {
+    for raw in [BROADCAST_TAKEOVER, MOB_RULE, TIBALT] {
+        lowered(raw);
+    }
+}
+
+/// Broadcast Takeover steals seat 1's tapped artifact creature, untaps it
+/// and gives it haste, so it attacks this turn although seat 0 has not
+/// controlled it continuously since the turn began (CR 302.6, 702.10b).
+/// Seat 1's Grizzly Bears is not an artifact, so it is not in the set.
+#[test]
+fn broadcast_takeover_gives_the_stolen_artifacts_haste() {
+    let mut g = with(
+        board(&[BROADCAST_TAKEOVER]),
+        &[
+            ("Broadcast Takeover", 0, true),
+            ("Darksteel Myr", 1, false),
+            ("Grizzly Bears", 1, false),
+            ("Mountain", 0, false),
+            ("Mountain", 0, false),
+            ("Mountain", 0, false),
+            ("Mountain", 0, false),
+            ("Mountain", 0, false),
+        ],
+    );
+    let [myr, bears] = [1, 2].map(|id| object(&g, id));
+    g.state.rules.objects.get_mut(&CardId(1)).unwrap().tapped = true;
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[3, 4, 5, 6, 7]);
+    settle(&mut g, &[]);
+    let stolen = g.current(myr).unwrap();
+    assert_eq!(stolen.controller, PlayerId(0));
+    assert!(!stolen.tapped);
+    assert!(keywords(&g, myr).contains(&KeywordAbility::Haste));
+    assert_eq!(g.current(bears).unwrap().controller, PlayerId(1));
+    assert!(!keywords(&g, bears).contains(&KeywordAbility::Haste));
+    let r = attackers(&mut g);
+    assert!(r.index(&Candidate::Object { object: myr }).is_some());
+    assert!(r.index(&Candidate::Object { object: bears }).is_none());
 }

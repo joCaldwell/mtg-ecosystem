@@ -68,12 +68,22 @@ pub(super) fn lower(
         return Err(step("gain-abilities", "unsupported_keyword_list"));
     }
     let what = match what {
-        ast::EffectGainAbilitiesWhat::ObjectRef(what) => what,
-        ast::EffectGainAbilitiesWhat::Recipient(_) => {
-            return Err(operand("grant_recipient", "step_result"));
+        ast::EffectGainAbilitiesWhat::ObjectRef(what) => object_recipient(cx, what)?,
+        // CR 611.2c, 608.2c: "they" is the set an earlier step captured.
+        ast::EffectGainAbilitiesWhat::Recipient(recipient) => {
+            card_result::recipient_result(cx, recipient)?
+                .ok_or_else(|| operand("grant_recipient", "step_result"))?
         }
     };
-    let what = if is_set(what) {
+    Ok(cx.act(continuous::effect(
+        what,
+        vec![kir::Change::AddKeywords { keywords }],
+        until,
+    )))
+}
+
+fn object_recipient(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
+    Ok(if is_set(what) {
         lower_board_set(what, cx.context)?
     } else if is_this_creature(what) {
         SetExpr::source()
@@ -83,10 +93,5 @@ pub(super) fn lower(
         SetExpr::target(slot)
     } else {
         SetExpr::target(bind_creature_target(cx.program, cx.slots, what)?)
-    };
-    Ok(cx.act(continuous::effect(
-        what,
-        vec![kir::Change::AddKeywords { keywords }],
-        until,
-    )))
+    })
 }

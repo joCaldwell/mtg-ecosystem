@@ -322,8 +322,10 @@ impl<'a> Paths<'a> {
             _ => (consumer, field),
         };
         // CR 608.2c, 611.2c: a tap status change of the set an earlier
-        // pump selected ("Creatures you control get +1/+1 until end of
-        // turn. Untap them."): the set the effect captured.
+        // pump or control change selected ("Creatures you control get
+        // +1/+1 until end of turn. Untap them."; "Gain control of all
+        // artifacts your opponents control until end of turn. Untap
+        // them."): the set the effect captured.
         if result.role == StepResultRole::Selection {
             // The selection is the producer's own operand, under its step.
             let Some((producer, _)) = result.step.rsplit_once('/') else {
@@ -334,7 +336,7 @@ impl<'a> Paths<'a> {
                 (
                     Some(ast::Effect::Variant105(_)),
                     "what",
-                    Some(ast::Effect::Pump(_))
+                    Some(ast::Effect::Pump(_) | ast::Effect::GainControl(_))
                 )
             ) && self.object(path).and_then(recorded_mention) == Some(true)
                 && ordered(producer, consumer);
