@@ -23,6 +23,7 @@ const GUARD_GOMAZOA: &str = record!("7c565975-aebc-4599-ac32-5594c718e2cb");
 const GALADHRIM_AMBUSH: &str = record!("3b22d21f-e19a-40df-840b-a2b7f11f79c2");
 const VODALIAN_ZOMBIE: &str = record!("58e4f299-bb32-4727-8498-a364166adc38");
 const KING_TCHALLA: &str = record!("fe00278d-4385-4e3f-919c-12a794fd86f5");
+const JACE_BELEREN: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -57,6 +58,7 @@ fn seated(seats: u8, cards: &[(&str, u8, Zone)]) -> Game {
         GALADHRIM_AMBUSH,
         VODALIAN_ZOMBIE,
         KING_TCHALLA,
+        JACE_BELEREN,
     ] {
         catalog.definitions.push(lowered(raw));
     }
@@ -619,4 +621,102 @@ fn replacement_prevention_departed_holder_prefix_survives_concession() {
     );
     assert_eq!(life(&g, P2), 40.into());
     checked(&g);
+}
+
+fn loyalty(g: &Game, id: u32) -> Quantity {
+    g.current(object(g, id)).unwrap().loyalty_counters.clone()
+}
+
+/// CR 115.4, 615.7: "any target" admits a planeswalker, and the shield the
+/// spell creates is on that planeswalker. Two Bears attack Jace Beleren
+/// (loyalty 3) for 4; Jace's controller orders the two applicable events,
+/// the shield prevents 3 of them and is used up, and Jace loses 1 loyalty
+/// (CR 120.3c). The live shield survives restore before combat.
+#[test]
+fn replacement_prevention_shield_on_a_planeswalker_is_created_and_used_up() {
+    let mut g = game(&[
+        ("Shieldmate's Blessing", 0, hand(P0)),
+        ("Plains", 0, bf()),
+        ("Grizzly Bears", 0, bf()),
+        ("Grizzly Bears", 0, bf()),
+        ("Jace Beleren", 1, bf()),
+    ]);
+    let jace = object(&g, 4);
+    cast(&mut g, 0, vec![TargetEntity::Object { object: jace }]);
+    let [effect] = g.state.rules.effects.as_slice() else {
+        panic!("the shield on Jace is created")
+    };
+    assert!(matches!(&effect.kind,
+        ResolvedEffectKind::PreventDamage { to: Some(TargetEntity::Object { object }), remaining: Some(r), .. }
+            if *object == jace && *r == 3.into()));
+    let mut choices = 0;
+    for _ in 0..80 {
+        let r = Driver::request(&mut g, u64::MAX);
+        let answer = match &r.reason {
+            Reason::Attackers => {
+                let Shape::Pick { slots, .. } = &r.shape else {
+                    panic!("expected pick")
+                };
+                let target = r.index(&Candidate::Object { object: jace }).unwrap();
+                let attackers = [2, 3].map(|id| {
+                    r.index(&Candidate::Object {
+                        object: object(&g, id),
+                    })
+                    .unwrap()
+                });
+                Answer::Pick {
+                    picks: slots
+                        .iter()
+                        .map(|s| match s.subject {
+                            Some(subject) if attackers.contains(&subject) => vec![target],
+                            _ => vec![],
+                        })
+                        .collect(),
+                }
+            }
+            Reason::Blockers => r.block(vec![]),
+            Reason::Replacement { .. } => {
+                assert_eq!(r.player, P1);
+                assert_eq!(r.candidates.len(), 2);
+                checked(&g);
+                choices += 1;
+                r.select(r.candidates[0].clone())
+            }
+            Reason::Priority if g.state.rules.turn.step == TurnStep::PostcombatMain => break,
+            Reason::Priority => mtg_witness::temporary::pass(&r),
+            other => panic!("combat {other:?}"),
+        };
+        g.respond(r.player, r.id, answer).unwrap();
+    }
+    assert_eq!(g.state.rules.turn.step, TurnStep::PostcombatMain);
+    assert_eq!(choices, 1);
+    assert_eq!(loyalty(&g, 4), 2.into());
+    assert_eq!(life(&g, P1), 40.into());
+    assert!(
+        g.state.rules.effects.is_empty(),
+        "the used-up shield is gone"
+    );
+    checked(&g);
+}
+
+/// CR 615.7: the creature recipient is unchanged. The shield on seat 1's
+/// blocking Bears prevents the attacker's 2 damage and keeps 1.
+#[test]
+fn replacement_prevention_shield_on_a_creature_prevents_combat_damage() {
+    let mut g = game(&[
+        ("Shieldmate's Blessing", 0, hand(P0)),
+        ("Plains", 0, bf()),
+        ("Grizzly Bears", 0, bf()),
+        ("Grizzly Bears", 1, bf()),
+    ]);
+    let blocker = object(&g, 3);
+    cast(&mut g, 0, vec![TargetEntity::Object { object: blocker }]);
+    combat(&mut g, &[2], &[(3, 2)], no_choice);
+    assert_eq!(damage(&g, 3), Quantity::zero());
+    assert_eq!(zone(&g, 2), Zone::Graveyard { owner: P0 });
+    let [effect] = g.state.rules.effects.as_slice() else {
+        panic!("shield remains")
+    };
+    assert!(matches!(&effect.kind,
+        ResolvedEffectKind::PreventDamage { remaining: Some(r), .. } if *r == 1.into()));
 }
