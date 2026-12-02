@@ -2358,6 +2358,13 @@ export type Scope =
     }
   | {
       filter: Pred;
+      /**
+       * CR 611.3a, 613.1: the variable bound to each object a static
+       * continuous effect applies to while its changes are read
+       * (`Ref::BoundVar`), as in "its mana value". Only a static
+       * `Continuous` effect's `affects` binds one.
+       */
+      member?: number | null;
       scope: "matching";
     }
   | {
