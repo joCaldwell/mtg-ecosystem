@@ -6,7 +6,7 @@
 //! resolved board is checked for state validity, a snapshot round trip and
 //! journal recovery.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{PlayerExpr, Ref, Verb};
+use mtg_contracts::kir::{EventPlayerRole, PlayerExpr, Ref, Verb};
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -33,6 +33,17 @@ const SLAUGHTER_SPECIALIST: &str = record!("ab431f93-73bb-49d9-9321-a0712f096ed7
 /// "When ~ enters, each player sacrifices half the non-God creatures they
 /// control of their choice, rounded down."
 const ZODIARK: &str = record!("f1190fb9-72a2-48f8-bc2d-61240f1e9119");
+
+/// "Whenever Varchild deals combat damage to a player, that player creates
+/// that many 1/1 red Survivor creature tokens."
+const VARCHILD: &str = record!("26ae37ab-91f8-4113-beb0-1154f9b62d28");
+/// "Whenever a player casts their first spell each turn, they create a
+/// Treasure token."
+const PAIN_DISTRIBUTOR: &str = record!("435df16b-3dd4-446e-a643-f9478aaa47c0");
+/// "Whenever a player casts a noncreature spell, counter that spell. That
+/// player creates X 1/1 white and blue Bird creature tokens with flying,
+/// where X is the spell's mana value."
+const DOVESCAPE: &str = record!("d9f4af37-c85e-44ab-9fea-3c67e2f3cf27");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -141,6 +152,91 @@ fn creates_for_event_objects_controller(definition: &Definition) -> bool {
 fn the_controller_of_the_event_object_creates_the_token() {
     for raw in [SEED_THE_LAND, GENESIS_CHAMBER] {
         assert!(creates_for_event_objects_controller(&lowered(raw)));
+    }
+}
+
+/// Whether a trigger creates tokens for the event's player in `role`
+/// (CR 603.2).
+fn creates_for_event_player(definition: &Definition, role: EventPlayerRole) -> bool {
+    super::has_verb(definition, |verb| {
+        matches!(
+            verb,
+            Verb::CreateTokens { controller, .. } if *controller == PlayerExpr::event(role)
+        )
+    })
+}
+
+/// "That player" or "they" is the player the trigger's event names: the
+/// damaged player or the caster.
+#[test]
+fn the_events_player_creates_the_token() {
+    for (raw, role) in [
+        (VARCHILD, EventPlayerRole::DamagedPlayer),
+        (PAIN_DISTRIBUTOR, EventPlayerRole::Caster),
+        (DOVESCAPE, EventPlayerRole::Caster),
+    ] {
+        assert!(creates_for_event_player(&lowered(raw), role), "{role:?}");
+    }
+}
+
+/// Varchild, controlled by seat 0, deals 3 combat damage to seat 1:
+/// seat 1, the damaged player, creates exactly that many Survivors
+/// (CR 510.2, 603.2).
+#[test]
+fn varchild_gives_survivors_to_the_damaged_player() {
+    for quantum in [1, u64::MAX] {
+        let mut g = game(&[VARCHILD], &[("Varchild, Betrayer of Kjeldor", 0, false)]);
+        let varchild = Driver::object(&g, 0);
+        let mut attacked = false;
+        for _ in 0..60 {
+            let d = Driver::request(&mut g, quantum);
+            if g.state.rules.turn.step == TurnStep::PostcombatMain && g.state.rules.stack.is_empty()
+            {
+                break;
+            }
+            let answer = match d.reason {
+                Reason::Attackers if !attacked => {
+                    attacked = true;
+                    d.attack(vec![(varchild, P1)])
+                }
+                Reason::Attackers => d.attack(vec![]),
+                Reason::Blockers => d.block(vec![]),
+                Reason::Priority => mtg_witness::temporary::pass(&d),
+                ref reason => panic!("unexpected decision {reason:?}"),
+            };
+            g.respond(d.player, d.id, answer).unwrap();
+        }
+        assert!(attacked);
+        assert_eq!(g.state.rules.turn.step, TurnStep::PostcombatMain);
+        assert_eq!(tokens(&g, P1, "Survivor Token"), 3);
+        assert_eq!(tokens(&g, P0, "Survivor Token"), 0);
+        checked(&g);
+    }
+}
+
+/// Pain Distributor, controlled by seat 0: seat 1 casts its first spell of
+/// the turn, Lightning Bolt, and seat 1, the caster, creates the Treasure.
+#[test]
+fn pain_distributor_gives_the_treasure_to_the_caster() {
+    for quantum in [1, u64::MAX] {
+        let mut g = game(
+            &[PAIN_DISTRIBUTOR],
+            &[
+                ("Pain Distributor", 0, false),
+                ("Lightning Bolt", 1, true),
+                ("Mountain", 1, false),
+            ],
+        );
+        Driver::pass(&mut g);
+        Driver::cast(&mut g, CardId(1));
+        let d = Driver::request(&mut g, u64::MAX);
+        assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
+        let answer = d.pick_one(&Candidate::Player { player: P0 }).unwrap();
+        g.respond(d.player, d.id, answer).unwrap();
+        Driver::pay(&mut g, &[2]);
+        resolve(&mut g, quantum);
+        assert_eq!(tokens(&g, P1, "Treasure Token"), 1);
+        assert_eq!(tokens(&g, P0, "Treasure Token"), 0);
     }
 }
 
