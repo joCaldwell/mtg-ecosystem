@@ -31,7 +31,7 @@ impl RulesTxn {
                 self.propose_evaluated_damage(task, facts, controller, recipients, amount, block)
             }
             (Distribution::EachSimultaneous, Evaluated::Counters { on, counter, .. }) => {
-                let recipients = self.counter_recipients(&task, on, counter)?;
+                let recipients = self.counter_recipients(&task, on)?;
                 if amount == Quantity::zero() || recipients.is_empty() {
                     return self.complete_evaluated(&task, Some(performed), [empty]);
                 }
@@ -526,7 +526,6 @@ impl RulesTxn {
         &self,
         task: &Task,
         on: &SetExpr,
-        counter: &kir::CounterKind,
     ) -> Result<Vec<ObjectId>, String> {
         let Resolved::Present(objects) = self.evaluated_objects(task, on)? else {
             return Ok(vec![]);
@@ -534,7 +533,7 @@ impl RulesTxn {
         let mut out = Vec::new();
         for object in objects {
             if self.current(object).is_ok_and(|o| o.id == object)
-                && self.counter_recipient(object, counter)?
+                && self.counter_recipient(object)
                 && !out.contains(&object)
             {
                 out.push(object);

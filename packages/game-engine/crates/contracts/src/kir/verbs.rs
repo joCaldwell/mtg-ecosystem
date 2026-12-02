@@ -223,14 +223,6 @@ impl CounterKind {
             Self::Named { name } => plain_counter_name(name),
         }
     }
-    /// CR 122.1a-b: power/toughness and keyword counters act only on
-    /// creatures here; other kinds may sit on any permanent.
-    pub fn needs_creature(&self) -> bool {
-        matches!(
-            self,
-            Self::PlusOnePlusOne | Self::MinusOneMinusOne | Self::Keyword { .. }
-        )
-    }
 }
 
 /// Player counters for poison and energy (CR 107.14, 122.1f, 704.5c).

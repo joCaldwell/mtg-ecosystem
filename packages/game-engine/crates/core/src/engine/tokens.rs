@@ -179,6 +179,8 @@ fn token_definition(source: &Definition, id: CardId, token: &CreatureToken) -> D
     d
 }
 impl RulesTxn {
+    /// CR 701.36a: populate copies a creature token its player controls,
+    /// the only token copy the engine creates.
     pub(in crate::engine) fn is_controlled_creature_token(
         &self,
         player: PlayerId,
@@ -572,6 +574,7 @@ impl RulesTxn {
                             .tokens
                             .get(&original.card)
                             .ok_or("snapshot copied token has no original")?;
+                        // CR 701.36a: the populated original was a creature.
                         if original.card.0 >= id.0
                             || original.face != CardFace::Front
                             || original.incarnation != u32::from(prior.is_copy())
@@ -685,8 +688,7 @@ impl RulesTxn {
             // CR 122.1a, 122.2: counters remain on a permanent after a
             // layer-4 animation ends. Replay proves the original placement.
             if o.plus_one_counters.is_negative()
-                || (o.plus_one_counters > Quantity::zero()
-                    && (o.zone != Zone::Battlefield || !self.object_creature_possible(o.id)?))
+                || (o.plus_one_counters > Quantity::zero() && o.zone != Zone::Battlefield)
             {
                 return Err("snapshot counter invariant".into());
             }
@@ -700,13 +702,6 @@ impl RulesTxn {
                     o.zone != Zone::Battlefield
                         || !self.state.rules.timestamps.contains(stack.timestamp)
                 })
-                || (o
-                    .counters
-                    .iter()
-                    .any(|stack| stack.kind == mtg_contracts::kir::CounterKind::MinusOneMinusOne)
-                    && !self.historical_creature_possible(
-                        &self.copiable_definition(o.id)?.characteristics,
-                    ))
             {
                 return Err("snapshot counter invariant".into());
             }
