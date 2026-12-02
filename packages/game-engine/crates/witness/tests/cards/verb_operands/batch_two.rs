@@ -152,16 +152,9 @@ fn color_cardinality_is_shared_by_move_and_sacrifice() {
     }
 }
 
-/// Villainous Wrath's subject-relative count feeds its life loss. Chaotic
-/// Backlash's "permanents they control" has an ambiguous "they", which the
-/// block account declines.
+/// Villainous Wrath's subject-relative count feeds its life loss.
 #[test]
 fn subject_relative_counts_feed_life_loss() {
-    rejects(
-        frozen!("be6cb3e6-7492-4e30-83a9-9bc413e50cdc"),
-        "account",
-        "account:player:that-player:ambiguous",
-    );
     let mut game = Game::new(
         scenario(&[frozen!("1c7c1867-20cb-4035-bb2a-42760edf0a55")])
             .permanent_or_hand("Villainous Wrath", 0, 0, true)
@@ -184,15 +177,80 @@ fn subject_relative_counts_feed_life_loss() {
     assert_eq!(game.state.rules.players[1].life, 37.into());
 }
 
-/// Coerced Confession's "put into their graveyard this way" relates the
-/// milled cards to an owner "their", which the block account declines.
+/// CR 608.2c: Chaotic Backlash's "permanents they control" names the target
+/// player. Its white Soul's Attendant and blue Storm Crow count; its green
+/// Grizzly Bears and the caster's own Storm Crow don't: 2 × 2 damage.
 #[test]
-fn a_mill_destination_read_rejects_its_their_graveyard_owner() {
-    rejects(
-        frozen!("49b84c50-ca0a-4947-8225-ae41aa08e1f1"),
-        "account",
-        "account:relation:owner=their",
-    );
+fn chaotic_backlash_counts_the_target_players_permanents() {
+    for quantum in [1, u64::MAX] {
+        let mut game = Game::new(
+            scenario(&[frozen!("be6cb3e6-7492-4e30-83a9-9bc413e50cdc")])
+                .permanent_or_hand("Chaotic Backlash", 0, 0, true)
+                .permanent_or_hand("Soul's Attendant", 1, 1, false)
+                .permanent_or_hand("Storm Crow", 1, 1, false)
+                .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                .permanent_or_hand("Storm Crow", 0, 0, false)
+                .permanent_or_hand("Mountain", 0, 0, false)
+                .permanent_or_hand("Mountain", 0, 0, false)
+                .permanent_or_hand("Mountain", 0, 0, false)
+                .permanent_or_hand("Mountain", 0, 0, false)
+                .permanent_or_hand("Mountain", 0, 0, false)
+                .prepare(),
+        );
+        Driver::cast(&mut game, CardId(0));
+        pick_player(&mut game, PlayerId(1));
+        Driver::pay(&mut game, &[5, 6, 7, 8, 9]);
+        resolve_at(&mut game, quantum);
+        assert_eq!(game.state.rules.players[0].life, 40.into());
+        assert_eq!(game.state.rules.players[1].life, 36.into());
+    }
+}
+
+/// CR 608.2c: Coerced Confession's "put into their graveyard this way" is
+/// the target player's graveyard. Two of the four milled cards are
+/// creature cards, so the caster draws two.
+#[test]
+fn coerced_confession_counts_creatures_milled_into_the_targets_graveyard() {
+    for quantum in [1, u64::MAX] {
+        let mut game = Game::new(
+            scenario(&[frozen!("49b84c50-ca0a-4947-8225-ae41aa08e1f1")])
+                .permanent_or_hand("Coerced Confession", 0, 0, true)
+                .permanent_or_hand("Island", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                // Cards 6-9 are the top four of P1's library, 10 below them.
+                .library_card("Grizzly Bears", 1)
+                .library_card("Island", 1)
+                .library_card("Grizzly Bears", 1)
+                .library_card("Island", 1)
+                .library_card("Island", 1)
+                // Cards 11-13 are P0's library, top first.
+                .library_card("Island", 0)
+                .library_card("Island", 0)
+                .library_card("Island", 0)
+                .prepare(),
+        );
+        Driver::cast(&mut game, CardId(0));
+        // CR 601.2b: the hybrid {U/B} is announced before the target.
+        let hybrid = Driver::request(&mut game, 1);
+        assert_eq!(hybrid.reason, Reason::ManaCostChoices);
+        let blue = hybrid.pick_one(&hybrid.candidates[0]).unwrap();
+        game.respond(hybrid.player, hybrid.id, blue).unwrap();
+        pick_player(&mut game, PlayerId(1));
+        Driver::pay(&mut game, &[1, 2, 3, 4, 5]);
+        resolve_at(&mut game, quantum);
+        let zone = |card| game.zone(Driver::object(&game, card));
+        for card in 6..10 {
+            assert_eq!(zone(card), Some(Zone::Graveyard { owner: PlayerId(1) }));
+        }
+        assert_eq!(zone(10), Some(Zone::Library { owner: PlayerId(1) }));
+        for card in [11, 12] {
+            assert_eq!(zone(card), Some(Zone::Hand { owner: PlayerId(0) }));
+        }
+        assert_eq!(zone(13), Some(Zone::Library { owner: PlayerId(0) }));
+    }
 }
 
 #[test]
@@ -378,7 +436,7 @@ fn unproved_result_and_player_shapes_are_located() {
         (
             frozen!("90e46d04-9d53-4a24-aff0-f8c61e1db97d"),
             "account",
-            "account:player:that-player:ambiguous",
+            "account:ref:evaluated",
         ),
         (
             frozen!("b17ea905-0696-4e58-b564-557e87236e27"),

@@ -34,8 +34,13 @@ fn board_with(cards: &[&str], support: Option<&Definition>) -> Board {
 }
 
 fn resolve(game: &mut Game) {
+    resolve_at(game, 1);
+}
+
+/// Pass priority at `quantum` until the stack is empty, recovering there.
+fn resolve_at(game: &mut Game, quantum: u64) {
     for _ in 0..24 {
-        let request = Driver::request(game, 1);
+        let request = Driver::request(game, quantum);
         assert_eq!(request.reason, Reason::Priority);
         if game.state.rules.stack.is_empty() {
             game.validate_state().unwrap();
@@ -930,13 +935,13 @@ fn lane1_counter_target_rechecks_after_annihilation() {
     );
 }
 
-/// Tectonic Hazard's "each creature they control" has an ambiguous "they",
-/// which the block account declines.
+/// Tectonic Hazard's "each creature they control": "they" is each opponent
+/// in turn, a member the block account can't bind yet (CR 608.2c).
 #[test]
-fn lane1_relative_set_rejects_its_ambiguous_they() {
+fn lane1_relative_set_rejects_its_member_they() {
     crate::account_rejects(
         record!("9097243a-39fa-4e18-8316-c0e57699c783"),
-        "account:player:that-player:ambiguous",
+        "account:ref:evaluated",
     );
 }
 
@@ -1019,12 +1024,12 @@ fn lane1_defender_set_drives_life_loss_and_damage() {
 }
 
 /// End the Festivities' "each creature and planeswalker they control" has
-/// the same ambiguous "they" and rejects at the block account.
+/// the same member "they" and rejects at the block account.
 #[test]
-fn lane1_rejects_the_same_operand_at_its_ambiguous_they() {
+fn lane1_rejects_the_same_operand_at_its_member_they() {
     crate::account_rejects(
         record!("09618da4-6e2d-4047-96d7-0576c0754e7d"),
-        "account:player:that-player:ambiguous",
+        "account:ref:evaluated",
     );
 }
 
