@@ -34,7 +34,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "b8a25a67fd7935aaed9cbcef771a495f5b3ffb8893429e4e98f85cbd7c087b8a",
+    "68ee1df4734ebbde376c9a2b3f0b80fa7d38f172b3a9e4dd3b1406b6016336c4",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1034,6 +1034,102 @@ fn quantity_replacement_catalog() -> Catalog {
     catalog
 }
 
+fn suspended_attack_payment() -> Game {
+    use mtg_contracts::kir::{Scope, StaticEffect, StaticRule};
+
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let relic = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Darksteel Relic")
+        .unwrap();
+    relic.source_labels = None;
+    // Checked synthetic: a tapped-creature restriction proves that both the
+    // quote and the actual cost lock see the CR 508.1f state.
+    let mut filter = Pred::creatures();
+    filter.0.push(Atom::Tapped);
+    relic.static_abilities = vec![StaticAbility {
+        functioning_zone: FunctioningZone::Battlefield,
+        effect: StaticEffect::rule(StaticRule::AttackCost {
+            affects: Scope::Matching { filter },
+            defender: PlayerExpr::static_controller(),
+            mana: ManaCost {
+                generic: 1.into(),
+                colored: vec![],
+            },
+            multiplier: None,
+            planeswalkers: false,
+        }),
+    }];
+    relic.capabilities = relic.requirements();
+    let mut game = Game::new(
+        Board::new(catalog, "declaration-taps")
+            .step(TurnStep::BeginningCombat)
+            .seats(2)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Darksteel Relic", 1, 1, false)
+            .libraries("Plains", 2)
+            .prepare(),
+    );
+    let attacker = Driver::object(&game, 0);
+    let decision = loop {
+        let decision = Driver::request(&mut game, 1);
+        if decision.reason == Reason::Attackers {
+            break decision;
+        }
+        assert_eq!(decision.reason, Reason::Priority);
+        Driver::pass(&mut game);
+    };
+    let answer = decision.attack(vec![(attacker, PlayerId(1))]);
+    assert_eq!(
+        game.quote_attack_cost(decision.player, &answer)
+            .unwrap()
+            .generic,
+        1.into()
+    );
+    assert!(!game.current(attacker).unwrap().tapped);
+    game.respond(decision.player, decision.id, answer).unwrap();
+    let payment = Driver::request(&mut game, 1);
+    assert!(matches!(&payment.shape, Shape::Pay { cost, .. } if cost.generic == 1.into()));
+    assert!(game.current(attacker).unwrap().tapped);
+    game
+}
+
+#[test]
+fn attack_payment_restore_authenticates_declaration_taps() {
+    let game = suspended_attack_payment();
+    let raw = game.snapshot().unwrap();
+    let prepared = game.prepared.as_ref();
+    Game::restore(prepared.clone(), &raw).unwrap();
+
+    let forge = |replacement: Vec<ObjectId>| {
+        let mut forged: Value = serde_json::from_str(&raw).unwrap();
+        let taps = &mut forged["state"]["frame"]["payment"]["declaration_taps"];
+        assert_eq!(*taps, serde_json::json!([Driver::object(&game, 0)]));
+        *taps = serde_json::json!(replacement);
+        let mut forged: Snapshot = serde_json::from_value(forged).unwrap();
+        forged.state_sha256 = mtg_contracts::digest(&forged.state).unwrap();
+        canonical(&forged).unwrap()
+    };
+    let extra = forge(vec![Driver::object(&game, 1)]);
+    let Err(error) = Game::read_snapshot(prepared.clone(), &extra) else {
+        panic!("accepted a tap outside the attack declaration");
+    };
+    assert!(
+        error.contains("attack payment declaration taps invariant"),
+        "{error}"
+    );
+    let omitted = forge(vec![]);
+    let Err(error) = Game::restore(prepared.clone(), &omitted) else {
+        panic!("accepted a declaration with a missing tap");
+    };
+    assert!(
+        error.contains("not reachable from this scenario"),
+        "{error}"
+    );
+}
+
 fn suspended_activation_orders() -> Vec<Game> {
     let mut catalog = quantity_replacement_catalog();
     let ring = catalog
@@ -1974,6 +2070,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             restricted_mana_pool(),
             suspended_copy_targets(),
             suspended_repeated_mana(),
+            suspended_attack_payment(),
         ])
         .chain(suspended_replacement_order())
         .chain(suspended_activation_orders())

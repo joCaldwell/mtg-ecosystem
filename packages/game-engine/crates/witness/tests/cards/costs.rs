@@ -1652,7 +1652,8 @@ fn hour_of_reckoning_convokes_white_and_generic() {
     use mtg_sim::policy::{Policy, Strategy};
 
     const HOUR: &str = record!("3bc13640-03f8-4b19-b0a4-7e7cb5271c0c");
-    let mut setup = board(&[(HOUR, Some(Tiers::EXECUTES))])
+    const DRUM: &str = record!("bdeb440d-a714-40e8-9038-f651e6ae45fb");
+    let mut setup = board(&[(HOUR, Some(Tiers::EXECUTES)), (DRUM, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Hour of Reckoning", 0, 0, true)
         .permanent_or_hand("Leonin Snarecaster", 1, 1, false)
         .permanent_or_hand("Llanowar Elves", 0, 0, false)
@@ -1666,11 +1667,12 @@ fn hour_of_reckoning_convokes_white_and_generic() {
     let mut game = Game::new(
         setup
             .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Springleaf Drum", 0, 0, false)
             .libraries("Island", 2)
             .prepare(),
     );
     let elf = Driver::object(&game, 2);
-    Driver::action(&mut game, Action::ActivateMana { object: elf });
+    let drum = Driver::object(&game, 10);
     Driver::cast(&mut game, CardId(3));
     Driver::pay(&mut game, &[9]);
     settle(&mut game);
@@ -1678,6 +1680,25 @@ fn hour_of_reckoning_convokes_white_and_generic() {
     let catalog = game.prepared.clone();
     let mut strategy = Strategy::new(&catalog.catalog, Policy::Develop, [0; 4]);
     Driver::cast(&mut game, CardId(0));
+    let decision = Driver::request(&mut game, 1);
+    let source = decision
+        .index(&Candidate::Action {
+            action: Action::ActivateMana { object: drum },
+        })
+        .unwrap();
+    Driver::answer(
+        &mut game,
+        1,
+        Answer::Pay {
+            pay: PayAnswer::Activate { source },
+        },
+    );
+    Driver::pick_object(&mut game, elf);
+    let decision = Driver::request(&mut game, 1);
+    let answer = decision
+        .pick_one(&Candidate::Color { color: Color::G })
+        .unwrap();
+    Driver::answer(&mut game, 1, answer);
     for _ in 0..3 {
         let decision = Driver::request(&mut game, u64::MAX);
         let view = observation(&game, 0);
@@ -1686,6 +1707,9 @@ fn hour_of_reckoning_convokes_white_and_generic() {
             assert_eq!(slots[0].min, 3);
             assert_eq!(slots[0].allowed.len(), 3);
             assert_eq!(slots[1].allowed.len(), 6);
+            // CR 601.2h, 702.51a: the Elf already tapped for Drum in
+            // the mana window, so it can't pay for convoke as well.
+            assert!(decision.index(&Candidate::Object { object: elf }).is_none());
             let subject = slots[0].subject.unwrap();
             assert_eq!(
                 decision.candidate(subject).unwrap(),
