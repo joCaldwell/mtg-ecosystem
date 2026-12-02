@@ -7,11 +7,13 @@
 //! give <=6 live resolved effects (reviewed cap16). <=24 positive combat edges.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use crate::engine::layers::types::Layer4;
 use mtg_contracts::kir::{
     Allowance, Amount, Atom, Change, Cmp, CombatProhibitionScope, CombatRequirement, Cond,
     HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref, Scope, SetExpr,
     SpellCostChange, StaticRule, SubtypeFamily, SubtypeOp, Until, Verb, ZoneExpr,
 };
+use std::borrow::Cow;
 
 macro_rules! effect_id {
     ($name:ident,$ty:ty) => {
@@ -249,6 +251,10 @@ fn static_compare(left: &Quantity, cmp: Cmp, right: &Quantity) -> bool {
 /// resolved effect.
 type Stamp = (u64, Option<u8>);
 
+/// A static change in timestamp order: its source's timestamp, the source,
+/// the change and the member its scope binds (`Scope::member`).
+type StaticChange<'a, S> = (u64, S, &'a Change, Option<u32>);
+
 // CR 613.7m: simultaneous objects of different controllers go in APNAP
 // order. CR 613.7n puts an entrant's own static effect before a
 // simultaneous resolved setter on it. Conflicting same-controller statics
@@ -462,7 +468,7 @@ impl RulesTxn {
     ) -> Result<bool, String> {
         match scope {
             Scope::Source => Ok(source.id == target && self.current(target).is_ok()),
-            Scope::Matching { filter } => self.declaration_matches(filter, source, target),
+            Scope::Matching { filter, .. } => self.declaration_matches(filter, source, target),
             Scope::Attachment { filter, .. } => Ok(source.attached_to
                 == Some(AttachmentHost::Object(target))
                 && self.declaration_matches(filter, source, target)?),
@@ -506,7 +512,7 @@ impl RulesTxn {
         }
         match scope {
             Scope::Source => source.id == target.id,
-            Scope::Matching { filter } => {
+            Scope::Matching { filter, .. } => {
                 self.static_predicate(filter, source, target, characteristics, controller)
             }
             Scope::Attachment { filter, .. } => {
@@ -530,7 +536,14 @@ impl RulesTxn {
     }
 
     /// A failed layer read is an error, never a smaller count.
-    pub(super) fn static_count(&self, source: &Object, set: &SetExpr) -> Result<usize, String> {
+    /// `types` is the in-progress layer-4 state a layer-4 gate reads (CR
+    /// 613.8a); `None` reads each object's layer-4 result.
+    pub(super) fn static_count(
+        &self,
+        source: &Object,
+        set: &SetExpr,
+        types: Option<&Layer4>,
+    ) -> Result<usize, String> {
         Ok(match set {
             SetExpr::One {
                 object: Ref::Source,
@@ -560,7 +573,10 @@ impl RulesTxn {
                         && (!matches!(target.zone, Zone::Graveyard { .. })
                             || !self.state.rules.tokens.contains_key(&target.id.card))
                     {
-                        let characteristics = self.structural_characteristics(target.id)?;
+                        let characteristics = match types {
+                            Some(state) => Cow::Borrowed(self.layer4_facts(state, target.id)?),
+                            None => self.structural_characteristics(target.id)?,
+                        };
                         count += usize::from(self.static_predicate(
                             filter,
                             source,
@@ -580,6 +596,7 @@ impl RulesTxn {
         &self,
         source: &Object,
         amount: &Amount,
+        types: Option<&Layer4>,
     ) -> Result<Option<Quantity>, String> {
         Ok(match amount {
             Amount::Fixed { value } => Some(value.clone()),
@@ -587,7 +604,7 @@ impl RulesTxn {
                 query,
                 history_query::HistoryContext::for_controller(source.controller),
             )?),
-            Amount::Count { set } => Some((self.static_count(source, set)? as i64).into()),
+            Amount::Count { set } => Some((self.static_count(source, set, types)? as i64).into()),
             // CR 122.1: counters of one kind on the source; a count of all
             // kinds is rejected at validation (`kir::statics`).
             Amount::CountersOn {
@@ -633,7 +650,7 @@ impl RulesTxn {
                 set,
                 stat: stat @ (Stat::Power | Stat::Toughness),
             } => (set, *stat, true),
-            _ => return self.static_amount(source, amount),
+            _ => return self.static_amount(source, amount, None),
         };
         let mut result = Quantity::zero();
         for (id, _) in self.characteristic_set(source, set)? {
@@ -735,7 +752,13 @@ impl RulesTxn {
         source: &Object,
         condition: &Cond,
     ) -> Result<bool, String> {
-        self.evaluate_condition(&CondCtx::Static { source }, condition)
+        self.evaluate_condition(
+            &CondCtx::Static {
+                source,
+                types: None,
+            },
+            condition,
+        )
     }
 
     /// The battlefield statics that exist after ability removal (CR 305.7,
@@ -827,11 +850,11 @@ impl RulesTxn {
         target: ObjectId,
         layer: Layer,
         sources: Option<&'a [CardId]>,
-    ) -> Result<Vec<(u64, ObjectId, &'a Change)>, String> {
+    ) -> Result<Vec<StaticChange<'a, ObjectId>>, String> {
         Ok(self
-            .static_changes_keyed(target, layer, sources)?
+            .static_changes_bound(target, layer, sources)?
             .into_iter()
-            .map(|(time, key, change)| (time, key.source, change))
+            .map(|(time, key, change, member)| (time, key.source, change, member))
             .collect())
     }
 
@@ -842,6 +865,21 @@ impl RulesTxn {
         layer: Layer,
         sources: Option<&'a [CardId]>,
     ) -> Result<Vec<(u64, ability_layers::StaticKey, &'a Change)>, String> {
+        Ok(self
+            .static_changes_bound(target, layer, sources)?
+            .into_iter()
+            .map(|(time, key, change, _)| (time, key, change))
+            .collect())
+    }
+
+    /// Each matching change with the variable its static binds to the
+    /// recipient while the change is read (CR 611.3a, `Scope::member`).
+    fn static_changes_bound<'a>(
+        &'a self,
+        target: ObjectId,
+        layer: Layer,
+        sources: Option<&'a [CardId]>,
+    ) -> Result<Vec<StaticChange<'a, ability_layers::StaticKey>>, String> {
         let Ok(target) = self.current(target) else {
             return Ok(Vec::new());
         };
@@ -898,15 +936,17 @@ impl RulesTxn {
                 }
             };
             if member {
-                matching.extend(
-                    changes
-                        .iter()
-                        .filter(|c| c.layer() == layer)
-                        .map(|change| (source.keyword_timestamp.unwrap_or(0), key, change)),
-                );
+                matching.extend(changes.iter().filter(|c| c.layer() == layer).map(|change| {
+                    (
+                        source.keyword_timestamp.unwrap_or(0),
+                        key,
+                        change,
+                        affects.member(),
+                    )
+                }));
             }
         }
-        matching.sort_by_key(|(timestamp, key, _)| (*timestamp, self.source_rank(key.source)));
+        matching.sort_by_key(|(timestamp, key, _, _)| (*timestamp, self.source_rank(key.source)));
         Ok(matching)
     }
 
@@ -1164,7 +1204,7 @@ impl RulesTxn {
         let statics = self.static_changes_by_source(object, Layer::Color, sources)?;
         let colors = statics
             .into_iter()
-            .filter_map(|(time, source, change)| match change {
+            .filter_map(|(time, source, change, _)| match change {
                 Change::SetColors { colors } => {
                     Some(((time, Some(self.source_rank(source))), colors))
                 }
@@ -1212,16 +1252,38 @@ impl RulesTxn {
             }
             for (amount, stat) in [(power, &mut c.power), (toughness, &mut c.toughness)] {
                 if let (Some(amount), Some(stat)) = (amount, stat.as_mut()) {
-                    *stat = self.characteristic_amount(source, amount)?;
+                    *stat = self.characteristic_amount(source, amount, None)?;
                 }
             }
         }
         Ok(())
     }
 
-    fn characteristic_amount(&self, source: &Object, amount: &Amount) -> Result<Quantity, String> {
+    /// `recipient` is the object a static's member is bound to while its
+    /// change applies (CR 611.3a), with that member's variable.
+    fn characteristic_amount(
+        &self,
+        source: &Object,
+        amount: &Amount,
+        recipient: Option<(u32, ObjectId)>,
+    ) -> Result<Quantity, String> {
         Ok(match amount {
             Amount::Fixed { value } => value.clone(),
+            // CR 202.3, 707.2, 708.2: mana value is a copiable value, read
+            // from the recipient's copiable values (its face-down values
+            // while face down; for a split card, both halves'). No KIR
+            // change is a layer-1 copy effect (`Change::layer`), so no copy
+            // effect changes it.
+            Amount::StatOf {
+                object: Ref::BoundVar { id },
+                stat: mtg_contracts::kir::Stat::ManaValue,
+            } => {
+                let (_, object) = recipient
+                    .filter(|(member, _)| member == id)
+                    .ok_or("static member read without its recipient")?;
+                self.copiable_characteristics(self.current(object)?)?
+                    .printed_mana_value()
+            }
             Amount::History { query } if query.command_zone_casts() => self.read_history(
                 query,
                 history_query::HistoryContext::for_controller(source.controller),
@@ -1231,14 +1293,14 @@ impl RulesTxn {
                 Quantity::from(i64::try_from(count).map_err(|_| "CDA count exceeds object limit")?)
             }
             Amount::Times { factor, of } => {
-                let mut value = self.characteristic_amount(source, of)?;
+                let mut value = self.characteristic_amount(source, of, recipient)?;
                 value.multiply(factor);
                 value
             }
             Amount::Sum { terms } => {
                 let mut sum = Quantity::zero();
                 for term in terms {
-                    sum.add(&self.characteristic_amount(source, term)?);
+                    sum.add(&self.characteristic_amount(source, term, recipient)?);
                 }
                 sum
             }
@@ -1362,29 +1424,37 @@ impl RulesTxn {
             let statics =
                 self.static_changes_by_source(object, Layer::PowerToughnessSet, sources)?;
             // CR 613.4b: a setter can leave either characteristic alone.
-            // Neither supported kind reads a layer-7 result (CR 613.8a).
-            let base = |power_stat| {
-                let fixed = statics.iter().filter_map(|(time, source, change)| {
+            // A setter is fixed or reads its recipient's mana value (CR
+            // 611.3a), so none reads a layer-7 result (CR 613.8a).
+            let base = |power_stat| -> Result<Option<Quantity>, String> {
+                let mut setters = Vec::new();
+                for (time, source, change, member) in &statics {
                     let Change::SetPowerToughness { power, toughness } = change else {
-                        return None;
+                        continue;
                     };
-                    Some((
-                        (*time, Some(self.source_rank(*source))),
-                        if power_stat { power } else { toughness }
-                            .as_ref()?
-                            .as_fixed()?,
-                    ))
-                });
+                    let Some(amount) = (if power_stat { power } else { toughness }) else {
+                        continue;
+                    };
+                    let value = match amount.as_fixed() {
+                        Some(value) => value.clone(),
+                        None => self.characteristic_amount(
+                            self.current(*source)?,
+                            amount,
+                            member.map(|member| (member, object)),
+                        )?,
+                    };
+                    setters.push(((*time, Some(self.source_rank(*source))), value));
+                }
                 let resolved = self.resolved_changes(object).filter_map(|(time, change)| {
                     let ResolvedChange::SetPowerToughness { power, toughness } = change else {
                         return None;
                     };
                     Some((
                         (time, None),
-                        if power_stat { power } else { toughness }.as_ref()?,
+                        if power_stat { power } else { toughness }.as_ref()?.clone(),
                     ))
                 });
-                latest_setter(fixed.chain(resolved)).map(|value| value.cloned())
+                latest_setter(setters.into_iter().chain(resolved))
             };
             if let Some(power) = base(true)? {
                 c.power = Some(power);
@@ -1405,7 +1475,7 @@ impl RulesTxn {
                 t.subtract(&minus);
             }
         }
-        for (_, source, change) in
+        for (_, source, change, member) in
             self.static_changes_by_source(object, Layer::PowerToughnessModify, sources)?
         {
             if let Change::PowerToughness { power, toughness } = change {
@@ -1416,7 +1486,11 @@ impl RulesTxn {
                 let source = self.current(source)?;
                 let delta = |amount: &Amount| match amount.as_fixed() {
                     Some(value) => Ok(value.clone()),
-                    None => self.characteristic_amount(source, amount),
+                    None => self.characteristic_amount(
+                        source,
+                        amount,
+                        member.map(|member| (member, object)),
+                    ),
                 };
                 c.power.as_mut().ok_or("static power")?.add(&delta(power)?);
                 c.toughness

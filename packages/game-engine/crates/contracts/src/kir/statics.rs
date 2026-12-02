@@ -9,13 +9,16 @@ pub enum Scope {
     Source,
     Matching {
         filter: Pred,
+        /// CR 611.3a, 613.1: the variable bound to each object a static
+        /// continuous effect applies to while its changes are read
+        /// (`Ref::BoundVar`), as in "its mana value". Only a static
+        /// `Continuous` effect's `affects` binds one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        member: Option<u32>,
     },
     /// The supported attachment modifiers retain their exact recipient
     /// relationship. General attached-to references are independently gated.
-    Attachment {
-        kind: AttachmentKind,
-        filter: Pred,
-    },
+    Attachment { kind: AttachmentKind, filter: Pred },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -475,10 +478,65 @@ impl PlayerExpr {
 }
 
 impl Scope {
+    /// The objects matching `filter`, binding no member.
+    pub fn matching(filter: Pred) -> Self {
+        Self::Matching {
+            filter,
+            member: None,
+        }
+    }
+
     pub fn filter(&self) -> Option<&Pred> {
         match self {
             Self::Source => None,
-            Self::Matching { filter } | Self::Attachment { filter, .. } => Some(filter),
+            Self::Matching { filter, .. } | Self::Attachment { filter, .. } => Some(filter),
+        }
+    }
+
+    /// The variable this scope binds to each affected object.
+    pub fn member(&self) -> Option<u32> {
+        match self {
+            Self::Matching { member, .. } => *member,
+            Self::Source | Self::Attachment { .. } => None,
+        }
+    }
+}
+
+impl DamageEvent {
+    fn scopes(&self) -> impl Iterator<Item = &Scope> {
+        let recipients = self.to.as_ref().and_then(|to| to.permanents.as_ref());
+        [self.by.as_ref(), recipients, self.involving.as_ref()]
+            .into_iter()
+            .flatten()
+    }
+}
+
+impl StaticRule {
+    /// Every scope the rule names. A rule binds no member (CR 611.3a reads
+    /// a member only while a continuous effect's changes apply), so the
+    /// checker rejects one here; this match is exhaustive so a new scope
+    /// holder can't escape that check.
+    fn scopes(&self) -> Vec<&Scope> {
+        match self {
+            Self::Combat { affects, .. }
+            | Self::CantBeCountered { affects }
+            | Self::SpellCost { affects, .. }
+            | Self::PlayPermission { affects, .. }
+            | Self::CastAsThoughFlash { affects, .. }
+            | Self::Block { affects, .. }
+            | Self::AttackRestriction { affects, .. }
+            | Self::AttackCost { affects, .. } => vec![affects],
+            Self::Replacement { effect } => match effect {
+                ReplacementRule::Move { affects, .. } => vec![affects],
+                ReplacementRule::Damage { .. } | ReplacementRule::Destruction { .. } => vec![],
+            },
+            Self::PreventDamage { event, .. }
+            | Self::ModifyDamage { event, .. }
+            | Self::DamageCantBePrevented { event } => event.scopes().collect(),
+            Self::RestrictStackActions
+            | Self::MaximumHandSize { .. }
+            | Self::AdditionalLandPlays { .. }
+            | Self::ModifyQuantity { .. } => vec![],
         }
     }
 }
@@ -529,7 +587,11 @@ impl StaticEffect {
                 Capability::GrantedManaAbilitiesV1
             }
             Self::Continuous {
-                affects: Scope::Matching { filter },
+                affects:
+                    Scope::Matching {
+                        filter,
+                        member: None,
+                    },
                 changes,
                 condition: None,
             } if matches!(kind, CardKind::Creature | CardKind::Enchantment)
@@ -1076,6 +1138,69 @@ fn layer_free_condition(condition: &Cond) -> bool {
     }
 }
 
+/// CR 613.1, 613.8a: a gate on a layer-4 effect that counts battlefield
+/// permanents ("as long as you control five or more enchantments"). The
+/// engine reads it against the in-progress layer-4 state, so an effect that
+/// changes what it counts is a dependency. Its counts may read only what is
+/// settled by layer 4: card types, subtypes, supertypes, token status and a
+/// bound controller (layer 2). `Ok(false)` is not a gate; a count reading a
+/// later layer (color, abilities, P/T) is rejected.
+fn layer4_gate(condition: &Cond) -> Result<bool, String> {
+    fn counted(atom: &Atom) -> bool {
+        match atom {
+            Atom::Type { .. }
+            | Atom::NotType { .. }
+            | Atom::AnyType { .. }
+            | Atom::Subtype { .. }
+            | Atom::NotSubtype { .. }
+            | Atom::Legendary
+            | Atom::NotLegendary
+            | Atom::Basic
+            | Atom::NotBasic
+            | Atom::Token
+            | Atom::NotToken => true,
+            Atom::ControlledBy { player } => player_is_bound(player),
+            _ => false,
+        }
+    }
+    Ok(match condition {
+        Cond::Compare { left, right, .. } => {
+            let mut counts = false;
+            for amount in [left, right] {
+                match amount {
+                    Amount::Fixed { .. } => {}
+                    Amount::Count {
+                        set:
+                            SetExpr::Matching {
+                                zone: ZoneExpr::Battlefield,
+                                filter,
+                            },
+                    } => {
+                        if !filter.0.iter().all(counted) {
+                            return Err("cell:static:condition:higher_layer_read".into());
+                        }
+                        counts = true;
+                    }
+                    _ => return Ok(false),
+                }
+            }
+            counts
+        }
+        Cond::Not { condition } => layer4_gate(condition)?,
+        // At least one part counts; the others read nothing layered.
+        Cond::All { conditions } => {
+            let (mut all, mut counts) = (true, false);
+            for c in conditions {
+                let gate = layer4_gate(c)?;
+                counts |= gate;
+                all &= gate || layer_free_condition(c);
+            }
+            all && counts
+        }
+        _ => false,
+    })
+}
+
 /// Scopes for type replacement and ability removal. The interpreter orders
 /// layer-4 effects by dependency (CR 613.8), so a filter may read card types
 /// and the noun of an Aura or Equipment; a filtered scope reaching other
@@ -1111,7 +1236,7 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
         // CR 305.7: Blood Moon's "nonbasic lands"; a removal reads layer 5.
         // An entering permanent's controller is not yet bound (CR 614.12),
         // so a scope that removes its abilities reads no control.
-        Scope::Matching { filter } => {
+        Scope::Matching { filter, .. } => {
             entry_stable(filter)
                 && (!changes.iter().any(|c| {
                     matches!(
@@ -1154,7 +1279,7 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
 fn creature_scope(scope: &Scope, kind: CardKind) -> bool {
     match scope {
         Scope::Source => kind == CardKind::Creature,
-        Scope::Matching { filter } | Scope::Attachment { filter, .. } => only_creatures(filter),
+        Scope::Matching { filter, .. } | Scope::Attachment { filter, .. } => only_creatures(filter),
     }
 }
 
@@ -1381,11 +1506,16 @@ impl crate::StaticAbility {
                     )
                 };
                 // CR 613.8: a layer-4 condition may read only what no layer
-                // changes (devotion reads mana costs and control).
+                // changes (devotion reads mana costs and control), or count
+                // permanents by what layer 4 itself settles (`layer4_gate`).
+                let gate = match condition {
+                    Some(c) if first_layer == Layer::Type && !removes => layer4_gate(c)?,
+                    _ => false,
+                };
                 let condition_ok = |c: &Cond| {
                     condition_supported(c)
                         && if first_layer <= Layer::Type {
-                            replaces
+                            gate || replaces
                                 && !removes
                                 && *affects == Scope::Source
                                 && layer_free_condition(c)
@@ -1414,6 +1544,34 @@ impl crate::StaticAbility {
                         }
                     )
                 });
+                // CR 611.3a, 613.1: "its mana value" reads each recipient as
+                // the change applies to it. Mana value is copiable (CR 202.3,
+                // 707.2, 708.2): only layer 1 changes it, and a layer-7 read
+                // sees the result of every layer-1 effect (CR 613.8a), so it
+                // depends on no other effect. Every other read of the member
+                // is rejected.
+                let member_read = |amount: &Amount| {
+                    affects.member().is_some_and(|id| {
+                        *amount
+                            == Amount::StatOf {
+                                object: Ref::BoundVar { id },
+                                stat: Stat::ManaValue,
+                            }
+                    })
+                };
+                if affects.member().is_some()
+                    && !changes.iter().any(|change| match change {
+                        Change::PowerToughness { power, toughness } => {
+                            member_read(power) || member_read(toughness)
+                        }
+                        Change::SetPowerToughness { power, toughness } => {
+                            [power, toughness].into_iter().flatten().any(member_read)
+                        }
+                        _ => false,
+                    })
+                {
+                    return invalid("member-unread");
+                }
                 for change in changes {
                     let supported = match change {
                         // CR 608.2h, 613.4c: an additive change is fixed or
@@ -1422,17 +1580,20 @@ impl crate::StaticAbility {
                         // so it never depends on a layer-7 result.
                         Change::PowerToughness { power, toughness } => {
                             creature_scope(affects, kind)
-                                && [power, toughness]
-                                    .into_iter()
-                                    .all(|n| n.as_fixed().is_some() || pt_modifier_amount(n))
+                                && [power, toughness].into_iter().all(|n| {
+                                    n.as_fixed().is_some()
+                                        || pt_modifier_amount(n)
+                                        || member_read(n)
+                                })
                         }
                         Change::SetPowerToughness {
                             power: Some(power),
                             toughness: Some(toughness),
                         } => {
                             (creature_scope(affects, kind) || animates)
-                                && power.as_fixed().is_some()
-                                && toughness.as_fixed().is_some()
+                                && [power, toughness]
+                                    .into_iter()
+                                    .all(|n| n.as_fixed().is_some() || member_read(n))
                         }
                         Change::SetPowerToughness { .. } => false,
                         Change::AddKeywords { keywords } => {
@@ -1618,6 +1779,13 @@ impl crate::StaticAbility {
                 }
                 if condition.as_ref().is_some_and(|c| !condition_supported(c)) {
                     return invalid("rule-condition");
+                }
+                // A member is bound only by a continuous effect's `affects`.
+                // The kernel rejects every resolving move replacement
+                // (`check::audit`, "resolving move replacement"), so a rule is
+                // the only other place a `Scope` can carry one.
+                if rule.scopes().iter().any(|s| s.member().is_some()) {
+                    return invalid("rule:member-unconsumed");
                 }
                 let on_stack = kind != CardKind::Land && self.functioning_zone == Stack;
                 let spell_scope = |s: &Scope| {

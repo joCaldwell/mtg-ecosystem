@@ -358,16 +358,14 @@ fn saga_without_chapters_does_not_advance_or_sacrifice() {
         panic!("missing Humility effect");
     };
     ability.effect = StaticEffect::Continuous {
-        affects: Scope::Matching {
-            filter: Pred(vec![
-                Atom::Type {
-                    kind: CardKind::Enchantment,
-                },
-                Atom::IsNot {
-                    object: Ref::Source,
-                },
-            ]),
-        },
+        affects: Scope::matching(Pred(vec![
+            Atom::Type {
+                kind: CardKind::Enchantment,
+            },
+            Atom::IsNot {
+                object: Ref::Source,
+            },
+        ])),
         changes: vec![Change::RemoveAllAbilities {
             except_own_grants: false,
         }],

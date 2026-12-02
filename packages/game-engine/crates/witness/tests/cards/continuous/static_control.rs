@@ -393,11 +393,9 @@ fn other_static_control_shapes_reject() {
         &|e| *parts(e).2 = Some(condition.clone()),
         // A scope other than the enchanted object.
         &|e| {
-            *parts(e).0 = Scope::Matching {
-                filter: Pred(vec![Atom::Type {
-                    kind: CardKind::Creature,
-                }]),
-            }
+            *parts(e).0 = Scope::matching(Pred(vec![Atom::Type {
+                kind: CardKind::Creature,
+            }]))
         },
         // A recipient filter beyond copiable types.
         &|e| {

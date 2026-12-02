@@ -238,7 +238,7 @@ impl RulesTxn {
                     if let Some(set) = per {
                         // CR 614.12: use the common prior occupancy, relative
                         // to the incoming permanent's controller.
-                        let matches = self.static_count(entrant, set)?;
+                        let matches = self.static_count(entrant, set, None)?;
                         count.multiply(&Quantity::from(
                             i64::try_from(matches)
                                 .map_err(|_| "entry count exceeds object limit")?,
