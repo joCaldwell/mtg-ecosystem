@@ -227,7 +227,7 @@ impl BoundCostTerm {
                     txn.current(id).is_ok_and(|object| {
                         object.present_on_battlefield()
                             && object.controller == self.player
-                            && !txn.tapped_for_costs(object)
+                            && !object.tapped
                     })
                 })
             } else {

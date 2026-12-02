@@ -820,6 +820,8 @@ impl RulesTxn {
                 self.declare_attacks(input.player, attacks)?;
             }
             Frame::Blockers { mut remaining } => {
+                // CR 509.1c-d: declaring blockers causes no tap. This path
+                // has no supported blocking cost or intervening mana window.
                 let input = self.rules_mut().pending.take().ok_or("missing blockers")?;
 
                 let blocks = input
@@ -1472,7 +1474,11 @@ impl RulesTxn {
         Ok(())
     }
     pub(super) fn finish_if_ended(&mut self) -> Result<bool, String> {
-        match self.live_players().as_slice() {
+        let live = self.live_players();
+        if live.len() <= 1 {
+            self.undo_declaration_taps()?;
+        }
+        match live.as_slice() {
             [] => {
                 self.rules_mut().pending = None;
                 self.rules_mut().frame = Frame::Draw;

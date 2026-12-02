@@ -795,7 +795,10 @@ impl RulesTxn {
             }
             EventFacts { attacks, .. } if !attacks.is_empty() => {
                 for (object, _, _) in attacks {
-                    if !before.current(*object)?.tapped && self.current(*object)?.tapped {
+                    // CR 508.1f: the declaration may have tapped this
+                    // object before its mana window. A distinct mana tap
+                    // of a vigilant attacker is already its own occurrence.
+                    if before.declaration_tap_recorded(*object) {
                         members.push(vec![Facet::TapStatus {
                             object: *object,
                             tapped: true,

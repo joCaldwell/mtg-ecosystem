@@ -2981,13 +2981,7 @@ impl RulesTxn {
                 }
             }
             ProposedEvent::DeclareAttackers { attacks } => {
-                let player = self.state.rules.active.ok_or("missing attacking player")?;
-                self.validate_attacks(player, attacks)?;
-                for (object, _, _) in attacks {
-                    if !self.has_keyword(*object, KeywordAbility::Vigilance)? {
-                        self.apply_occurrence(&ProposedEvent::Tap { object: *object })?;
-                    }
-                }
+                self.confirm_attack_declaration(attacks)?;
                 self.rules_mut().combat_declared = !attacks.is_empty();
                 let mut defenders: Vec<_> = attacks
                     .iter()
@@ -3002,7 +2996,12 @@ impl RulesTxn {
                     .iter()
                     .map(|(attacker, defender, planeswalker)| Attacker {
                         planeswalker: *planeswalker,
-                        defender_removed: false,
+                        defender_removed: planeswalker.is_some_and(|target| {
+                            !self.is_battlefield_planeswalker(target)
+                                || self
+                                    .current(target)
+                                    .is_ok_and(|o| o.controller != *defender)
+                        }),
                         attacker: *attacker,
                         defender: *defender,
                         blocked: false,
