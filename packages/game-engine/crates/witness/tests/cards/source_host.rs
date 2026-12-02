@@ -698,3 +698,50 @@ fn this_aura_sacrifices_the_activated_aura() {
         checked(&g);
     }
 }
+
+const WELL_WORN_SPATULA: &str = frozen!("3cc333a1-c854-4b7c-8002-910e48222371");
+
+/// Well-Worn Spatula: "When this Equipment enters, you gain 2 life." With a
+/// Spatula already on the battlefield, another Equipment (Lightning Spear)
+/// entering triggers nothing, and a second Spatula entering triggers only
+/// its own ability: the subject is the source, not any Equipment
+/// (CR 700.7, 201.5, 603.6a).
+#[test]
+fn this_equipment_enters_triggers_only_for_the_source() {
+    for quantum in [1, u64::MAX] {
+        let mut g = game(
+            &[
+                ("Well-Worn Spatula", WELL_WORN_SPATULA),
+                ("Lightning Spear", LIGHTNING_SPEAR),
+            ],
+            &[
+                ("Well-Worn Spatula", 0, false),
+                ("Lightning Spear", 0, true),
+                ("Well-Worn Spatula", 0, true),
+                ("Mountain", 0, false),
+                ("Mountain", 0, false),
+                ("Mountain", 0, false),
+            ],
+        );
+        let life = |g: &Game| g.state.rules.players[0].life.clone();
+        let start = life(&g);
+        Driver::cast(&mut g, CardId(1));
+        mtg_witness::equipped::pay_and_resolve(&mut g, quantum, vec![]);
+        assert_eq!(
+            g.current(Driver::object(&g, 1)).unwrap().zone,
+            Zone::Battlefield
+        );
+        assert_eq!(life(&g), start);
+        checked(&g);
+        Driver::cast(&mut g, CardId(2));
+        mtg_witness::equipped::pay_and_resolve(&mut g, quantum, vec![]);
+        assert_eq!(
+            g.current(Driver::object(&g, 2)).unwrap().zone,
+            Zone::Battlefield
+        );
+        let mut gained = start.clone();
+        gained.add(&Quantity::from(2));
+        assert_eq!(life(&g), gained);
+        checked(&g);
+    }
+}

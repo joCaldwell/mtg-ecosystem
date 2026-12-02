@@ -626,6 +626,20 @@ ${headers.join("\n")}
     }
 }
 
+impl Sentence {
+    /// Visit a sentence's steps, bindings and their operands at sentence-relative paths.
+    pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, tree: false, node: &mut node, printed: None, scalars: None });
+    }
+}
+
+impl ObjectFilter {
+    /// Visit a filter's nested operands at filter-relative paths.
+    pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, tree: false, node: &mut node, printed: None, scalars: None });
+    }
+}
+
 impl Effect {
     /// Visit an instruction and its nested operands at their step-relative paths.
     pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {

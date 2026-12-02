@@ -106,7 +106,7 @@ pub(super) fn names_chosen(sentence: &ast::Sentence) -> bool {
 pub(super) fn announce_chosen(
     sentence: &ast::Sentence,
     declared: &ast::ObjectRef,
-) -> ast::Sentence {
+) -> crate::references::Copied<Vec<ast::Sentence>> {
     let mut copy = sentence.clone();
     for step in &mut copy.steps {
         if let Some(what) = field(step)
@@ -115,11 +115,7 @@ pub(super) fn announce_chosen(
             *what = declared.clone();
         }
     }
-    crate::references::copied_sentences(
-        std::slice::from_ref(sentence),
-        std::slice::from_ref(&copy),
-    );
-    copy
+    crate::references::copied_sentences(std::slice::from_ref(sentence), vec![copy])
 }
 
 /// Rewrite the operand as the occurrence's `index`th single target.
@@ -135,9 +131,9 @@ fn member(field: &mut ast::ObjectRef, group: &Group, index: u32) -> Result<(), F
 
 /// The occurrence a step's operand announces, with the step rewritten once
 /// per announced object. `None` leaves the step to its own lowerer.
-fn members(step: &ast::Effect) -> Option<(Group, Vec<ast::Effect>)> {
+fn members(step: &ast::Effect) -> Option<(Group, Vec<crate::references::Copied<ast::Effect>>)> {
     let mut probe = step.clone();
-    let group = group(field(&mut probe)?)?;
+    let group = group(&*field(&mut probe)?)?;
     if group.up_to && matches!(step, ast::Effect::Variant105(_)) {
         return None;
     }
@@ -145,8 +141,7 @@ fn members(step: &ast::Effect) -> Option<(Group, Vec<ast::Effect>)> {
         .map(|index| {
             let mut copy = step.clone();
             member(field(&mut copy)?, &group, index).ok()?;
-            crate::references::copied(step, &copy);
-            Some(copy)
+            Some(crate::references::copied(step, copy))
         })
         .collect::<Option<Vec<_>>>()?;
     Some((group, steps))
@@ -170,7 +165,6 @@ fn variable_batch(
     }
     let original = step;
     let mut step = step.clone();
-    crate::references::copied(original, &step);
     let target = match field(&mut step) {
         Some(ast::ObjectRef::Target(target)) => target.clone(),
         _ => return Ok(None),
@@ -196,6 +190,7 @@ fn variable_batch(
         },
         0,
     )?;
+    let step = crate::references::copied(original, step);
     let leaf = lower_step(cx, &step)?;
     let instruction = batch(cx, &[leaf]).ok_or_else(|| operand("target", "count"))?;
     cx.program.variable_target_count = Some(variable);

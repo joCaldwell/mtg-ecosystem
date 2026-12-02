@@ -246,10 +246,6 @@ pub(super) fn lower_reflexive(
 ) -> Result<Instruction, Failure> {
     let original = sentence;
     let mut sentence = sentence.clone();
-    crate::references::copied_sentences(
-        std::slice::from_ref(original),
-        std::slice::from_ref(&sentence),
-    );
     if let [ast::Effect::Damage(damage)] = sentence.steps.as_mut_slice()
         && matches!(damage.source.as_ref(), ast::ObjectRef::It(_))
     {
@@ -265,11 +261,14 @@ pub(super) fn lower_reflexive(
         // is also this independent ability's source.
         *damage.source = ast::ObjectRef::SelfObject(Box::new(ast::ObjectRefSelfObject {}));
     }
-    direct_sentence(&sentence)?;
+    let sentence =
+        crate::references::copied_sentences(std::slice::from_ref(original), vec![sentence]);
+    let sentence = &sentence[0];
+    direct_sentence(sentence)?;
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     append_spell_effects(
         &mut program,
-        std::slice::from_ref(&sentence),
+        std::slice::from_ref(sentence),
         source_block as usize,
         &mut BTreeMap::new(),
         PlayerBinding::Unbound,

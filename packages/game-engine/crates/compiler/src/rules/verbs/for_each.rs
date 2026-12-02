@@ -52,7 +52,14 @@ pub(super) fn lower(
         }
         _ => return Err(operand("for_each_body", body.tag())),
     };
-    lower_step(cx, &counted)
+    // The account answers for the body's and the filter's printed nodes.
+    let mut copy = crate::references::Copied::new(counted);
+    copy.register_where(body, |copy| copy, |path| !path.starts_with("/forEach"));
+    copy.register(&*each.filter, |copy| match copy {
+        ast::Effect::CreateToken(e) => e.for_each.as_deref().expect("the counted filter"),
+        _ => unreachable!("a counted token step"),
+    });
+    lower_step(cx, &copy)
 }
 
 /// Whether a body's references can only denote the same objects and players

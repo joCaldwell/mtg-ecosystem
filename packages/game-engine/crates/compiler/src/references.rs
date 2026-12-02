@@ -7,12 +7,17 @@
 //!
 //! The table is keyed by node identity in the exact typed tree being
 //! lowered, and keeps a copy of each node: an address whose node is no
-//! longer that node has no answer. Step fields live in each step's boxed
-//! payload, so rebuilding a step list keeps them in place. A node the table
-//! does not hold (a lowerer's clone, or a block lowered with no account)
-//! has no answer, and the lowerer rejects it rather than guess.
-use std::cell::RefCell;
+//! longer that node has no answer. A registered node stays allocated and
+//! unchanged while it is registered, so no other node can take its address:
+//! [`install`] borrows the block's tree until the table is removed, and a
+//! lowerer's copy is registered only inside a [`Copied`], which owns it,
+//! exposes it read-only and unregisters it before freeing it. A node the
+//! table does not hold (an unregistered clone, or a block lowered with no
+//! account) has no answer, and the lowerer rejects it rather than guess.
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::marker::PhantomData;
+use std::ops::Deref;
 
 use crate::ast;
 
@@ -48,6 +53,9 @@ enum Owned {
 
 #[derive(Default)]
 struct Table {
+    /// Distinguishes this block's table from an enclosing one, so a copy
+    /// unregisters only from the table it registered in.
+    id: u64,
     /// Each object, player and amount node by address. A step's list may
     /// be rebuilt, but its fields live in its boxed payload, so these nodes
     /// place the step at the path the account's step results
@@ -74,18 +82,22 @@ impl Table {
 
 thread_local! {
     static BLOCK: RefCell<Option<Table>> = const { RefCell::new(None) };
+    static TABLES: Cell<u64> = const { Cell::new(0) };
 }
 
 fn key<T>(node: &T) -> usize {
     std::ptr::from_ref(node) as usize
 }
 
-/// Restores the previous table when the block's lowering ends.
-pub(crate) struct Installed {
+/// Restores the previous table when the block's lowering ends. It borrows
+/// the installed tree, so no registered node moves, changes or frees while
+/// the table can answer for it.
+pub(crate) struct Installed<'a> {
     previous: Option<Table>,
+    tree: PhantomData<&'a ast::Ability>,
 }
 
-impl Drop for Installed {
+impl Drop for Installed<'_> {
     fn drop(&mut self) {
         let previous = self.previous.take();
         BLOCK.with(|block| *block.borrow_mut() = previous);
@@ -94,12 +106,18 @@ impl Drop for Installed {
 
 /// Install `refs` (the block's account entries) for `ability`, the typed
 /// block about to lower, until the returned guard drops.
-pub(crate) fn install(ability: &ast::Ability, refs: &[RefEntry]) -> Installed {
+pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Installed<'a> {
     let by_path: HashMap<&str, &RefEntry> = refs
         .iter()
         .map(|entry| (crate::resolution::entry_path(entry), entry))
         .collect();
-    let mut table = Table::default();
+    let mut table = Table {
+        id: TABLES.with(|tables| {
+            tables.set(tables.get() + 1);
+            tables.get()
+        }),
+        ..Table::default()
+    };
     let mut selections = HashMap::new();
     ability.visit_operands(|path, node| {
         if let Some(id) = selection(&node) {
@@ -169,7 +187,10 @@ pub(crate) fn install(ability: &ast::Ability, refs: &[RefEntry]) -> Installed {
         }
     }
     let previous = BLOCK.with(|block| block.borrow_mut().replace(table));
-    Installed { previous }
+    Installed {
+        previous,
+        tree: PhantomData,
+    }
 }
 
 /// The account's entry for an object node of the block lowering now.
@@ -192,11 +213,10 @@ pub(crate) fn names_source(node: &ast::ObjectRef) -> bool {
 /// A lowering test's fragment (archive JSON for one ability) has no printed
 /// row for the account to read. This installs the answer the account gives
 /// every `this` and self node of a face whose nouns agree with its type
-/// line (CR 700.7): the source, unscoped. The account's own noun check is
-/// tested on frozen rows. The guard drops the table; the ability's boxed
-/// nodes keep their addresses when it moves.
+/// line (CR 700.7): the source, unscoped, as entries for [`install`]. The
+/// account's own noun check is tested on frozen rows.
 #[cfg(test)]
-pub(crate) fn source_fragment(raw: serde_json::Value) -> (ast::Ability, Installed) {
+pub(crate) fn source_fragment(raw: serde_json::Value) -> (ast::Ability, Vec<RefEntry>) {
     use crate::resolution::vocabulary::{RefEntryRef, ResolvedRefSource};
     use serde::Deserialize;
     let ability = ast::Ability::deserialize(raw).unwrap();
@@ -213,8 +233,7 @@ pub(crate) fn source_fragment(raw: serde_json::Value) -> (ast::Ability, Installe
             })));
         }
     });
-    let installed = install(&ability, &refs);
-    (ability, installed)
+    (ability, refs)
 }
 
 /// The block path of an object node of the block lowering now.
@@ -245,54 +264,150 @@ pub(crate) fn player(node: &ast::PlayerRef) -> Option<Resolved> {
     lookup(Node::Player(node))
 }
 
-/// A lowerer copied `original` (a step it rewrites or lowers in part)
-/// into `copy`: each node of the copy sits at the path of the node at the
-/// same step-relative path of the original, and an object or player node
-/// equal to the original's gets its answer. A node the copy rewrote has
-/// none, so reading it rejects.
-pub(crate) fn copied(original: &ast::Effect, copy: &ast::Effect) {
-    let mut nodes = HashMap::new();
-    original.visit_operands(|path, node| {
-        if let Some(found) = typed_node(&node) {
-            nodes.insert(path.to_owned(), found);
-        }
-    });
-    BLOCK.with(|block| {
-        let mut block = block.borrow_mut();
-        let Some(table) = block.as_mut() else {
-            return;
-        };
-        copy.visit_operands(|path, node| {
-            let Some(at) = typed_node(&node) else {
-                return;
-            };
-            // The copy lowers in place of the original step, so its nodes
-            // sit where the original's do.
-            let Some(from) = nodes.get(path) else {
-                return;
-            };
-            let Some(held) = table.held(*from) else {
-                return;
-            };
-            let unchanged = from.equals(at);
-            let held = Held {
-                node: at.owned(),
-                path: held.path.clone(),
-                answer: held.answer.clone().filter(|_| unchanged),
-                distinct_target: held.distinct_target.filter(|_| unchanged),
-            };
-            table.nodes.insert(at.address(), held);
-        });
-    });
+/// A typed tree a lowerer may copy: its operand nodes at tree-relative
+/// paths.
+pub(crate) trait Operands {
+    fn operands<'a>(&'a self, node: &mut dyn FnMut(&str, ast::AbilityNode<'a>));
 }
 
-/// [`copied`] for each step a copied sentence list keeps at its index.
-pub(crate) fn copied_sentences(original: &[ast::Sentence], copy: &[ast::Sentence]) {
-    for (original, copy) in original.iter().zip(copy) {
-        for (original, copy) in original.steps.iter().zip(&copy.steps) {
-            copied(original, copy);
+impl Operands for ast::Effect {
+    fn operands<'a>(&'a self, node: &mut dyn FnMut(&str, ast::AbilityNode<'a>)) {
+        self.visit_operands(node);
+    }
+}
+
+impl Operands for ast::Sentence {
+    fn operands<'a>(&'a self, node: &mut dyn FnMut(&str, ast::AbilityNode<'a>)) {
+        self.visit_operands(node);
+    }
+}
+
+impl Operands for ast::ObjectFilter {
+    fn operands<'a>(&'a self, node: &mut dyn FnMut(&str, ast::AbilityNode<'a>)) {
+        self.visit_operands(node);
+    }
+}
+
+/// A lowerer's copy of typed nodes of the block lowering now, owned with
+/// its registrations. The copy is boxed and read-only, so its registered
+/// nodes keep their addresses and values; dropping it unregisters them
+/// before their memory is freed.
+pub(crate) struct Copied<T> {
+    value: Box<T>,
+    table: u64,
+    addresses: Vec<usize>,
+}
+
+impl<T> Copied<T> {
+    /// `value`, with nothing registered yet.
+    pub(crate) fn new(value: T) -> Self {
+        Self {
+            value: Box::new(value),
+            table: BLOCK.with(|block| block.borrow().as_ref().map_or(0, |table| table.id)),
+            addresses: Vec::new(),
         }
     }
+
+    /// The part `at` of the copy copies `original` (a step it rewrites or
+    /// lowers in part): each node of the part sits at the path of the node
+    /// at the same relative path of the original, and an object or player
+    /// node equal to the original's gets its answer. A node the copy
+    /// rewrote has none, so reading it rejects.
+    pub(crate) fn register<N: Operands + ?Sized>(
+        &mut self,
+        original: &N,
+        at: impl FnOnce(&T) -> &N,
+    ) {
+        self.register_where(original, at, |_| true);
+    }
+
+    /// [`Self::register`] for the relative paths `keep` accepts.
+    pub(crate) fn register_where<N: Operands + ?Sized>(
+        &mut self,
+        original: &N,
+        at: impl FnOnce(&T) -> &N,
+        keep: impl Fn(&str) -> bool,
+    ) {
+        let copy = at(&self.value);
+        let mut nodes = HashMap::new();
+        original.operands(&mut |path, node| {
+            if let Some(found) = typed_node(&node) {
+                nodes.insert(path.to_owned(), found);
+            }
+        });
+        let (id, addresses) = (self.table, &mut self.addresses);
+        BLOCK.with(|block| {
+            let mut block = block.borrow_mut();
+            let Some(table) = block.as_mut().filter(|table| table.id == id) else {
+                return;
+            };
+            copy.operands(&mut |path, node| {
+                let Some(at) = typed_node(&node) else {
+                    return;
+                };
+                // The copy lowers in place of the original, so its nodes
+                // sit where the original's do.
+                let Some(from) = nodes.get(path).filter(|_| keep(path)) else {
+                    return;
+                };
+                let Some(held) = table.held(*from) else {
+                    return;
+                };
+                let unchanged = from.equals(at);
+                let held = Held {
+                    node: at.owned(),
+                    path: held.path.clone(),
+                    answer: held.answer.clone().filter(|_| unchanged),
+                    distinct_target: held.distinct_target.filter(|_| unchanged),
+                };
+                table.nodes.insert(at.address(), held);
+                addresses.push(at.address());
+            });
+        });
+    }
+}
+
+impl<T> Deref for Copied<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
+impl<T> Drop for Copied<T> {
+    fn drop(&mut self) {
+        BLOCK.with(|block| {
+            if let Some(table) = block.borrow_mut().as_mut()
+                && table.id == self.table
+            {
+                for address in &self.addresses {
+                    table.nodes.remove(address);
+                }
+            }
+        });
+    }
+}
+
+/// `copy` of the step or filter `original`, registered (see
+/// [`Copied::register`]).
+pub(crate) fn copied<N: Operands>(original: &N, copy: N) -> Copied<N> {
+    let mut copied = Copied::new(copy);
+    copied.register(original, |copy| copy);
+    copied
+}
+
+/// `copy` of the sentences `original`, each registered against the
+/// sentence at its index.
+pub(crate) fn copied_sentences(
+    original: &[ast::Sentence],
+    copy: Vec<ast::Sentence>,
+) -> Copied<Vec<ast::Sentence>> {
+    let mut copied = Copied::new(copy);
+    for (index, original) in original.iter().enumerate().take(copied.len()) {
+        copied.register(original, |copy| &copy[index]);
+    }
+    copied
 }
 
 #[derive(Clone, Copy)]
@@ -367,30 +482,39 @@ pub(crate) fn lowered(step: &ast::Effect, instruction: usize) {
         let Some(table) = block.as_mut() else {
             return;
         };
-        let mut at: Option<Option<String>> = None;
-        step.visit_operands(|relative, node| {
-            let Some(node) = typed_node(&node) else {
-                return;
-            };
-            let placed = table
-                .held(node)
-                .filter(|_| relative.starts_with('/'))
-                .and_then(|held| held.path.strip_suffix(relative).map(str::to_owned));
-            // A node a lowerer rewrote has no place; every placed node
-            // must agree.
-            let Some(placed) = placed else {
-                return;
-            };
-            at = match at.take() {
-                None => Some(Some(placed)),
-                Some(Some(path)) if path == placed => Some(Some(path)),
-                _ => Some(None),
-            };
-        });
-        if let Some(Some(path)) = at {
+        if let Some(path) = placed(table, step) {
             table.lowered.insert(path, instruction);
         }
     });
+}
+
+/// The archive path of `step`, as [`lowered`] places it.
+pub(crate) fn step_path(step: &ast::Effect) -> Option<String> {
+    BLOCK.with(|block| placed(block.borrow().as_ref()?, step))
+}
+
+fn placed(table: &Table, step: &ast::Effect) -> Option<String> {
+    let mut at: Option<Option<String>> = None;
+    step.visit_operands(|relative, node| {
+        let Some(node) = typed_node(&node) else {
+            return;
+        };
+        let placed = table
+            .held(node)
+            .filter(|_| relative.starts_with('/'))
+            .and_then(|held| held.path.strip_suffix(relative).map(str::to_owned));
+        // A node a lowerer rewrote has no place; every placed node
+        // must agree.
+        let Some(placed) = placed else {
+            return;
+        };
+        at = match at.take() {
+            None => Some(Some(placed)),
+            Some(Some(path)) if path == placed => Some(Some(path)),
+            _ => Some(None),
+        };
+    });
+    at.flatten()
 }
 
 /// The instructions from `from` on were joined into the one instruction at
@@ -507,4 +631,52 @@ fn lookup(node: Node<'_>) -> Option<Resolved> {
             .as_ref()
             .and_then(|table| table.held(node)?.answer.clone())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn held_at(address: usize) -> bool {
+        BLOCK.with(|block| {
+            block
+                .borrow()
+                .as_ref()
+                .is_some_and(|table| table.nodes.contains_key(&address))
+        })
+    }
+
+    fn what(step: &ast::Effect) -> &ast::ObjectRef {
+        match step {
+            ast::Effect::Destroy(destroy) => &destroy.what,
+            _ => unreachable!("a destroy step"),
+        }
+    }
+
+    /// A dropped copy unregisters before its memory is freed, so no later
+    /// node with an equal value can answer through that address, however
+    /// the allocator reuses it.
+    #[test]
+    fn a_dropped_copy_never_answers() {
+        let (ability, refs) = source_fragment(serde_json::json!({"kind": "spell", "effects": [{
+            "steps": [{"effect": "destroy", "what": {"ref": "this", "noun": "creature"}}]}]}));
+        let _source = install(&ability, &refs);
+        let ast::Ability::Spell(spell) = &ability else {
+            unreachable!("a spell");
+        };
+        let step = &spell.effects[0].steps[0];
+        let copy = copied(step, step.clone());
+        assert!(names_source(what(step)));
+        assert!(names_source(what(&copy)));
+        let address = key(what(&copy));
+        assert!(held_at(address));
+        drop(copy);
+        assert!(!held_at(address));
+        // An unregistered clone has no answer, wherever it is allocated.
+        for _ in 0..256 {
+            let clone = Box::new(step.clone());
+            assert!(!names_source(what(&clone)));
+        }
+        assert!(names_source(what(step)));
+    }
 }

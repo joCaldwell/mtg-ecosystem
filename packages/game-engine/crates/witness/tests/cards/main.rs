@@ -7,6 +7,7 @@ mod attack_costs;
 mod card_movement;
 mod changeling;
 mod characteristic_pt;
+mod combat_history;
 mod committed_event_roles;
 mod continuous;
 mod control;

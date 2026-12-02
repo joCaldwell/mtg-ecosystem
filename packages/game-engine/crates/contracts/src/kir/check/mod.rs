@@ -219,6 +219,18 @@ fn battlefield_target_atom(atom: &Atom, top: bool) -> Result<(), KirError> {
         {
             Ok(())
         }
+        Atom::History { query, value, .. }
+            if !value.is_negative()
+                && matches!(
+                    query.event,
+                    HistoryEvent::CombatDeclaration {
+                        candidate: true,
+                        ..
+                    }
+                ) =>
+        {
+            query.check_for_candidate()
+        }
         Atom::AnyOf { alternatives }
             if alternatives.len() >= 2 && alternatives.iter().all(|a| !a.0.is_empty()) =>
         {
