@@ -251,6 +251,10 @@ fn static_compare(left: &Quantity, cmp: Cmp, right: &Quantity) -> bool {
 /// resolved effect.
 type Stamp = (u64, Option<u8>);
 
+/// A static change in timestamp order: its source's timestamp, the source,
+/// the change and the member its scope binds (`Scope::member`).
+type StaticChange<'a, S> = (u64, S, &'a Change, Option<u32>);
+
 // CR 613.7m: simultaneous objects of different controllers go in APNAP
 // order. CR 613.7n puts an entrant's own static effect before a
 // simultaneous resolved setter on it. Conflicting same-controller statics
@@ -846,7 +850,7 @@ impl RulesTxn {
         target: ObjectId,
         layer: Layer,
         sources: Option<&'a [CardId]>,
-    ) -> Result<Vec<(u64, ObjectId, &'a Change, Option<u32>)>, String> {
+    ) -> Result<Vec<StaticChange<'a, ObjectId>>, String> {
         Ok(self
             .static_changes_bound(target, layer, sources)?
             .into_iter()
@@ -875,7 +879,7 @@ impl RulesTxn {
         target: ObjectId,
         layer: Layer,
         sources: Option<&'a [CardId]>,
-    ) -> Result<Vec<(u64, ability_layers::StaticKey, &'a Change, Option<u32>)>, String> {
+    ) -> Result<Vec<StaticChange<'a, ability_layers::StaticKey>>, String> {
         let Ok(target) = self.current(target) else {
             return Ok(Vec::new());
         };
