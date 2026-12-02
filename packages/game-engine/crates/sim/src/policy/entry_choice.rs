@@ -14,7 +14,7 @@ use std::cmp::Reverse;
 fn harmful_filter<'a>(source: &'a Definition, choice: &Atom) -> Option<&'a [Atom]> {
     source.static_abilities.iter().find_map(|ability| {
         let StaticEffect::Continuous {
-            affects: Scope::Matching { filter },
+            affects: Scope::Matching { filter, .. },
             changes,
             condition: None,
         } = &ability.effect

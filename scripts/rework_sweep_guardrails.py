@@ -246,6 +246,9 @@ def single_producer_kir_variants(sources, groups):
         excluded = [(match.start(), match.end() + len(body(code, match.start())) + 1)
                     for match in test_modules]
         scopes = [[]]
+        # A block that directly follows an arm arrow is that arm's body. Its
+        # closing brace ends the arm, so the next pattern starts after it.
+        arm_bodies = set()
         # Every delimiter level is walked once. Once an arm arrow or a let
         # assignment is reached, the preceding span was a pattern.
         for token in delimiters.finditer(code):
@@ -253,6 +256,9 @@ def single_producer_kir_variants(sources, groups):
             scope = scopes[-1]
             if glyph in ('{', '(', '['):
                 previous = scope[-1] if scope else None
+                if (glyph == '{' and previous and previous[0] == '=>'
+                        and not code[previous[1] + 2:token.start()].strip()):
+                    arm_bodies.add(token.start())
                 scopes.append([(glyph, token.start()),
                                ('matches!', token.end())] if previous and previous[0] == 'matches!'
                               else [(glyph, token.start())])
@@ -260,6 +266,8 @@ def single_producer_kir_variants(sources, groups):
                 if len(scope) > 1 and scope[1][0] == 'matches!' and scope[1][1] != scope[0][1] + 1:
                     excluded.append((scope[1][1], token.start()))
                 scopes.pop()
+                if glyph == '}' and scope[0][1] in arm_bodies:
+                    scopes[-1].append((glyph, token.start()))
             elif glyph == ',' and len(scope) > 1 and scope[1][0] == 'matches!':
                 if scope[1][1] == scope[0][1] + 1:
                     scope[1] = ('matches!', token.end())

@@ -189,6 +189,14 @@ pub(crate) fn source_fragment(raw: serde_json::Value) -> (ast::Ability, Installe
     (ability, installed)
 }
 
+/// The block path of an object node of the block lowering now.
+pub(crate) fn path(node: &ast::ObjectRef) -> Option<String> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        Some(block.as_ref()?.held(Node::Object(node))?.path.clone())
+    })
+}
+
 pub(crate) fn distinct_target(node: &ast::ObjectRef) -> Option<String> {
     BLOCK.with(|block| {
         let block = block.borrow();
