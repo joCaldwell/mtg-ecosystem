@@ -223,7 +223,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
     {
         let target = match targets.as_ref() {
             ast::ObjectRef::SelfObject(_) => Some(None),
-            ast::ObjectRef::This(this) if card.is_self(&this.noun) => Some(None),
+            ast::ObjectRef::This(_) if crate::references::names_source(targets) => Some(None),
             other => one(other).map(Some),
         };
         if let Some(target) = target {
@@ -317,7 +317,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
             }
             _ => return Ok(None),
         };
-        Ok(Some((kind, subject(card, what)?)))
+        Ok(Some((kind, subject(what)?)))
     };
     let single = |event: &ast::Trigger| -> Result<Option<EventPattern>, Failure> {
         Ok(alternative(event)?.map(|(kind, object)| kind.event(object)))
@@ -356,7 +356,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
             let counter = crate::operands::object_counter_kind(&counter.r#type)
                 .map_err(|_| trigger_field(name, "counter"))?;
             Ok(Some(EventPattern::CounterThreshold {
-                object: subject(card, &object.what)?,
+                object: subject(&object.what)?,
                 counter,
                 threshold,
                 increasing,
@@ -368,7 +368,6 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 && damage.combat != Some(false) =>
         {
             grouped_damage(
-                card,
                 damage,
                 if damage.recipients.is_some() {
                     kir::EventGroupBy::Event
@@ -382,7 +381,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 && damage.combat != Some(false)
                 && only(trigger, &["what", "combat"]) =>
         {
-            grouped_damage(card, damage, kir::EventGroupBy::Source)
+            grouped_damage(damage, kir::EventGroupBy::Source)
         }
         T::DealsDamage(damage) => {
             let to_any = matches!(damage.to.as_deref(), Some(ast::TriggerDealsDamageTo::Any));
@@ -434,7 +433,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                     return Ok(None);
                 }
                 Ok(Some(EventPattern::DealsDamage {
-                    source: subject(card, &damage.what)?,
+                    source: subject(&damage.what)?,
                     combat: true,
                     recipient: Some(PlayerExpr::EachPlayer),
                 }))
@@ -526,7 +525,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
         T::Enters(enters) if enters.grouping.is_some() && only(trigger, &["what", "grouping"]) => {
             Ok(EventPattern::Grouped {
                 pattern: Box::new(EventPattern::Enters {
-                    object: subject(card, &enters.what)?,
+                    object: subject(&enters.what)?,
                 }),
                 by: kir::EventGroupBy::Event,
             })
@@ -534,23 +533,13 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
         T::Enters(enters) => {
             let what = object(&enters.what);
             let attached = match what {
-                Some(Subject::This(noun))
-                    if card.is_self(noun)
-                    // The typed rows own these two spellings.
-                    && !matches!(noun, "creature" | "enchantment") =>
-                {
-                    Some(EventPattern::self_enters())
-                }
                 Some(what) if plain(&what, "land", ast::ObjectFilterControl::You) => {
                     Some(EventPattern::controlled_land_enters())
                 }
                 _ => None,
             };
             let typed = match &what {
-                Some(Subject::This(noun)) if *noun == "enchantment" => {
-                    Ok(EventPattern::self_enters())
-                }
-                Some(what) if is_source_creature(what) => Ok(EventPattern::self_enters()),
+                Some(Subject::Source) => Ok(EventPattern::self_enters()),
                 Some(what) if is_other_creature(what) => Ok(EventPattern::other_creature_enters()),
                 _ => Err(unbound()),
             };
@@ -576,25 +565,21 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                     }
                     Ok(EventPattern::Dies { object })
                 }
-                Some(what) if is_source_creature(what) => Ok(EventPattern::self_dies()),
+                Some(Subject::Source) => Ok(EventPattern::self_dies()),
                 _ => Err(unbound()),
             };
             tiers(attached, typed, &|| single(trigger))
         }
         T::Variant25(tapped) => {
             let attached = match object(&tapped.what) {
-                Some(Subject::This(noun)) if card.is_self(noun) => {
-                    Some(EventPattern::self_becomes_tapped())
-                }
+                Some(Subject::Source) => Some(EventPattern::self_becomes_tapped()),
                 _ => None,
             };
             tiers(attached, Err(unbound()), &none)
         }
         T::Variant33(face_up) => {
             let attached = match object(&face_up.what) {
-                Some(Subject::This(noun)) if card.is_self(noun) => {
-                    Some(EventPattern::self_turned_face_up())
-                }
+                Some(Subject::Source) => Some(EventPattern::self_turned_face_up()),
                 _ => None,
             };
             tiers(attached, Err(unbound()), &none)
@@ -637,7 +622,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 return Ok(None);
             }
             Ok(Some(EventPattern::LeavesBattlefield {
-                object: subject(card, &leaves.what)?,
+                object: subject(&leaves.what)?,
                 without_dying: leaves.without_dying.is_some(),
             }))
         }),
@@ -661,7 +646,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 return Ok(None);
             }
             Ok(Some(EventPattern::BecomesBlocked {
-                attacker: subject(card, &blocked.what)?,
+                attacker: subject(&blocked.what)?,
             }))
         }),
         // CR 120.3: this object is dealt damage, optionally combat damage.
@@ -670,7 +655,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 return Ok(None);
             }
             Ok(Some(EventPattern::IsDealtDamage {
-                object: subject(card, &damaged.what)?,
+                object: subject(&damaged.what)?,
                 combat: damaged.combat.is_some(),
             }))
         }),
@@ -711,7 +696,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 _ => return Ok(None),
             };
             Ok(Some(EventPattern::BecomesTarget {
-                object: subject(card, &targeted.what)?,
+                object: subject(&targeted.what)?,
                 by,
                 kind,
             }))
@@ -720,7 +705,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
             Ok(gains_life(gains, only(trigger, &["who"])))
         }),
         T::Sacrifices(sacrificed) => tiers(None, Err(unbound()), &|| {
-            sacrifices(card, sacrificed, only(trigger, &["who", "what"]))
+            sacrifices(sacrificed, only(trigger, &["who", "what"]))
         }),
         T::Discards(discard) => tiers(None, Err(unbound()), &|| {
             discard_event(
@@ -744,7 +729,6 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
 }
 
 fn grouped_damage(
-    card: &Card<'_>,
     damage: &ast::TriggerDealsDamage,
     by: kir::EventGroupBy,
 ) -> Result<EventPattern, Failure> {
@@ -758,7 +742,7 @@ fn grouped_damage(
     }
     Ok(EventPattern::Grouped {
         pattern: Box::new(EventPattern::DealsDamage {
-            source: subject(card, &damage.what)?,
+            source: subject(&damage.what)?,
             combat: damage.combat == Some(true),
             recipient,
         }),
@@ -788,7 +772,7 @@ fn lower_blocks(
         return Ok(None);
     }
     Ok(Some(EventPattern::Blocks {
-        blocker: subject(card, &blocks.what)?,
+        blocker: subject(&blocks.what)?,
     }))
 }
 
@@ -896,7 +880,6 @@ fn gains_life(gains: &ast::TriggerGainsLife, only: bool) -> Option<EventPattern>
 /// battlefield immediately before it moved (CR 603.10a); `only` is that the
 /// trigger prints no other field.
 fn sacrifices(
-    card: &Card<'_>,
     sacrificed: &ast::TriggerSacrifices,
     only: bool,
 ) -> Result<Option<EventPattern>, Failure> {
@@ -907,7 +890,7 @@ fn sacrifices(
         return Ok(None);
     };
     let object = match sacrificed.what.as_ref() {
-        ast::TriggerCastWhat::ObjectRef(what) => subject(card, what)?,
+        ast::TriggerCastWhat::ObjectRef(what) => subject(what)?,
         ast::TriggerCastWhat::ObjectFilter(what) => lower_event_filter(&cast_object(what))?,
     };
     Ok(Some(EventPattern::Sacrifices { player, object }))
@@ -933,7 +916,7 @@ fn blocking_pair(
     let source = match host {
         Some(attachment) if card.attaches_as(attachment) => Pred::attached_creature(),
         Some(_) => return Ok(None),
-        None => subject(card, what)?,
+        None => subject(what)?,
     };
     let Some(other) = one(other) else {
         return Ok(None);
@@ -1043,13 +1026,9 @@ fn discard_event(
 
 /// The object an event names: the source (by "this" noun or by name) or one
 /// filtered object.
-fn subject(card: &Card<'_>, what: &ast::ObjectRef) -> Result<Pred, Failure> {
+fn subject(what: &ast::ObjectRef) -> Result<Pred, Failure> {
     match what {
-        ast::ObjectRef::This(this)
-            if card.is_self(&this.noun) || card.names_own_subtype(&this.noun) =>
-        {
-            Ok(Pred::source())
-        }
+        ast::ObjectRef::This(_) if crate::references::names_source(what) => Ok(Pred::source()),
         ast::ObjectRef::SelfObject(_) => Ok(Pred::source()),
         ast::ObjectRef::Commander(commander)
             if matches!(&*commander.count, ast::Amount::Fixed(n) if n.value == 1)

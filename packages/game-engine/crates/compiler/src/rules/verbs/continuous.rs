@@ -39,7 +39,7 @@ fn as_long_as(context: Context, condition: &ast::Condition) -> Option<kir::Cond>
         return None;
     }
     if let ast::Condition::Remains(remains) = condition {
-        return (is_this_permanent(&remains.what)
+        return (crate::references::names_source(&remains.what)
             && matches!(
                 &*remains.zone,
                 ast::ZoneRef {
@@ -87,7 +87,7 @@ fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failur
     if is_set(what) {
         return lower_board_set(what, cx.context);
     }
-    if is_this_permanent(what) && cx.context != Context::Spell {
+    if crate::references::names_source(what) && cx.context != Context::Spell {
         return Ok(SetExpr::source());
     }
     if let Some(object) = attached_host(cx, what, false)? {
