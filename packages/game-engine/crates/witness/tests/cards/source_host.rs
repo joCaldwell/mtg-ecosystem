@@ -720,6 +720,7 @@ fn this_equipment_enters_triggers_only_for_the_source() {
                 ("Well-Worn Spatula", 0, true),
                 ("Mountain", 0, false),
                 ("Mountain", 0, false),
+                ("Mountain", 0, false),
             ],
         );
         let life = |g: &Game| g.state.rules.players[0].life.clone();
@@ -738,7 +739,9 @@ fn this_equipment_enters_triggers_only_for_the_source() {
             g.current(Driver::object(&g, 2)).unwrap().zone,
             Zone::Battlefield
         );
-        assert_eq!(life(&g), start + Quantity::from(2));
+        let mut gained = start.clone();
+        gained.add(&Quantity::from(2));
+        assert_eq!(life(&g), gained);
         checked(&g);
     }
 }

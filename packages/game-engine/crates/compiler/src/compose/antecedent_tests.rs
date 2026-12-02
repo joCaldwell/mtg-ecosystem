@@ -109,7 +109,7 @@ fn lower_printed_block(
             .unwrap();
         trigger(
             &printed(kind),
-            &event,
+            event,
             &modifiers,
             TriggerBody::Effects(effects),
             condition.as_ref(),
