@@ -55,7 +55,7 @@ pub(super) fn chapters(
         return Err(unsupported("compose.block", "chapter:empty_body"));
     }
     control::apply(&peeled, site, &mut program.instructions, 0, |prefix| {
-        Ok(lower(prefix)?.instructions.len())
+        Ok(lower(prefix)?.instructions)
     })?;
     control::admitted(
         &peeled,

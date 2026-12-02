@@ -1311,21 +1311,52 @@ fn prefix(sentences: &[ast::Sentence], sentence: usize, step: usize) -> Vec<ast:
     out
 }
 
+/// The block's units: each member of a top-level sequence, and each other
+/// instruction. A sentence that reads an earlier step's result joins the
+/// producer and itself into one sequence (`card_result::join_instructions`),
+/// so a wrap measured in instructions could not reach one of its members.
+fn units(instructions: &[Instruction]) -> Vec<(usize, &Node)> {
+    let mut out = vec![];
+    for (index, Instruction::Kernel { node, .. }) in instructions.iter().enumerate() {
+        match node {
+            Node::Seq(members) if !members.is_empty() => {
+                out.extend(members.iter().map(|member| (index, member)))
+            }
+            node => out.push((index, node)),
+        }
+    }
+    out
+}
+
 /// Nest the block's lowered instructions (`instructions[base..]`) under
 /// their control. `count` lowers a prefix of the core sentences and returns
-/// how many instructions it produced; each wrap's range is read from the
-/// prefixes ending at its first and after its last step.
+/// its instructions; each wrap's range is read, in units, from the prefixes
+/// ending at its first and after its last step. A prefix must lower to the
+/// block's own first units, or a later sentence regrouped them.
 pub(super) fn apply(
     peeled: &Peeled,
     site: &Site<'_>,
     instructions: &mut Vec<Instruction>,
     base: usize,
-    count: impl Fn(&[ast::Sentence]) -> Result<usize, Failure>,
+    count: impl Fn(&[ast::Sentence]) -> Result<Vec<Instruction>, Failure>,
 ) -> Result<(), Failure> {
     if peeled.is_plain() {
         return Ok(());
     }
-    let total = instructions.len() - base;
+    let block: Vec<Instruction> = instructions.drain(base..).collect();
+    let source_block = match block.first() {
+        Some(Instruction::Kernel { source_block, .. }) => *source_block,
+        None => return reject("empty_wrapped_range"),
+    };
+    if block.iter().any(
+        |Instruction::Kernel {
+             source_block: b, ..
+         }| *b != source_block,
+    ) {
+        return reject("mixed_source_blocks");
+    }
+    let block_units = units(&block);
+    let total = block_units.len();
     let mut positions = BTreeMap::new();
     let mut position = |sentence: usize, step: usize| -> Result<usize, Failure> {
         // A boundary after a sentence's last step is the next sentence's start.
@@ -1342,12 +1373,22 @@ pub(super) fn apply(
         } else if sentence == peeled.sentences.len() && step == 0 {
             total
         } else {
-            count(&prefix(&peeled.sentences, sentence, step))?
+            let prefix = count(&prefix(&peeled.sentences, sentence, step))?;
+            let prefix = units(&prefix);
+            if prefix.len() > total
+                || prefix
+                    .iter()
+                    .zip(&block_units)
+                    .any(|((_, a), (_, b))| a != b)
+            {
+                return reject("wrap_splits_instruction");
+            }
+            prefix.len()
         };
         positions.insert((sentence, step), found);
         Ok(found)
     };
-    // Absolute instruction ranges, outermost first.
+    // Unit ranges, outermost first.
     let mut ranges = Vec::with_capacity(peeled.wraps.len());
     for (order, wrap) in peeled.wraps.iter().enumerate() {
         let (start, end) = (
@@ -1362,7 +1403,43 @@ pub(super) fn apply(
     ranges.sort_by_key(|(start, end, order, wrap)| {
         (*start, std::cmp::Reverse(*end), wrap.depth, *order)
     });
+    // Each instruction's first unit; a range either covers whole
+    // instructions or lies inside one sequence.
+    let mut first = vec![total; block.len() + 1];
+    for (unit, (index, _)) in block_units.iter().enumerate().rev() {
+        first[*index] = unit;
+    }
+    for (start, end, ..) in &ranges {
+        let (from, to) = (block_units[*start].0, block_units[end - 1].0);
+        if first[from] == *start && first[to + 1] == *end {
+            continue;
+        }
+        let Instruction::Kernel {
+            node: Node::Seq(members),
+            ..
+        } = &block[from]
+        else {
+            return reject("wrap_splits_instruction");
+        };
+        if from != to {
+            return reject("wrap_splits_instruction");
+        }
+        // CR 608.2c: a wrap over several members becomes one member, which
+        // would renumber every later read of a step at or after its start.
+        // A member whose reads cannot be inspected has no such proof.
+        let (start, end) = (start - first[from], end - first[from]);
+        let from_start =
+            |reads: std::collections::BTreeSet<u32>| reads.range(start as u32..).next().is_some();
+        if end - start > 1
+            && members[start..]
+                .iter()
+                .any(|member| kir::step_reads(member).is_none_or(from_start))
+        {
+            return reject("wrap_renumbers_reads");
+        }
+    }
     // A forest of properly nested ranges.
+    #[derive(Clone)]
     struct Tree<'w> {
         start: usize,
         end: usize,
@@ -1400,47 +1477,89 @@ pub(super) fn apply(
     for (start, end, _, wrap) in &ranges {
         insert(&mut root, *start, *end, &wrap.kind)?;
     }
-    let block: Vec<Instruction> = instructions.drain(base..).collect();
-    let source_block = match block.first() {
-        Some(Instruction::Kernel { source_block, .. }) => *source_block,
-        None => return reject("empty_wrapped_range"),
-    };
-    if block.iter().any(
-        |Instruction::Kernel {
-             source_block: b, ..
-         }| *b != source_block,
-    ) {
-        return reject("mixed_source_blocks");
+    /// A wrap's node: its body is its one rendered node, or their sequence.
+    fn wrap(
+        child: &Tree<'_>,
+        (mut body, linked): (Vec<Node>, bool),
+        nodes: &[Node],
+        uses_result: &mut bool,
+        site: &Site<'_>,
+    ) -> Result<Node, Failure> {
+        let body = if body.len() == 1 && !linked {
+            body.remove(0)
+        } else {
+            Node::Seq(body)
+        };
+        site.node(child.kind.expect("wrap"), body, nodes, uses_result)
     }
-    fn render(
+    /// Render units `tree.start..tree.end` of one sequence's `members`,
+    /// whose first unit is `offset`; a wrap's siblings are that sequence's.
+    fn in_sequence(
         tree: &Tree<'_>,
-        block: &[Instruction],
+        members: &[Node],
+        offset: usize,
         site: &Site<'_>,
     ) -> Result<(Vec<Node>, bool), Failure> {
-        let mut nodes = vec![];
-        let mut uses_result = false;
+        let (mut nodes, mut uses_result) = (vec![], false);
         let mut at = tree.start;
         let mut children = tree.children.iter().peekable();
         while at < tree.end {
             if let Some(child) = children.next_if(|c| c.start == at) {
-                let (mut body, linked) = render(child, block, site)?;
-                let body = if body.len() == 1 && !linked {
-                    body.remove(0)
-                } else {
-                    Node::Seq(body)
-                };
-                let node = site.node(child.kind.expect("wrap"), body, &nodes, &mut uses_result)?;
+                let body = in_sequence(child, members, offset, site)?;
+                let node = wrap(child, body, &nodes, &mut uses_result, site)?;
                 nodes.push(node);
                 at = child.end;
             } else {
-                let Instruction::Kernel { node, .. } = &block[at];
-                nodes.push(node.clone());
+                nodes.push(members[at - offset].clone());
                 at += 1;
             }
         }
         Ok((nodes, uses_result))
     }
-    let (mut nodes, linked) = render(&root, &block, site)?;
+    /// Render units `tree.start..tree.end` of whole instructions. A
+    /// sequence holding wraps renders them in place among its members.
+    fn render(
+        tree: &Tree<'_>,
+        block: &[Instruction],
+        units: &[(usize, &Node)],
+        first: &[usize],
+        site: &Site<'_>,
+    ) -> Result<(Vec<Node>, bool), Failure> {
+        let (mut nodes, mut uses_result) = (vec![], false);
+        let mut at = tree.start;
+        let mut children = tree.children.iter().peekable();
+        while at < tree.end {
+            let index = units[at].0;
+            let next = first[index + 1];
+            if let Some(child) =
+                children.next_if(|c| c.start == at && first[units[c.end - 1].0 + 1] == c.end)
+            {
+                let body = render(child, block, units, first, site)?;
+                let node = wrap(child, body, &nodes, &mut uses_result, site)?;
+                nodes.push(node);
+                at = child.end;
+                continue;
+            }
+            let Instruction::Kernel { node, .. } = &block[index];
+            let inner: Vec<Tree<'_>> = std::iter::from_fn(|| children.next_if(|c| c.end <= next))
+                .cloned()
+                .collect();
+            if let (false, Node::Seq(seq)) = (inner.is_empty(), node) {
+                let tree = Tree {
+                    start: at,
+                    end: next,
+                    kind: None,
+                    children: inner,
+                };
+                nodes.push(Node::Seq(in_sequence(&tree, seq, at, site)?.0));
+            } else {
+                nodes.push(node.clone());
+            }
+            at = next;
+        }
+        Ok((nodes, uses_result))
+    }
+    let (mut nodes, linked) = render(&root, &block, &block_units, &first, site)?;
     if linked {
         nodes = vec![Node::Seq(nodes)];
     }
@@ -1521,6 +1640,147 @@ mod tests {
             .map(|value| ast::Sentence::deserialize(value).unwrap())
             .collect();
         peel(typed)
+    }
+
+    /// `apply` over one sentence of four steps that lowers as
+    /// `block` (a prefix of k steps lowers as `prefix(k)`), with a "you may"
+    /// over steps `start..end`.
+    fn wrap_steps(
+        block: Vec<Node>,
+        prefix: impl Fn(usize) -> Vec<Node>,
+        start: usize,
+        end: usize,
+    ) -> Result<Vec<Node>, Failure> {
+        let step = json!({"effect": "draw", "who": {"player": "you"},
+                          "amount": {"amount": "fixed", "value": 1}});
+        let steps = vec![step; 4];
+        let peeled = Peeled {
+            sentences: vec![ast::Sentence::deserialize(json!({ "steps": steps })).unwrap()],
+            wraps: vec![Wrap {
+                sentence: 0,
+                start,
+                end,
+                depth: 1,
+                kind: Kind::Optional { who: None },
+            }],
+        };
+        let raw: Value = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/cards/1e080c7d-102c-4d28-bcb9-62b36d400d13.json"
+        ))
+        .unwrap();
+        let resolution = resolution::Resolution::proved(
+            serde_json::from_value(json!({
+                "artifactKind": "oracle-resolution", "schemaVersion": 1, "faces": [],
+            }))
+            .unwrap(),
+        );
+        let site = Site {
+            resolution: &resolution,
+            index: 0,
+            typed: &ast::Ability::deserialize(&raw["faces"][0]["result"]["abilities"][0]).unwrap(),
+            context: Context::Spell,
+            vars: &VarIds::default(),
+        };
+        let kernel = |node| Instruction::Kernel {
+            node,
+            source_block: 0,
+        };
+        let mut instructions: Vec<_> = block.into_iter().map(kernel).collect();
+        apply(&peeled, &site, &mut instructions, 0, |sentences| {
+            Ok(prefix(sentences.iter().map(|s| s.steps.len()).sum())
+                .into_iter()
+                .map(kernel)
+                .collect())
+        })?;
+        Ok(instructions
+            .into_iter()
+            .map(|Instruction::Kernel { node, .. }| node)
+            .collect())
+    }
+
+    /// CR 608.2c: a sentence that reads an earlier step joins the block
+    /// into one sequence; a wrap of some of its members renders in place.
+    /// A wrap over several members is admitted only when no member at or
+    /// after its start reads a step at or after it, since the wrap would
+    /// renumber that read (`wrap_renumbers_reads`). A wrap across a
+    /// sequence's edge, or over a prefix that lowers to other units, splits
+    /// an instruction (`wrap_splits_instruction`).
+    #[test]
+    fn wraps_inside_a_joined_sequence_render_in_place_or_reject() {
+        let you = PlayerExpr::you(Context::Spell);
+        let gain = |n: i64| {
+            Node::Do(kir::Verb::GainLife {
+                player: you.clone(),
+                amount: kir::Amount::fixed(n),
+            })
+        };
+        let read = |step| {
+            Node::Do(kir::Verb::GainLife {
+                player: you.clone(),
+                amount: kir::Amount::Var {
+                    of: Ref::StepResult {
+                        step,
+                        role: kir::StepRole::Amount,
+                    },
+                },
+            })
+        };
+        let optional = |node| Node::Optional {
+            chooser: you.clone(),
+            node: Box::new(node),
+        };
+        // Step 3 reads step `reads`; every prefix of two or more steps joins.
+        let members = |reads| vec![gain(0), gain(1), gain(2), read(reads)];
+        let joined = |reads| {
+            move |k: usize| -> Vec<Node> {
+                match k {
+                    0 => vec![],
+                    1 => vec![gain(0)],
+                    k => vec![Node::Seq(members(reads)[..k].to_vec())],
+                }
+            }
+        };
+        let block = |reads| vec![Node::Seq(members(reads))];
+        // One member, in place: every read keeps its step.
+        assert_eq!(
+            wrap_steps(block(1), joined(1), 1, 2).unwrap(),
+            vec![Node::Seq(vec![
+                gain(0),
+                optional(gain(1)),
+                gain(2),
+                read(1)
+            ])]
+        );
+        // Two members, the later read before the wrap: admitted.
+        assert_eq!(
+            wrap_steps(block(0), joined(0), 1, 3).unwrap(),
+            vec![Node::Seq(vec![
+                gain(0),
+                optional(Node::Seq(vec![gain(1), gain(2)])),
+                read(0)
+            ])]
+        );
+        // Two members, a later read of a wrapped step: rejected.
+        for reads in [1, 2] {
+            let failure = wrap_steps(block(reads), joined(reads), 1, 3).unwrap_err();
+            assert_eq!(failure.reason, "wrap_renumbers_reads", "reads {reads}");
+        }
+        // A range across a joined sequence's edge splits it.
+        let split = |k: usize| match k {
+            0 => vec![],
+            1 => vec![gain(0)],
+            2 => vec![Node::Seq(vec![gain(0), gain(1)])],
+            _ => vec![Node::Seq(vec![gain(0), gain(1)]), gain(2), read(0)][..k - 1].to_vec(),
+        };
+        let failure = wrap_steps(split(4), split, 1, 3).unwrap_err();
+        assert_eq!(failure.reason, "wrap_splits_instruction");
+        // A prefix that lowers to other units than the block's own.
+        let regrouped = |k: usize| match k {
+            1 => vec![gain(9)],
+            k => joined(0)(k),
+        };
+        let failure = wrap_steps(block(0), regrouped, 1, 3).unwrap_err();
+        assert_eq!(failure.reason, "wrap_splits_instruction");
     }
 
     #[test]

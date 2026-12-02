@@ -454,6 +454,104 @@ fn bound_variables_and_step_results_follow_lexical_scope() {
     }
 }
 
+/// CR 608.2c: a reader resolves against its nearest enclosing sequence,
+/// through single-child control bodies (`If`, `Optional`, `IfPays`,
+/// `UnlessPays`) only. A multi-node body is its own sequence, and a loop
+/// starts a new scope.
+#[test]
+fn step_and_decision_reads_pass_through_single_child_control_bodies() {
+    let you = PlayerExpr::you(Context::Spell);
+    let scoped = |node: &Node| matches!(check(node, &spell(&[])), Err(KirError::Scope(_)));
+    let result = |step| {
+        gain(
+            you.clone(),
+            Amount::Var {
+                of: Ref::StepResult {
+                    step,
+                    role: StepRole::Amount,
+                },
+            },
+        )
+    };
+    let first = gain(you.clone(), Amount::fixed(1));
+    let when = |then: Node| Node::If {
+        condition: HistoryQuery::paid_cost("kicker").compare(Cmp::AtLeast, 1.into()),
+        then: Box::new(then),
+        otherwise: None,
+    };
+    let optional = |node: Node| Node::Optional {
+        chooser: you.clone(),
+        node: Box::new(node),
+    };
+    // A wrapped member reads step 0, directly or one body deeper.
+    for nested in [
+        when(result(0)),
+        optional(result(0)),
+        when(optional(result(0))),
+    ] {
+        let node = Node::Seq(vec![first.clone(), nested]);
+        assert!(check(&node, &spell(&[])).is_ok(), "{node:?}");
+    }
+    // A decision read one body deeper names the same sibling (CR 118.12).
+    let decided = Node::Seq(vec![
+        optional(first.clone()),
+        when(Node::If {
+            condition: Cond::Decision {
+                step: 0,
+                is: StepDecision::Accepted,
+            },
+            then: Box::new(first.clone()),
+            otherwise: None,
+        }),
+    ]);
+    assert!(check(&decided, &spell(&[])).is_ok());
+    // An admitted multi-member wrap: its body is a sequence of its own, and
+    // a later member reads only a step before the wrap.
+    let wrapped = Node::Seq(vec![
+        first.clone(),
+        when(Node::Seq(vec![first.clone(), result(0)])),
+        result(0),
+    ]);
+    assert!(check(&wrapped, &spell(&[])).is_ok());
+    // A rejected one: a read of a wrapped step names the wrap, which
+    // supplies nothing, and the body cannot read the outer step 0 (its
+    // own step 0 is the reader itself).
+    for renumbered in [
+        Node::Seq(vec![
+            first.clone(),
+            when(Node::Seq(vec![first.clone(), first.clone()])),
+            result(1),
+        ]),
+        Node::Seq(vec![
+            first.clone(),
+            when(Node::Seq(vec![result(0), first.clone()])),
+        ]),
+    ] {
+        assert!(scoped(&renumbered), "{renumbered:?}");
+    }
+    // A loop body starts a new scope.
+    let each = Node::ForEach {
+        var: 7,
+        over: Domain::Players {
+            players: PlayerExpr::EachOpponent,
+        },
+        body: Box::new(result(0)),
+    };
+    assert!(scoped(&Node::Seq(vec![first.clone(), each.clone()])));
+    // The compiler's wrap guard reads the same steps: results and decisions,
+    // nested ones included, conservatively across scopes.
+    let reads =
+        |node: &Node| crate::kir::step_reads(node).map(|s| s.into_iter().collect::<Vec<_>>());
+    assert_eq!(reads(&first), Some(vec![]));
+    assert_eq!(reads(&when(optional(result(2)))), Some(vec![2]));
+    assert_eq!(reads(&decided), Some(vec![0]));
+    assert_eq!(reads(&each), Some(vec![0]));
+    assert_eq!(
+        reads(&Node::Seq(vec![result(1), when(result(3))])),
+        Some(vec![1, 3])
+    );
+}
+
 /// CR 608.2h, 701.21a: an amount measures an earlier step's object only
 /// when that step is one player's sacrifice of one permanent; the spell's
 /// cost object only when its cost records exactly one (CR 601.2h, 118.8).

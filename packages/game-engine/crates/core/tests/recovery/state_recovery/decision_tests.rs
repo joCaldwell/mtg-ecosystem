@@ -103,6 +103,10 @@ fn required_sacrifice() -> Node {
 /// Unsummon, rewritten to `node`, cast by player 0 with `hand` and
 /// `battlefield` beside it, and passed to resolution.
 fn cast(node: Node, hand: &[&str], battlefield: &[&str]) -> Game {
+    start(prepared(node, hand, battlefield))
+}
+
+fn prepared(node: Node, hand: &[&str], battlefield: &[&str]) -> Prepared {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     let spell = catalog
         .definitions
@@ -140,7 +144,11 @@ fn cast(node: Node, hand: &[&str], battlefield: &[&str]) -> Game {
     for name in battlefield {
         board = board.permanent_or_hand(name, 0, 0, false);
     }
-    let mut game = Game::new(board.libraries("Forest", 4).prepare());
+    board.libraries("Forest", 4).prepare()
+}
+
+fn start(prepared: Prepared) -> Game {
+    let mut game = Game::new(prepared);
     Driver::cast(&mut game, CardId(0));
     Driver::pay(&mut game, &[1]);
     for _ in 0..game.live_players().len() {
@@ -523,5 +531,147 @@ fn another_players_decision_and_their_departure_records_cannot() {
             assert_eq!(graveyard, battlefield.len(), "case {index}");
         }
         assert_recoverable((&game).into());
+    }
+}
+
+fn draw_one() -> Node {
+    Node::Optional {
+        chooser: you(),
+        node: Box::new(Node::Do(Verb::Draw {
+            player: you(),
+            amount: Amount::fixed(1),
+        })),
+    }
+}
+
+fn gain_drawn(step: u32) -> Node {
+    Node::Do(Verb::GainLife {
+        player: you(),
+        amount: Amount::Var {
+            of: mtg_contracts::kir::Ref::StepResult {
+                step,
+                role: mtg_contracts::kir::StepRole::Amount,
+            },
+        },
+    })
+}
+
+/// CR 608.2c, 118.12: "You may draw a card. If you do, gain 10 and 100
+/// life; if you do, you may gain life equal to the cards drawn; if you do,
+/// if you do, gain 1000 life." A wrap over two members leaves step 0 where
+/// the later members read it, and each reader reads it through `If` and
+/// `Optional` bodies. A snapshot at the nested question restores to the
+/// same reads.
+#[test]
+fn nested_readers_read_their_enclosing_sequence_and_recover() {
+    let accepted = || decided(0, StepDecision::Accepted);
+    let node = Node::Seq(vec![
+        draw_one(),
+        when(accepted(), Node::Seq(vec![gain(10), gain(100)])),
+        when(
+            accepted(),
+            Node::Optional {
+                chooser: you(),
+                node: Box::new(gain_drawn(0)),
+            },
+        ),
+        when(accepted(), when(accepted(), gain(1000))),
+    ]);
+    let mut game = cast(node.clone(), &[], &[]);
+    let before = life(&game);
+    let request = Driver::request(&mut game, u64::MAX);
+    assert_eq!(request.reason, Reason::OptionalEffect);
+    let accept = request
+        .pick_one(&Candidate::Flag { flag: Flag::Accept })
+        .unwrap();
+    game.respond(request.player, request.id, accept).unwrap();
+    // The nested question, after the two-member wrap resolved.
+    assert_eq!(
+        Driver::request(&mut game, u64::MAX).reason,
+        Reason::OptionalEffect
+    );
+    assert_eq!(life(&game), after(&before, 110));
+    game.validate_state().unwrap();
+    assert_recoverable((&game).into());
+    assert_eq!(resolve(&mut game, true), 1);
+    assert_eq!(life(&game), after(&before, 1111));
+
+    let mut declined = cast(node, &[], &[]);
+    assert_eq!(resolve(&mut declined, false), 1);
+    assert_eq!(life(&declined), before);
+}
+
+/// The shapes the compiler rejects (`wrap_renumbers_reads`) and catalog
+/// admission rejects (a read of a wrapped step, a read across a loop) also
+/// fault in core's reader with a located reason; neither reads some other
+/// step.
+#[test]
+fn reads_of_a_wrapped_step_or_across_a_loop_fault() {
+    let accepted = || decided(0, StepDecision::Accepted);
+    for (node, reason) in [
+        (
+            Node::Seq(vec![
+                draw_one(),
+                when(accepted(), Node::Seq(vec![gain(10), gain(100)])),
+                gain_drawn(1),
+            ]),
+            "missing step producer",
+        ),
+        (
+            Node::Seq(vec![
+                draw_one(),
+                Node::ForEach {
+                    var: 0,
+                    over: mtg_contracts::kir::Domain::Players { players: you() },
+                    body: Box::new(gain_drawn(0)),
+                },
+            ]),
+            "step result outside sequence",
+        ),
+    ] {
+        // Catalog admission rejects the shape (`kir::check`); swap it in
+        // after admission to reach the runtime reader.
+        let mut prepared = prepared(Node::Seq(vec![draw_one(), gain(1)]), &[], &[]);
+        let catalog = Arc::make_mut(&mut prepared.catalog);
+        let spell = catalog
+            .definitions
+            .iter_mut()
+            .find(|d| d.name == "Unsummon")
+            .unwrap();
+        let admitted = mtg_contracts::kir::check(
+            &node,
+            &mtg_contracts::kir::Env {
+                context: Context::Spell,
+                source_zone: mtg_contracts::FunctioningZone::Stack,
+                targets: &[],
+                event: None,
+                announced_x: false,
+                single_cost_object: false,
+            },
+        );
+        assert!(
+            matches!(admitted, Err(mtg_contracts::kir::KirError::Scope(_))),
+            "{admitted:?}"
+        );
+        spell.spell.as_mut().unwrap().instructions = vec![Instruction::Kernel {
+            node,
+            source_block: 0,
+        }];
+        prepared.catalog_digest = mtg_contracts::digest(catalog).unwrap();
+        let mut game = start(prepared);
+        let request = Driver::request(&mut game, u64::MAX);
+        let accept = request
+            .pick_one(&Candidate::Flag { flag: Flag::Accept })
+            .unwrap();
+        game.respond(request.player, request.id, accept).unwrap();
+        let fault = (0..256).find_map(|_| match game.advance(Budget::new(1)) {
+            Advance::Fault(fault) => Some(fault),
+            Advance::Suspended { .. } => None,
+            other => panic!("{other:?}"),
+        });
+        assert!(
+            fault.as_deref().is_some_and(|fault| fault.contains(reason)),
+            "{fault:?}"
+        );
     }
 }
