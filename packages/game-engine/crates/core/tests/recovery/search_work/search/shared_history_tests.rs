@@ -470,6 +470,7 @@ pub(crate) fn block_history_shape() -> Game {
             condition: None,
         },
     });
+    guard.capabilities = guard.requirements();
     let mut game = Game::new(
         Board::new(catalog, "block-history-projection")
             .step(TurnStep::BeginningCombat)
@@ -479,6 +480,9 @@ pub(crate) fn block_history_shape() -> Game {
             .permanent_or_hand("Glorious Anthem", 1, 1, false)
             .permanent_or_hand("Glorious Anthem", 1, 1, false)
             .libraries("Forest", 92)
+            // Scenarios skip private draw memory. Start with one extra card
+            // for the viewer's draw before the capture root.
+            .library_card("Forest", 1)
             .prepare(),
     );
     let attacker = Driver::object(&game, 0);

@@ -34,7 +34,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "0a8ad4331efb45b3f94be7b539b8e5dc0d16ede7aabf2d03a0e17550f02857de",
+    "30aa5a51b268bb4e403c141ee576155eeaa5345629771c75f11a42ffd04e9feb",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -42,7 +42,7 @@ const WORK_PIN: (u32, &str) = (
 );
 const CAPTURE_PIN: (u32, &str) = (
     3,
-    "9d6c197bb2c0d7008571e4ce700babe35a5e892b198ec504697259efe32c1e4f",
+    "3366c46f6ba3fc0fc930c0ecd3854dd5789effd34b17204a570af72b5772ed1a",
 );
 
 #[test]
@@ -1171,9 +1171,14 @@ fn block_history_restore_authenticates_relations() {
         assert_eq!(facts[0]["characteristics"]["legendary"], true);
         facts[0]["characteristics"]["legendary"] = Value::Bool(false);
     });
+    let Err(error) = Game::read_snapshot(prepared.clone(), &forged) else {
+        panic!("accepted a forged counterpart characteristic");
+    };
+    assert!(error.contains("changed printed identity"), "{error}");
+    let forged = forge(|facts| facts.truncate(1));
     Game::read_snapshot(prepared.clone(), &forged).unwrap();
     let Err(error) = Game::restore(prepared.clone(), &forged) else {
-        panic!("accepted a forged counterpart characteristic");
+        panic!("accepted an incomplete block relation");
     };
     assert!(
         error.contains("not reachable from this scenario"),
