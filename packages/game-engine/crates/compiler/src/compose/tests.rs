@@ -340,9 +340,10 @@ fn costs(raw: serde_json::Value) -> Vec<ast::Cost> {
 /// Lower `raw` cost terms as one activated ability's, with the account's
 /// source answer installed (`references::source_fragment`).
 fn sourced_costs(raw: serde_json::Value) -> Result<ActivationCost, Failure> {
-    let (ability, _source) = crate::references::source_fragment(
+    let (ability, refs) = crate::references::source_fragment(
         json!({"kind": "activated", "costs": raw, "effects": []}),
     );
+    let _source = crate::references::install(&ability, &refs);
     let ast::Ability::Activated(activated) = &ability else {
         unreachable!("an activated ability");
     };
@@ -356,9 +357,10 @@ fn sourced_trigger<R>(
     effects: serde_json::Value,
     read: impl FnOnce(&ast::Trigger, &[ast::Sentence]) -> R,
 ) -> R {
-    let (ability, _source) = crate::references::source_fragment(
+    let (ability, refs) = crate::references::source_fragment(
         json!({"kind": "triggered", "trigger": raw, "effects": effects}),
     );
+    let _source = crate::references::install(&ability, &refs);
     let ast::Ability::Triggered(triggered) = &ability else {
         unreachable!("a triggered ability");
     };
@@ -3209,8 +3211,7 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
             .map(ast::Sentence::deserialize)
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
-        crate::references::copied_sentences(&spell.effects, &copy);
-        copy
+        crate::references::copied_sentences(&spell.effects, copy)
     };
     let program = lower(&spell.effects).unwrap();
     assert_eq!(program.targets.len(), 1);
@@ -3238,7 +3239,8 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
 
     let mut controlled = effects.to_vec();
     controlled[0]["steps"][0]["optional"] = json!(true);
-    let peeled = control::peel(decode(&controlled)).unwrap();
+    let controlled = decode(&controlled);
+    let peeled = control::peel(&controlled).unwrap();
     let mut program = lower(&peeled.sentences).unwrap();
     let resolution = resolution::Resolution::proved(
         serde_json::from_value(json!({
@@ -4024,7 +4026,7 @@ fn public_reveals_lower_from_typed_steps_and_reject_their_neighbours() {
         let mut row: serde_json::Value = serde_json::from_str(GRISLY_SALVAGE).unwrap();
         change(effects(&mut row));
         let sentences = Vec::<ast::Sentence>::deserialize(json!(effects(&mut row))).unwrap();
-        assert!(control::peel(sentences.clone()).unwrap().is_plain());
+        assert!(control::peel(&sentences).unwrap().is_plain());
         let reason = crate::rules::reveal::block(&sentences, Context::Spell, 0, &VarIds::default())
             .expect("the block begins with a public reveal")
             .unwrap_err()

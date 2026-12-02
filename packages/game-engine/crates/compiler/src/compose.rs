@@ -129,9 +129,7 @@ fn quoted_ability(
     if modal::declared(effects) {
         return Err(quoted());
     }
-    let copy = effects.to_vec();
-    crate::references::copied_sentences(effects, &copy);
-    let peeled = control::peel(copy)?;
+    let peeled = control::peel(effects)?;
     if !peeled.is_plain() {
         return Err(quoted());
     }
@@ -822,9 +820,7 @@ fn compose_face(
     let exile_pair = linked_exile::pair(&typed_blocks);
     let mut has_mode_cost = false;
     for (block, ability) in canonical.into_iter().enumerate() {
-        // CR 608.2c: the account answers what each of this block's
-        // reference nodes names while it lowers.
-        let _references = crate::references::install(&ability, resolution.block_refs(block)?);
+        let refs = resolution.block_refs(block)?;
         // The block is one ability: one id space for its bound variables.
         let vars = VarIds::default();
         // `lower` stops at the first failing block; `blockers` records the
@@ -855,25 +851,44 @@ fn compose_face(
                     keywords::admit(keyword)?;
                 }
             }
+            // CR 603.2c: a trigger's turn window, ordinal and grouping are
+            // read apart from its event, before the account table borrows
+            // the block.
+            let trigger_modifiers = match &mut ability {
+                ast::Ability::Triggered(ability) if !spell_kind => Some(
+                    trigger_limit(ability.limit.as_deref()).map(|once_each_turn| {
+                        (
+                            once_each_turn,
+                            ability.trigger.take_modifiers(once_each_turn),
+                        )
+                    }),
+                ),
+                _ => None,
+            };
+            // CR 608.2c: the account answers what each of this block's
+            // reference nodes names while it lowers. The table borrows the
+            // block's final tree, so none of its nodes moves or frees while
+            // it answers.
+            let _references = crate::references::install(&ability, refs);
             printed::numbers_printed(line, &typed_blocks[block], &segments)?;
             printed::amass_printed(line, &typed_blocks[block], &segments)?;
             let (activated, triggered) = (definition.activated.len(), definition.triggered.len());
             // A spell's printed blocks share one program; each announces its own
             // targets after the earlier blocks' (CR 601.2c).
             let spell_targets = definition.spell.as_ref().map_or(0, |p| p.targets.len());
-            match ability {
+            match &ability {
                 ast::Ability::Keywords(ability) => {
                     let ast::AbilityKeywords {
                         ability_word: word,
                         keywords: listed,
-                    } = *ability;
+                    } = &**ability;
                     // Every keyword of the block in order, `None` for ward.
                     let names: Vec<Option<String>> = listed
                         .iter()
                         .map(|k| (k.keyword != "ward").then(|| k.keyword.replace('-', " ")))
                         .collect();
                     let (wards, keywords): (Vec<_>, Vec<_>) =
-                        listed.into_iter().partition(|k| k.keyword == "ward");
+                        listed.iter().cloned().partition(|k| k.keyword == "ward");
                     let text = &result.lines[block].text;
                     let rules_text = ability_word(&word, text)?;
                     // CR 702.116a, 702.141a: the whole keyword needs a
@@ -1249,7 +1264,7 @@ fn compose_face(
                     let ast::AbilityStatic {
                         ability_word: word,
                         effect,
-                    } = *ability;
+                    } = &**ability;
                     let text = ability_word(&word, &result.lines[block].text)?;
                     if let Some(rule) = keywords::graveyard_redirect(&effect, text) {
                         definition.static_abilities.push(rule?);
@@ -1278,7 +1293,7 @@ fn compose_face(
                         effects,
                         variable_constraints,
                         cleaved,
-                    } = *ability;
+                    } = &**ability;
                     check_block_fields(&[
                         ("variableConstraints", variable_constraints.is_some()),
                         ("cleaved", cleaved.is_some()),
@@ -1355,7 +1370,7 @@ fn compose_face(
                         restriction,
                         cost_modifications,
                         permission,
-                    } = *ability;
+                    } = &**ability;
                     check_block_fields(&[
                         ("restriction", restriction.is_some()),
                         ("costModifications", cost_modifications.is_some()),
@@ -1365,11 +1380,11 @@ fn compose_face(
                     // CR 107.3a: a [-X] cost announces X on activation, which
                     // the loyalty payment does not read.
                     let text = &result.lines[block].text;
-                    let ast::AbilityLoyaltyCost { sign, amount } = *cost;
-                    let ast::AbilityLoyaltyCostAmount::Number(amount) = *amount else {
+                    let ast::AbilityLoyaltyCost { sign, amount } = &**cost;
+                    let ast::AbilityLoyaltyCostAmount::Number(amount) = **amount else {
                         return Err(unsupported("compose.cost", "loyalty cost with X"));
                     };
-                    let sign = match *sign {
+                    let sign = match **sign {
                         ast::AbilityLoyaltyCostSign::N1 => 1,
                         ast::AbilityLoyaltyCostSign::Minus1 => -1,
                         ast::AbilityLoyaltyCostSign::N0 => 0,
@@ -1452,7 +1467,7 @@ fn compose_face(
                         payment_restriction,
                         keyword,
                         permission,
-                    } = *ability;
+                    } = &**ability;
                     check_block_fields(&[
                         ("variableConstraints", variable_constraints.is_some()),
                         ("variableDefinitions", variable_definitions.is_some()),
@@ -1656,7 +1671,7 @@ fn compose_face(
                         optional,
                         cost_modifications,
                         variable_constraints,
-                    } = *ability;
+                    } = &**ability;
                     ability_word(&word, &result.lines[block].text)?;
                     for (field, present) in [
                         ("optional", optional.is_some()),
@@ -1681,7 +1696,7 @@ fn compose_face(
                         chapters,
                         ability_word,
                         effects,
-                    } = *ability;
+                    } = &**ability;
                     let site = control::Site {
                         resolution,
                         index: block,
@@ -1691,7 +1706,7 @@ fn compose_face(
                     };
                     let abilities = sagas::chapters(
                         &card,
-                        chapters,
+                        chapters.clone(),
                         &ability_word,
                         &effects,
                         &result.lines[block].text,
@@ -1706,18 +1721,18 @@ fn compose_face(
                     let ast::AbilityTriggered {
                         ability_word: word,
                         condition,
-                        trigger: mut event,
+                        trigger: event,
                         effects,
-                        limit,
+                        limit: _,
                         variable_constraints,
                         action_limit,
-                    } = *ability;
+                    } = &**ability;
                     check_block_fields(&[
                         ("variableConstraints", variable_constraints.is_some()),
                         ("actionLimit", action_limit.is_some()),
                     ])?;
-                    let once_each_turn = trigger_limit(limit.as_deref())?;
-                    let modifiers = event.take_modifiers(once_each_turn);
+                    let (once_each_turn, modifiers) = trigger_modifiers
+                        .ok_or_else(|| invalid("compose.block", "trigger modifiers"))??;
                     ability_word(&word, &result.lines[block].text)?;
                     printed::intervening_if(
                         &result.lines[block].text,

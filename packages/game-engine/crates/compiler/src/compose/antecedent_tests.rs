@@ -85,20 +85,23 @@ fn lower_printed_block(
     assert_eq!(ability(raw, index)["kind"], "triggered");
     let block = ability(raw, index);
     traced(|| {
-        let (resolution, typed) = super::tests::accounted(raw, index, effects)?;
+        let (resolution, mut typed) = super::tests::accounted(raw, index, effects)?;
+        // As in composition: modifiers come off before the table borrows
+        // the block, whose nodes it then holds.
+        let ast::Ability::Triggered(triggered) = &mut typed else {
+            panic!("triggered block");
+        };
+        let modifiers = triggered.trigger.take_modifiers(false);
         let _references = crate::references::install(&typed, resolution.block_refs(index)?);
-        // Moved, not cloned, as in composition: the table holds these nodes.
-        let ast::Ability::Triggered(triggered) = typed else {
+        let ast::Ability::Triggered(triggered) = &typed else {
             panic!("triggered block");
         };
         let ast::AbilityTriggered {
-            trigger: mut event,
+            trigger: event,
             effects,
             ..
-        } = *triggered;
-        let effects = &effects;
+        } = &**triggered;
         direct_sentences(effects)?;
-        let modifiers = event.take_modifiers(false);
         let condition = block
             .get("condition")
             .map(ast::Condition::deserialize)
@@ -266,8 +269,7 @@ fn a_later_modes_pronoun_sees_only_its_own_targets() {
         TargetDomain::BattlefieldPermanent,
     )
     .unwrap();
-    let stun = vec![option(3)[1].clone()];
-    crate::references::copied_sentences(&option(3)[1..], &stun);
+    let stun = crate::references::copied_sentences(&option(3)[1..], vec![option(3)[1].clone()]);
     assert_eq!(
         code(&modal::append_mode(&mut selection, &stun, 0, &VarIds::default()).unwrap_err()),
         "operand:object:target:unbound"

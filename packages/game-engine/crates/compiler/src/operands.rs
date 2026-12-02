@@ -2648,17 +2648,19 @@ pub(crate) fn fixed_product(factors: Vec<Amount>) -> Result<Amount, Failure> {
 /// size of your hand. The engine never counts filtered hidden cards.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 pub(crate) fn lower_count(count: &ast::AmountCount, context: Context) -> Result<Amount, Failure> {
-    lower_count_with(count, context, None, |filter| lower_filter(filter, context))
+    lower_count_with(&count.of, context, None, |filter| {
+        lower_filter(filter, context)
+    })
 }
 
 pub(crate) fn lower_count_with(
-    count: &ast::AmountCount,
+    of: &ast::ObjectFilter,
     context: Context,
     resolved_owner: Option<PlayerExpr>,
     lower: impl FnOnce(&ast::ObjectFilter) -> Result<Pred, Failure>,
 ) -> Result<Amount, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-    let mut filter = (*count.of).clone();
+    let mut filter = of.clone();
     let zone = match filter.zone.take().as_deref() {
         None
         | Some(ast::ZoneRef {
@@ -2703,6 +2705,8 @@ pub(crate) fn lower_count_with(
             return Err(operand("amount", "count:filtered_hand"));
         }
     }
+    // The account answers for the printed filter's nodes (CR 608.2c).
+    let filter = crate::references::copied(of, filter);
     Ok(Amount::Count {
         set: SetExpr::Matching {
             zone,
@@ -2721,11 +2725,11 @@ pub(crate) fn lower_for_each(
     per_object: &ast::Amount,
     context: Context,
 ) -> Result<Amount, Failure> {
-    lower_each_filter(for_each.clone(), per_object, context)
+    lower_each_filter(for_each, per_object, context)
 }
 
 pub(crate) fn lower_each_filter(
-    mut filter: ast::ObjectFilter,
+    printed: &ast::ObjectFilter,
     per_object: &ast::Amount,
     context: Context,
 ) -> Result<Amount, Failure> {
@@ -2735,43 +2739,38 @@ pub(crate) fn lower_each_filter(
     };
     // CR 205.3a, 608.2h: a board object with either listed subtype
     // contributes one member, even when it has both.
+    let mut filter = printed.clone();
     let any = filter.any_of.take();
+    let filter = crate::references::copied(printed, filter);
     // CR 109.1: "for each other [permanent]" in a permanent's own ability
     // excludes its source; the exclusion is proven before lowering.
     let board = filter
         .zone
         .as_deref()
         .is_none_or(|zone| zone.zone == ast::Zone::Battlefield);
-    let count = lower_count_with(
-        &ast::AmountCount {
-            of: Box::new(filter),
-        },
-        context,
-        None,
-        |filter| {
-            let mut pred = if board {
-                board_filter(filter, context, false)?
-            } else {
-                lower_filter(filter, context)?
-            };
-            if let Some(alternatives) = any {
-                if alternatives.is_empty()
-                    || alternatives
-                        .iter()
-                        .any(|item| only_field(item) != Some("subtypes"))
-                {
-                    return Err(operand("filter", "any_of"));
-                }
-                pred.0.push(Atom::AnyOf {
-                    alternatives: alternatives
-                        .iter()
-                        .map(lower_card_filter)
-                        .collect::<Result<_, _>>()?,
-                });
+    let count = lower_count_with(&filter, context, None, |filter| {
+        let mut pred = if board {
+            board_filter(filter, context, false)?
+        } else {
+            lower_filter(filter, context)?
+        };
+        if let Some(alternatives) = any {
+            if alternatives.is_empty()
+                || alternatives
+                    .iter()
+                    .any(|item| only_field(item) != Some("subtypes"))
+            {
+                return Err(operand("filter", "any_of"));
             }
-            Ok(pred)
-        },
-    )?;
+            pred.0.push(Atom::AnyOf {
+                alternatives: alternatives
+                    .iter()
+                    .map(lower_card_filter)
+                    .collect::<Result<_, _>>()?,
+            });
+        }
+        Ok(pred)
+    })?;
     Ok(if factor == 1 {
         count
     } else {
@@ -2843,14 +2842,7 @@ pub(crate) fn lower_greatest(
                 zone: kir::ZoneExpr::Battlefield,
                 ..
             },
-    } = lower_count_with(
-        &ast::AmountCount {
-            of: extremum.among.clone(),
-        },
-        context,
-        None,
-        lower,
-    )?
+    } = lower_count_with(&extremum.among, context, None, lower)?
     else {
         return Err(operand(operand_kind, "attribute_extremum:zone"));
     };
