@@ -176,7 +176,7 @@ fn seed_the_land_gives_the_snake_to_the_lands_controller() {
             assert_eq!(tokens(&g, P0, "Snake Token"), 1);
             assert_eq!(tokens(&g, P1, "Snake Token"), 0);
             let forest = Driver::object(&g, 1);
-            let zone = g.current(forest).unwrap().zone.clone();
+            let zone = g.current(forest).unwrap().zone;
             if bounce {
                 assert_eq!(zone, Zone::Hand { owner: P0 });
             } else {

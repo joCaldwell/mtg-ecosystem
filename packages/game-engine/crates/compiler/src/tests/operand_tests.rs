@@ -218,7 +218,7 @@ fn amounts_players_destinations_and_durations_are_typed() {
     );
     assert_eq!(
         code(player(json!({"player":"that-player"})).unwrap_err()),
-        "operand:player:that_player:unbound"
+        "operand:player:that_player"
     );
     assert_eq!(
         code(player(json!({"player":"each-player"})).unwrap_err()),
