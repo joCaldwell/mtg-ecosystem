@@ -231,16 +231,14 @@ impl RulesTxn {
         self.current_keywords_with_sources(object, None)
     }
 
-    /// CR 613.1f, 613.7: printed keywords, then layer-6 grants and
-    /// removals in timestamp order; a static removal precedes a grant with
-    /// the same timestamp, as the grants of a "loses all other abilities"
-    /// effect follow its own removal. "Can't have" applies last.
+    /// CR 613.1f, 613.7: printed keywords, then the layer-6 rows
+    /// ([`Self::ability_rows`]) in order. "Can't have" applies last.
     pub(super) fn current_keywords_with_sources(
         &self,
         object: ObjectId,
         sources: Option<&[CardId]>,
     ) -> Result<Vec<KeywordAbility>, String> {
-        use mtg_contracts::kir::Change;
+        use ability_layers::AbilityRow;
         if self.current(object).is_ok_and(|o| o.hideaway.is_some()) {
             return Ok(vec![]);
         }
@@ -258,102 +256,19 @@ impl RulesTxn {
         if !present {
             return Ok(keywords);
         }
-        enum Row<'a> {
-            Grant(&'a [KeywordAbility]),
-            Remove(&'a [KeywordAbility]),
-            RemoveAll,
-        }
-        // (timestamp, static before resolved, then a static removal before
-        // a static grant and resolved effects in creation order).
-        let mut rows: Vec<((u64, u8, u64), Row<'_>)> = vec![];
-        let mut forbidden: Vec<KeywordAbility> = vec![];
-        for (timestamp, key, change) in
-            self.static_changes_keyed(object, mtg_contracts::kir::Layer::Ability, sources)?
-        {
-            // CR 613.7m: simultaneous sources go in APNAP order (one
-            // controller's ties are rejected at stabilization).
-            let rank = u64::from(self.current(key.source).map_or(0, |o| o.keyword_rank)) << 1;
-            match change {
-                Change::AddKeywords { keywords } => {
-                    rows.push(((timestamp, 0, rank | 1), Row::Grant(keywords)))
-                }
-                Change::RemoveKeywords { keywords } => {
-                    rows.push(((timestamp, 0, rank), Row::Remove(keywords)))
-                }
-                Change::RemoveAllAbilities { .. } => {
-                    rows.push(((timestamp, 0, rank), Row::RemoveAll))
-                }
-                Change::ForbidKeywords { keywords } => forbidden.extend(keywords.iter().copied()),
-                _ => {}
-            }
-        }
-        // CR 122.1b, 613.1f, 613.7c: a keyword counter grants its keyword in
-        // layer 6 at the timestamp its kind last received.
-        if let Ok(o) = self.current(object) {
-            for stack in &o.counters {
-                if let mtg_contracts::kir::CounterKind::Keyword { keyword } = &stack.kind {
-                    rows.push((
-                        (stack.timestamp, 1, 0),
-                        Row::Grant(std::slice::from_ref(keyword)),
-                    ));
-                }
-            }
-        }
-        // CR 702.84a, 611.2c: the granted haste applies for as
-        // long as it remains that object, from the moment it entered.
-        // CR 702.109a: a spell can also grant haste on completion.
-        if let Ok(o) = self.current(object)
-            && o.id == object
-            && o.zone == Zone::Battlefield
-            && o.entry_haste
-        {
-            const HASTE: &[KeywordAbility] = &[KeywordAbility::Haste];
-            let timestamp = o
-                .battlefield_entry_timestamp
-                .ok_or("missing haste grant timestamp")?;
-            rows.push(((timestamp, 1, 0), Row::Grant(HASTE)));
-        }
-        // CR 611.2c/613.1f/400.7: resolved effects affect only the captured
-        // incarnation; source departure does not end an already resolved
-        // EOT grant.
-        let on_battlefield = self
-            .current(object)
-            .is_ok_and(|o| o.present_on_battlefield());
-        for effect in &self.state.rules.effects {
-            let order = (effect.timestamp, 1, 0);
-            let ResolvedEffectKind::Continuous {
-                targets, changes, ..
-            } = &effect.kind
-            else {
-                continue;
-            };
-            if !on_battlefield || !targets.contains(&object) {
-                continue;
-            }
-            // CR 613.7: in change order, so "loses all abilities and gains
-            // flying" keeps its own grant.
-            for change in changes {
-                match change {
-                    ResolvedChange::AddKeywords { keywords } => {
-                        rows.push((order, Row::Grant(keywords)))
-                    }
-                    ResolvedChange::RemoveAllAbilities { .. } => rows.push((order, Row::RemoveAll)),
-                    _ => {}
-                }
-            }
-        }
-        rows.sort_by_key(|(order, _)| *order);
-        for (_, row) in rows {
+        let (rows, forbidden) = self.ability_rows(object, sources)?;
+        for row in rows {
             match row {
-                Row::Grant(grants) => {
+                AbilityRow::Grant(grants) => {
                     for keyword in grants {
                         if !keywords.contains(keyword) {
                             keywords.push(*keyword);
                         }
                     }
                 }
-                Row::Remove(removed) => keywords.retain(|k| !removed.contains(k)),
-                Row::RemoveAll => keywords.clear(),
+                AbilityRow::Remove(removed) => keywords.retain(|k| !removed.contains(k)),
+                AbilityRow::RemoveAll => keywords.clear(),
+                AbilityRow::GrantMana(..) => {}
             }
         }
         keywords.retain(|k| !forbidden.contains(k));

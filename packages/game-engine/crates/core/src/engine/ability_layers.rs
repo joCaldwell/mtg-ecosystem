@@ -47,6 +47,15 @@ pub(in crate::engine) struct Removal<'a> {
     rank: u8,
 }
 
+/// One layer-6 change to an object's abilities (CR 613.1f).
+pub(in crate::engine) enum AbilityRow<'a> {
+    Grant(&'a [KeywordAbility]),
+    Remove(&'a [KeywordAbility]),
+    RemoveAll,
+    /// Quoted mana abilities and the object granting them (CR 113.10a).
+    GrantMana(ObjectId, &'a [ManaAbility]),
+}
+
 pub(in crate::engine) fn first_layer(changes: &[Change]) -> Option<Layer> {
     changes.iter().map(Change::layer).min()
 }
@@ -299,6 +308,94 @@ impl RulesTxn {
     pub(in crate::engine) fn resolved_removal(&self, object: ObjectId) -> bool {
         self.resolved_changes(object)
             .any(|(_, change)| matches!(change, ResolvedChange::RemoveAllAbilities { .. }))
+    }
+
+    /// CR 613.1f, 613.7: every layer-6 change to `object` in the order it
+    /// applies, and the keywords it can't have. Battlefield statics, keyword
+    /// counters, granted entry haste and resolved effects share one
+    /// timestamp order. At one timestamp statics go first, in APNAP order
+    /// (CR 613.7m); a static's removal precedes its grants, so a "loses all
+    /// other abilities" effect keeps its own; resolved effects follow in
+    /// creation order and in change order. Every reader of the object's
+    /// abilities after layer 6 folds these rows.
+    pub(in crate::engine) fn ability_rows<'a>(
+        &'a self,
+        object: ObjectId,
+        sources: Option<&'a [CardId]>,
+    ) -> Result<(Vec<AbilityRow<'a>>, Vec<KeywordAbility>), String> {
+        // (timestamp, static before resolved, then a static removal before
+        // a static grant and resolved effects in creation order).
+        let mut rows: Vec<((u64, u8, u64), AbilityRow<'a>)> = vec![];
+        let mut forbidden: Vec<KeywordAbility> = vec![];
+        for (timestamp, key, change) in
+            self.static_changes_keyed(object, Layer::Ability, sources)?
+        {
+            // CR 613.7m: simultaneous sources go in APNAP order (one
+            // controller's ties are rejected at stabilization).
+            let rank = u64::from(self.current(key.source).map_or(0, |o| o.keyword_rank)) << 1;
+            match change {
+                Change::AddKeywords { keywords } => {
+                    rows.push(((timestamp, 0, rank | 1), AbilityRow::Grant(keywords)))
+                }
+                Change::AddManaAbilities { abilities } => rows.push((
+                    (timestamp, 0, rank | 1),
+                    AbilityRow::GrantMana(key.source, abilities),
+                )),
+                Change::RemoveKeywords { keywords } => {
+                    rows.push(((timestamp, 0, rank), AbilityRow::Remove(keywords)))
+                }
+                Change::RemoveAllAbilities { .. } => {
+                    rows.push(((timestamp, 0, rank), AbilityRow::RemoveAll))
+                }
+                Change::ForbidKeywords { keywords } => forbidden.extend(keywords.iter().copied()),
+                _ => {}
+            }
+        }
+        let current = self.current(object).ok();
+        // CR 122.1b, 613.1f, 613.7c: a keyword counter grants its keyword in
+        // layer 6 at the timestamp its kind last received.
+        for stack in current.iter().flat_map(|o| &o.counters) {
+            if let mtg_contracts::kir::CounterKind::Keyword { keyword } = &stack.kind {
+                rows.push((
+                    (stack.timestamp, 1, 0),
+                    AbilityRow::Grant(std::slice::from_ref(keyword)),
+                ));
+            }
+        }
+        // CR 702.84a, 611.2c: the granted haste applies for as
+        // long as it remains that object, from the moment it entered.
+        // CR 702.109a: a spell can also grant haste on completion.
+        if let Some(o) = current
+            && o.id == object
+            && o.zone == Zone::Battlefield
+            && o.entry_haste
+        {
+            const HASTE: &[KeywordAbility] = &[KeywordAbility::Haste];
+            let timestamp = o
+                .battlefield_entry_timestamp
+                .ok_or("missing haste grant timestamp")?;
+            rows.push(((timestamp, 1, 0), AbilityRow::Grant(HASTE)));
+        }
+        // CR 611.2c/613.1f/400.7: resolved effects affect only the captured
+        // incarnation; source departure does not end an already resolved
+        // EOT grant. In change order, so "loses all abilities and gains
+        // flying" keeps its own grant (CR 613.7).
+        for (timestamp, change) in self.resolved_changes(object) {
+            let order = (timestamp, 1, 0);
+            match change {
+                ResolvedChange::AddKeywords { keywords } => {
+                    rows.push((order, AbilityRow::Grant(keywords)))
+                }
+                // `except_own_grants` needs no reading here: the effect's
+                // own grants follow its removal in change order.
+                ResolvedChange::RemoveAllAbilities { .. } => {
+                    rows.push((order, AbilityRow::RemoveAll))
+                }
+                _ => {}
+            }
+        }
+        rows.sort_by_key(|(order, _)| *order);
+        Ok((rows.into_iter().map(|(_, row)| row).collect(), forbidden))
     }
 
     /// Whether the static `key` of `source`, whose effect starts in `first`

@@ -50,7 +50,11 @@ pub(super) fn lower(
                 _ => return Err(operand("cant_recipient", "battlefield_filter")),
             }
         }
-        ast::ObjectRef::This(x) if x.noun == "creature" && cx.context != Context::Spell => {
+        // CR 508.1a, 509.1a: only a creature is declared, so the source's
+        // restriction binds whenever it is one.
+        ast::ObjectRef::This(_)
+            if crate::references::names_source(what) && cx.context != Context::Spell =>
+        {
             CombatProhibitionScope::Target {
                 target: kir::Ref::Source,
             }
@@ -110,7 +114,11 @@ pub(super) fn lower_rule(
         ast::ObjectRef::Target(_) => kir::Ref::Target {
             slot: bind_creature_target(cx.program, cx.slots, what)?,
         },
-        ast::ObjectRef::This(x) if x.noun == "creature" && cx.context != Context::Spell => {
+        // CR 508.1a, 508.1d: a requirement binds the source whenever it is a
+        // creature that could be declared.
+        ast::ObjectRef::This(_)
+            if crate::references::names_source(what) && cx.context != Context::Spell =>
+        {
             kir::Ref::Source
         }
         ast::ObjectRef::Variant29(_) | ast::ObjectRef::Fortified(_) => {

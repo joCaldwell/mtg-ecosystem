@@ -197,7 +197,7 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
                 // CR 208.1, 107.4: "if this creature's power is N or greater".
                 ast::Amount::Attribute(attribute) => {
                     let ast::AmountAttribute { of, attribute } = attribute.as_ref();
-                    require(site, is_source(of), "attribute")?;
+                    require(site, crate::references::names_source(of), "attribute")?;
                     let value = kir::Amount::fixed(n);
                     source(kir::Pred(vec![match attribute {
                         ast::PropertyConstraintProperty::Power => Atom::Power { cmp, value },
@@ -286,7 +286,7 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
             let ast::ConditionZoneChangeHistorySubjectObject { what } = subject.as_ref();
             require(
                 site,
-                is_source(what) && is_zone(to, ast::Zone::Battlefield, false),
+                crate::references::names_source(what) && is_zone(to, ast::Zone::Battlefield, false),
                 "zone_change_history",
             )?;
             Cond::Measured {
@@ -397,9 +397,11 @@ fn control_one(
         }
         // CR 108.4, 611.2b: "[player] controls this [permanent]", read as a
         // fact of the source.
-        what if is_source(what) => Ok(source(kir::Pred(vec![Atom::ControlledBy {
-            player: player(site, &format!("{path}/who"), who)?,
-        }]))),
+        what if crate::references::names_source(what) => {
+            Ok(source(kir::Pred(vec![Atom::ControlledBy {
+                player: player(site, &format!("{path}/who"), who)?,
+            }])))
+        }
         // CR 903.3: "if you control your commander".
         ast::ObjectRef::Commander(commander)
             if matches!(who, ast::PlayerRef::You(_))
@@ -684,7 +686,7 @@ fn source_status(status: &ast::ConditionStatus) -> Option<Atom> {
     else {
         return None;
     };
-    if !is_source(what) {
+    if !crate::references::names_source(what) {
         return None;
     }
     match status.as_str() {
@@ -694,14 +696,6 @@ fn source_status(status: &ast::ConditionStatus) -> Option<Atom> {
         "untapped" => Some(Atom::Untapped),
         _ => None,
     }
-}
-
-/// "this [noun]" or the card's name: the ability's source.
-fn is_source(what: &ast::ObjectRef) -> bool {
-    matches!(
-        what,
-        ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_)
-    )
 }
 
 /// A whole zone, the controller's own when `yours`.

@@ -155,6 +155,46 @@ pub(crate) fn object(node: &ast::ObjectRef) -> Option<Resolved> {
     lookup(Node::Object(node))
 }
 
+/// CR 201.5, 700.7: the account names this object node the ability's
+/// source, unscoped: "this <noun>" whose noun the account matched to the
+/// face (`compose/block_account.rs`, `source_nouns`), or the card's name.
+/// A quoted ability's "this" (its holder, CR 113.10), a node the table does
+/// not hold and any other referent are not.
+pub(crate) fn names_source(node: &ast::ObjectRef) -> bool {
+    object(node).is_some_and(|resolved| {
+        matches!(&resolved.entry, RefEntry::Ref(entry)
+            if entry.scope.is_none() && matches!(*entry.r#ref, ResolvedRef::Source(_)))
+    })
+}
+
+/// A lowering test's fragment (archive JSON for one ability) has no printed
+/// row for the account to read. This installs the answer the account gives
+/// every `this` and self node of a face whose nouns agree with its type
+/// line (CR 700.7): the source, unscoped. The account's own noun check is
+/// tested on frozen rows. The guard drops the table; the ability's boxed
+/// nodes keep their addresses when it moves.
+#[cfg(test)]
+pub(crate) fn source_fragment(raw: serde_json::Value) -> (ast::Ability, Installed) {
+    use crate::resolution::vocabulary::{RefEntryRef, ResolvedRefSource};
+    use serde::Deserialize;
+    let ability = ast::Ability::deserialize(raw).unwrap();
+    let mut refs = Vec::new();
+    ability.visit_operands(|path, node| {
+        if matches!(
+            node,
+            ast::AbilityNode::Object(ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_))
+        ) {
+            refs.push(RefEntry::Ref(Box::new(RefEntryRef {
+                path: path.to_owned(),
+                scope: None,
+                r#ref: Box::new(ResolvedRef::Source(Box::new(ResolvedRefSource {}))),
+            })));
+        }
+    });
+    let installed = install(&ability, &refs);
+    (ability, installed)
+}
+
 /// The block path of an object node of the block lowering now.
 pub(crate) fn path(node: &ast::ObjectRef) -> Option<String> {
     BLOCK.with(|block| {

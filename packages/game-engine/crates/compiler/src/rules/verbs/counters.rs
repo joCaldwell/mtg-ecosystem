@@ -47,7 +47,13 @@ pub(super) fn lower(
     let on = on.as_ref();
     let on = if is_set(on) {
         pilot_board_set(cx, on, None)?
-    } else if is_this_creature(on) || (!counter.needs_creature() && is_this_permanent(on)) {
+    } else if crate::references::names_source(on)
+        && cx.context != Context::Spell
+        // P/T and keyword counters are placed only on a battlefield creature
+        // (`counter_recipient`), so the source must be printed as one.
+        && (!counter.needs_creature()
+            || matches!(on, ast::ObjectRef::This(this) if this.noun == "creature"))
+    {
         kir::SetExpr::source()
     } else if let Some(object) = attached_host(cx, on, counter.needs_creature())? {
         SetExpr::One { object }

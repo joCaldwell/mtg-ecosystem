@@ -62,30 +62,6 @@ impl Card<'_> {
     fn has_type(&self, kind: CardKind) -> bool {
         self.kind == kind || self.additional_types.contains(&kind)
     }
-    /// CR 201.5: "this Aura", "this Equipment" name the source by the
-    /// subtype it has.
-    pub fn names_own_subtype(&self, noun: &str) -> bool {
-        let subtype = match noun {
-            "aura" => "Aura",
-            "equipment" => "Equipment",
-            _ => return false,
-        };
-        self.subtypes.iter().any(|s| s == subtype)
-    }
-    /// CR 201.5: after archive-bound canonicalization a self reference is
-    /// `{"ref":"this","noun":N}`. The printed noun must name one of the
-    /// card's own types, or the reference is not to this object.
-    pub fn is_self(&self, noun: &str) -> bool {
-        match noun {
-            "creature" => self.has_type(CardKind::Creature),
-            "artifact" => self.has_type(CardKind::Artifact),
-            "enchantment" => self.has_type(CardKind::Enchantment),
-            "land" => self.has_type(CardKind::Land),
-            "planeswalker" => self.has_type(CardKind::Planeswalker),
-            "permanent" => !matches!(self.kind, CardKind::Instant | CardKind::Sorcery),
-            _ => false,
-        }
-    }
 }
 
 /// CR 207.2c: an ability word has no rules meaning, but it is printed. An
@@ -159,8 +135,8 @@ fn quoted_ability(
     if !peeled.is_plain() {
         return Err(quoted());
     }
-    let mana = lower_mana_ability(costs, &peeled.sentences, None, block, &|_| false, None)?
-        .ok_or_else(quoted)?;
+    let mana =
+        lower_mana_ability(costs, &peeled.sentences, None, block, None)?.ok_or_else(quoted)?;
     Ok(QuotedAbility::Mana(mana))
 }
 
@@ -277,7 +253,6 @@ fn append_effects(
 }
 
 fn activation(
-    card: &Card<'_>,
     costs: &[ast::Cost],
     effects: &[ast::Sentence],
     timing: SpellTiming,
@@ -285,7 +260,7 @@ fn activation(
     printed: &SourceLine,
     vars: &VarIds,
 ) -> Result<ActivatedAbility, Failure> {
-    let mut ability = activation_header(card, costs, timing, printed)?;
+    let mut ability = activation_header(costs, timing, printed)?;
     append_effects(
         &mut ability.program,
         effects,
@@ -299,17 +274,15 @@ fn activation(
 }
 
 fn activation_header(
-    card: &Card<'_>,
     costs: &[ast::Cost],
     timing: SpellTiming,
     printed: &SourceLine,
 ) -> Result<ActivatedAbility, Failure> {
     costs::printed(costs, printed)?;
-    let (cost, functioning_zone, hybrid_mana, x_mana_cost) = match costs::exile_source(card, costs)?
-    {
+    let (cost, functioning_zone, hybrid_mana, x_mana_cost) = match costs::exile_source(costs)? {
         Some((cost, zone)) => (cost, zone, vec![], false),
         None => {
-            let (cost, hybrid, x) = costs::announced(card, costs)?;
+            let (cost, hybrid, x) = costs::announced_terms(costs)?;
             (cost, FunctioningZone::Battlefield, hybrid, x)
         }
     };
@@ -1041,7 +1014,7 @@ fn compose_face(
                         [one] if one.keyword == "equip" => {
                             definition
                                 .activated
-                                .push(keywords::equip(&card, one, label, rules_text)?);
+                                .push(keywords::equip(one, label, rules_text)?);
                             labels.activated.push(label);
                         }
                         [one]
@@ -1278,7 +1251,7 @@ fn compose_face(
                         effect,
                     } = *ability;
                     let text = ability_word(&word, &result.lines[block].text)?;
-                    if let Some(rule) = keywords::graveyard_redirect(&card, &effect, text) {
+                    if let Some(rule) = keywords::graveyard_redirect(&effect, text) {
                         definition.static_abilities.push(rule?);
                         labels.statics.push(label);
                     } else if let Some(cda) = rules::characteristic_pt(&effect) {
@@ -1531,7 +1504,6 @@ fn compose_face(
                             |sentences| {
                                 direct_sentences(sentences)?;
                                 activation(
-                                    &card,
                                     &costs,
                                     sentences,
                                     timing,
@@ -1590,7 +1562,6 @@ fn compose_face(
                                 &peeled.sentences,
                                 mana_restriction,
                                 block,
-                                &|noun| card.is_self(noun),
                                 Some(definition.triggered.len() as u32),
                             )?
                             .ok_or_else(|| {
@@ -1633,7 +1604,6 @@ fn compose_face(
                     } else {
                         let lower = |sentences: &[ast::Sentence]| {
                             activation(
-                                &card,
                                 &costs,
                                 sentences,
                                 timing,

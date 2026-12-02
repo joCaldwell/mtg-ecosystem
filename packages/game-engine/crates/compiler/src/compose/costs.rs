@@ -140,7 +140,6 @@ fn exile_gap() -> Failure {
 /// activation comes from. Only one fixed mana term and the exact source
 /// card in its owner's graveyard are admitted; a hand exile cost rejects.
 pub(super) fn exile_source(
-    card: &Card<'_>,
     costs: &[ast::Cost],
 ) -> Result<Option<(ActivationCost, FunctioningZone)>, Failure> {
     if !costs.iter().any(|term| {
@@ -156,7 +155,7 @@ pub(super) fn exile_source(
     {
         return Err(exile_gap());
     }
-    let ActivationCost(mut terms) = lower(card, std::slice::from_ref(mana))?;
+    let ActivationCost(mut terms) = lower(std::slice::from_ref(mana))?;
     terms.push(CostTerm::Object {
         cost: ObjectCost::Source {
             action: ChosenCostAction::ExileFromGraveyard,
@@ -167,8 +166,8 @@ pub(super) fn exile_source(
 
 /// A cost whose mana term announces nothing: a keyword or graveyard
 /// activation has no announcement route for X or hybrid symbols.
-pub(super) fn lower(card: &Card<'_>, costs: &[ast::Cost]) -> Result<ActivationCost, Failure> {
-    match announced(card, costs)? {
+pub(super) fn lower(costs: &[ast::Cost]) -> Result<ActivationCost, Failure> {
+    match announced_terms(costs)? {
         (cost, hybrid, false) if hybrid.is_empty() => Ok(cost),
         _ => Err(unsupported(
             "source.mana_cost",
@@ -178,19 +177,11 @@ pub(super) fn lower(card: &Card<'_>, costs: &[ast::Cost]) -> Result<ActivationCo
 }
 
 /// CR 107.3a, 107.4e-f, 602.2b: the cost with its fixed mana, and the hybrid
-/// symbols and leading X its activation announces.
-pub(super) fn announced(
-    card: &Card<'_>,
-    costs: &[ast::Cost],
-) -> Result<(ActivationCost, Vec<ColorHybridSymbol>, bool), Failure> {
-    announced_terms(costs, &|noun| card.is_self(noun))
-}
-
-/// Both routes read the same printed terms. The caller supplies its own
-/// CR 602/605 announcement site and checks which bindings it can supply.
+/// symbols and leading X its activation announces. Both routes read the
+/// same printed terms. The caller supplies its own CR 602/605 announcement
+/// site and checks which bindings it can supply.
 pub(crate) fn announced_terms(
     costs: &[ast::Cost],
-    is_self: &dyn Fn(&str) -> bool,
 ) -> Result<(ActivationCost, Vec<ColorHybridSymbol>, bool), Failure> {
     if costs.is_empty() {
         return Err(unsupported("compose.cost", "missing activation cost"));
@@ -214,8 +205,7 @@ pub(crate) fn announced_terms(
             }
             ast::Cost::Sacrifice(sacrifice) => {
                 use ChosenCostAction::Sacrifice;
-                let cost = if matches!(&*sacrifice.what, ast::ObjectRef::This(this) if is_self(&this.noun))
-                {
+                let cost = if crate::references::names_source(&sacrifice.what) {
                     ObjectCost::Source { action: Sacrifice }
                 } else {
                     ObjectCost::Chosen(chosen::lower(cost)?)
@@ -236,7 +226,7 @@ pub(crate) fn announced_terms(
                 }
             }
             ast::Cost::RemoveCounters(remove) => CostTerm::RemoveSourceCounters {
-                cost: crate::rules::lower_remove_counter_cost(remove, is_self)?,
+                cost: crate::rules::lower_remove_counter_cost(remove)?,
             },
             other => return Err(unread(other)),
         };
