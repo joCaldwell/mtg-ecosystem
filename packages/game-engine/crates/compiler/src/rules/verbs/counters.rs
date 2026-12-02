@@ -47,15 +47,12 @@ pub(super) fn lower(
     let on = on.as_ref();
     let on = if is_set(on) {
         pilot_board_set(cx, on, None)?
-    } else if crate::references::names_source(on)
+    } else if matches!(on, ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_))
+        && crate::references::names_source(on)
         && cx.context != Context::Spell
-        // P/T and keyword counters are placed only on a battlefield creature
-        // (`counter_recipient`), so the source must be printed as one.
-        && (!counter.needs_creature()
-            || matches!(on, ast::ObjectRef::This(this) if this.noun == "creature"))
     {
         kir::SetExpr::source()
-    } else if let Some(object) = attached_host(cx, on, counter.needs_creature())? {
+    } else if let Some(object) = attached_host(cx, on, false)? {
         SetExpr::One { object }
     } else if let Some((set, _)) = card_result::step_result(cx, on)? {
         set
@@ -67,10 +64,8 @@ pub(super) fn lower(
             Ref::Target { slot } => SetExpr::target(slot),
             object => SetExpr::One { object },
         }
-    } else if counter.needs_creature() {
-        kir::SetExpr::target(bind_creature_target(cx.program, cx.slots, on)?)
     } else {
-        // CR 122.1: other kinds go on any permanent the target admits.
+        // CR 122.1: every kind goes on any permanent the target admits.
         kir::SetExpr::target(
             bind_creature_target(cx.program, cx.slots, on)
                 .or_else(|_| bind_permanent_target(cx.program, cx.slots, on))?,

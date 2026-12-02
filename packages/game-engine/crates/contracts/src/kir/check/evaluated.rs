@@ -620,11 +620,11 @@ impl Walk<'_, '_> {
                     | TargetDomain::BattlefieldCreature
                     | TargetDomain::BlockingBattlefieldCreature => {}
                     _ if self.creature_target(*slot)? => {}
-                    // CR 122.1: a kind without P/T or keyword meaning may sit
-                    // on any permanent the target domain admits.
+                    // CR 122.1: every kind goes on any permanent the target
+                    // domain admits; P/T and keyword kinds act only while
+                    // their meaning applies (CR 122.1a-b, 208.3).
                     TargetDomain::BattlefieldPermanent
-                    | TargetDomain::ControlledBattlefieldPermanent
-                        if !counter.needs_creature() => {}
+                    | TargetDomain::ControlledBattlefieldPermanent => {}
                     _ => return unaudited("counter target domain"),
                 },
                 _ => return unaudited("counter recipient"),
