@@ -1932,7 +1932,7 @@ export type EventPattern =
   | {
       combat: boolean;
       event: "deals_damage";
-      recipient: PlayerExpr;
+      recipient?: PlayerExpr | null;
       source: Pred;
     }
   | {
@@ -1975,7 +1975,7 @@ export type BeginningStep =
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "EventGroupBy".
  */
-export type EventGroupBy = "event" | "recipient";
+export type EventGroupBy = "event" | "recipient" | "source";
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "ReflexiveWhen".
