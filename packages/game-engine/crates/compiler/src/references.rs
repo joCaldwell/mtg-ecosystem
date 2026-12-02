@@ -161,6 +161,34 @@ pub(crate) fn names_source(node: &ast::ObjectRef) -> bool {
     })
 }
 
+/// A lowering test's fragment (archive JSON for one ability) has no printed
+/// row for the account to read. This installs the answer the account gives
+/// every `this` and self node of a face whose nouns agree with its type
+/// line (CR 700.7): the source, unscoped. The account's own noun check is
+/// tested on frozen rows. The guard drops the table; the ability's boxed
+/// nodes keep their addresses when it moves.
+#[cfg(test)]
+pub(crate) fn source_fragment(raw: serde_json::Value) -> (ast::Ability, Installed) {
+    use crate::resolution::vocabulary::{RefEntryRef, ResolvedRefSource};
+    use serde::Deserialize;
+    let ability = ast::Ability::deserialize(raw).unwrap();
+    let mut refs = Vec::new();
+    ability.visit_operands(|path, node| {
+        if matches!(
+            node,
+            ast::AbilityNode::Object(ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_))
+        ) {
+            refs.push(RefEntry::Ref(Box::new(RefEntryRef {
+                path: path.to_owned(),
+                scope: None,
+                r#ref: Box::new(ResolvedRef::Source(Box::new(ResolvedRefSource {}))),
+            })));
+        }
+    });
+    let installed = install(&ability, &refs);
+    (ability, installed)
+}
+
 pub(crate) fn distinct_target(node: &ast::ObjectRef) -> Option<String> {
     BLOCK.with(|block| {
         let block = block.borrow();

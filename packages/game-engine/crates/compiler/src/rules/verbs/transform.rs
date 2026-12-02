@@ -15,7 +15,9 @@ pub(super) fn lower(
     if !matches!(who, ast::PlayerRef::You(_)) {
         return Err(step("transform", "player"));
     }
-    if !crate::references::names_source(what) || !matches!(cx.context, Context::Activated | Context::Triggered) {
+    if !crate::references::names_source(what)
+        || !matches!(cx.context, Context::Activated | Context::Triggered)
+    {
         return Err(step("transform", "operand"));
     }
     if optional {

@@ -47,8 +47,7 @@ pub(crate) fn every_creature_type_cda(effect: &ast::StaticEffect) -> Option<Resu
         return None;
     };
     Some(
-        if crate::references::names_source(&x.what) && every_creature_type(&x.change)
-        {
+        if crate::references::names_source(&x.what) && every_creature_type(&x.change) {
             Ok(())
         } else {
             Err(gap("cda-types"))
@@ -630,7 +629,9 @@ pub(crate) fn lower_static(
                     }
                     Some(set)
                 }
-                Some(ast::Amount::KickerCount(amount)) if crate::references::names_source(&amount.of) => {
+                Some(ast::Amount::KickerCount(amount))
+                    if crate::references::names_source(&amount.of) =>
+                {
                     return Ok(vec![ability(
                         Battlefield,
                         StaticEffect::EntersWithCostCounters {

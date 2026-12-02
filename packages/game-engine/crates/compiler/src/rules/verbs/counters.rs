@@ -48,6 +48,7 @@ pub(super) fn lower(
     let on = if is_set(on) {
         pilot_board_set(cx, on, None)?
     } else if crate::references::names_source(on)
+        && cx.context != Context::Spell
         // P/T and keyword counters are placed only on a battlefield creature
         // (`counter_recipient`), so the source must be printed as one.
         && (!counter.needs_creature()

@@ -209,9 +209,6 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
         if let Err(decline) = unadmitted(&tree) {
             return Ok(Err(decline));
         }
-        if let Err(decline) = source_nouns(&paths, &source.type_line, permanent) {
-            return Ok(Err(decline));
-        }
         let linked: Vec<_> = entry_choices
             .iter()
             .filter(|c| c.block != block)
@@ -229,6 +226,9 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
             Ok(refs) => refs,
             Err(decline) => return Ok(Err(decline)),
         };
+        if let Err(decline) = source_nouns(&paths, &source.type_line, permanent) {
+            return Ok(Err(decline));
+        }
         let fields = SpanFields::new(typed);
         let spans = match spans(typed, &fields, &line.text) {
             Ok(spans) => spans,

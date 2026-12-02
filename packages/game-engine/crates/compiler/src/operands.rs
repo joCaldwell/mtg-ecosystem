@@ -431,7 +431,9 @@ impl<'a> Subject<'a> {
     pub(crate) fn of(what: &'a ast::ObjectRef, shape: Shape) -> Option<Self> {
         use ast::ObjectRefVariant29Ref as Host;
         match what {
-            ast::ObjectRef::This(_) => crate::references::names_source(what).then_some(Self::Source),
+            ast::ObjectRef::This(_) => {
+                crate::references::names_source(what).then_some(Self::Source)
+            }
             ast::ObjectRef::Variant29(host) => Some(match host.r#ref {
                 Host::Equipped => Self::Equipped(&host.noun),
                 Host::Enchanted => Self::Enchanted(&host.noun),

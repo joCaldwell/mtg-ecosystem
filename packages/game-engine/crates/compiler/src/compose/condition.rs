@@ -397,9 +397,11 @@ fn control_one(
         }
         // CR 108.4, 611.2b: "[player] controls this [permanent]", read as a
         // fact of the source.
-        what if crate::references::names_source(what) => Ok(source(kir::Pred(vec![Atom::ControlledBy {
-            player: player(site, &format!("{path}/who"), who)?,
-        }]))),
+        what if crate::references::names_source(what) => {
+            Ok(source(kir::Pred(vec![Atom::ControlledBy {
+                player: player(site, &format!("{path}/who"), who)?,
+            }])))
+        }
         // CR 903.3: "if you control your commander".
         ast::ObjectRef::Commander(commander)
             if matches!(who, ast::PlayerRef::You(_))

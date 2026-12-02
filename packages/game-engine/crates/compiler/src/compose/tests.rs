@@ -183,10 +183,18 @@ fn frozen_temporal_operands_carry_their_exact_window_and_fields() {
         let row: serde_json::Value = serde_json::from_str(raw).unwrap();
         ast::Condition::deserialize(row.pointer(pointer).unwrap()).unwrap()
     };
-    let dragster = condition(
+    // The condition's "this creature" is the account's source (CR 700.7).
+    let (resolution, dragster) = accounted(
         include_str!("../../../../tests/fixtures/cards/6aa96a6e-9a88-4662-aa26-b4c16c0ef650.json"),
-        "/faces/0/result/abilities/0/condition",
-    );
+        0,
+        None,
+    )
+    .unwrap();
+    let _references = crate::references::install(&dragster, resolution.block_refs(0).unwrap());
+    let ast::Ability::Triggered(dragster) = &dragster else {
+        panic!("triggered block");
+    };
+    let dragster = dragster.condition.as_deref().unwrap();
     assert_eq!(
         turn_facts::lower(&dragster).unwrap().query.event,
         kir::HistoryEvent::CombatDeclaration {
@@ -248,7 +256,9 @@ fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operan
     let dies = json!({"trigger":"dies","what":source});
     let pair = |a, b| json!({"trigger":"any-of","events":[a,b]});
     let event = |raw: &serde_json::Value| {
-        events::pattern(&creature, &ast::Trigger::deserialize(raw).unwrap())
+        sourced_trigger(raw.clone(), json!([]), |trigger, _| {
+            events::pattern(&creature, trigger)
+        })
     };
     let mixed = event(&pair(enters.clone(), dies.clone())).unwrap();
     let EventPattern::AnyOf { first, second } = mixed.clone() else {
@@ -327,9 +337,37 @@ fn costs(raw: serde_json::Value) -> Vec<ast::Cost> {
     serde_json::from_value(raw).unwrap()
 }
 
+/// Lower `raw` cost terms as one activated ability's, with the account's
+/// source answer installed (`references::source_fragment`).
+fn sourced_costs(raw: serde_json::Value) -> Result<ActivationCost, Failure> {
+    let (ability, _source) = crate::references::source_fragment(
+        json!({"kind": "activated", "costs": raw, "effects": []}),
+    );
+    let ast::Ability::Activated(activated) = &ability else {
+        unreachable!("an activated ability");
+    };
+    costs::lower(&activated.costs)
+}
+
+/// Read the `raw` trigger as one triggered ability's, with the account's
+/// source answer installed (`references::source_fragment`).
+fn sourced_trigger<R>(
+    raw: serde_json::Value,
+    effects: serde_json::Value,
+    read: impl FnOnce(&ast::Trigger, &[ast::Sentence]) -> R,
+) -> R {
+    let (ability, _source) = crate::references::source_fragment(
+        json!({"kind": "triggered", "trigger": raw, "effects": effects}),
+    );
+    let ast::Ability::Triggered(triggered) = &ability else {
+        unreachable!("a triggered ability");
+    };
+    read(&triggered.trigger, &triggered.effects)
+}
+
 #[test]
 fn cost_terms_outside_the_table_reject_by_name() {
-    let reason = |raw| costs::lower(&costs(raw)).unwrap_err().reason;
+    let reason = |raw| sourced_costs(raw).unwrap_err().reason;
     let fixed = |value| json!({"amount":"fixed","value":value});
     assert_eq!(
         reason(json!([{"cost":"mana","symbols":["1"],"multiplier":fixed(2)}])),
@@ -348,7 +386,7 @@ fn cost_terms_outside_the_table_reject_by_name() {
         }
         json!([{"cost":"tap-self"}, cost])
     };
-    assert!(costs::lower(&costs(remove(false))).is_ok());
+    assert!(sourced_costs(remove(false)).is_ok());
     assert_eq!(reason(remove(true)), "distributed source counter removal");
 }
 
@@ -356,11 +394,12 @@ fn cost_terms_outside_the_table_reject_by_name() {
 fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
     let this = |noun: &str| json!({"cost":"sacrifice","what":{"ref":"this","noun":noun}});
     assert_eq!(
-        costs::lower(&costs(json!([{"cost":"tap-self"}]))).unwrap(),
+        sourced_costs(json!([{"cost":"tap-self"}])).unwrap(),
         ActivationCost(vec![CostTerm::TapSource])
     );
     assert_eq!(
-        costs::lower(&costs(json!([{"cost":"mana","symbols":["2"]},{"cost":"tap-self"},this("artifact")]))
+        sourced_costs(
+            json!([{"cost":"mana","symbols":["2"]},{"cost":"tap-self"},this("artifact")])
         )
         .unwrap(),
         ActivationCost(vec![
@@ -377,7 +416,7 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
     );
     // CR 701.21a: the printed source is an exact object in either type.
     assert_eq!(
-        costs::lower(&costs(json!([this("creature")]))).unwrap(),
+        sourced_costs(json!([this("creature")])).unwrap(),
         ActivationCost(vec![CostTerm::Object {
             cost: ObjectCost::Source {
                 action: ChosenCostAction::Sacrifice
@@ -385,25 +424,20 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
         }])
     );
     assert_eq!(
-        costs::lower(&costs(json!([this("enchantment")]))
-        )
-        .unwrap(),
+        sourced_costs(json!([this("enchantment")])).unwrap(),
         ActivationCost(vec![CostTerm::Object {
             cost: ObjectCost::Source {
                 action: ChosenCostAction::Sacrifice
             }
         }])
     );
-    // A self reference must name one of the card's own types (CR 201.5).
-    assert!(costs::lower(&costs(json!([this("creature")]))).is_err());
     let another = json!({"cost":"sacrifice","what":{"ref":"filter","filter":{"types":["creature"]},
         "count":{"amount":"fixed","value":1}}});
     assert!(matches!(
-        costs::lower(&costs(json!([{"cost":"mana","symbols":["1"]},another]))
-        )
-        .unwrap()
-        .0
-        .as_slice(),
+        sourced_costs(json!([{"cost":"mana","symbols":["1"]},another]))
+            .unwrap()
+            .0
+            .as_slice(),
         [
             CostTerm::Mana { .. },
             CostTerm::Object {
@@ -418,7 +452,7 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
     // Lower both subjects exactly. The activation checker separately rejects
     // combining a source sacrifice with a selected sacrifice cohort.
     assert!(matches!(
-        costs::lower(&costs(json!([this("artifact"), another])))
+        sourced_costs(json!([this("artifact"), another]))
             .unwrap()
             .0
             .as_slice(),
@@ -442,7 +476,7 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
     let others = json!({"cost":"sacrifice","what":{"ref":"filter",
         "filter":{"types":["artifact"],"other":true},"count":{"amount":"fixed","value":2}}});
     assert_eq!(
-        costs::lower(&costs(json!([{"cost":"tap-self"},others]))).unwrap(),
+        sourced_costs(json!([{"cost":"tap-self"},others])).unwrap(),
         ActivationCost(vec![
             CostTerm::TapSource,
             CostTerm::Object {
@@ -466,9 +500,8 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
     // CR 119.4, 122.1: life and the source's +1/+1 counters are paid with the
     // other source terms.
     assert_eq!(
-        costs::lower(&costs(
-                json!([{"cost":"mana","symbols":["B"]},life.clone(),counter("creature","+1/+1")])
-            )
+        sourced_costs(
+            json!([{"cost":"mana","symbols":["B"]},life.clone(),counter("creature","+1/+1")])
         )
         .unwrap(),
         ActivationCost(vec![
@@ -485,9 +518,7 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
         ])
     );
     assert_eq!(
-        costs::lower(&costs(json!([{"cost":"tap-self"},life.clone(),this("artifact")]))
-        )
-        .unwrap(),
+        sourced_costs(json!([{"cost":"tap-self"},life.clone(),this("artifact")])).unwrap(),
         ActivationCost(vec![
             CostTerm::TapSource,
             CostTerm::PayLife { amount: 1.into() },
@@ -505,13 +536,8 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
         json!([{"cost":"mana","symbols":["C"]}]),
         json!([{"cost":"mana","symbols":["{1}"]}]),
         json!([another, another]),
-        json!([counter("creature", "+1/+1")]),
-        json!([counter("creature", "-1/-1")]),
     ] {
-        assert!(
-            costs::lower(&costs(unsupported.clone())).is_err(),
-            "{unsupported}"
-        );
+        assert!(sourced_costs(unsupported.clone()).is_err(), "{unsupported}");
     }
 }
 
@@ -544,15 +570,17 @@ fn chosen_object_cost_requires_a_recorded_complete_term() {
         line.recorded_costs.clear();
         assert!(costs::printed(&terms, &line).is_err());
     }
-    assert!(costs::lower(&costs(json!([tap, discard]))).is_err());
+    assert!(sourced_costs(json!([tap, discard])).is_err());
 }
 
-/// CR 201.5, 603.6a: "this [type]" names the source only by the card's own
-/// type; the self entry and self death are one event however spelled.
+/// CR 201.5, 603.6a, 700.7: "this [type]" the account binds to the source
+/// is one self entry and one self death however spelled.
 #[test]
 fn self_events_name_the_source_by_its_own_type() {
     let event = |kind, raw: serde_json::Value| {
-        events::pattern(&card(kind), &ast::Trigger::deserialize(&raw).unwrap())
+        sourced_trigger(raw, json!([]), |trigger, _| {
+            events::pattern(&card(kind), trigger)
+        })
     };
     let enters = |noun: &str| json!({"trigger":"enters","what":{"ref":"this","noun":noun}});
     for (kind, noun) in [
@@ -567,11 +595,8 @@ fn self_events_name_the_source_by_its_own_type() {
             "{noun}"
         );
     }
-    // Another object's type is not a self reference.
-    assert_eq!(
-        event(CardKind::Land, enters("artifact")).unwrap_err().path,
-        "trigger.what"
-    );
+    // Another object's type is not a self reference: the account rejects it
+    // (`trigger_dispatch_pins_subjects_precedence_intervening_and_rejections`).
     let dies = json!({"trigger":"dies","what":{"ref":"this","noun":"creature"}});
     assert_eq!(
         event(CardKind::Creature, dies).unwrap(),
@@ -2791,7 +2816,7 @@ fn unlowered_mirror_shapes_reject_at_their_owner() {
 #[test]
 fn unreviewed_triggers_reject_at_their_field() {
     let reason = |raw: serde_json::Value| {
-        events::typed_fields(&serde_json::from_value(raw).unwrap())
+        sourced_trigger(raw, json!([]), |trigger, _| events::typed_fields(trigger))
             .unwrap_err()
             .reason
     };
@@ -2812,15 +2837,11 @@ fn unreviewed_triggers_reject_at_their_field() {
         "trigger:becomes-untapped:unlowered"
     );
     // Neighbour: the reviewed enters form holds.
-    assert!(
-        events::typed_fields(
-            &ast::Trigger::deserialize(
-                &json!({"trigger": "enters", "what": {"ref": "this", "noun": "creature"}})
-            )
-            .unwrap()
-        )
-        .is_ok()
-    );
+    assert!(sourced_trigger(
+        json!({"trigger": "enters", "what": {"ref": "this", "noun": "creature"}}),
+        json!([]),
+        |trigger, _| events::typed_fields(trigger).is_ok()
+    ));
     assert!(serde_json::from_value::<ast::Trigger>(json!({"trigger": "no-such-trigger"})).is_err());
 }
 
@@ -3128,14 +3149,16 @@ fn delayed_registration_on_self_death_uses_source_identity() {
             }
         }]}]
     }]})];
-    let ability = trigger_event(
-        &card(CardKind::Creature),
-        &ast::Trigger::deserialize(&trigger).unwrap(),
-        TriggerBody::Effects(&[ast::Sentence::deserialize(&effects[0]).unwrap()]),
-        None,
-        0,
-        &crate::compose::vars::VarIds::default(),
-    )
+    let ability = sourced_trigger(trigger, json!(effects), |trigger, effects| {
+        trigger_event(
+            &card(CardKind::Creature),
+            trigger,
+            TriggerBody::Effects(effects),
+            None,
+            0,
+            &crate::compose::vars::VarIds::default(),
+        )
+    })
     .unwrap();
     assert_eq!(
         *ability.condition.pattern(),
@@ -3549,11 +3572,12 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
             json!({"zone": "graveyard"}))),
         ("abilities.trigger".into(), "trigger:enters:from".into())
     );
-    // Subjects: a creature card's "this artifact" names no object it can be.
+    // Subjects: a creature card's "this artifact" names no object it can be
+    // (CR 201.5, 700.7); the account rejects the noun.
     assert_eq!(
         failure(&ability(aura, 1, |a| a["trigger"]["what"]["noun"] =
             json!("artifact"))),
-        ("trigger.what".into(), "event object this".into())
+        ("account".into(), "account:ref:source-noun".into())
     );
     // Without "another", the source is one of the entering creatures.
     assert_eq!(

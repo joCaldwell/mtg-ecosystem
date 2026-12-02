@@ -160,14 +160,27 @@ fn heroic_it_names_the_targeted_source_not_the_cast_spell() {
 /// Pet, on a cast) and "put a +1/+1 counter on this creature. It gains
 /// flying" (Fearless Fledgling, on a land entering): the earlier step names
 /// the source after the trigger's event subject, so "it" is this creature,
-/// not the spell or the land. The gain-abilities verb does not act on a
-/// non-target pronoun yet, so both still reject by name.
+/// not the spell or the land. The account binds it to the source, and the
+/// grant reads that answer (CR 608.2c, 700.7).
 #[test]
 fn it_after_a_step_naming_the_source_binds_the_source() {
     for (raw, index) in [(INFERNAL_PET, 0), (FEARLESS_FLEDGLING, 0)] {
-        let (lowered, trace) = lower_trigger_block(raw, index, None);
-        assert_eq!(code(&lowered.unwrap_err()), "operand:target:ref_it");
-        assert_eq!(trace, [bound(index as u32, Resolved::Source)]);
+        let (lowered, _) = lower_trigger_block(raw, index, None);
+        let ability = lowered.unwrap();
+        assert!(matches!(
+            ability.program.instructions.as_slice(),
+            [put, gain] if put.verb() == Some(&Verb::PutCounters {
+                on: SetExpr::source(),
+                counter: kir::CounterKind::PlusOnePlusOne,
+                amount: Amount::fixed(1),
+            }) && gain.verb() == Some(&Verb::Continuous {
+                what: SetExpr::source(),
+                changes: vec![kir::Change::AddKeywords {
+                    keywords: vec![KeywordAbility::Flying],
+                }],
+                until: kir::Until::EndOfTurn,
+            })
+        ));
     }
 }
 

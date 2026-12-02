@@ -558,18 +558,14 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
         }
         T::Variant25(tapped) => {
             let attached = match object(&tapped.what) {
-                Some(Subject::Source) => {
-                    Some(EventPattern::self_becomes_tapped())
-                }
+                Some(Subject::Source) => Some(EventPattern::self_becomes_tapped()),
                 _ => None,
             };
             tiers(attached, Err(unbound()), &none)
         }
         T::Variant33(face_up) => {
             let attached = match object(&face_up.what) {
-                Some(Subject::Source) => {
-                    Some(EventPattern::self_turned_face_up())
-                }
+                Some(Subject::Source) => Some(EventPattern::self_turned_face_up()),
                 _ => None,
             };
             tiers(attached, Err(unbound()), &none)
@@ -718,9 +714,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
     }
 }
 
-fn grouped_damage(
-    damage: &ast::TriggerDealsDamage,
-) -> Result<EventPattern, Failure> {
+fn grouped_damage(damage: &ast::TriggerDealsDamage) -> Result<EventPattern, Failure> {
     use kir::EventGroupBy;
 
     let recipient = match damage.to.as_deref() {

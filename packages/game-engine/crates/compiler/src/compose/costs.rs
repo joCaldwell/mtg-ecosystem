@@ -205,8 +205,7 @@ pub(crate) fn announced_terms(
             }
             ast::Cost::Sacrifice(sacrifice) => {
                 use ChosenCostAction::Sacrifice;
-                let cost = if crate::references::names_source(&sacrifice.what)
-                {
+                let cost = if crate::references::names_source(&sacrifice.what) {
                     ObjectCost::Source { action: Sacrifice }
                 } else {
                     ObjectCost::Chosen(chosen::lower(cost)?)

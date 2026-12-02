@@ -135,8 +135,8 @@ fn quoted_ability(
     if !peeled.is_plain() {
         return Err(quoted());
     }
-    let mana = lower_mana_ability(costs, &peeled.sentences, None, block, None)?
-        .ok_or_else(quoted)?;
+    let mana =
+        lower_mana_ability(costs, &peeled.sentences, None, block, None)?.ok_or_else(quoted)?;
     Ok(QuotedAbility::Mana(mana))
 }
 
@@ -279,8 +279,7 @@ fn activation_header(
     printed: &SourceLine,
 ) -> Result<ActivatedAbility, Failure> {
     costs::printed(costs, printed)?;
-    let (cost, functioning_zone, hybrid_mana, x_mana_cost) = match costs::exile_source(costs)?
-    {
+    let (cost, functioning_zone, hybrid_mana, x_mana_cost) = match costs::exile_source(costs)? {
         Some((cost, zone)) => (cost, zone, vec![], false),
         None => {
             let (cost, hybrid, x) = costs::announced_terms(costs)?;
