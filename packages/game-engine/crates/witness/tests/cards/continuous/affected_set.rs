@@ -321,10 +321,12 @@ fn a_second_reader_of_a_captured_set_lowers() {
     }
 }
 
-/// Broadcast Takeover steals seat 1's tapped artifact creature, untaps it
-/// and gives it haste, so it attacks this turn although seat 0 has not
-/// controlled it continuously since the turn began (CR 302.6, 702.10b).
-/// Seat 1's Grizzly Bears is not an artifact, so it is not in the set.
+/// Seat 1 attacks with Darksteel Myr, which stays tapped into seat 0's
+/// turn. Broadcast Takeover steals it, untaps it and gives it haste, so it
+/// attacks this turn although seat 0 has not controlled it continuously
+/// since the turn began (CR 302.6, 702.10b). Seat 1's Grizzly Bears is not
+/// an artifact, so it is not in the set; seat 1's Sol Ring, a noncreature
+/// artifact, is.
 #[test]
 fn broadcast_takeover_gives_the_stolen_artifacts_haste() {
     let mut g = with(
@@ -333,6 +335,7 @@ fn broadcast_takeover_gives_the_stolen_artifacts_haste() {
             ("Broadcast Takeover", 0, true),
             ("Darksteel Myr", 1, false),
             ("Grizzly Bears", 1, false),
+            ("Sol Ring", 1, false),
             ("Mountain", 0, false),
             ("Mountain", 0, false),
             ("Mountain", 0, false),
@@ -340,10 +343,30 @@ fn broadcast_takeover_gives_the_stolen_artifacts_haste() {
             ("Mountain", 0, false),
         ],
     );
-    let [myr, bears] = [1, 2].map(|id| object(&g, id));
-    g.state.rules.objects.get_mut(&CardId(1)).unwrap().tapped = true;
+    let [myr, bears, ring] = [1, 2, 3].map(|id| object(&g, id));
+    let turn = g.state.rules.turn.number;
+    loop {
+        let d = Driver::request(&mut g, u64::MAX);
+        let rules = &g.state.rules;
+        if rules.turn.number > turn
+            && rules.active == Some(PlayerId(0))
+            && rules.turn.step == TurnStep::PrecombatMain
+            && rules.stack.is_empty()
+        {
+            break;
+        }
+        let answer = match d.reason {
+            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Attackers if d.player == PlayerId(1) => d.attack(vec![(myr, PlayerId(0))]),
+            Reason::Attackers => d.attack(vec![]),
+            Reason::Blockers => d.block(vec![]),
+            ref other => panic!("{other:?}"),
+        };
+        g.respond(d.player, d.id, answer).unwrap();
+    }
+    assert!(g.current(myr).unwrap().tapped);
     Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[3, 4, 5, 6, 7]);
+    Driver::pay(&mut g, &[4, 5, 6, 7, 8]);
     settle(&mut g, &[]);
     let stolen = g.current(myr).unwrap();
     assert_eq!(stolen.controller, PlayerId(0));
@@ -351,6 +374,39 @@ fn broadcast_takeover_gives_the_stolen_artifacts_haste() {
     assert!(keywords(&g, myr).contains(&KeywordAbility::Haste));
     assert_eq!(g.current(bears).unwrap().controller, PlayerId(1));
     assert!(!keywords(&g, bears).contains(&KeywordAbility::Haste));
+    // A noncreature artifact is in the set too: stolen, with haste.
+    assert_eq!(g.current(ring).unwrap().controller, PlayerId(0));
+    assert!(
+        !g.characteristics(ring)
+            .unwrap()
+            .has_type(CardKind::Creature)
+    );
+    assert!(keywords(&g, ring).contains(&KeywordAbility::Haste));
+    // The haste grant over step 0's captured set restores, proved by the
+    // control change that captured it.
+    let snapshot = g.snapshot().unwrap();
+    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
+    assert_eq!(restored.snapshot().unwrap(), snapshot);
+    // A grant naming an object the control change did not capture is
+    // refused at restore.
+    let mut forged = g.fork();
+    let grant = forged
+        .state
+        .rules
+        .effects
+        .iter_mut()
+        .filter(|e| matches!(&e.kind, ResolvedEffectKind::Continuous { targets, .. } if targets.contains(&myr)))
+        .max_by_key(|e| e.id)
+        .unwrap();
+    let ResolvedEffectKind::Continuous { targets, .. } = &mut grant.kind else {
+        unreachable!()
+    };
+    targets.push(bears);
+    targets.sort();
+    let refused = forged
+        .snapshot()
+        .and_then(|snapshot| Game::restore(g.prepared.as_ref().clone(), &snapshot).map(drop));
+    assert!(refused.is_err());
     let r = attackers(&mut g);
     assert!(r.index(&Candidate::Object { object: myr }).is_some());
     assert!(r.index(&Candidate::Object { object: bears }).is_none());

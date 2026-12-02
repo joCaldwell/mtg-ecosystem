@@ -331,7 +331,7 @@ impl<T> Copied<T> {
         let copy = at(&self.value);
         let mut nodes = HashMap::new();
         original.operands(&mut |path, node| {
-            if let Some(found) = typed_node(&node) {
+            if let Some(found) = copied_node(&node) {
                 nodes.insert(path.to_owned(), found);
             }
         });
@@ -342,7 +342,7 @@ impl<T> Copied<T> {
                 return;
             };
             copy.operands(&mut |path, node| {
-                let Some(at) = typed_node(&node) else {
+                let Some(at) = copied_node(&node) else {
                     return;
                 };
                 // The copy lowers in place of the original, so its nodes
@@ -459,6 +459,19 @@ impl Node<'_> {
             Self::Amount(node) => Owned::Amount(node.clone()),
             Self::Recipient(node) => Owned::Recipient(node.clone()),
         }
+    }
+}
+
+/// A node a copy registers: a typed node, or a grant step whose recipient
+/// pronoun is held by its `what` field.
+fn copied_node<'a>(node: &ast::AbilityNode<'a>) -> Option<Node<'a>> {
+    match *node {
+        ast::AbilityNode::Effect(ast::Effect::GainAbilities(grant))
+            if matches!(*grant.what, ast::EffectGainAbilitiesWhat::Recipient(_)) =>
+        {
+            Some(Node::Recipient(&grant.what))
+        }
+        _ => typed_node(node),
     }
 }
 
