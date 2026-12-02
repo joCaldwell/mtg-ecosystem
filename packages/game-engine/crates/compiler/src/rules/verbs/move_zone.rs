@@ -294,7 +294,7 @@ mod tests {
             let mut cx = StepCx {
                 program: &mut program,
                 slots: &mut slots,
-                player_binding: PlayerBinding::Unbound,
+                event: EventRoles::default(),
                 event_is_source: false,
                 floor: Default::default(),
                 subject: None,

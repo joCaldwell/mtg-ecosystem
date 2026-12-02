@@ -542,23 +542,29 @@ pub(crate) fn bind_target(
 }
 
 /// What an ability's resolving instructions may refer back to besides their
-/// own steps: the trigger's event bindings (CR 603.2, 608.2h) and whether the
+/// own steps: the trigger's event roles (CR 603.2, 608.2h) and whether the
 /// event object is the source itself (CR 201.5, 700.7).
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Scope {
-    pub(crate) player: PlayerBinding,
+    pub(crate) event: EventRoles,
     pub(crate) event_is_source: bool,
     pub(crate) floor: Floor,
 }
 
-impl From<PlayerBinding> for Scope {
-    fn from(player: PlayerBinding) -> Self {
-        Self {
-            player,
-            event_is_source: false,
-            floor: Floor::default(),
-        }
-    }
+/// CR 603.2: the roles a trigger's lowered event pattern supplies to its
+/// resolving instructions, in the kernel's vocabulary. They name what the
+/// event carries, never what a pronoun names: the block account decides
+/// that "that player" is the event's player, or the controller of its
+/// object, and a lowerer reads the role here only to spell the account's
+/// answer in KIR.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct EventRoles {
+    /// The one player the event names in its own right.
+    pub(crate) player: Option<kir::EventPlayerRole>,
+    /// The role of the event's object.
+    pub(crate) object: Option<kir::EventObjectRole>,
+    /// CR 608.2c: "that much" is the event's amount.
+    pub(crate) amount: bool,
 }
 
 /// CR 700.2, 700.2c: where one chosen mode's own targets and instructions
@@ -568,48 +574,6 @@ impl From<PlayerBinding> for Scope {
 pub(crate) struct Floor {
     pub(crate) targets: usize,
     pub(crate) instructions: usize,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PlayerBinding {
-    Unbound,
-    /// "That player" is the trigger's event player in this role.
-    EventPlayer(kir::EventPlayerRole, Option<kir::EventObjectRole>),
-    EventObject(kir::EventObjectRole),
-    EventAmount,
-    DamageRecipient,
-    DeathController,
-    LifeGain,
-}
-
-impl PlayerBinding {
-    pub(crate) fn event_role(self) -> Option<kir::EventPlayerRole> {
-        match self {
-            Self::EventPlayer(role, _) => Some(role),
-            Self::DamageRecipient => Some(kir::EventPlayerRole::DamagedPlayer),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn supplies_amount(self) -> bool {
-        matches!(
-            self,
-            Self::DamageRecipient
-                | Self::EventAmount
-                | Self::LifeGain
-                | Self::EventObject(kir::EventObjectRole::Damaged)
-        )
-    }
-
-    pub(crate) fn event_object_role(self) -> Option<kir::EventObjectRole> {
-        match self {
-            Self::EventPlayer(_, role) => role,
-            Self::EventObject(role) => Some(role),
-            Self::DeathController => Some(kir::EventObjectRole::Died),
-            Self::DamageRecipient => Some(kir::EventObjectRole::DealtDamage),
-            Self::Unbound | Self::EventAmount | Self::LifeGain => None,
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3002,22 +2966,16 @@ pub(crate) fn lower_devotion(
     })
 }
 /// CR 109.5, 119.3: the player a step names. "You" is the controller of
-/// this kind of stack object; "that player" is the trigger's event player.
+/// this kind of stack object. A pronoun ("that player", "they") is the block
+/// account's to resolve, so it is not lowered here.
 pub(crate) fn lower_player_ref(
     program: &mut SpellProgram,
     slots: &mut BTreeMap<String, u32>,
     who: ast::PlayerRef,
     context: Context,
-    event_player: Option<kir::EventPlayerRole>,
 ) -> Result<PlayerExpr, Failure> {
     match who {
         ast::PlayerRef::You(_) => Ok(PlayerExpr::you(context)),
-        ast::PlayerRef::They(_) if event_player == Some(kir::EventPlayerRole::DrawingPlayer) => {
-            Ok(PlayerExpr::event(kir::EventPlayerRole::DrawingPlayer))
-        }
-        ast::PlayerRef::ThatPlayer(_) => event_player
-            .map(PlayerExpr::event)
-            .ok_or_else(|| operand("player", "that_player:unbound")),
         ast::PlayerRef::EachOpponent(_) => Ok(PlayerExpr::EachOpponent),
         ast::PlayerRef::TargetPlayer(target) => match *target {
             ast::PlayerRefTargetPlayer {

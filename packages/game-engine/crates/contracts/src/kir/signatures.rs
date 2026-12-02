@@ -551,8 +551,9 @@ const SACRIFICE: VerbSignature = VerbSignature {
 };
 
 /// CR 111.1-111.2, 608.2h: who creates the tokens and how many, read as the
-/// step is performed. The creating player is the ability's controller or the
-/// current or last-known controller of an announced target.
+/// step is performed. The creating player is the ability's controller, the
+/// event's player, or the current or last-known controller of an announced
+/// target or of the event's object.
 const TOKEN_SLOTS: &[OperandSlot] = &[
     OperandSlot {
         field: "controller",
@@ -560,6 +561,7 @@ const TOKEN_SLOTS: &[OperandSlot] = &[
             OperandClass::Controller,
             OperandClass::TargetRelation,
             OperandClass::EventPlayer,
+            OperandClass::ObjectRelation,
         ],
         quantity: None,
         absent: Absent::SkipVerb,
