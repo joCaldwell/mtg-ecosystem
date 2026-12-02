@@ -179,6 +179,8 @@ fn token_definition(source: &Definition, id: CardId, token: &CreatureToken) -> D
     d
 }
 impl RulesTxn {
+    /// CR 701.36a: populate copies a creature token its player controls,
+    /// the only token copy the engine creates.
     pub(in crate::engine) fn is_controlled_creature_token(
         &self,
         player: PlayerId,
@@ -572,6 +574,7 @@ impl RulesTxn {
                             .tokens
                             .get(&original.card)
                             .ok_or("snapshot copied token has no original")?;
+                        // CR 701.36a: the populated original was a creature.
                         if original.card.0 >= id.0
                             || original.face != CardFace::Front
                             || original.incarnation != u32::from(prior.is_copy())
