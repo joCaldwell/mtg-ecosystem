@@ -1,7 +1,7 @@
 //! Pronoun referents on exact frozen rows: the block account resolves each
 //! pronoun and the trigger lowerer converts its answer, with the verb's own
 //! checks. Each case has a neighbour with the opposite outcome. CR 110.1, 201.5, 400.7, 608.2b-c, 608.2h, 700.2,
-//! 700.7.
+//! 700.7. Player anaphors: CR 118.12, 603.2, 608.2c.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use crate::compile_frozen_witness as compile;
@@ -33,6 +33,17 @@ const LLANOWAR_EMPATH: &str = record!("0f71416c-e244-48b4-acbe-2a8ef540db0f");
 const ANAX_HARDENED_IN_THE_FORGE: &str = record!("e23cd06d-1360-4e5d-aecc-adf902bede69");
 const EZURIS_PREDATION: &str = record!("d0dd425b-fdba-41b4-b9e6-f5161610bd7e");
 const HAZEL_OF_THE_ROOTBLOOM: &str = record!("845b40b1-dc09-44fa-9910-22544c1424ba");
+const LANDSCAPER_COLOS: &str = record!("144bef8b-3583-4e98-9285-a1965e7e17f8");
+const MISINFORMATION: &str = record!("03dc8820-ec10-42c1-8200-d323cfcbf2b0");
+const PATIENT_REBUILDING: &str = record!("df9fe645-6f7b-44a0-ab69-b68cb7e525cd");
+const RHYSTIC_STUDY: &str = record!("53236dd7-845a-444c-96d5-f41ed7325d8f");
+const MASSACRE_WURM: &str = record!("93cf50cf-0ecc-4d3e-abea-778c1ebacec4");
+const DALEK_DRONE: &str = record!("95d018f4-7f97-4b2c-abb4-cef69031caa1");
+const TREACHEROUS_TERRAIN: &str = record!("eced76b8-b29a-4c89-b77a-cbae99f56cb7");
+const STRATEGIC_BETRAYAL: &str = record!("0127c13f-7b0f-44c3-8b35-97f306c5f239");
+const CURSE_OF_OPULENCE: &str = record!("ba0d3df2-3acf-46d7-8d64-8d67d1579adc");
+const LAQUATUSS_CHAMPION: &str = record!("693ddb18-00d2-4784-90a0-701a64195034");
+const STARSCREAM: &str = record!("3e924a35-0e08-4050-b33a-a143d2ab5aea");
 use crate::tests::CURRENT;
 
 fn printed(kind: CardKind) -> Card<'static> {
@@ -633,4 +644,221 @@ fn an_instead_event_does_not_see_its_original_events_token() {
         refs["/effects/0/steps/0/instead/0/token/copyOf"],
         first_target()
     );
+}
+
+/// Every reference entry of block `block` of face `face`, as serialized
+/// (object and player references, derived players, evaluated reads).
+fn face_entries(
+    edited: &super::tests::EditedSource,
+    face: usize,
+    block: usize,
+) -> Result<Vec<serde_json::Value>, Failure> {
+    let card = super::tests::edited_card(accepted_manifest(CURRENT).unwrap(), edited)?;
+    let (mut resolution, _) = block_account::account(&card)?;
+    resolution.select_face(face)?;
+    Ok(resolution
+        .block_refs(block)?
+        .iter()
+        .map(|entry| serde_json::to_value(entry).unwrap())
+        .collect())
+}
+
+fn entries(raw: &str, block: usize) -> Result<Vec<serde_json::Value>, Failure> {
+    face_entries(&super::tests::edit_source(raw, |_| {}), 0, block)
+}
+
+fn entry(entries: &[serde_json::Value], path: &str) -> serde_json::Value {
+    let found: Vec<_> = entries.iter().filter(|e| e["path"] == path).collect();
+    let [one] = found.as_slice() else {
+        panic!("{path}: {entries:?}");
+    };
+    (*one).clone()
+}
+
+fn target_owner(path: &str) -> serde_json::Value {
+    serde_json::json!({"path": path,
+        "derived": {"relation": "owner", "of": {"ref": "target", "slot": 0}}})
+}
+
+fn target_player(path: &str) -> serde_json::Value {
+    serde_json::json!({"path": path, "ref": {"ref": "target", "slot": 0}})
+}
+
+/// CR 608.2c: player anaphors resolve in printed order, not AST order.
+/// Landscaper Colos's "put target card from an opponent's graveyard on the
+/// bottom of their library" and Misinformation's "on top of their library"
+/// print the target card before "their", while the AST path of the
+/// destination (`/to`) sorts before the moved card's (`/what`). "their" is
+/// the target card's owner.
+#[test]
+fn printed_order_puts_the_target_card_before_their_library() {
+    for raw in [LANDSCAPER_COLOS, MISINFORMATION] {
+        let card = super::tests::edited_card(
+            accepted_manifest(CURRENT).unwrap(),
+            &super::tests::edit_source(raw, |_| {}),
+        )
+        .unwrap();
+        let starts = &card.faces[0].1.lines[0].node_starts;
+        let (what, to) = ("/effects/0/steps/0/what", "/effects/0/steps/0/to");
+        assert!(to < what);
+        assert!(starts[what].unwrap() < starts[to].unwrap(), "{starts:?}");
+        let refs = entries(raw, 0).unwrap();
+        assert_eq!(
+            entry(&refs, "/effects/0/steps/0/to/owner"),
+            target_owner("/effects/0/steps/0/to/owner")
+        );
+    }
+}
+
+/// CR 608.2c: Patient Rebuilding's "you draw a card for each land card put
+/// into their graveyard this way": "you" is never an antecedent, so
+/// "their" is the target opponent that milled.
+#[test]
+fn their_skips_you_for_the_earlier_target_opponent() {
+    let refs = entries(PATIENT_REBUILDING, 0).unwrap();
+    let owner = "/effects/0/steps/1/forEach/relation/to/owner";
+    assert_eq!(entry(&refs, owner), target_player(owner));
+}
+
+/// CR 603.2, 118.12: Rhystic Study's "you may draw a card unless that
+/// player pays {1}": "you" is printed between the trigger's opponent and
+/// "that player" but is never an antecedent, so the casting opponent pays.
+#[test]
+fn that_player_skips_you_for_the_trigger_player() {
+    let refs = entries(RHYSTIC_STUDY, 0).unwrap();
+    let caster = serde_json::json!({"ref": "event-player", "role": "caster"});
+    for path in [
+        "/effects/0/condition/who",
+        "/effects/0/condition/cost/0/payer",
+    ] {
+        assert_eq!(entry(&refs, path)["ref"], caster, "{path}");
+    }
+}
+
+/// CR 608.2c: a player named only through an object's filter is a mention.
+/// Massacre Wurm's "Whenever a creature an opponent controls dies, that
+/// player loses 2 life" is the dying creature's controller; Dalek Drone's
+/// "destroy target creature an opponent controls. That player loses 3
+/// life" is the target's controller.
+#[test]
+fn a_filter_derived_controller_is_that_player() {
+    let wurm = entries(MASSACRE_WURM, 1).unwrap();
+    assert_eq!(
+        entry(&wurm, "/effects/0/steps/0/who")["derived"],
+        serde_json::json!({"relation": "controller",
+            "of": {"ref": "event-object", "role": "dies"}})
+    );
+    let dalek = entries(DALEK_DRONE, 1).unwrap();
+    assert_eq!(
+        entry(&dalek, "/effects/1/steps/0/who")["derived"],
+        serde_json::json!({"relation": "controller", "of": {"ref": "target", "slot": 0}})
+    );
+}
+
+/// CR 608.2c: Strategic Betrayal's "Target opponent exiles a creature they
+/// control and their graveyard": the step's subject, the target opponent,
+/// is "they" and "their" in both of its split steps.
+#[test]
+fn they_and_their_are_the_steps_target_opponent_subject() {
+    let refs = entries(STRATEGIC_BETRAYAL, 0).unwrap();
+    for path in [
+        "/effects/0/steps/0/steps/0/what/filter/controlledBy",
+        "/effects/0/steps/0/steps/1/what/owner",
+    ] {
+        assert_eq!(entry(&refs, path), target_player(path));
+    }
+}
+
+/// Neighbours that stay rejected, each at its located code:
+/// - Treacherous Terrain's "each opponent ... that player" names each
+///   member in turn, which the account can't bind before per-player
+///   iteration (`ref:evaluated`);
+/// - Laquatus's Champion's leaves trigger has no player mention of its
+///   own, and the enters trigger's target player is another block's
+///   (`ref:unbound`).
+#[test]
+fn a_member_or_another_blocks_player_is_no_antecedent() {
+    let failure = entries(TREACHEROUS_TERRAIN, 0).unwrap_err();
+    assert_eq!(code(&failure), "account:account_ref_evaluated");
+    let failure = entries(LAQUATUSS_CHAMPION, 1).unwrap_err();
+    assert_eq!(code(&failure), "account:account_ref_unbound");
+}
+
+/// Curse of Opulence lowers through the enchanted-player operand. With the
+/// trigger's enchanted player replaced by "you", "each opponent attacking
+/// that player" is a filtered group, which the account declines at its own
+/// boundary code (CAP-5 PR 3 owns it), so "that player" never names the
+/// group's member.
+#[test]
+fn that_player_inside_a_group_phrase_never_names_its_member() {
+    assert!(entries(CURSE_OF_OPULENCE, 1).is_ok());
+    let edited = super::tests::edit_source(CURSE_OF_OPULENCE, |row| {
+        let result = &mut row["faces"][0]["result"];
+        result["abilities"][1]["trigger"]["who"] = serde_json::json!({"player": "you"});
+        result["lines"][1]["ability"] = result["abilities"][1].clone();
+    });
+    let failure = face_entries(&edited, 0, 1).unwrap_err();
+    assert_eq!(code(&failure), "account:account_player_filtered");
+}
+
+/// A player inside a negated condition is no mention. Starscream, Seeker
+/// Leader's "Whenever Starscream deals combat damage to a player, if there
+/// is no monarch, that player becomes the monarch": "that player" is the
+/// damaged player, not the absent monarch. The lines the account rejects
+/// first ("More Than Meets the Eye" and both "convert" triggers) are
+/// dropped so it reaches that line.
+#[test]
+fn a_negated_conditions_player_is_no_antecedent() {
+    let edited = super::tests::edit_source(STARSCREAM, |row| {
+        for (face, drop) in [(0, &[3, 0][..]), (1, &[3][..])] {
+            let text = row["source"]["card_faces"][face]["oracle_text"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let mut lines: Vec<&str> = text.lines().collect();
+            let result = &mut row["faces"][face]["result"];
+            for &line in drop {
+                lines.remove(line);
+                result["abilities"].as_array_mut().unwrap().remove(line);
+                result["lines"].as_array_mut().unwrap().remove(line);
+            }
+            row["source"]["card_faces"][face]["oracle_text"] = lines.join("\n").into();
+        }
+    });
+    let refs = face_entries(&edited, 1, 2).unwrap();
+    let damaged = serde_json::json!({"ref": "event-player", "role": "deals-damage"});
+    assert_eq!(
+        entry(&refs, "/effects/0/steps/0/who")["ref"],
+        damaged,
+        "{refs:?}"
+    );
+}
+
+/// A negation hides only the players it mentions; a reference inside it
+/// still resolves. Massacre Wurm's "that player loses 2 life", edited to
+/// add "unless that player is the monarch" (CR 724.1): the "that player"
+/// inside the `not` is the dying creature's controller, as the step's is.
+#[test]
+fn a_reference_inside_a_negation_still_resolves() {
+    let row: serde_json::Value = serde_json::from_str(MASSACRE_WURM).unwrap();
+    let mut effects = row["faces"][0]["result"]["abilities"][1]["effects"]
+        .as_array()
+        .unwrap()
+        .clone();
+    effects[0]["condition"] = serde_json::json!({"condition": "not", "of": {
+        "condition": "designation", "who": {"player": "that-player"},
+        "designation": "monarch"}});
+    effects[0]["conditionPosition"] = "after".into();
+    let (resolution, _) = super::tests::accounted(MASSACRE_WURM, 1, Some(effects)).unwrap();
+    let refs: Vec<_> = resolution
+        .block_refs(1)
+        .unwrap()
+        .iter()
+        .map(|entry| serde_json::to_value(entry).unwrap())
+        .collect();
+    let controller = serde_json::json!({"relation": "controller",
+        "of": {"ref": "event-object", "role": "dies"}});
+    for path in ["/effects/0/condition/of/who", "/effects/0/steps/0/who"] {
+        assert_eq!(entry(&refs, path)["derived"], controller, "{path}");
+    }
 }
