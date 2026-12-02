@@ -358,7 +358,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 Context::Triggered,
                 a.functioning_zone,
                 Some(&a.condition),
-                false,
+                d.entry_trigger_reads_x(a),
                 false,
             )?;
         }

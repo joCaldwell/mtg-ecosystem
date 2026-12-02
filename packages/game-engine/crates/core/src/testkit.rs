@@ -653,7 +653,15 @@ impl GameTestkit for Game {
         for occurrence in occurrences {
             actuals.extend(self.occurrence_actuals(before, cause, None, occurrence)?);
         }
-        let delta = self.reduce_history(&actuals)?;
+        // The commit read a resolving spell from its detached entry, which
+        // the finished step released; the pre-step fork still holds it.
+        let mut view = self.fork();
+        if let BatchCause::SpellCompletion { stack_id, .. } = cause
+            && let Some(entry) = before.state.rules.stack.iter().find(|e| e.id == *stack_id)
+        {
+            view.state.rules.detached.insert(*stack_id, entry.clone());
+        }
+        let delta = view.reduce_history(&actuals)?;
         Ok((actuals, delta))
     }
     fn collect_triggers(

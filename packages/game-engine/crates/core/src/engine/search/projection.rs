@@ -2,7 +2,7 @@
 //! The projection has no authoritative object IDs or unpublished card facts.
 use super::*;
 use crate::engine::history_query::{
-    HistoryAppearance, HistoryCastFacts, HistoryFact, HistoryId, HistoryLedger, HistoryRecord,
+    CompletedSpell, HistoryAppearance, HistoryCastFacts, HistoryFact, HistoryId, HistoryLedger, HistoryRecord,
 };
 use mtg_contracts::kir::HistoryCombatRole;
 use mtg_contracts::mana_spend::RestrictedMana;
@@ -91,6 +91,10 @@ enum ProjectedHistoryFact {
         from: Option<Zone>,
         to: Option<Zone>,
         appearance: Box<ProjectedAppearance>,
+        /// CR 107.3m, 601.2b: the public X of the spell whose resolution
+        /// made this entry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        completing_x: Option<Quantity>,
     },
     Declared {
         role: HistoryCombatRole,
@@ -158,6 +162,7 @@ impl SampledWorldProjection {
                     from,
                     to,
                     appearance,
+                    completing_x,
                 } => HistoryFact::Moved {
                     from: *from,
                     to: *to,
@@ -165,6 +170,16 @@ impl SampledWorldProjection {
                     // Capture has no pending invocation and the departed
                     // spell incarnation has no sampled live identity.
                     completed_cast: None,
+                    // The sample's own stack ID names the completed spell;
+                    // its X is public (CR 107.3m, 601.2b).
+                    completing_spell: completing_x.as_ref().map(|x| {
+                        let stack_id = StackId(next_stack_id);
+                        next_stack_id += 1;
+                        CompletedSpell {
+                            stack_id,
+                            x: x.clone(),
+                        }
+                    }),
                 },
                 ProjectedHistoryFact::Declared {
                     role,
@@ -479,11 +494,13 @@ impl RulesTxn {
                         from,
                         to,
                         appearance,
+                        completing_spell,
                         ..
                     } => ProjectedHistoryFact::Moved {
                         from: *from,
                         to: *to,
                         appearance: project(appearance, "move")?,
+                        completing_x: completing_spell.as_ref().map(|spell| spell.x.clone()),
                     },
                     HistoryFact::Declared {
                         role,

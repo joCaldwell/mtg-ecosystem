@@ -1811,7 +1811,10 @@ impl RulesTxn {
         }
         if amount.as_fixed().is_some_and(|fixed| fixed != total)
             || (amount.is_announced_x()
-                && self.entry(self.kernel_root()?.stack_id)?.x.as_ref() != Some(total))
+                && self
+                    .announced_x(self.entry(self.kernel_root()?.stack_id)?)?
+                    .as_ref()
+                    != Some(total))
             || attempts != Quantity::from(result.events.len() as i64)
             || (last.is_none() != (attempts == Quantity::zero() && *at == 0))
             || result.amount.as_ref() != Some(&Quantity::from(result.objects.len() as i64))
