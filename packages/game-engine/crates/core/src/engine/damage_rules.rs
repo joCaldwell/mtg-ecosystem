@@ -427,7 +427,13 @@ impl RulesTxn {
     }
 
     /// CR 615.1, 615.7, 608.2b: the prevention effect a resolving
-    /// instruction creates, or none when its announced object is gone.
+    /// instruction creates, or none when its announced target is no longer
+    /// legal. The slot's own domain is the only recipient or source test:
+    /// a legal "any target" is a live player or a battlefield creature,
+    /// planeswalker or battle (CR 115.4, 120.1), and a legal "target
+    /// creature" is a battlefield creature. No rule narrows a shielded
+    /// recipient or a prevented source by card type.
+    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
     pub(super) fn prevention_kind(
         &self,
         frame: &Resolving,
@@ -441,15 +447,7 @@ impl RulesTxn {
                 if !legal(*slot) {
                     return Ok(None);
                 }
-                let target = self.directed_damage_target(entry, *slot)?;
-                let present = match target {
-                    TargetEntity::Object { object } => self.is_battlefield_creature(object)?,
-                    TargetEntity::Player { player } => self.is_live(player),
-                };
-                if !present {
-                    return Ok(None);
-                }
-                Some(target)
+                Some(self.directed_damage_target(entry, *slot)?)
             }
             Some(_) => return Err("unaudited shielded recipient".into()),
         };
@@ -462,7 +460,7 @@ impl RulesTxn {
                     .targets
                     .get(*slot as usize)
                     .ok_or("missing prevented source target")?;
-                if !legal(*slot) || !self.is_battlefield_creature(object)? {
+                if !legal(*slot) {
                     return Ok(None);
                 }
                 Some(PreventedSources::One { object })
