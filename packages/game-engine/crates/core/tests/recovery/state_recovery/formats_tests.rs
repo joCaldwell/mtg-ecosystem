@@ -1051,7 +1051,7 @@ fn suspended_attack_payment() -> Game {
     relic.static_abilities = vec![StaticAbility {
         functioning_zone: FunctioningZone::Battlefield,
         effect: StaticEffect::rule(StaticRule::AttackCost {
-            affects: Scope::Matching { filter },
+            affects: Scope::matching(filter),
             defender: PlayerExpr::static_controller(),
             mana: ManaCost {
                 generic: 1.into(),
