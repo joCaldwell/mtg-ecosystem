@@ -69,6 +69,10 @@ fn body(definition: &Definition) -> &[Node] {
 
 /// `Count(Result{0, filter, exile}) >= 1` after the exiling step.
 fn reads_exiled_result(nodes: &[Node], atom: Atom) {
+    reads_exiled_result_of(nodes, vec![atom]);
+}
+
+fn reads_exiled_result_of(nodes: &[Node], atoms: Vec<Atom>) {
     let [_, Node::If { condition, .. }] = nodes else {
         panic!("{nodes:?}")
     };
@@ -78,7 +82,7 @@ fn reads_exiled_result(nodes: &[Node], atom: Atom) {
             left: kir::Amount::Count {
                 set: SetExpr::Result {
                     step: 0,
-                    filter: Pred(vec![atom]),
+                    filter: Pred(atoms),
                     destination: Some(kir::ZoneExpr::Exile),
                 },
             },
@@ -201,8 +205,8 @@ fn neighbours_that_fail_a_guard_keep_their_own_reading() {
     );
 }
 
-/// Frozen rows the read leaves located: a read of a joined sentence names
-/// the wrap gap, and the rest keep their existing first blocker.
+/// Frozen rows the read leaves located: each keeps its existing first
+/// blocker.
 #[test]
 fn frozen_reads_outside_the_guards_stay_located() {
     for (raw, index, code) in [
@@ -221,17 +225,6 @@ fn frozen_reads_outside_the_guards_stay_located() {
         ),
         // "Otherwise" over a result that may be empty.
         (CHAOS_HARLEQUIN, 0, "compose.control:sentence_shape"),
-        // The condition wraps a sentence joined to the exile.
-        (
-            RUNDVELT_HORDEMASTER,
-            1,
-            "compose.control:empty_wrapped_range",
-        ),
-        (
-            VANCES_BLASTING_CANNONS,
-            0,
-            "compose.control:empty_wrapped_range",
-        ),
     ] {
         assert_eq!(code_at(raw, index).as_deref(), Some(code), "{raw:.80}");
     }
@@ -399,4 +392,71 @@ fn if_you_do_reads_the_preceding_decision() {
         code_at(&mandatory, 0).as_deref(),
         Some("account:account_decision_unlinked")
     );
+}
+
+/// "Exile the top card of your library. If it's a Goblin creature card, you
+/// may cast that card until the end of your next turn" (and "If it's a
+/// nonland card, you may cast that card this turn"): the reading sentence
+/// joins the exile into one sequence, and the condition wraps only that
+/// sentence's member, in place, so its grant still reads step 0 (CR 608.2c).
+#[test]
+fn a_condition_wraps_the_reading_member_of_a_joined_sequence() {
+    for (raw, index, atoms, until) in [
+        (
+            RUNDVELT_HORDEMASTER,
+            1,
+            vec![
+                Atom::Type {
+                    kind: CardKind::Creature,
+                },
+                Atom::Subtype {
+                    subtype: "Goblin".into(),
+                },
+            ],
+            kir::Until::EndOfControllerNextTurn,
+        ),
+        (
+            VANCES_BLASTING_CANNONS,
+            0,
+            vec![Atom::NotType {
+                kind: CardKind::Land,
+            }],
+            kir::Until::EndOfTurn,
+        ),
+    ] {
+        assert_eq!(code_at(raw, index), None);
+        let definition = composed(raw);
+        let ability = definition
+            .triggered
+            .iter()
+            .find(|t| {
+                matches!(t.program.instructions.as_slice(),
+                [Instruction::Kernel { source_block, .. }] if *source_block as usize == index)
+            })
+            .expect("the exiling trigger");
+        let [
+            Instruction::Kernel {
+                node: Node::Seq(nodes),
+                ..
+            },
+        ] = ability.program.instructions.as_slice()
+        else {
+            panic!("{:?}", ability.program);
+        };
+        assert!(
+            matches!(
+                &nodes[..],
+                [
+                    Node::Do(Verb::ExileLibraryTop { .. }),
+                    Node::If { then, otherwise: None, .. }
+                ] if matches!(&**then, Node::Do(Verb::GrantPlay {
+                    what: SetExpr::LiveResult { step: 0, zone: kir::ResultZone::Exile, .. },
+                    until: found,
+                    ..
+                }) if *found == until)
+            ),
+            "{nodes:?}"
+        );
+        reads_exiled_result_of(nodes, atoms);
+    }
 }

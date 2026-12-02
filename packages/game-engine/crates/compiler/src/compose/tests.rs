@@ -3248,7 +3248,7 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
         vars: &crate::compose::vars::VarIds::default(),
     };
     let failure = control::apply(&peeled, &site, &mut program.instructions, 0, |prefix| {
-        Ok(lower(prefix)?.instructions.len())
+        Ok(lower(prefix)?.instructions)
     })
     .unwrap_err();
     assert_eq!(failure.path, "compose.control");
