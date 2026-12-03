@@ -35,6 +35,8 @@ mod modal;
 mod printed;
 mod printed_keywords;
 pub(crate) mod probe;
+#[cfg(test)]
+mod quoted_trigger_tests;
 pub(super) mod resolution_triggers;
 mod sagas;
 #[cfg(test)]
