@@ -18,6 +18,8 @@ const HELLKITE: &str = frozen!("6e64f1e0-ddd6-4ee7-8797-086e234b02e8");
 const PADEEM: &str = frozen!("0c7ba712-6a99-4d2f-9242-a2163a11f69c");
 const UNEARTH: &str = frozen!("4e0b647a-6e1a-421b-bca9-8d5e346bda80");
 const THINK_TWICE: &str = frozen!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
+const HELLSPARK: &str = frozen!("a7ba88c6-81e7-4ab7-9c9b-308831e56833");
+const PYROMANCER: &str = frozen!("29b3cb3e-aeb1-43eb-8095-9f7881aa34bd");
 
 fn lowered(raw: &str) -> mtg_contracts::Definition {
     let result = compile_fixture(raw);
@@ -152,6 +154,9 @@ fn pass_until(game: &mut Game, attackers: &[ObjectId], done: impl Fn(&Game) -> b
                     .collect(),
             ),
             Reason::Blockers => d.block(vec![]),
+            Reason::OrderTriggers => Answer::Order {
+                order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
+            },
             _ => panic!("unexpected decision while passing: {d:?}"),
         };
         game.respond(d.player, d.id, answer).unwrap();
@@ -159,12 +164,12 @@ fn pass_until(game: &mut Game, attackers: &[ObjectId], done: impl Fn(&Game) -> b
     panic!("did not reach the expected priority at {:?}", game.turn());
 }
 
-fn hand(game: &Game) -> usize {
+fn hand(game: &Game, owner: PlayerId) -> usize {
     game.state
         .rules
         .objects
         .values()
-        .filter(|object| object.zone == Zone::Hand { owner: PlayerId(0) })
+        .filter(|object| object.zone == Zone::Hand { owner })
         .count()
 }
 
@@ -192,7 +197,7 @@ fn grammar_batch_two_drudge_draws_after_a_graveyard_cast() {
             fixture = fixture.permanent_or_hand("Island", 0, 0, false);
         }
         let mut game = Game::new(fixture.libraries("Island", 5).prepare());
-        let mut expected = hand(&game);
+        let mut expected = hand(&game, PlayerId(0));
         if flashback {
             Driver::cast(&mut game, CardId(1));
             Driver::pay(&mut game, &[2, 3, 4]);
@@ -200,12 +205,82 @@ fn grammar_batch_two_drudge_draws_after_a_graveyard_cast() {
             expected += 1;
             assert_eq!(game.zone(Driver::object(&game, 1)), Some(Zone::Exile));
         }
-        assert_eq!(hand(&game), expected);
+        assert_eq!(hand(&game, PlayerId(0)), expected);
         pass_until(&mut game, &[], |g| g.turn().step == TurnStep::End);
         assert_eq!(game.state.rules.stack.len(), 1);
         resolve(&mut game);
-        assert_eq!(hand(&game), expected + usize::from(flashback));
+        assert_eq!(hand(&game, PlayerId(0)), expected + usize::from(flashback));
         assert_recoverable((&game).into());
+    }
+}
+
+/// CR 602.2b, 702.84a: unearth records the activation's graveyard origin
+/// even after the source returns. Drudge reads its controller's actions
+/// in the current turn (CR 109.5, 500.1, 608.2c).
+#[test]
+fn grammar_batch_two_drudge_reads_its_own_graveyard_activations_this_turn() {
+    let active = PlayerId(0);
+    for (unearth, controller) in [(true, active), (false, active), (true, PlayerId(1))] {
+        let (fixture, name, from) = if unearth {
+            (
+                HELLSPARK,
+                "Hellspark Elemental",
+                Zone::Graveyard { owner: active },
+            )
+        } else {
+            (PYROMANCER, "Prodigal Pyromancer", Zone::Battlefield)
+        };
+        let mut game = Game::new(
+            board(DRUDGE, Some(fixture), TurnStep::PrecombatMain)
+                .permanent_or_hand("Laboratory Drudge", controller.0, controller.0, false)
+                .card(name, active.0, active.0, from)
+                .permanent_or_hand("Mountain", active.0, active.0, false)
+                .permanent_or_hand("Mountain", active.0, active.0, false)
+                .libraries("Island", 5)
+                .prepare(),
+        );
+        let starting_hand = hand(&game, controller);
+        let source = Driver::object(&game, 1);
+        Driver::action(
+            &mut game,
+            Action::ActivateAbility {
+                object: source,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
+            },
+        );
+        if unearth {
+            Driver::pay(&mut game, &[2, 3]);
+        } else {
+            let pick = Driver::request(&mut game, 1);
+            game.respond(pick.player, pick.id, pick.player_targets(vec![PlayerId(1)]))
+                .unwrap();
+        }
+        resolve(&mut game);
+        assert_eq!(game.zone(Driver::object(&game, 1)), Some(Zone::Battlefield));
+        assert!(
+            turn_history(&game, usize::from(active.0))
+                .any(|fact| matches!(fact, HistoryFact::Activated { from: zone } if *zone == from))
+        );
+        assert!(
+            turn_history(&game, usize::from(active.0))
+                .all(|fact| !matches!(fact, HistoryFact::Cast { .. }))
+        );
+
+        pass_until(&mut game, &[], |g| g.turn().step == TurnStep::End);
+        resolve(&mut game);
+        let expected = starting_hand + usize::from(unearth && controller == active);
+        assert_eq!(hand(&game, controller), expected);
+        assert_recoverable((&game).into());
+
+        if unearth && controller == active {
+            let turn = game.turn().number;
+            pass_until(&mut game, &[], |g| {
+                g.turn().number > turn && g.turn().step == TurnStep::End
+            });
+            resolve(&mut game);
+            assert_eq!(hand(&game, controller), expected);
+            assert_recoverable((&game).into());
+        }
     }
 }
 

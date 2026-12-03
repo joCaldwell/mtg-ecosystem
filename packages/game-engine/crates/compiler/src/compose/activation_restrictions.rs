@@ -162,8 +162,7 @@ pub(super) fn condition(
         amount: &|_| Err(reject()),
         reject: &|_| reject(),
         object: None,
-        committed: condition::Committed::Source,
-        turn_history: true,
+        at: condition::ReadAt::Source,
         leaf: None,
         vars: &crate::compose::vars::VarIds::default(),
     };
