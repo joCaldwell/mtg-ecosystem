@@ -111,7 +111,13 @@ fn on_battlefield(g: &Game, id: u32) -> bool {
 /// creatures they own." and resolve it.
 fn activate_path(g: &mut Game, path: u32) {
     let object = Driver::object(g, path);
-    Driver::action(g, Action::ActivateAbility { object, ability: 0 });
+    Driver::action(
+        g,
+        Action::ActivateAbility {
+            object,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
     checked(g);
     settle(g, &[]);
 }

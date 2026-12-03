@@ -117,12 +117,7 @@ fn modal_declaration<'txn>(
     let definition = txn.stack_definition(entry)?;
     Ok(match &entry.kind {
         StackKind::Spell => definition.modal_spell.as_ref(),
-        StackKind::Activated { ability, .. } => definition
-            .activated
-            .get(*ability as usize)
-            .ok_or("missing activated ability")?
-            .modal
-            .as_ref(),
+        StackKind::Activated { .. } => txn.entry_activated(entry)?.modal.as_ref(),
         StackKind::Triggered {
             ability: EffectiveTriggerAbility::Intrinsic { index },
             ..

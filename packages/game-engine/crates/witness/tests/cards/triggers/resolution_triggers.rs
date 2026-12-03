@@ -118,7 +118,7 @@ fn resolution_created_end_step_token_survives_the_activated_sources_sacrifice() 
         &mut g,
         Action::ActivateAbility {
             object: source,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     mtg_witness::equipped::pay_to_priority(&mut g, u64::MAX, vec![]);

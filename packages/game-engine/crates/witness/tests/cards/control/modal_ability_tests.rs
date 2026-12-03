@@ -527,7 +527,7 @@ fn a_modal_activation_chooses_modes_before_its_target_and_mana() {
         &mut g,
         Action::ActivateAbility {
             object: activator,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     let d = Driver::request(&mut g, u64::MAX);
@@ -570,7 +570,7 @@ fn a_modal_activation_chooses_modes_before_its_target_and_mana() {
         d.index(&Candidate::Action {
             action: Action::ActivateAbility {
                 object: activator,
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         })
         .is_none()

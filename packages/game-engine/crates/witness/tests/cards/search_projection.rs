@@ -187,7 +187,13 @@ fn sampled_equipment_links_follow_mapped_incarnations() {
         let bear = oracle_id(&game.prepared.catalog, "Grizzly Bears").to_owned();
         let object = Driver::object(&game, 0);
         let target = Driver::object(&game, 1);
-        Driver::action(&mut game, Action::ActivateAbility { object, ability: 0 });
+        Driver::action(
+            &mut game,
+            Action::ActivateAbility {
+                object,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
+            },
+        );
         mtg_witness::equipped::pay_and_resolve(
             &mut game,
             u64::MAX,

@@ -178,7 +178,7 @@ pub trait GameTestkit {
         player: PlayerId,
         decision_id: u64,
         object: ObjectId,
-        ability: u32,
+        ability: ActivatedAbilityIdentity,
     ) -> Result<(), String>;
     fn announce_priority_spell(&mut self, player: PlayerId, card: CardId) -> Result<(), String>;
 
@@ -484,7 +484,7 @@ pub trait GameTestkit {
         &self,
         player: PlayerId,
         object: ObjectId,
-        ability: u32,
+        ability: ActivatedAbilityIdentity,
     ) -> Result<(), String>;
     fn validate_attachment_state(&self) -> Result<(), String>;
     fn validate_cast_permission(&self, player: PlayerId) -> Result<(), String>;
@@ -565,7 +565,7 @@ impl GameTestkit for Game {
         player: PlayerId,
         decision_id: u64,
         object: ObjectId,
-        ability: u32,
+        ability: ActivatedAbilityIdentity,
     ) -> Result<(), String> {
         RulesTxn::announce_ability(self, player, decision_id, object, ability)
     }
@@ -1222,7 +1222,7 @@ impl GameTestkit for Game {
         &self,
         player: PlayerId,
         object: ObjectId,
-        ability: u32,
+        ability: ActivatedAbilityIdentity,
     ) -> Result<(), String> {
         RulesTxn::validate_activation(self, player, object, ability)
     }

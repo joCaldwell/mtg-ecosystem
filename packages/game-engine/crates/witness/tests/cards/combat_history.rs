@@ -144,7 +144,7 @@ fn time_to_reflect_uses_the_counterparts_subtype_at_blocks() {
         &mut g,
         Action::ActivateAbility {
             object: entity,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::answer(&mut g, 1, Answer::Number { value: 1.into() });

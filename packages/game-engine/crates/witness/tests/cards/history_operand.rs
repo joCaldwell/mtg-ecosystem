@@ -80,7 +80,7 @@ fn blitzball_reads_the_damage_appearance_after_the_source_and_recipient_leave() 
         let ability = Candidate::Action {
             action: Action::ActivateAbility {
                 object: ball,
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         };
         assert!(Driver::request(&mut game, 1).index(&ability).is_none());
@@ -105,7 +105,7 @@ fn blitzball_reads_the_damage_appearance_after_the_source_and_recipient_leave() 
                 &mut game,
                 Action::ActivateAbility {
                     object: ball,
-                    ability: 0,
+                    ability: ActivatedAbilityIdentity::Printed { index: 0 },
                 },
             );
             resolve(&mut game);

@@ -346,7 +346,13 @@ const TURN_SOURCES: &[&str] = &[
 /// Activate the board object's first ability, paying and resolving it.
 fn activate(g: &mut Game, id: u32, targets: Vec<TargetEntity>) {
     let object = Driver::object(g, id);
-    Driver::action(g, Action::ActivateAbility { object, ability: 0 });
+    Driver::action(
+        g,
+        Action::ActivateAbility {
+            object,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
     mtg_witness::equipped::pay_and_resolve(g, u64::MAX, targets);
     checked(g);
 }

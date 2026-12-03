@@ -159,7 +159,7 @@ fn transmogrifying_wand_uses_the_destroyed_creatures_controller() {
                 &mut g,
                 Action::ActivateAbility {
                     object: wand,
-                    ability: 0,
+                    ability: mtg_core::ActivatedAbilityIdentity::Printed { index: 0 },
                 },
             );
             let targets = Driver::request(&mut g, quantum);

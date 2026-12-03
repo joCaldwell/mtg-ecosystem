@@ -61,7 +61,7 @@ pub enum DamageKind {
 #[serde(deny_unknown_fields)]
 pub struct EffectOrigin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub activated_ability: Option<u32>,
+    pub activated_ability: Option<ActivatedAbilityIdentity>,
     /// CR 113.7a, 712.18: the face whose program created the effect.
     #[serde(default, skip_serializing_if = "CardFace::is_front")]
     pub source_face: CardFace,

@@ -1299,11 +1299,13 @@ fn apply_leaf(
             .first()
             .is_some_and(|movement| movement.previous == *source)
     {
-        *cycled = prior
-            .copiable_definition(*source)?
-            .activated
-            .get(*ability as usize)
-            .is_some_and(hand_discard_activation);
+        *cycled = match *ability {
+            ActivatedAbilityIdentity::Printed { index } => prior
+                .copiable_definition(*source)?
+                .activated
+                .get(index as usize)
+                .is_some_and(hand_discard_activation),
+        };
     }
     let quantities = std::mem::take(&mut txn.quantity_log);
     let id = OccurrenceId {

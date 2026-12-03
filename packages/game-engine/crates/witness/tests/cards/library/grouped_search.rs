@@ -303,7 +303,7 @@ fn myriad_landscape_finds_basic_lands_that_share_a_land_type() {
             &mut game,
             Action::ActivateAbility {
                 object: landscape,
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         );
         Driver::pay(&mut game, &[1, 2]);

@@ -50,7 +50,7 @@ fn another_excludes_source_from_castability_and_choice() {
             priority.candidates.contains(&Candidate::Action {
                 action: Action::ActivateAbility {
                     object: source,
-                    ability: 0
+                    ability: ActivatedAbilityIdentity::Printed { index: 0 }
                 },
             }),
             with_target

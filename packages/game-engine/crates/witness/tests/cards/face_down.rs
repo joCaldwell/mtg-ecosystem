@@ -562,7 +562,7 @@ fn a_face_down_legend_has_no_face_up_abilities_or_supertypes() {
         &decision,
         Action::ActivateAbility {
             object: akroma,
-            ability: 0
+            ability: ActivatedAbilityIdentity::Printed { index: 0 }
         }
     ));
     assert!(can(&decision, Action::TurnFaceUp { object: akroma }));
