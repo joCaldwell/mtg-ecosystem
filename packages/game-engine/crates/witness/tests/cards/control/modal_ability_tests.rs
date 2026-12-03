@@ -69,10 +69,7 @@ fn board(cards: &[&str], step: TurnStep) -> Board {
 
 /// State validation and an exact snapshot round trip.
 fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    let snapshot = g.snapshot().unwrap();
-    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
-    assert_eq!(restored.snapshot().unwrap(), snapshot);
+    assert_restorable(g);
 }
 
 /// The offered mode masks of a mode decision, in offer order.

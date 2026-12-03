@@ -400,10 +400,7 @@ fn board(records: &[&str], seats: u8) -> Board {
 }
 
 fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    let snapshot = g.snapshot().unwrap();
-    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
-    assert_eq!(restored.snapshot().unwrap(), snapshot);
+    assert_restorable(g);
 }
 
 /// Pass priority until a decision other than priority, or an empty stack.
@@ -1176,7 +1173,7 @@ fn a_concession_rebuilds_a_suspended_order_and_restores() {
     assert_eq!(plus(&game, 2), Quantity::zero());
     assert_recoverable((&game).into());
     let snapshot = game.snapshot().unwrap();
-    let mut restored = Game::restore(game.prepared.as_ref().clone(), &snapshot).unwrap();
+    let mut restored = restore_snapshot(&game, &snapshot);
     for replay in [&mut game, &mut restored] {
         assert_eq!(until_choice(replay).reason, Reason::Priority);
         assert_eq!(plus(replay, 2), Quantity::from(1));

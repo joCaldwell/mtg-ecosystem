@@ -423,7 +423,7 @@ fn replacement_suspension_replays_the_chosen_cost_order_without_partial_payment(
         );
 
         let snapshot = g.snapshot().unwrap();
-        g = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
+        g = restore_snapshot(&g, &snapshot);
         let scales = Driver::object(&g, 3);
         answer_candidate(
             &mut g,

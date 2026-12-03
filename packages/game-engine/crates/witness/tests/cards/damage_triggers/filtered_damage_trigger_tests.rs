@@ -527,8 +527,7 @@ fn trigger_capacity_fault_rolls_back_last_simultaneous_member_and_replays() {
                 assert_eq!(restored.state, game.state);
                 assert_eq!(restored.trace, game.trace);
                 let fault_snapshot = game.snapshot().unwrap();
-                let restored =
-                    Game::restore(game.prepared.as_ref().clone(), &fault_snapshot).unwrap();
+                let restored = restore_snapshot(&game, &fault_snapshot);
                 assert_eq!(restored.snapshot().unwrap(), fault_snapshot);
                 return;
             }

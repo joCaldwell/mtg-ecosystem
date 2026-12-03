@@ -126,7 +126,7 @@ fn split_halves_use_their_own_payment_targets_text_and_resolution() {
         assert_eq!(game.color_layer(hand).unwrap().as_ref(), both);
         let old_spell = game.current(Driver::object(&game, 0)).unwrap().clone();
         let snapshot = game.snapshot().unwrap();
-        game = Game::restore(game.prepared.as_ref().clone(), &snapshot).unwrap();
+        game = restore_snapshot(&game, &snapshot);
         assert_eq!(view(&game, 1), stack);
         if face == CardFace::Front {
             let answer = next

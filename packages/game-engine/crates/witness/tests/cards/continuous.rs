@@ -415,7 +415,7 @@ fn cor4_a_noncreature_source_gains_indestructible_and_publishes_its_keywords() {
     assert!(keywords(&g, wall).contains(&KeywordAbility::Indestructible));
     checked(&g);
     let snapshot = g.snapshot().unwrap();
-    let mut restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
+    let mut restored = restore_snapshot(&g, &snapshot);
     assert_eq!(keywords(&restored, wall), keywords(&g, wall));
     settle(&mut restored, &[]);
     assert_eq!(restored.current(wall).unwrap().zone, Zone::Battlefield);

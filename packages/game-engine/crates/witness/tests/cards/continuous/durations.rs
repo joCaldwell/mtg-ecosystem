@@ -32,7 +32,7 @@ fn controller(g: &Game, object: ObjectId) -> PlayerId {
 fn restored(g: &Game) {
     checked(g);
     let snapshot = g.snapshot().unwrap();
-    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
+    let restored = restore_snapshot(&g, &snapshot);
     assert_eq!(restored.snapshot().unwrap(), snapshot);
 }
 
@@ -421,7 +421,7 @@ fn a_pending_duration_starts_when_its_bound_holds_later_in_the_resolution() {
     )));
     g.validate_state().unwrap();
     let snapshot = g.snapshot().unwrap();
-    let mut resumed = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
+    let mut resumed = restore_snapshot(&g, &snapshot);
     assert_eq!(resumed.snapshot().unwrap(), snapshot);
 
     let accept = choice
