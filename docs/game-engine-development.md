@@ -248,9 +248,9 @@ and bound it: over `ENGINE_CACHE_MAX_GIB` (8), `check` evicts profiles other tha
 the gate's `debug`, then incremental state, then the target. `engine:dev` and `check:engine*` run
 `prune` after Cargo. The
 regenerated `mtg-oracle-ast` crate keeps no incremental state, which little
-reuses. Prune and idle
-eviction act only inside the selected target, under its lock and Cargo's build
-locks. A unit is one Cargo compilation: its fingerprint and outputs. Prune
+reuses. Eviction, prune and idle eviction act only inside the selected target,
+under its lock and Cargo's build locks; while a Cargo builds there, `check`
+evicts nothing. A unit is one Cargo compilation: its fingerprint and outputs. Prune
 deletes incremental sessions older than the newest finalized one, incremental
 crates untouched for `ENGINE_CACHE_STALE_HOURS` (6), units unused for those hours
 whose package target and output kinds have a more recently used build, and units
@@ -261,12 +261,14 @@ for `ENGINE_CACHE_IDLE_MINUTES` (1440, a day; 0 disables). `idle --now` evicts a
 the next build recompiles edited crates without incremental state.
 
 Prune publishes external dependency units to a shared seed at
-`~/.cache/mtg-ecosystem/engine-seed/<key>/` (`ENGINE_CACHE_SEED_DIR` moves it,
+`~/.cache/mtg-ecosystem/engine-seed/<key>/` (`ENGINE_CACHE_SEED_DIR` moves it to
+a new or empty directory, never `/`, `HOME`, the repository or a symlinked path;
 `ENGINE_CACHE_SEED=0` disables), keyed by `Cargo.lock`, the toolchain pin,
 workspace manifests, Cargo config and rustflags, wrapper and profile variables;
 `check` seeds a fresh target from it. `.rlib`, `.rmeta` and `.so` outputs are
 hard links, which rustc and the linker replace by rename; fingerprints, dep-info
-and build-script output are copies. The newest `ENGINE_CACHE_SEED_KEEP` (3) generations survive;
+and build-script output are copies. The newest `ENGINE_CACHE_SEED_KEEP` (3) generations survive, retired only while
+no worktree reads the seed;
 `seed` reports them, and deleting the seed costs only a rebuild.
 `engine-storage.py inventory` reports usage without following symlinks. Stop an
 inactive worktree's owner before removing its checkout and keep its branch.

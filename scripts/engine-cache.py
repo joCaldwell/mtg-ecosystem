@@ -293,19 +293,56 @@ def remove_relative(target, path):
         os.close(parent)
 
 
+class Busy(Exception):
+    """A Cargo holds a build directory's locks: nothing is evicted."""
+
+
+def cargo_directories(target):
+    """Every <profile> or <triple>/<profile> a Cargo may be building in: build
+    directories, and any that holds Cargo's lock file but no fingerprints yet."""
+    found = build_directories(target)
+    for name, is_directory in entries(target):
+        if not is_directory:
+            continue
+        child = os.open(name, DIRECTORY, dir_fd=target)
+        try:
+            candidates = [((name,), child, '.cargo-lock')]
+            candidates += [((name, nested), child, f'{nested}/.cargo-lock') for nested, is_nested in entries(child) if is_nested]
+            for path, parent, lock in candidates:
+                with contextlib.suppress(OSError):
+                    if path not in found and stat.S_ISREG(os.stat(lock, dir_fd=parent, follow_symlinks=False).st_mode):
+                        found.append(path)
+        finally:
+            os.close(child)
+    return found
+
+
 def evict(target, maximum):
-    """Shrink the pinned target below maximum in stages; returns removed paths."""
+    """Shrink the pinned target below maximum in stages; returns removed paths.
+
+    The engine lock does not stop a bare `cargo`, rust-analyzer or a script
+    building in this target (.cargo/config.toml selects it for all of them),
+    so every build directory's own Cargo locks are held throughout, taken
+    without waiting; Busy names one a Cargo holds, and then nothing goes."""
     removed = []
-    for index in range(3):
-        if usage_at(target) <= maximum:
-            break
-        # Each stage lists what remains after the previous one.
-        stage, candidates = eviction_stages(target)[index]
-        for path in candidates:
-            if any(part in ('', '.', '..') or os.sep in part for part in path):
-                raise Refused(f'unsafe eviction candidate {path}')
-            remove_relative(target, path)
-            removed.append({'stage': stage, 'path': '/'.join(path)})
+    if usage_at(target) <= maximum:
+        return removed
+    with contextlib.ExitStack() as held:
+        for path in cargo_directories(target):
+            build = open_relative(target, path)
+            held.callback(os.close, build)
+            if not held.enter_context(cargo_locks(build)):
+                raise Busy('/'.join(path))
+        for index in range(3):
+            if usage_at(target) <= maximum:
+                break
+            # Each stage lists what remains after the previous one.
+            stage, candidates = eviction_stages(target)[index]
+            for path in candidates:
+                if any(part in ('', '.', '..') or os.sep in part for part in path):
+                    raise Refused(f'unsafe eviction candidate {path}')
+                remove_relative(target, path)
+                removed.append({'stage': stage, 'path': '/'.join(path)})
     return removed
 
 
@@ -407,7 +444,11 @@ def check(root=ROOT, environ=None):
             if pinned <= maximum:
                 report['errors'] = [e for e in report['errors'] if not budget_error(e)]
                 return report
-            removed = evict(target, maximum)
+            try:
+                removed = evict(target, maximum)
+            except Busy as busy:
+                report['errors'].append(f'Cargo is building in {busy}; nothing evicted')
+                return report
         finally:
             os.close(target)
     after = status(root, env)
@@ -718,11 +759,15 @@ def seed_after_build(root, env, target, build, rows, outputs, now_ns):
     try:
         checkout = toplevel(root)
         key = seed_key(checkout, env)
-        seed = open_seed(root_path, target, create=True)
+        seed = open_seed(root_path, target, True, checkout, env)
         try:
-            added = publish_seed(build, rows, outputs, external_packages(checkout), seed, key)
+            with seed_lock(seed, exclusive=False) as held:
+                if not held:
+                    return 'not published: another worktree is retiring seed generations'
+                added = publish_seed(build, rows, outputs, external_packages(checkout), seed, key)
             keep = int(number_setting(env, 'ENGINE_CACHE_SEED_KEEP', DEFAULT_SEED_KEEP))
-            retired = retire_seed_generations(seed, max(keep, 1), now_ns)
+            with seed_lock(seed, exclusive=True) as held:
+                retired = retire_seed_generations(seed, max(keep, 1), now_ns) if held else 'skipped: the seed is in use'
         finally:
             os.close(seed)
         return {'key': key, 'published_units': added, 'retired_generations': retired}
@@ -819,7 +864,10 @@ def spawn_reaper(root, env):
         return 'running'
     checkout = toplevel(root)
     command = [sys.executable, '-B', str(Path(__file__).resolve()), 'reap']
-    keep = {key: env[key] for key in ('MTG_ENGINE_LOCK_DIR', 'ENGINE_CACHE_IDLE_MINUTES') if env.get(key)}
+    # The user manager's HOME may differ: pass the caller's resolved lock
+    # directory, so the reaper and builds share the target and reaper locks.
+    keep = {'MTG_ENGINE_LOCK_DIR': str(lock_directory(env)),
+            **{key: env[key] for key in ('HOME', 'ENGINE_CACHE_IDLE_MINUTES') if env.get(key)}}
     quiet = {'stdin': subprocess.DEVNULL, 'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL}
     systemd = shutil.which('systemd-run')
     if systemd and env.get('XDG_RUNTIME_DIR'):
@@ -998,15 +1046,57 @@ def link_file(source, name, destination):
     os.link(name, name, src_dir_fd=source, dst_dir_fd=destination, follow_symlinks=False)
 
 
-def open_seed(root_path, target, create):
-    """Pin the seed root: a tagged directory on the target's filesystem."""
+def repository_roots(checkout):
+    """This checkout and the repository's main checkout."""
+    common = subprocess.check_output(['git', '-C', str(checkout), 'rev-parse', '--path-format=absolute',
+                                      '--git-common-dir'], text=True).strip()
+    return {Path(os.path.abspath(checkout)), Path(common).parent}
+
+
+def check_seed_root(root_path, checkout, env):
+    """Refuse a root that could hold more than the seed: /, HOME, the
+    repository or one of its ancestors, or a path through a symlink."""
+    root_path = Path(os.path.abspath(root_path))
+    home = Path(os.path.abspath(Path(env.get('HOME') or Path.home()).expanduser()))
+    if root_path in (Path('/'), home):
+        raise Refused(f'seed root {root_path} is / or HOME')
+    if any(repository.is_relative_to(root_path) for repository in repository_roots(checkout)):
+        raise Refused(f'seed root {root_path} holds the repository')
+    if os.path.realpath(root_path) != str(root_path):
+        raise Refused(f'seed root {root_path} is reached through a symlink')
+
+
+def open_directory(path):
+    """A descriptor of an absolute directory path, one O_NOFOLLOW step from /."""
+    descriptor = os.open('/', DIRECTORY)
+    try:
+        for part in Path(path).parts[1:]:
+            child = os.open(part, DIRECTORY, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+        return descriptor
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+def open_seed(root_path, target, create, checkout, env):
+    """Pin the seed root: a tagged directory on the target's filesystem.
+
+    Only creating the seed writes its tag, into a root it made or found empty.
+    A directory with other contents and no tag is never tagged, written or
+    deleted in, so ENGINE_CACHE_SEED_DIR cannot turn a shared directory into
+    a seed whose 16-hex names are retired."""
+    check_seed_root(root_path, checkout, env)
     if create:
-        os.makedirs(root_path, exist_ok=True)
-    descriptor = os.open(root_path, DIRECTORY)
+        os.makedirs(root_path.parent, exist_ok=True)
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(root_path)
+    descriptor = open_directory(root_path)
     try:
         if os.fstat(descriptor).st_dev != os.fstat(target).st_dev:
             raise Refused('the seed root is on another filesystem; hard links are impossible')
-        if create:
+        if create and not entries(descriptor):
             with contextlib.suppress(FileExistsError):
                 os.close(os.open(SEED_TAG, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=descriptor))
         if not stat.S_ISREG(os.stat(SEED_TAG, dir_fd=descriptor, follow_symlinks=False).st_mode):
@@ -1066,6 +1156,22 @@ def publish_seed(build, rows, outputs, packages, seed, key):
         os.close(fingerprints)
         os.close(units_directory)
     return added
+
+
+@contextlib.contextmanager
+def seed_lock(seed, exclusive):
+    """flock the seed tag without waiting, shared by worktrees that read or
+    publish units and exclusive to retire generations; yields whether held."""
+    descriptor = os.open(SEED_TAG, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=seed)
+    try:
+        try:
+            fcntl.flock(descriptor, (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+    finally:
+        os.close(descriptor)
 
 
 def retire_seed_generations(seed, keep, now_ns):
@@ -1137,13 +1243,15 @@ def seed_fresh_target(root, env, target_path, lock, now_ns=None):
     try:
         if has_directory(target, GATE_PROFILE, '.fingerprint'):
             return 'target already built'
-        seed = open_seed(root_path, target, create=False)
+        seed = open_seed(root_path, target, False, checkout, env)
         try:
             build = ensure_directory(target, GATE_PROFILE)
             try:
-                with cargo_locks(build) as free:
+                with cargo_locks(build) as free, seed_lock(seed, exclusive=False) as shared:
                     if not free:
                         return 'Cargo is running'
+                    if not shared:
+                        return 'another worktree is retiring seed generations'
                     return f'seeded {populate(build, seed, key, now_ns)} units from generation {key}'
             finally:
                 os.close(build)

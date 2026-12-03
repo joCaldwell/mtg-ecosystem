@@ -161,6 +161,27 @@ class CacheTests(unittest.TestCase):
             self.assertEqual(['CACHEDIR.TAG'], [entry.name for entry in target.iterdir()])
             self.assertEqual('keep', evidence.read_text())
 
+    def test_check_never_evicts_while_a_cargo_builds_in_the_target(self):
+        def listing(target):
+            return sorted(str(p.relative_to(target)) for p in target.rglob('*') if not p.name.startswith('.cargo-'))
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, target, _, env = self.cargo_target(tmp)
+            env['ENGINE_CACHE_MAX_GIB'] = '0'
+            # A bare cargo or rust-analyzer holds no engine lock, only its build directory's
+            # .cargo-lock; one just starting has the lock file but no fingerprints yet.
+            (target / 'starting').mkdir()
+            for held in ('debug', 'x86_64-unknown-linux-gnu/release', 'starting'):
+                before = listing(target)
+                with (target / held / '.cargo-lock').open('a') as running:
+                    fcntl.flock(running, fcntl.LOCK_EX)
+                    report = cache.check(repo, env)
+                self.assertIn(f'Cargo is building in {held}; nothing evicted', report['errors'])
+                self.assertNotIn('evicted', report)
+                self.assertEqual(before, listing(target))
+            # Once Cargo is done, the same check evicts.
+            self.assertEqual([], cache.check(repo, env)['errors'])
+            self.assertEqual(['CACHEDIR.TAG'], [entry.name for entry in target.iterdir()])
+
     def test_unowned_targets_are_never_evicted(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo, target, evidence, env = self.cargo_target(tmp)
@@ -454,7 +475,11 @@ class CacheTests(unittest.TestCase):
             with patch.object(cache.shutil, 'which', return_value='/usr/bin/systemd-run'), patch.object(cache, 'toplevel', return_value=repo), \
                     patch.object(cache.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as run:
                 self.assertIn('mtg-engine-reap-', cache.spawn_reaper(repo, {**env, 'XDG_RUNTIME_DIR': tmp}))
+                # The user manager may have another HOME: the caller's lock directory is passed.
+                unset = {key: value for key, value in env.items() if key != 'MTG_ENGINE_LOCK_DIR'}
+                cache.spawn_reaper(repo, {**unset, 'XDG_RUNTIME_DIR': tmp})
             self.assertEqual(['--user', '--quiet', '--collect'], run.call_args.args[0][1:4])
+            self.assertIn(f'--setenv=MTG_ENGINE_LOCK_DIR={cache.lock_directory(unset)}', run.call_args.args[0])
             # The reaper itself: busy while another runs; evicts once quiet, then exits.
             reaper = cache.reaper_lock(cache.lock_path(target, env))
             reaper.parent.mkdir(parents=True, exist_ok=True)
@@ -539,10 +564,16 @@ class CacheTests(unittest.TestCase):
             replacement.write_bytes(b'rebuilt')
             replacement.rename(copy)
             self.assertEqual(b'x' * 4096, seeded.read_bytes())
-            # Other inputs select another generation; only the newest `keep` survive.
+            # Other inputs select another generation; only the newest `keep` survive,
+            # and none is retired while another worktree reads the seed.
             (repo / 'Cargo.lock').write_text(self.LOCK + '# changed\n')
-            report = cache.prune(repo, {**env, 'ENGINE_CACHE_SEED_KEEP': '1'}, now_ns=now)
+            with (Path(tmp) / 'seed' / cache.SEED_TAG).open() as reader:
+                fcntl.flock(reader, fcntl.LOCK_SH)
+                report = cache.prune(repo, {**env, 'ENGINE_CACHE_SEED_KEEP': '1'}, now_ns=now)
             self.assertEqual(2, report['seed']['published_units'])
+            self.assertEqual('skipped: the seed is in use', report['seed']['retired_generations'])
+            self.assertTrue(generation.exists())
+            report = cache.prune(repo, {**env, 'ENGINE_CACHE_SEED_KEEP': '1'}, now_ns=now)
             self.assertEqual([generation.parent.name], report['seed']['retired_generations'])
             self.assertFalse(generation.exists())
             self.assertTrue(os.path.samefile(copy.with_name(f'libserde-{"a" * 16}.rmeta'),
@@ -554,9 +585,42 @@ class CacheTests(unittest.TestCase):
             descriptor = os.open(target, os.O_RDONLY | os.O_DIRECTORY)
             try:
                 with self.assertRaises(cache.Refused):
-                    cache.open_seed(Path(tmp) / 'seed', descriptor, create=False)
+                    cache.open_seed(Path(tmp) / 'seed', descriptor, False, repo, env)
             finally:
                 os.close(descriptor)
+
+    def test_seed_root_is_only_a_directory_the_seed_made(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, target, env = self.seeded_checkout(tmp, 'first')
+            now = cache.time.time_ns()
+            (target / 'debug').mkdir(parents=True)
+            (target / 'CACHEDIR.TAG').write_bytes(cache.CARGO_TAG_TEXT)
+            self.unit(target / 'debug', 'serde', 'a' * 16, 'lib-serde', ['deps/libserde-{h}.rlib'], now - self.HOUR_NS)
+            # A shared directory without the tag keeps its 16-hex names and is never tagged.
+            shared = Path(tmp) / 'shared'
+            for digit in '01234':
+                (shared / (digit * 16)).mkdir(parents=True)
+                (shared / (digit * 16) / 'data').write_text('user')
+            report = cache.prune(repo, {**env, 'ENGINE_CACHE_SEED_DIR': str(shared)}, now_ns=now)
+            self.assertIn(f'no {cache.SEED_TAG}', report['seed'])
+            self.assertEqual(sorted(digit * 16 for digit in '01234'), sorted(path.name for path in shared.iterdir()))
+            self.assertTrue(all((shared / (digit * 16) / 'data').read_text() == 'user' for digit in '01234'))
+            cache.check(repo, {**env, 'ENGINE_CACHE_SEED_DIR': str(shared)})
+            self.assertFalse((shared / cache.SEED_TAG).exists())
+            # /, HOME, the repository and its ancestors, and symlinked roots are refused outright.
+            (Path(tmp) / 'real').mkdir()
+            (Path(tmp) / 'link').symlink_to(Path(tmp) / 'real')
+            for root, reason in (('/', '/ or HOME'), (tmp, '/ or HOME'), (str(repo), 'holds the repository'),
+                                 (str(Path(tmp) / 'link'), 'through a symlink'), (str(Path(tmp) / 'link/seed'), 'through a symlink')):
+                self.assertIn(reason, cache.prune(repo, {**env, 'ENGINE_CACHE_SEED_DIR': root}, now_ns=now)['seed'])
+            for refused in (Path(tmp), repo, Path(tmp) / 'real'):
+                self.assertFalse((refused / cache.SEED_TAG).exists())
+            self.assertEqual([], list((Path(tmp) / 'real').iterdir()))
+            # A new or empty directory becomes the seed.
+            (Path(tmp) / 'empty').mkdir()
+            report = cache.prune(repo, {**env, 'ENGINE_CACHE_SEED_DIR': str(Path(tmp) / 'empty')}, now_ns=now)
+            self.assertEqual(1, report['seed']['published_units'], report['seed'])
+            self.assertTrue((Path(tmp) / 'empty' / cache.SEED_TAG).is_file())
 
 
 if __name__ == '__main__':
