@@ -1,7 +1,7 @@
 //! Changeling and "is every creature type" from exact current-cut source.
 //! Pinned CR 205.3d, 205.3m, 604.3, 613.1d, 613.3, 702.73a:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{Change, Scope, StaticEffect};
+use mtg_contracts::kir::{Change, StaticEffect};
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -115,9 +115,14 @@ fn changeling_lowers_as_a_characteristic_in_every_zone() {
     }
     let stalactite = lowered(RUNED_STALACTITE);
     assert!(!stalactite.characteristics.all_creature_types);
-    assert!(stalactite.static_abilities.iter().any(|a| matches!(&a.effect,
-        StaticEffect::Continuous { affects: Scope::Attachment { filter, .. }, changes, condition: None }
-            if filter.0.is_empty() && *changes == [Change::AllCreatureTypes])));
+    assert!(
+        stalactite
+            .static_abilities
+            .iter()
+            .any(|a| matches!(&a.effect,
+        StaticEffect::Continuous { affects, changes, condition: None }
+            if affects.attachment() == Some(&[]) && *changes == [Change::AllCreatureTypes]))
+    );
     crate::rejects_at(
         mtg_witness::CURRENT_MANIFEST,
         MASKWOOD_NEXUS,

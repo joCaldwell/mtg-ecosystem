@@ -352,8 +352,8 @@ pub(super) fn pattern(
     card: &Card<'_>,
     trigger: &ast::Trigger,
 ) -> Result<(EventPattern, Option<kir::Cond>), Failure> {
+    use ast::ObjectRefVariant29Ref::{Enchanted, Equipped};
     use ast::Trigger as T;
-    use kir::AttachmentKind::{Enchanted, Equipped};
     // CR 603.2: "[event] while [condition]" is one event with its condition.
     if let T::EventGated(event) = trigger {
         let (event, gate) = gated(card, event)?;
@@ -983,7 +983,7 @@ enum Host {
 /// The printed host noun must match what the source attaches as.
 fn attached_event(
     card: &Card<'_>,
-    attachment: kir::AttachmentKind,
+    attachment: ast::ObjectRefVariant29Ref,
     noun: &str,
     host: Host,
 ) -> Option<EventPattern> {
@@ -1088,10 +1088,7 @@ fn blocking_pair(
 ) -> Result<Option<(Pred, Pred)>, Failure> {
     // CR 301.5, 303.4: the creature this Equipment or Aura is attached to.
     let host = match what {
-        ast::ObjectRef::Variant29(host) if host.noun == "creature" => Some(match host.r#ref {
-            ast::ObjectRefVariant29Ref::Equipped => kir::AttachmentKind::Equipped,
-            ast::ObjectRefVariant29Ref::Enchanted => kir::AttachmentKind::Enchanted,
-        }),
+        ast::ObjectRef::Variant29(host) if host.noun == "creature" => Some(host.r#ref),
         _ => None,
     };
     let source = match host {

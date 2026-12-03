@@ -553,13 +553,9 @@ pub(crate) fn lower_static(
                 return Err(gap("control:who"));
             }
             let affects = scope(&x.what, false)?;
-            if !matches!(
-                affects,
-                Scope::Attachment {
-                    kind: kir::AttachmentKind::Enchanted,
-                    ..
-                }
-            ) {
+            if !matches!(&*x.what, ast::ObjectRef::Variant29(host)
+                if host.r#ref == ast::ObjectRefVariant29Ref::Enchanted)
+            {
                 return Err(gap("control:what"));
             }
             ability(
@@ -772,11 +768,10 @@ fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure> {
         R::SelfObject(_) if !crate::references::in_quoted() => Ok(Scope::Source),
         R::Each(x) => matching(&x.filter, spell),
         R::All(x) => matching(&x.filter, spell),
+        // CR 301.5, 303.4: the host is whatever the source is attached to;
+        // [`attachment_kinds`] matched "equipped" or "enchanted" to the
+        // card's subtype.
         R::Variant29(x) if !spell => {
-            let kind = match x.r#ref {
-                ast::ObjectRefVariant29Ref::Equipped => kir::AttachmentKind::Equipped,
-                ast::ObjectRefVariant29Ref::Enchanted => kir::AttachmentKind::Enchanted,
-            };
             let atoms = match x.noun.as_str() {
                 "permanent" => vec![],
                 "land" => vec![kir::Atom::Type {
@@ -790,10 +785,7 @@ fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure> {
                 }],
                 _ => return Err(gap("attachment-noun")),
             };
-            Ok(Scope::Attachment {
-                kind,
-                filter: Pred(atoms),
-            })
+            Ok(Scope::attached(Pred(atoms)))
         }
         // CR 301.5f: a spell is attached to nothing; no attachment scope
         // names a fortified land.
@@ -1922,16 +1914,12 @@ fn modify(
                 // layer-4 effect beside the printed sentence's other changes.
                 let affects = match &affects {
                     Scope::Source => Scope::Source,
-                    Scope::Attachment { kind, filter }
-                        if *filter
-                            == Pred(vec![kir::Atom::Type {
-                                kind: CardKind::Creature,
-                            }]) =>
+                    _ if affects.attachment()
+                        == Some(&[kir::Atom::Type {
+                            kind: CardKind::Creature,
+                        }]) =>
                     {
-                        Scope::Attachment {
-                            kind: *kind,
-                            filter: Pred(vec![]),
-                        }
+                        Scope::attached(Pred(vec![]))
                     }
                     _ => return Err(gap("modifier:all-creature-types:scope")),
                 };
