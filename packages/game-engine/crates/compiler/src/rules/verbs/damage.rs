@@ -48,7 +48,7 @@ pub(super) fn lower(
             Ref::Source
         }
         ast::ObjectRef::Target(_) => Ref::Target {
-            slot: bind_permanent_target(cx.program, cx.slots, source)?,
+            slot: bind_printed_target(cx.program, cx.slots, source, TargetRequirement::Permanent)?,
         },
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::damage_source(cx, source)?,
         _ => return Err(step("damage", "source")),
@@ -175,10 +175,15 @@ fn recipient_object(
     }
     let who = match object {
         ast::ObjectRef::Target(_) => Ref::Target {
-            slot: bind_damage_object_target(cx.program, cx.slots, object)?,
+            slot: bind_printed_target(
+                cx.program,
+                cx.slots,
+                object,
+                TargetRequirement::DamageRecipient,
+            )?,
         },
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, object)?,
-        _ => match attached_host(cx, object, false)? {
+        _ => match attached_host(cx, object, TargetRequirement::Permanent)? {
             Some(host) => host,
             None => pilot_object(cx, object)?,
         },

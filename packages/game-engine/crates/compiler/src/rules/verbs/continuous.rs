@@ -79,22 +79,22 @@ fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failur
     if crate::references::names_source(what) && cx.context != Context::Spell {
         return Ok(SetExpr::source());
     }
-    if let Some(object) = attached_host(cx, what, false)? {
+    if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
         return Ok(SetExpr::One { object });
     }
     if let Some(set) = referent::pronoun(cx, what)? {
         return Ok(set);
     }
-    let slot = if is_creature_target(what) {
-        let (_, selection, ..) = target_occurrence(what)?;
-        if let Some(&slot) = cx.slots.get(selection) {
-            slot
-        } else {
-            bind_creature_target(cx.program, cx.slots, what)?
-        }
-    } else {
-        bind_permanent_target(cx.program, cx.slots, what)?
-    };
+    // A plain creature mention of an already announced occurrence uses
+    // that slot's filter, including any printed qualifiers on its declaration.
+    if let Ok((filter, selection, _)) = target_occurrence(what)
+        && present_fields(filter) == ["types"]
+        && matches!(filter.types.as_deref(), Some([kind]) if kind == "creature")
+        && let Some(&slot) = cx.slots.get(selection)
+    {
+        return Ok(SetExpr::target(slot));
+    }
+    let slot = bind_printed_target(cx.program, cx.slots, what, TargetRequirement::Permanent)?;
     Ok(SetExpr::target(slot))
 }
 

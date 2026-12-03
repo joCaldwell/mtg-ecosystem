@@ -106,22 +106,30 @@ fn target_occurrences_name_their_qualifier() {
     let mut slots = BTreeMap::new();
     let mut p = program();
     assert_eq!(
-        bind_creature_target(&mut p, &mut slots, &target(json!({}))).unwrap(),
+        bind_printed_target(
+            &mut p,
+            &mut slots,
+            &target(json!({})),
+            TargetRequirement::Creature
+        )
+        .unwrap(),
         0
     );
     let mut optional = program();
-    bind_creature_target(
+    bind_printed_target(
         &mut optional,
         &mut BTreeMap::new(),
         &target(json!({"upTo":true})),
+        TargetRequirement::Creature,
     )
     .unwrap();
     assert!(optional.has_optional_targets());
     let mut controlled = program();
-    bind_creature_target(
+    bind_printed_target(
         &mut controlled,
         &mut BTreeMap::new(),
         &target(json!({"filter":{"types":["creature"],"control":"you"}})),
+        TargetRequirement::Creature,
     )
     .unwrap();
     assert_eq!(
@@ -133,12 +141,13 @@ fn target_occurrences_name_their_qualifier() {
         [CardKind::Creature]
     );
     let mut grounded = program();
-    bind_creature_target(
+    bind_printed_target(
         &mut grounded,
         &mut BTreeMap::new(),
         &target(
             json!({"filter":{"types":["creature"],"control":"you","withoutAbility":["flying"]}}),
         ),
+        TargetRequirement::Creature,
     )
     .unwrap();
     assert_eq!(
@@ -162,8 +171,13 @@ fn target_occurrences_name_their_qualifier() {
             "operand:target_filter:without_ability:banding",
         ),
     ] {
-        let failure = bind_creature_target(&mut program(), &mut BTreeMap::new(), &target(extra))
-            .expect_err("qualified target");
+        let failure = bind_printed_target(
+            &mut program(),
+            &mut BTreeMap::new(),
+            &target(extra),
+            TargetRequirement::Creature,
+        )
+        .expect_err("qualified target");
         assert_eq!(code(failure), expected);
     }
     // An explicit null is never an absent term (CR 601.2c: no printed
@@ -180,8 +194,56 @@ fn target_occurrences_name_their_qualifier() {
     }
     // A set is not a target occurrence.
     let all = object(&json!({"ref":"all","filter":{"types":["creature"]}})).unwrap();
-    let failure = bind_permanent_target(&mut program(), &mut BTreeMap::new(), &all).unwrap_err();
+    let failure = bind_printed_target(
+        &mut program(),
+        &mut BTreeMap::new(),
+        &all,
+        TargetRequirement::Permanent,
+    )
+    .unwrap_err();
     assert_eq!(code(failure), "operand:target:ref_all");
+}
+
+#[test]
+fn printed_target_requirements_distinguish_rule_and_admission() {
+    let artifact = object(&json!({
+        "ref":"target", "filter":{"types":["artifact"]},
+        "count":{"amount":"fixed","value":1}, "selectionId":"line:0:1"
+    }))
+    .unwrap();
+    let mut program = program();
+    let mut slots = BTreeMap::new();
+    for (requirement, expected) in [
+        (
+            TargetRequirement::Creature,
+            "operand:target:requires_creature",
+        ),
+        (
+            TargetRequirement::AdmittedCreature,
+            "operand:target:recipient_type_not_admitted",
+        ),
+    ] {
+        let failure = bind_printed_target(&mut program, &mut slots, &artifact, requirement)
+            .expect_err("an artifact alone does not prove creature type");
+        assert_eq!(code(failure), expected);
+        assert!(program.targets.is_empty());
+        assert!(slots.is_empty());
+    }
+    let slot = bind_printed_target(
+        &mut program,
+        &mut slots,
+        &artifact,
+        TargetRequirement::Permanent,
+    )
+    .unwrap();
+    assert_eq!(
+        program.targets[slot as usize]
+            .filter
+            .as_ref()
+            .unwrap()
+            .types,
+        [CardKind::Artifact]
+    );
 }
 
 #[test]

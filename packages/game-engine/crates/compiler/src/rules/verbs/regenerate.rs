@@ -13,16 +13,11 @@ pub(super) fn lower(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
             kir::Ref::Source
         }
         ast::ObjectRef::Variant29(_) | ast::ObjectRef::Fortified(_) => {
-            attached_host(cx, what, false)?.expect("an attached host")
+            attached_host(cx, what, TargetRequirement::Permanent)?.expect("an attached host")
         }
-        ast::ObjectRef::Target(_) => {
-            let slot = if is_creature_target(what) {
-                bind_creature_target(cx.program, cx.slots, what)?
-            } else {
-                bind_permanent_target(cx.program, cx.slots, what)?
-            };
-            kir::Ref::Target { slot }
-        }
+        ast::ObjectRef::Target(_) => kir::Ref::Target {
+            slot: bind_printed_target(cx.program, cx.slots, what, TargetRequirement::Permanent)?,
+        },
         _ => return Err(step("regenerate", "unsupported recipient")),
     };
     Ok(cx.act(Verb::InstallReplacement {
