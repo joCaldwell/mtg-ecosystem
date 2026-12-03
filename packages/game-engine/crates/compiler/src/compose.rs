@@ -1579,6 +1579,7 @@ fn compose_face(
                             &result.lines[block].text,
                             &typed_blocks[block],
                             &segments,
+                            &result.lines[block].node_starts,
                         );
                     }
                     let program = definition.spell.as_mut().expect("spell program");
@@ -1792,7 +1793,12 @@ fn compose_face(
                         ability.modal = Some(modal);
                         labels.activated.push(label);
                         definition.activated.push(ability);
-                        return printed::choices_printed(text, &typed_blocks[block], &segments);
+                        return printed::choices_printed(
+                            text,
+                            &typed_blocks[block],
+                            &segments,
+                            &result.lines[block].node_starts,
+                        );
                     }
                     if immediate
                         && let Some(mana) =
@@ -2026,7 +2032,12 @@ fn compose_face(
                         limit_trigger(&mut ability, once_each_turn, modifiers.grouped)?;
                         labels.triggered.push(label);
                         definition.triggered.push(ability);
-                        return printed::choices_printed(text, &typed_blocks[block], &segments);
+                        return printed::choices_printed(
+                            text,
+                            &typed_blocks[block],
+                            &segments,
+                            &result.lines[block].node_starts,
+                        );
                     }
                     let site = control::Site {
                         resolution,
@@ -2115,7 +2126,12 @@ fn compose_face(
             // print exactly the choices, limits and conditions its AST
             // carries, sentence by sentence (`printed`). Checked once lowering
             // succeeded, so a block a table cannot lower keeps that blocker.
-            printed::choices_printed(&result.lines[block].text, &typed_blocks[block], &segments)?;
+            printed::choices_printed(
+                &result.lines[block].text,
+                &typed_blocks[block],
+                &segments,
+                &result.lines[block].node_starts,
+            )?;
             // CR 601.2c: the block's announced targets are the resolution's
             // block-relative slots.
             {
