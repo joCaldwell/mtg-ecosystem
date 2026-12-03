@@ -217,9 +217,10 @@ fn recover_journal(case: &JournalCase, mode: TraceMode, quantum: u64) -> Game {
     game
 }
 
-/// Whether `MTG_RECOVERY=full` selects the full recovery matrix. Any other
-/// value is rejected, so a mistyped request never silently runs the default.
-fn full_recovery() -> bool {
+/// Whether `MTG_RECOVERY=full` selects the full recovery matrix, and the full
+/// step counts of trimmed recovery tests. Any other value is rejected, so a
+/// mistyped request never silently runs the default.
+pub fn full_recovery() -> bool {
     static FULL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FULL.get_or_init(|| match std::env::var("MTG_RECOVERY") {
         Ok(value) if value == "full" => true,
