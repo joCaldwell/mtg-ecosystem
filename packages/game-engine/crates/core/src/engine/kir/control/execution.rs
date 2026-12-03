@@ -691,12 +691,29 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                     minimum,
                     maximum,
                 },
-            ..
+            body,
         } => {
             let Some(player) = txn.chooser(&task, chooser)? else {
                 return txn.return_kernel(task.resume);
             };
             let mut objects = txn.control_objects(&task, from)?;
+            // CR 608.2d, 701.3b: only an object the source can legally be
+            // attached to may be chosen to attach it to.
+            if let Node::Do(Verb::Attach {
+                what: Ref::Source,
+                to: Ref::BoundVar { id },
+            }) = &**body
+                && id == var
+            {
+                let source = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
+                let mut legal = Vec::with_capacity(objects.len());
+                for object in objects {
+                    if txn.resolution_attachment_legal(source, object)? {
+                        legal.push(object);
+                    }
+                }
+                objects = legal;
+            }
             if !matches!(from, SetExpr::Revealed { .. }) {
                 let mut candidates = objects
                     .into_iter()
@@ -715,7 +732,13 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             let bound = |q: Quantity| (q.to_u32().unwrap_or(u32::MAX) as usize).min(objects.len());
             let (min, max) = (bound(min), bound(max));
             objects.reverse();
-            if single && !objects.is_empty() {
+            // CR 701.3a, 608.2c: an earlier step's live result is "it" in
+            // the printed text; there is something to choose only when
+            // that step left more than one object (a replacement made two
+            // tokens), so a lone live result is chosen without asking.
+            if single && objects.len() == 1 && matches!(from, SetExpr::LiveResult { .. }) {
+                txn.choose_next(task, *var, player, vec![], objects, 1, 1)?;
+            } else if single && !objects.is_empty() {
                 task.stage = Stage::Ask(AskKind::Pick {
                     chooser: player,
                     remaining: objects,
@@ -789,6 +812,13 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         Node::Do(verb @ Verb::Continuous { .. }) => {
             let verb = verb.clone();
             txn.nested_continuous(task, &verb, block)?;
+        }
+        Node::Do(Verb::Attach {
+            what: Ref::Source,
+            to: target @ Ref::BoundVar { .. },
+        }) => {
+            let target = target.clone();
+            txn.nested_attach(task, &target, block)?;
         }
         Node::Do(_) => return Err("kernel control requires an evaluated verb".into()),
         Node::Reflexive {

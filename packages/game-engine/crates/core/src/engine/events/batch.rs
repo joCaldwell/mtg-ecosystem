@@ -159,16 +159,6 @@ impl RulesTxn {
         move_object_for(self, object, destination, cause)
     }
 
-    #[inline]
-    pub(in crate::engine) fn move_instruction_object(
-        &mut self,
-        object: ObjectId,
-        destination: Zone,
-        cause: BatchCause,
-    ) -> Result<MoveOutcome, String> {
-        move_instruction_object(self, object, destination, cause)
-    }
-
     #[cfg(any(test, feature = "testkit"))]
     #[inline]
     pub(crate) fn move_object(
@@ -1368,26 +1358,6 @@ fn move_object_for(
             ..
         } => Ok(movement),
         _ => Err("movement outcome invariant".into()),
-    }
-}
-
-fn move_instruction_object(
-    txn: &mut RulesTxn,
-    object: ObjectId,
-    destination: Zone,
-    cause: BatchCause,
-) -> Result<MoveOutcome, String> {
-    if matches!(destination, Zone::Library { .. }) {
-        match txn.commit(ProposedEvent::PutOnTopOwnerLibrary { object }, cause)? {
-            EventFacts {
-                movement: Some(movement),
-                library: Some(LibraryChange { .. }),
-                ..
-            } => Ok(movement),
-            _ => Err("missing top-library movement outcome".into()),
-        }
-    } else {
-        txn.move_object_for(object, destination, cause)
     }
 }
 

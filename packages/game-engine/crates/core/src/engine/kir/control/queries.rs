@@ -374,6 +374,12 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
             Resolved::Present(objects) => objects,
             Resolved::Absent(_) => vec![],
         },
+        SetExpr::LiveResult { step, zone, filter } => {
+            match txn.live_result(task, *step, *zone, filter)? {
+                Resolved::Present(objects) => objects,
+                Resolved::Absent(_) => vec![],
+            }
+        }
         SetExpr::One {
             object: Ref::Source,
         } => vec![entry.source_id()?],

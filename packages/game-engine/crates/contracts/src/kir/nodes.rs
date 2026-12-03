@@ -328,22 +328,20 @@ impl ChosenValue {
     }
 }
 
-/// A public domain for a resolution choice.
+/// A public domain for a resolution choice. Proliferate's remnant: CAP-10
+/// slice 2d folds it into `Choose` and deletes it; no new producer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "domain", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChoiceSubjects {
-    Objects { set: SetExpr },
     CounterHolders,
 }
 
-/// The instruction performed on the selected subjects.
+/// The instruction performed on the selected subjects. Proliferate's
+/// remnant until CAP-10 slice 2d; no new producer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SubjectChoiceAction {
-    ReturnToOwnerHand,
-    CopyToken,
     AddExistingCounters { amount: u32 },
-    AttachSource,
 }
 
 /// CR 701.20a, 608.2c: reveal "until" cards matching `filter` are found;
@@ -459,27 +457,35 @@ impl Node {
     /// Whether any verb of this tree, including the programs of its
     /// delayed and reflexive triggers, satisfies `wanted`.
     pub fn any_verb(&self, wanted: &mut impl FnMut(&Verb) -> bool) -> bool {
+        self.any_node(&mut |node| matches!(node, Self::Do(verb) if wanted(verb)))
+    }
+
+    /// Whether this node or any node beneath it, including the programs
+    /// of its delayed and reflexive triggers, satisfies `wanted`.
+    pub fn any_node(&self, wanted: &mut impl FnMut(&Self) -> bool) -> bool {
+        if wanted(self) {
+            return true;
+        }
         match self {
-            Self::Do(verb) => wanted(verb),
-            Self::Seq(nodes) => nodes.iter().any(|node| node.any_verb(wanted)),
+            Self::Do(_) | Self::ChooseSubjects { .. } => false,
+            Self::Seq(nodes) => nodes.iter().any(|node| node.any_node(wanted)),
             Self::If {
                 then, otherwise, ..
-            } => then.any_verb(wanted) || otherwise.as_ref().is_some_and(|n| n.any_verb(wanted)),
+            } => then.any_node(wanted) || otherwise.as_ref().is_some_and(|n| n.any_node(wanted)),
             Self::Choose { domain, body, .. } => {
                 matches!(domain, ChoiceDomain::Instructions { options }
-                    if options.iter().any(|node| node.any_verb(wanted)))
-                    || body.any_verb(wanted)
+                    if options.iter().any(|node| node.any_node(wanted)))
+                    || body.any_node(wanted)
             }
             Self::Optional { node, .. }
             | Self::UnlessPays { node, .. }
             | Self::IfPays { node, .. }
             | Self::ForEach { body: node, .. }
-            | Self::RevealTop { body: node, .. } => node.any_verb(wanted),
+            | Self::RevealTop { body: node, .. } => node.any_node(wanted),
             Self::Delayed { program, .. } | Self::Reflexive { program, .. } => program
                 .instructions
                 .iter()
-                .any(|crate::Instruction::Kernel { node, .. }| node.any_verb(wanted)),
-            Self::ChooseSubjects { .. } => false,
+                .any(|crate::Instruction::Kernel { node, .. }| node.any_node(wanted)),
         }
     }
 

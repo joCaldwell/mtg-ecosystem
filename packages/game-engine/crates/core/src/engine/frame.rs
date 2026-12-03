@@ -103,10 +103,6 @@ macro_rules! frame_walk {
                         choices: _,
                         source_block: _,
                     } => visit($Held::Invocation(frame.stack_id)),
-                    CommanderContinuation::SpellMove {
-                        frame,
-                        source_block: _,
-                    } => visit($Held::Invocation(frame.stack_id)),
                     CommanderContinuation::ResolutionDraw { .. } => {}
                     CommanderContinuation::Draw { .. } => {}
                     CommanderContinuation::StateBased { resume: _ } => {},
@@ -219,7 +215,6 @@ macro_rules! frame_parent {
             | Self::Mana { cast }
             | Self::Payment { cast, .. } => cast_link!($($mutable)? cast),
             Self::CommanderReturn { continuation: CommanderContinuation::BoardReturn { .. }
-                | CommanderContinuation::SpellMove { .. }
                 | CommanderContinuation::Draw { .. }, .. }
 
 
