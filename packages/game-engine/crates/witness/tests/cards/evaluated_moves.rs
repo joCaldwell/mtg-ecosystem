@@ -33,6 +33,7 @@ const GHOSTLY_FLICKER: &str = record!("ad0070db-6454-41cb-861f-8f5b8fc2a3b8");
 const RESTORATION_ANGEL: &str = record!("dfbd3afc-9905-4cff-a4f4-df08a4d0a7fa");
 const MIRACULOUS_RECOVERY: &str = record!("cea73a4b-e10a-4517-a92b-24a08321009f");
 const HOARD_SMELTER: &str = record!("cf9db2be-3c95-45a2-ab85-694e3bd3bf1d");
+const SUBDUE: &str = record!("81bac4b8-277b-415a-9064-a80a68fd7051");
 const BRAMBLEGUARD_CAPTAIN: &str = record!("104baa4e-a3f3-45dc-979d-4c58b659ba1a");
 const RUIN_GHOST: &str = record!("169705c3-32c1-4628-b108-c37ca5f27e24");
 const DISPLACE: &str = record!("334e2147-5944-4558-b2bc-2f2bfb96dfa5");
@@ -374,6 +375,50 @@ fn a_later_pump_measures_the_destroyed_targets_mana_value() {
         Some(Zone::Graveyard { owner: PlayerId(1) })
     );
     assert_eq!(game.characteristics(source).unwrap().power, Some(expected));
+}
+
+#[test]
+fn subdue_measures_its_creature_target_as_the_spell_resolves() {
+    for returned_in_response in [false, true] {
+        let mut g = Game::new(
+            board(&[SUBDUE], 2)
+                .permanent_or_hand("Subdue", 0, 0, true)
+                .permanent_or_hand("Unsummon", 0, 0, true)
+                .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Island", 0, 0, false)
+                .permanent_or_hand("Island", 0, 0, false)
+                .prepare(),
+        );
+        let bears = Driver::object(&g, 2);
+        let forest = Driver::object(&g, 3);
+        let mut expected = g.characteristics(bears).unwrap().toughness.unwrap();
+        expected.add(&g.characteristics(bears).unwrap().printed_mana_value());
+        Driver::cast(&mut g, CardId(0));
+        let targets = Driver::request(&mut g, u64::MAX);
+        assert!(
+            matches!(targets.reason, Reason::Targets { .. }),
+            "{targets:?}"
+        );
+        assert!(
+            targets
+                .pick_one(&Candidate::Object { object: forest })
+                .is_err()
+        );
+        Driver::pick_object(&mut g, bears);
+        Driver::pay(&mut g, &[3, 4]);
+        if returned_in_response {
+            cast_at(&mut g, 1, 2, &[5]);
+        }
+        settle(&mut g);
+        if returned_in_response {
+            let returned = Driver::object(&g, 2);
+            assert_ne!(returned, bears);
+            assert_eq!(g.zone(returned), Some(Zone::Hand { owner: PlayerId(1) }));
+        } else {
+            assert_eq!(g.characteristics(bears).unwrap().toughness, Some(expected));
+        }
+    }
 }
 
 /// CR 608.2h: the combat trigger reads its source's last battlefield power.

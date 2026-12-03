@@ -396,12 +396,7 @@ fn slot(cx: &StepCx<'_>, slot: i64) -> Result<u32, Failure> {
 fn battlefield(domain: &TargetDomain) -> bool {
     matches!(
         domain,
-        TargetDomain::BattlefieldPermanent
-            | TargetDomain::ControlledBattlefieldPermanent
-            | TargetDomain::BattlefieldCreature
-            | TargetDomain::ControlledBattlefieldCreature
-            | TargetDomain::BlockingBattlefieldCreature
-            | TargetDomain::CreatureOrPlaneswalker
+        TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
     )
 }
 

@@ -482,9 +482,7 @@ fn activation_target_frame(domain: &TargetDomain, cast: Casting) -> Frame {
     match domain {
         TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => Frame::PlayerTargets { cast },
         TargetDomain::Stack { .. } => Frame::StackTargets { cast },
-        TargetDomain::ControlledBattlefieldCreature
-        | TargetDomain::ControlledBattlefieldPermanent
-        | TargetDomain::BattlefieldCreature
+        TargetDomain::ControlledBattlefieldPermanent
         | TargetDomain::BattlefieldPermanent
         | TargetDomain::GraveyardCard { .. }
         | TargetDomain::OwnGraveyardCard
@@ -832,9 +830,7 @@ fn validate_activated_entry(
             && program.targets.first().is_none_or(|t| {
                 !matches!(
                     t.domain,
-                    TargetDomain::ControlledBattlefieldCreature
-                        | TargetDomain::ControlledBattlefieldPermanent
-                        | TargetDomain::BattlefieldCreature
+                    TargetDomain::ControlledBattlefieldPermanent
                         | TargetDomain::BattlefieldPermanent
                         | TargetDomain::GraveyardCard { .. }
                         | TargetDomain::OwnGraveyardCard

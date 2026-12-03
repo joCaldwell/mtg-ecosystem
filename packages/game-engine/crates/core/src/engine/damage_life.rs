@@ -561,19 +561,14 @@ fn directed_damage_target(
             }
             TargetEntity::Player { player }
         }
-        Some(
-            TargetDomain::BattlefieldCreature
-            | TargetDomain::ControlledBattlefieldCreature
-            | TargetDomain::BlockingBattlefieldCreature
-            | TargetDomain::CreatureOrPlaneswalker
-            | TargetDomain::BattlefieldPermanent
-            | TargetDomain::ControlledBattlefieldPermanent,
-        ) => TargetEntity::Object {
-            object: *spell
-                .targets
-                .get(index)
-                .ok_or("missing creature damage binding")?,
-        },
+        Some(TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent) => {
+            TargetEntity::Object {
+                object: *spell
+                    .targets
+                    .get(index)
+                    .ok_or("missing creature damage binding")?,
+            }
+        }
 
         _ => return Err("unsupported directed damage target domain".into()),
     };

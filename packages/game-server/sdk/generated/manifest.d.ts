@@ -2054,11 +2054,8 @@ export type Chooser = "controller";
  */
 export type TargetDomain =
   | (
-      | "creature_or_planeswalker"
       | "battlefield_permanent"
       | "controlled_battlefield_permanent"
-      | "controlled_battlefield_creature"
-      | "battlefield_creature"
       | "own_graveyard_creature_card"
       | "own_graveyard_card"
       | "opponent_player"
@@ -2071,7 +2068,6 @@ export type TargetDomain =
         owner_slot: number;
       };
     }
-  | "blocking_battlefield_creature"
   | {
       graveyard_card: {
         opponents_only: boolean;
@@ -2193,7 +2189,6 @@ export type Capability =
       | "cast_instant_v1"
       | "cast_creature_v1"
       | "creature_target_v1"
-      | "blocking_creature_target_v1"
       | "tapped_permanent_target_v1"
       | "power_filtered_removal_v1"
       | "untap_permanent_v1"
@@ -2248,7 +2243,6 @@ export type Capability =
       | "self_dies_v1"
       | "intervening_if_v1"
       | "resolution_trigger_v1"
-      | "creature_or_planeswalker_target_v1"
       | "modal_choice_v1"
       | "defender_v1"
       | "flying_v1"
