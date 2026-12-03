@@ -1,0 +1,172 @@
+import type { PlayBadge, PlayCard, PlayFace, PlayIconName, PlayLane, PlayTableModel } from "@multiverse/game-ui";
+import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
+import { ROW_LABELS, ZONE_LABELS, faceOf } from "../../domain/table.ts";
+
+/** Counter kinds with canonical keys, as the playtest model stores them
+ * (packages/deck-builder/src/playtest/model.ts COUNTER_KINDS). */
+export const COUNTER_LABELS = {
+  p1p1: "+1/+1",
+  m1m1: "−1/−1",
+  loyalty: "Loyalty",
+  charge: "Charge",
+  shield: "Shield",
+  stun: "Stun",
+  oil: "Oil",
+} as const;
+export type CounterKind = keyof typeof COUNTER_LABELS;
+export const PLAYER_COUNTERS = [
+  { key: "poison", label: "Poison", icon: "poison" },
+  { key: "energy", label: "Energy", icon: "energy" },
+  { key: "experience", label: "Experience", icon: "experience" },
+  { key: "rad", label: "Rad", icon: "rad" },
+] as const;
+export type PlayerCounterKey = (typeof PLAYER_COUNTERS)[number]["key"];
+
+/** Where each battlefield row sits: creatures in front, lands at the back with
+ * other permanents beside them. */
+export const LANES: TableRow[][] = [["creatures"], ["lands", "permanents"]];
+
+export function isPlaneswalker(card: TableCard, face = 0): boolean {
+  return /\bPlaneswalker\b/.test(faceOf(card, face).type_line ?? "");
+}
+
+/** Front and back images: a two-sided card has its own back image; other
+ * multi-face cards (split, adventure, flip) share one printed image. */
+function faceImage(card: TableCard, face: number): string | null {
+  if (face > 0 && card.image_back) return card.image_back;
+  return card.image_normal ?? card.image_small ?? null;
+}
+
+function playFace(card: TableCard, face: number): PlayFace {
+  const f = faceOf(card, face);
+  const stats = f.power != null && f.toughness != null ? `${f.power}/${f.toughness}` : f.loyalty ?? null;
+  return { name: f.name, image: faceImage(card, face), manaCost: f.mana_cost ?? null, typeLine: f.type_line ?? null, text: f.oracle_text ?? null, stats };
+}
+
+function counterBadge(key: string, value: number, adjustable: boolean): PlayBadge {
+  const label = COUNTER_LABELS[key as CounterKind] ?? key;
+  const base = { key, value, adjustable, label: `${label} counters` };
+  if (key === "p1p1") return { ...base, short: label, tone: "good" };
+  if (key === "m1m1") return { ...base, short: label, tone: "bad" };
+  if (key === "loyalty") return { ...base, short: "", icon: "loyalty", tone: "loyalty" };
+  if (key === "shield") return { ...base, short: label, icon: "shield" };
+  return { ...base, short: label };
+}
+
+export function taxMark(obj: TableObject): PlayBadge | null {
+  // CR 903.8 (2026-09-25): {2} more for each previous cast from the command zone.
+  return obj.role === "commander"
+    ? { key: "tax", short: "Tax", label: "Commander tax", value: obj.cast_count * 2, icon: "tax", tone: "accent" }
+    : null;
+}
+
+export interface ModelOptions {
+  playing: boolean;
+  /** Recently drawn cards, marked briefly. */
+  drawn: readonly string[];
+  bottomRequired: number;
+}
+
+/** Builds the display card for any table object, with its tucked attachments. */
+export function cardMaker(view: PlaytestView, options: ModelOptions): (id: string) => PlayCard {
+  const s = view.session, f = s.frame;
+  const zoneOf = new Map<string, Zone>();
+  for (const [zone, ids] of Object.entries(f.zones) as [Zone, string[]][]) for (const id of ids) zoneOf.set(id, zone);
+  const nameOf = (id: string) => {
+    const o = f.objects[id];
+    return o ? faceOf(s.cards[o.oracle_id], o.face).name : "a card";
+  };
+  const attachments = new Map<string, string[]>();
+  for (const id of f.zones.battlefield) {
+    const host = f.objects[id].attached_to;
+    if (host && zoneOf.get(host) === "battlefield") attachments.set(host, [...(attachments.get(host) ?? []), id]);
+  }
+
+  function card(id: string): PlayCard {
+    const obj = f.objects[id], tc = s.cards[obj.oracle_id], zone = zoneOf.get(id)!;
+    const onField = zone === "battlefield";
+    const counters = Object.entries(obj.counters).map(([key, value]) => counterBadge(key, value, options.playing && onField));
+    const marks: PlayBadge[] = [];
+    const tax = taxMark(obj);
+    if (tax) marks.push(tax);
+    const bottom = f.opening.bottom.indexOf(id);
+    if (bottom >= 0) marks.push({ key: "bottom", short: `Bottom ${bottom + 1}`, label: `Bottom, position ${bottom + 1}`, tone: "bad" });
+    if (options.drawn.includes(id)) marks.push({ key: "new", short: "New", label: "Just drawn", tone: "good" });
+    const otherIndex = tc.faces.length > 1 ? (obj.face === 0 ? 1 : 0) : null;
+    const host = obj.attached_to && zoneOf.get(obj.attached_to) === "battlefield" ? obj.attached_to : null;
+    const tucked = onField ? attachments.get(id) ?? [] : [];
+    const facts = [
+      host ? `Attached to ${nameOf(host)}` : null,
+      tucked.length ? `Equipped or enchanted by ${tucked.map(nameOf).join(", ")}` : null,
+      obj.role === "commander" ? `Cast ${obj.cast_count} ${obj.cast_count === 1 ? "time" : "times"} from the command zone` : null,
+      obj.role === "companion" ? "Companion" : null,
+      zone !== "battlefield" && zone !== "hand" ? ZONE_LABELS[zone] : null,
+    ].filter((x): x is string => !!x);
+    const manual = obj.power != null || obj.toughness != null ? `${obj.power ?? "—"}/${obj.toughness ?? "—"}` : null;
+    return {
+      id,
+      face: playFace(tc, obj.face),
+      otherFace: otherIndex === null ? null : playFace(tc, otherIndex),
+      tapped: onField && obj.tapped,
+      token: obj.token,
+      counters,
+      marks,
+      manualStats: manual,
+      facts,
+      faceDown: obj.face_down,
+      // Identical permanents group; anything attached, a commander, or a card
+      // with set power/toughness stays on its own.
+      stackKey: onField && !host && !tucked.length && obj.role === "card" && !manual
+        ? [obj.oracle_id, obj.token, obj.face, obj.tapped, ...Object.entries(obj.counters).sort().map(([k, v]) => `${k}=${v}`)].join("|")
+        : null,
+      attachments: tucked.map(card),
+    };
+  }
+  return card;
+}
+
+export function buildModel(view: PlaytestView, options: ModelOptions): PlayTableModel {
+  const f = view.session.frame, card = cardMaker(view, options);
+  const attachedOnField = (id: string) => {
+    const host = f.objects[id].attached_to;
+    return !!host && f.zones.battlefield.includes(host);
+  };
+  const fieldIds = f.zones.battlefield.filter((id) => !attachedOnField(id));
+  const battlefield: PlayLane[][] = options.playing
+    ? LANES.map((rows) => rows.map((row) => ({
+      id: row,
+      label: ROW_LABELS[row],
+      cards: fieldIds.filter((id) => f.objects[id].row === row).map(card),
+    })))
+    : [];
+  const top = (zone: Zone) => {
+    const ids = f.zones[zone];
+    return ids.length ? card(ids[ids.length - 1]) : null;
+  };
+  const player = f.player ?? { counters: {}, monarch: false, initiative: false };
+  return {
+    player: {
+      name: "You",
+      life: f.life,
+      counters: PLAYER_COUNTERS.map(({ key, label, icon }) => ({
+        key, label: `${label} counters`, short: label, icon: icon as PlayIconName,
+        value: player.counters[key] ?? 0, adjustable: options.playing, tone: key === "poison" && (player.counters[key] ?? 0) > 0 ? "bad" as const : "neutral" as const,
+      })),
+      designations: [
+        { key: "monarch", short: "Monarch", label: "You are the monarch", icon: "monarch", active: player.monarch },
+        { key: "initiative", short: "Initiative", label: "You have the initiative", icon: "initiative", active: player.initiative },
+      ],
+      zones: (["command", "companion"] as const)
+        .filter((zone) => zone === "command" || f.zones.companion.length > 0)
+        .map((zone) => ({ id: zone, label: zone === "command" ? "Command" : "Companion", cards: f.zones[zone].map(card) })),
+    },
+    battlefield,
+    hand: { id: "hand", label: "Hand", cards: f.zones.hand.map(card) },
+    piles: [
+      { id: "library", label: "Library", count: f.zones.library.length, top: null, dragId: options.playing ? f.zones.library[0] ?? null : null },
+      { id: "graveyard", label: "Graveyard", count: f.zones.graveyard.length, top: top("graveyard") },
+      { id: "exile", label: "Exile", count: f.zones.exile.length, top: top("exile") },
+    ],
+    stack: options.playing ? { id: "stack", label: "Stack", cards: f.zones.stack.map(card) } : null,
+  };
+}

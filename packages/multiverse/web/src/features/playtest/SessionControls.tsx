@@ -2,18 +2,29 @@ import type { PlaytestAction, PlaytestView } from "../../api/client.ts";
 import { Button, Dot, Icon, IconButton, Menu } from "../../ui/index.ts";
 import styles from "./SessionControls.module.css";
 
+export interface TableSettings {
+  textCards: boolean;
+  activation: "click" | "double";
+}
+
 export function SessionControls({
-  view, busy, status, onAction, onDrawSeveral, onCreateToken, onRandomNumber, onRestart, onObservation,
+  view, busy, status, settings, notesOpen, onAction, onSettings, onDrawSeveral, onCreateToken, onProliferate, onRandomNumber,
+  onRestart, onNotes, onHotkeys,
 }: {
   view: PlaytestView;
   busy: boolean;
   status: "saved" | "saving" | "failed";
+  settings: TableSettings;
+  notesOpen: boolean;
   onAction: (action: PlaytestAction) => void;
+  onSettings: (settings: TableSettings) => void;
   onDrawSeveral: () => void;
   onCreateToken: () => void;
+  onProliferate: () => void;
   onRandomNumber: () => void;
   onRestart: () => void;
-  onObservation: () => void;
+  onNotes: () => void;
+  onHotkeys: () => void;
 }) {
   const playing = view.session.frame.opening.stage === "playing";
   const saving = busy || status === "saving";
@@ -21,32 +32,35 @@ export function SessionControls({
     <section className={styles.controls} aria-label="Session controls">
       {/* Turn actions appear once a hand is kept; until then the opening prompt leads. */}
       {playing && (
-        <>
-          <div className={styles.group}>
-            <Button variant="primary" kbd="D" disabled={busy || !view.computed.counts.library}
-              onClick={() => onAction({ type: "draw", count: 1 })}>Draw</Button>
-            <Button kbd="N" disabled={busy} title="Untap and advance the turn; draw separately"
-              onClick={() => onAction({ type: "next-turn" })}>Next turn</Button>
-          </div>
-          <div className={styles.group}>
-            <Button kbd="U" disabled={busy}
-              onClick={() => onAction({ type: "untap-all" })}>Untap all</Button>
-            <Button kbd="S" disabled={busy}
-              onClick={() => onAction({ type: "shuffle" })}>Shuffle</Button>
-          </div>
-        </>
+        <div className={styles.group}>
+          <Button variant="primary" kbd="D" disabled={busy || !view.computed.counts.library}
+            onClick={() => onAction({ type: "draw", count: 1 })}>Draw</Button>
+          <Button kbd="N" disabled={busy} title="Untap and advance the turn; draw separately"
+            onClick={() => onAction({ type: "next-turn" })}>Next turn</Button>
+          <Button kbd="U" disabled={busy}
+            onClick={() => onAction({ type: "untap-all" })}>Untap all</Button>
+        </div>
       )}
       <div className={styles.group}>
         <IconButton label="Undo (Z)" disabled={busy || !view.computed.can_undo}
           onClick={() => onAction({ type: "undo" })}><Icon name="undo" /></IconButton>
         <IconButton label="Redo (Shift+Z)" disabled={busy || !view.computed.can_redo}
           onClick={() => onAction({ type: "redo" })}><Icon name="redo" /></IconButton>
+        <Button variant={notesOpen ? "default" : "ghost"} aria-pressed={notesOpen} onClick={onNotes}>
+          <Icon name="memories" />Notes
+        </Button>
         <Menu label="More" variant="ghost" align="end" items={[
           { id: "draw", label: "Draw several…", disabled: !playing || busy || !view.computed.counts.library, onSelect: onDrawSeveral },
-          { id: "token", label: "Create token", disabled: !playing || busy, onSelect: onCreateToken },
+          { id: "shuffle", label: "Shuffle library", disabled: !playing || busy, onSelect: () => onAction({ type: "shuffle" }) },
+          { id: "token", label: "Create token…", disabled: !playing || busy, onSelect: onCreateToken },
+          { id: "proliferate", label: "Proliferate…", disabled: !playing || busy, onSelect: onProliferate },
           { id: "random", label: "Random number…", onSelect: onRandomNumber },
-          { id: "observation", label: "Deck observation", onSelect: onObservation },
-          { id: "restart", label: "New game…", disabled: busy, onSelect: onRestart },
+          { id: "text", label: settings.textCards ? "Show card images" : "Show text cards", separated: true,
+            onSelect: () => onSettings({ ...settings, textCards: !settings.textCards }) },
+          { id: "activation", label: settings.activation === "click" ? "Tap with a double-click" : "Tap with a single click",
+            onSelect: () => onSettings({ ...settings, activation: settings.activation === "click" ? "double" : "click" }) },
+          { id: "hotkeys", label: "Keyboard shortcuts", onSelect: onHotkeys },
+          { id: "restart", label: "New game…", disabled: busy, separated: true, onSelect: onRestart },
         ]} />
       </div>
       <span className={styles.status} role="status" data-state={saving ? "saving" : status}>
