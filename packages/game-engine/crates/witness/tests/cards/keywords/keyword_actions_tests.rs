@@ -902,7 +902,7 @@ fn copy_of_target_artifact_token_copies_a_clue_and_a_copy_of_it() {
         &mut departed,
         Action::ActivateAbility {
             object: clue,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     pay(&mut departed, 0, &["Forest", "Forest"]);
