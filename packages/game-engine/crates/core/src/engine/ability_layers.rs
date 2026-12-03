@@ -221,6 +221,18 @@ impl RulesTxn {
         granted_activated_abilities(self, object)
     }
 
+    /// CR 113.10a, 613.7: every ability statics grant `object` now, of any
+    /// kind, with each grant in timestamp order; `sources` narrows the
+    /// statics read as for `ability_rows`.
+    #[inline]
+    pub(in crate::engine) fn granted_abilities<'a>(
+        &'a self,
+        object: ObjectId,
+        sources: Option<&'a [CardId]>,
+    ) -> Result<Vec<(GrantKey, &'a GrantedAbility)>, String> {
+        granted_abilities(self, object, sources)
+    }
+
     /// Whether the static `key` of `source`, whose effect starts in `first`
     /// (`None` for a rule), still exists (CR 305.7, 613.6, 613.8a).
     #[inline]
@@ -449,13 +461,29 @@ fn granted_activated_abilities(
     txn: &RulesTxn,
     object: ObjectId,
 ) -> Result<Vec<(GrantKey, &ActivatedAbility)>, String> {
-    // CR 613.7: a later removal of every ability takes an earlier grant.
+    Ok(txn
+        .granted_abilities(object, None)?
+        .into_iter()
+        .filter_map(|(grant, ability)| match ability {
+            GrantedAbility::Activated(ability) => Some((grant, ability)),
+            GrantedAbility::Mana(_) => None,
+        })
+        .collect())
+}
+fn granted_abilities<'a>(
+    txn: &'a RulesTxn,
+    object: ObjectId,
+    sources: Option<&'a [CardId]>,
+) -> Result<Vec<(GrantKey, &'a GrantedAbility)>, String> {
+    if txn.current(object).is_ok_and(|o| o.hideaway.is_some()) {
+        return Ok(vec![]);
+    }
+    // CR 613.7: a later removal of every ability, static or resolved,
+    // takes an earlier grant (the order is `ability_rows`'s).
     let mut granted = vec![];
-    for row in txn.ability_rows(object, None)?.0 {
+    for row in txn.ability_rows(object, sources)?.0 {
         match row {
-            AbilityRow::GrantAbility(grant, GrantedAbility::Activated(ability)) => {
-                granted.push((grant, ability))
-            }
+            AbilityRow::GrantAbility(grant, ability) => granted.push((grant, ability)),
             AbilityRow::RemoveAll => granted.clear(),
             _ => {}
         }

@@ -304,9 +304,10 @@ fn activated_condition(
             .activated
             .get(index as usize)
             .ok_or("missing activated ability")?,
-        ActivatedAbilityIdentity::Granted { grant } => {
-            ability_layers::granted_activated(txn.face_definition(grant.grantor.card, face)?, grant)?
-        }
+        ActivatedAbilityIdentity::Granted { grant } => ability_layers::granted_activated(
+            txn.face_definition(grant.grantor.card, face)?,
+            grant,
+        )?,
     };
     Ok(defined
         .restriction
@@ -734,6 +735,12 @@ fn validate_activated_entry(
     ability: ability_layers::ActivatedKey,
     source_handles: &[publish::StoredObjectHandle],
 ) -> Result<(), String> {
+    // CR 113.7a: exactly a granted ability records its grantor.
+    if ability.granted().map(|grant| grant.grantor)
+        != entry.kind.grantor().map(|record| record.facts.object)
+    {
+        return Err("snapshot granted activation grantor invariant".into());
+    }
     let activated = txn.entry_activated(entry)?;
     // CR 606.3: payment consumes the turn's activation for this incarnation.
     if entry.paid.is_some()

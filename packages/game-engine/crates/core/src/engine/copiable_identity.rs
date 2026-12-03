@@ -149,7 +149,11 @@ fn entry_activated<'txn>(
             .ok_or_else(|| "missing activated ability".into()),
         // CR 113.7a: read from the grantor's face as it was activated.
         ActivatedAbilityIdentity::Granted { grant } => {
-            let face = entry.kind.grantor().ok_or("granted ability without its grantor")?.face;
+            let face = entry
+                .kind
+                .grantor()
+                .ok_or("granted ability without its grantor")?
+                .face;
             ability_layers::granted_activated(txn.face_definition(grant.grantor.card, face)?, grant)
         }
     }

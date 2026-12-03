@@ -498,6 +498,18 @@ fn beginning_candidates(
                 }
             }
         }
+        // CR 113.10a, 602.1: abilities a static grants this permanent.
+        if priority && controlled {
+            for (grant, _) in txn.granted_activated_abilities(id)? {
+                let ability = ActivatedAbilityIdentity::Granted { grant };
+                if txn.validate_activation(player, id, ability).is_ok() {
+                    actions.push(Action::ActivateAbility {
+                        object: id,
+                        ability,
+                    });
+                }
+            }
+        }
     }
     Ok(actions
         .into_iter()

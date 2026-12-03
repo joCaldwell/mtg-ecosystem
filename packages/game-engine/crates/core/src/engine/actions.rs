@@ -769,10 +769,13 @@ fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
             entry.source_id()?,
             txn.activated_condition(
                 entry.source_id()?,
-                entry.kind.grantor().map_or(entry.source_face, |grantor| grantor.face),
+                entry
+                    .kind
+                    .grantor()
+                    .map_or(entry.source_face, |grantor| grantor.face),
                 *ability,
             )?
-                .as_ref(),
+            .as_ref(),
             condition.as_ref(),
         )?;
     }
