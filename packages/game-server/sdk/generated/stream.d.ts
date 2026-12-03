@@ -866,6 +866,7 @@ export type EventPlayerRole =
   | "activating_player"
   | "drawing_player"
   | "defending_player"
+  | "attacking_player"
   | "attacking_opponent"
   | "active_player";
 /**
@@ -2626,16 +2627,16 @@ export type EventPattern =
     }
   | {
       attacker: Pred;
+      defender?: AttackDefenderTest | null;
       event: "attacks";
-    }
-  | {
-      event: "attached_player_attacked";
     }
   | {
       attackers: Pred;
       cmp: Cmp;
       count: number;
+      defender?: AttackDefenderTest | null;
       event: "attack_declaration";
+      per_defender?: boolean;
       player: PlayerExpr;
     }
   | {
@@ -2645,10 +2646,6 @@ export type EventPattern =
   | {
       attacker: Pred;
       event: "attacks_with_greater_power";
-    }
-  | {
-      attacker: Pred;
-      event: "attacks_player_with_most_life";
     }
   | {
       attacker: Pred;
@@ -2747,6 +2744,21 @@ export type EventPattern =
       event: "any_of";
       first: EventPattern;
       second: EventPattern;
+    };
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "AttackPlayerTest".
+ */
+export type AttackPlayerTest =
+  | {
+      test: "player";
+      who: PlayerExpr;
+    }
+  | {
+      test: "attached_player";
+    }
+  | {
+      test: "most_life";
     };
 /**
  * CR 115.1: the kind of stack object that announced a target.
@@ -3630,6 +3642,18 @@ export interface ManaRequirement {
   colored: Color[];
   generic: Amount;
   hybrid_mana?: ColorHybridSymbol[];
+}
+/**
+ * CR 508.1b, 508.3a–e: the player or planeswalker that was actually
+ * attacked. The two branches are alternatives, each specific to its kind
+ * of destination. The planeswalker's controller is read at the event.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "AttackDefenderTest".
+ */
+export interface AttackDefenderTest {
+  planeswalker_controller?: PlayerExpr | null;
+  player?: AttackPlayerTest | null;
 }
 /**
  * This interface was referenced by `undefined`'s JSON-Schema definition

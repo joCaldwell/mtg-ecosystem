@@ -537,7 +537,10 @@ fn facts(
             ProposedEvent::DeclareAttackers { attacks } => {
                 for (o, p, planeswalker) in attacks {
                     objects.insert(*o);
-                    objects.extend(planeswalker);
+                    // CR 508.1b, 508.1h and 506.4c: payment can remove the
+                    // chosen planeswalker. The declaration still records
+                    // its announced identity and seat, with no current facts.
+                    objects.extend(planeswalker.filter(|id| txn.current(*id).is_ok()));
                     players.insert(*p);
                 }
             }
