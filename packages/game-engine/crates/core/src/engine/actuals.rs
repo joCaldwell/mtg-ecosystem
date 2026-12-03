@@ -10,7 +10,7 @@
 //! 603.10a, 700.4, 701.9, 701.17, 701.21, 701.26, 702.29, 733.1:
 //! <https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt>
 use super::*;
-use history_query::{HistoryFact, HistoryId, HistoryLedger, HistoryRecord};
+use history_query::{CompletedSpell, HistoryFact, HistoryId, HistoryLedger, HistoryRecord};
 use mtg_contracts::kir::CounterKind;
 use tokens::TokenTemplate;
 
@@ -1056,7 +1056,7 @@ impl RulesTxn {
             };
             if let Some(entrant) = actual.entrant() {
                 let appearance = self.object_before(entrant)?;
-                let completed_cast = match (actual.facet(FacetKind::Moved), &actual.cause) {
+                let resolved = match (actual.facet(FacetKind::Moved), &actual.cause) {
                     (
                         Some(Facet::Moved {
                             change,
@@ -1064,13 +1064,32 @@ impl RulesTxn {
                             ..
                         }),
                         BatchCause::SpellCompletion { player, .. },
-                    ) => self.state.rules.history.cast(*stack_id).and_then(|cast| {
-                        (cast.spell.object == Some(change.previous)
-                            && cast.spell.controller == *player)
-                            .then_some(*stack_id)
-                    }),
+                    ) => Some((change, *stack_id, *player)),
                     _ => None,
                 };
+                let completed_cast = resolved.and_then(|(change, stack_id, player)| {
+                    self.state.rules.history.cast(stack_id).and_then(|cast| {
+                        (cast.spell.object == Some(change.previous)
+                            && cast.spell.controller == player)
+                            .then_some(stack_id)
+                    })
+                });
+                // CR 107.3m, 608.3f, 707.10: the resolving spell, cast or
+                // copied, is still owned by its detached entry until the
+                // rule step commits.
+                let completing_spell = resolved
+                    .map(|(_, stack_id, _)| {
+                        Ok::<_, String>(CompletedSpell {
+                            stack_id,
+                            x: self
+                                .entry(stack_id)
+                                .map_err(|e| e.to_string())?
+                                .x
+                                .clone()
+                                .unwrap_or_default(),
+                        })
+                    })
+                    .transpose()?;
                 push(
                     appearance.controller,
                     HistoryFact::Moved {
@@ -1078,6 +1097,7 @@ impl RulesTxn {
                         to: Some(Zone::Battlefield),
                         appearance: Box::new((&appearance).into()),
                         completed_cast,
+                        completing_spell,
                     },
                 );
             }
@@ -1089,6 +1109,7 @@ impl RulesTxn {
                         to: actual.zone_change().map(|change| change.destination),
                         appearance: Box::new(prior.into()),
                         completed_cast: None,
+                        completing_spell: None,
                     },
                 );
             }
