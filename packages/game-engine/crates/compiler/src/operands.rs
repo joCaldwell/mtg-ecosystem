@@ -2037,13 +2037,9 @@ fn lower_target_filter(
         }),
         Some(false) => return Err(operand("target_filter", "other:false")),
     }
-    // CR 205.3d: only a creature has creature types; kindred is not an
-    // admitted card type, so a creature subtype alone names a creature.
-    if types.is_empty()
-        && listed(&filter.subtypes, "subtypes")?
-            .iter()
-            .any(|subtype| kir::is_creature_subtype(subtype))
-    {
+    // CR 205.3d: kindred is outside the admitted type universe. A creature
+    // subtype, or a disjunction of creature subtypes, requires a creature.
+    if types.is_empty() && requires_creature(&atoms) {
         types.push(CardKind::Creature);
     }
     // CR 115.4: an untyped "another target" is a damage recipient.
@@ -2351,13 +2347,8 @@ pub(crate) fn bind_creature_target(
     // CR 601.2c, 608.2b: the permanent filter supplies the creature requirement.
     let (filter, selection, optional) = target_occurrence(what)?;
     let (filter, distinct_from) = other_target_filter(what, slots, filter)?;
-    let (domain, mut lowered) = lower_target_filter(&filter)?;
-    // CR 205.3d: every arm of a creature-subtype alternative requires a
-    // creature in the admitted type universe (which excludes kindred).
-    if lowered.types.is_empty() && lowered.predicate.as_ref().is_some_and(requires_creature) {
-        lowered.types.push(CardKind::Creature);
-    }
-    if lowered.types != [CardKind::Creature] {
+    let (domain, lowered) = lower_target_filter(&filter)?;
+    if !lowered.requires_creature() {
         return Err(creature_target(what).expect_err("not a plain creature target"));
     }
     bind_filtered_object_target(
@@ -2371,10 +2362,10 @@ pub(crate) fn bind_creature_target(
     )
 }
 
-fn requires_creature(predicate: &Pred) -> bool {
-    predicate.0.iter().any(|atom| match atom {
+fn requires_creature(atoms: &[Atom]) -> bool {
+    atoms.iter().any(|atom| match atom {
         Atom::Subtype { subtype } => kir::is_creature_subtype(subtype),
-        Atom::AnyOf { alternatives } => alternatives.iter().all(requires_creature),
+        Atom::AnyOf { alternatives } => alternatives.iter().all(|pred| requires_creature(&pred.0)),
         _ => false,
     })
 }

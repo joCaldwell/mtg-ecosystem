@@ -345,6 +345,7 @@ fn teardrop_kami_offers_tap_or_untap_for_the_same_creature() {
             );
             g.respond(d.player, d.id, d.entity_targets(objects(&g, &[4])))
                 .unwrap();
+            assert_eq!(Driver::request(&mut g, quanta).reason, Reason::Priority);
             assert_eq!(
                 g.zone(Driver::object(&g, 0)),
                 Some(Zone::Graveyard { owner: PlayerId(0) })

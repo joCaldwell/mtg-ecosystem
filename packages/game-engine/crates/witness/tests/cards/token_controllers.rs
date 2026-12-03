@@ -186,8 +186,11 @@ fn transmogrifying_wand_uses_the_destroyed_creatures_controller() {
                 Zone::Graveyard { owner: P1 }
             };
             assert_eq!(g.zone(Driver::object(&g, 2)), Some(zone));
-            assert_eq!(tokens(&g, P0, "Ox"), 0);
-            assert_eq!(tokens(&g, P1, "Ox"), usize::from(!returned_in_response));
+            assert_eq!(tokens(&g, P0, "Ox Token"), 0);
+            assert_eq!(
+                tokens(&g, P1, "Ox Token"),
+                usize::from(!returned_in_response)
+            );
         }
     }
 }

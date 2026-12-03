@@ -1104,18 +1104,22 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     {
         return cell("activated", "restriction");
     }
-    let attaches_source = a.programs().any(|p| {
+    let equips_source = a.programs().any(|p| {
         p.instructions
             .iter()
             .any(|Instruction::Kernel { node, .. }| {
-                let mut attaches = false;
-                kir::visit_verbs(node, &mut |verb| {
-                    attaches |= matches!(verb, kir::Verb::Attach { .. });
-                });
-                attaches
+                node.any_verb(&mut |verb| {
+                    matches!(
+                        verb,
+                        kir::Verb::Attach {
+                            to: kir::Ref::Target { .. },
+                            ..
+                        }
+                    )
+                })
             })
     });
-    if attaches_source
+    if equips_source
         && !(a.modal.is_none()
             && d.characteristics.subtypes == ["Equipment"]
             && a.cost.mana_only().is_some()
