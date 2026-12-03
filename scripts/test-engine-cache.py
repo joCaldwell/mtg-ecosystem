@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -509,7 +510,8 @@ class CacheTests(unittest.TestCase):
             rlib = build / f'deps/libserde-{"a" * 16}.rlib'
             seeded = generation / f'serde-{"a" * 16}/deps/libserde-{"a" * 16}.rlib'
             self.assertTrue(os.path.samefile(rlib, seeded))
-            self.assertEqual(0, os.stat(rlib).st_mode & 0o222, 'linked outputs are read-only')
+            # rustc refuses to replace a read-only output when Cargo rebuilds a unit under its hash.
+            self.assertTrue(os.stat(rlib).st_mode & stat.S_IWUSR, 'linked outputs keep their mode')
             # Files Cargo or rustc rewrite in place are private copies.
             self.assertFalse(os.path.samefile(build / f'deps/libserde-{"a" * 16}.d',
                                               generation / f'serde-{"a" * 16}/deps/libserde-{"a" * 16}.d'))

@@ -260,9 +260,9 @@ Prune publishes external dependency units to a shared seed at
 `~/.cache/mtg-ecosystem/engine-seed/<key>/` (`ENGINE_CACHE_SEED_DIR` moves it,
 `ENGINE_CACHE_SEED=0` disables), keyed by `Cargo.lock`, the toolchain pin,
 workspace manifests, Cargo config and rustflags, wrapper and profile variables;
-`check` seeds a fresh target from it. `.rlib`, `.rmeta` and `.so` outputs are read-only hard
-links, which Cargo replaces by rename; fingerprints, dep-info and build-script
-output are copies. The newest `ENGINE_CACHE_SEED_KEEP` (3) generations survive;
+`check` seeds a fresh target from it. `.rlib`, `.rmeta` and `.so` outputs are
+hard links, which rustc and the linker replace by rename; fingerprints, dep-info
+and build-script output are copies. The newest `ENGINE_CACHE_SEED_KEEP` (3) generations survive;
 `seed` reports them, and deleting the seed costs only a rebuild.
 `engine-storage.py inventory` reports usage without following symlinks. Stop an
 inactive worktree's owner before removing its checkout and keep its branch.

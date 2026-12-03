@@ -866,13 +866,15 @@ def reap(root=ROOT, environ=None, limit_s=7 * 24 * HOUR):
     return 'time limit'
 
 
-# A shared read-only seed of external (registry) units, so a fresh target
-# starts with them as hard links instead of compiling and storing its own copy.
-# Measured on Cargo/rustc 1.99: rustc and lld replace .rlib, .rmeta, .so and
-# executables by rename, so a rebuild breaks the link and never writes a shared
-# inode; .d dep-info, fingerprints and build-script directories are rewritten
-# in place, so those are copied. Linked files are made read-only as well, so an
-# unexpected in-place writer fails instead of changing other worktrees' files.
+# A shared seed of external (registry) units, so a fresh target starts with
+# them as hard links instead of compiling and storing its own copy. Measured on
+# Cargo/rustc 1.99: rustc and lld replace .rlib, .rmeta, .so and executables by
+# rename, so a rebuild breaks the link and never writes a shared inode; .d
+# dep-info, fingerprints and build-script directories are rewritten in place,
+# so those are copied. Linked files keep Cargo's writable mode: rustc refuses
+# to replace a read-only output ("output file ... is not writeable"), and Cargo
+# rebuilds a unit under its old hash whenever a tracked environment variable or
+# build-script input changes, as pyo3-ffi's does.
 
 DEFAULT_SEED_KEEP = '3'
 SEED_TAG = 'MTG-ENGINE-SEED.TAG'
@@ -979,13 +981,12 @@ def copy_tree(source, name, destination, copy_name=None):
 
 
 def link_file(source, name, destination):
-    """Hard-link a rename-replaced output into destination, read-only."""
+    """Hard-link a rename-replaced output into destination; its mode stays."""
     descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=source)
     try:
         info = os.fstat(descriptor)
         if not stat.S_ISREG(info.st_mode):
             raise OSError(f'{name} is not a regular file')
-        os.fchmod(descriptor, stat.S_IMODE(info.st_mode) & ~0o222)
     finally:
         os.close(descriptor)
     os.link(name, name, src_dir_fd=source, dst_dir_fd=destination, follow_symlinks=False)
