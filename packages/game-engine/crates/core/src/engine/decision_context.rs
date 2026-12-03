@@ -248,7 +248,12 @@ fn stack_description(
             return Some(DecisionSource {
                 kind: DecisionSourceKind::Activated,
                 oracle_id: txn.visible_ability_oracle_id(grant.grantor).ok()?.into(),
-                object: txn.handle_for(viewer, grant.grantor).ok(),
+                // CR 113.7a: the grantor as announced; it may have left.
+                object: entry
+                    .kind
+                    .grantor()
+                    .and_then(|record| record.handles.get(viewer.0 as usize))
+                    .map(Into::into),
                 ability: None,
                 text: txn.granted_line(grant, Some(face))?,
             });
@@ -269,7 +274,12 @@ fn stack_description(
             return Some(DecisionSource {
                 kind: DecisionSourceKind::Triggered,
                 oracle_id: txn.visible_ability_oracle_id(grant.grantor).ok()?.into(),
-                object: txn.handle_for(viewer, grant.grantor).ok(),
+                // CR 113.7a: the grantor as announced; it may have left.
+                object: entry
+                    .kind
+                    .grantor()
+                    .and_then(|record| record.handles.get(viewer.0 as usize))
+                    .map(Into::into),
                 ability: None,
                 text: txn.granted_line(grant, Some(face))?,
             });

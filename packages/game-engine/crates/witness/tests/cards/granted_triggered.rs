@@ -49,6 +49,9 @@ const MYSTIC_SUBDUAL: &str = record!("fdd423d5-f19b-4bb2-98ca-75cc3c058d32");
 const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
 /// "Flying"
 const ORNITHOPTER: &str = record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
+/// "Gain control of target creature an opponent controls until end of
+/// turn. Untap that creature. It gains haste until end of turn."
+const ACT_OF_AGGRESSION: &str = record!("9d7624ea-ffff-470b-928b-bbac66ddbd1c");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -63,11 +66,16 @@ fn lowered(raw: &str) -> Definition {
 }
 
 fn catalog() -> Catalog {
+    catalog_with(lowered(DORMANT_SLIVER))
+}
+
+/// The witness catalog with `dormant` as Dormant Sliver's definition.
+fn catalog_with(dormant: Definition) -> Catalog {
     let mut catalog = FixtureCatalog::Witness.get().clone();
+    catalog.definitions.push(dormant);
     catalog.definitions.extend(
         [
             INFERNAL_SCARRING,
-            DORMANT_SLIVER,
             KATAKI,
             RETALIATION,
             DIAMOND_PICK_AXE,
@@ -76,6 +84,7 @@ fn catalog() -> Catalog {
             MYSTIC_SUBDUAL,
             DISENCHANT,
             ORNITHOPTER,
+            ACT_OF_AGGRESSION,
         ]
         .map(lowered),
     );
@@ -88,7 +97,11 @@ fn catalog() -> Catalog {
 
 /// Cards are numbered in order: `(name, controller, in hand)`.
 fn game(cards: &[(&str, u8, bool)]) -> Game {
-    let mut board = Board::new(catalog(), "granted-triggered-witness")
+    game_in(catalog(), cards)
+}
+
+fn game_in(catalog: Catalog, cards: &[(&str, u8, bool)]) -> Game {
+    let mut board = Board::new(catalog, "granted-triggered-witness")
         .step(TurnStep::PrecombatMain)
         .seats(2);
     for &(name, seat, hand) in cards {
@@ -596,5 +609,126 @@ fn opaline_sliver_target_trigger_records_its_grantor() {
     settle(&mut g);
     assert_eq!(hand(&g, 0), before + 1);
     assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
+    checked(&g);
+}
+
+/// Dormant Sliver whose granted trigger's draw reads its grantor: "When
+/// this permanent enters, [Dormant Sliver]'s controller draws a card." The
+/// compiler lowers that wording to this player
+/// (`compose::quoted_trigger_tests`); the frozen row is edited here because
+/// only pinned rows compile in witnesses.
+fn grantor_reading_dormant() -> Definition {
+    let mut value = serde_json::to_value(lowered(DORMANT_SLIVER)).unwrap();
+    let player = &mut value["static_abilities"][1]["effect"]["continuous"]["changes"][0]["ability"]
+        ["ability"]["program"]["instructions"][0]["node"]["do"]["player"];
+    assert_eq!(
+        *player,
+        serde_json::json!({"player": "is", "who": {"ref": "controller", "role": "ability_controller"}})
+    );
+    *player = serde_json::json!({"player": "controller_of", "object": {"ref": "grantor"}});
+    let mut definition: Definition = serde_json::from_value(value).unwrap();
+    definition.capabilities = definition.requirements();
+    definition.validate().unwrap();
+    assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
+    definition
+}
+
+/// Cast Act of Aggression (`card`) on `object`, paying {R} for each
+/// Phyrexian symbol with `lands`.
+fn aggression(g: &mut Game, card: u32, object: ObjectId, lands: &[u32]) {
+    Driver::cast(g, CardId(card));
+    loop {
+        let d = Driver::request(g, u64::MAX);
+        let answer = match d.reason {
+            Reason::ManaCostChoices => {
+                let Shape::Pick { slots, .. } = &d.shape else {
+                    panic!("expected pick: {d:?}");
+                };
+                let red = d
+                    .index(&Candidate::HybridPayment {
+                        payment: HybridPayment::Mana(Color::R),
+                    })
+                    .unwrap();
+                Answer::Pick {
+                    picks: slots.iter().map(|_| vec![red]).collect(),
+                }
+            }
+            Reason::Targets { .. } => d.pick_one(&Candidate::Object { object }).unwrap(),
+            _ => break,
+        };
+        g.respond(d.player, d.id, answer).unwrap();
+    }
+    Driver::pay(g, lands);
+}
+
+/// CR 608.2h, 113.7a: a granted trigger that reads its grantor reads it as
+/// it last existed. A second Dormant Sliver enters under seat 0 and
+/// triggers once per grant. In response seat 1 takes the first Sliver, a
+/// grantor, with Act of Aggression and Bolts it. That grant's trigger,
+/// still controlled by seat 0 (CR 603.3a), makes the grantor's last
+/// controller, seat 1, draw; the entering Sliver's own grant makes seat 0
+/// draw.
+#[test]
+fn a_granted_trigger_reads_its_departed_grantor_as_last_known() {
+    let mut g = game_in(
+        catalog_with(grantor_reading_dormant()),
+        &[
+            ("Dormant Sliver", 0, false),
+            ("Dormant Sliver", 0, true),
+            ("Forest", 0, false),
+            ("Forest", 0, false),
+            ("Island", 0, false),
+            ("Island", 0, false),
+            ("Act of Aggression", 1, true),
+            ("Mountain", 1, false),
+            ("Mountain", 1, false),
+            ("Mountain", 1, false),
+            ("Mountain", 1, false),
+            ("Mountain", 1, false),
+            ("Lightning Bolt", 1, true),
+            ("Mountain", 1, false),
+        ],
+    );
+    let stolen = grant_of(&g, 0);
+    let grantor = stolen.grantor;
+    Driver::cast(&mut g, CardId(1));
+    Driver::pay(&mut g, &[2, 3, 4, 5]);
+    let responds = |g: &Game, d: &Decision<Rules>| {
+        d.reason == Reason::Priority && d.player == P1 && stacked(g).len() == 2
+    };
+    drive(&mut g, responds, |_, _| None);
+    let own = grant_of(&g, 1);
+    aggression(&mut g, 6, grantor, &[7, 8, 9, 10, 11]);
+    drive(
+        &mut g,
+        |g, d| responds(g, d) && g.current(grantor).unwrap().controller == P1,
+        |_, _| None,
+    );
+    cast_on(&mut g, 12, grantor, &[13]);
+    drive(
+        &mut g,
+        |g, d| d.reason == Reason::Priority && g.current(grantor).is_err() && stacked(g).len() == 2,
+        |_, _| None,
+    );
+    let recorded: Vec<_> = g
+        .state
+        .rules
+        .stack
+        .iter()
+        .filter_map(|e| match &e.kind {
+            StackKind::Triggered {
+                ability,
+                grantor: Some(record),
+                ..
+            } => granted(*ability).map(|grant| (grant, e.controller, record.facts.controller)),
+            _ => None,
+        })
+        .collect();
+    assert!(recorded.contains(&(stolen, P0, P1)), "{recorded:?}");
+    assert!(recorded.contains(&(own, P0, P0)), "{recorded:?}");
+    checked(&g);
+    let (seat0, seat1) = (hand(&g, 0), hand(&g, 1));
+    settle(&mut g);
+    assert_eq!((hand(&g, 0), hand(&g, 1)), (seat0 + 1, seat1 + 1));
     checked(&g);
 }

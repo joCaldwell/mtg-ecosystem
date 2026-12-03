@@ -554,8 +554,6 @@ pub(in crate::engine) fn granted_activated(
     }
 }
 
-/// CR 113.7a, 113.10a: the triggered ability `grant` names in the
-/// grantor's face `definition`, as `granted_activated` reads an activation.
 /// CR 113.10a: the programs of the ability `grant` names, of any kind
 /// that has one.
 pub(in crate::engine) fn granted_programs(
@@ -568,6 +566,8 @@ pub(in crate::engine) fn granted_programs(
     Ok(granted_triggered(definition, grant)?.programs().collect())
 }
 
+/// CR 113.7a, 113.10a: the triggered ability `grant` names in the
+/// grantor's face `definition`, as `granted_activated` reads an activation.
 pub(in crate::engine) fn granted_triggered(
     definition: &Definition,
     grant: GrantKey,

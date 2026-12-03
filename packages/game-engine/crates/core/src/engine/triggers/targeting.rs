@@ -19,13 +19,26 @@ pub(in crate::engine) struct TargetTriggerDraft {
 }
 
 impl TargetTriggerDraft {
-    pub(in crate::engine) fn source(&self) -> ObjectId {
-        self.source.object
+    /// Whether this draft records facts of `object`: its source or, for a
+    /// granted trigger, its grantor.
+    pub(in crate::engine) fn reads(&self, object: ObjectId) -> bool {
+        self.source.object == object
+            || self
+                .grantor
+                .as_ref()
+                .is_some_and(|grantor| grantor.object == object)
     }
 
+    /// CR 608.2h: the source's and a granted trigger's grantor's last known
+    /// information once it leaves.
     pub(in crate::engine) fn refresh_source(&mut self, facts: &ObjectBefore) {
         if self.source.object == facts.object {
             self.last_known = Some(Box::new(facts.clone()));
+        }
+        if let Some(grantor) = &mut self.grantor
+            && grantor.object == facts.object
+        {
+            **grantor = facts.clone();
         }
     }
 }
