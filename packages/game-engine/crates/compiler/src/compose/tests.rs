@@ -3184,8 +3184,8 @@ fn delayed_move_of_a_created_token_captures_its_creation() {
         *to
     }
     fn step(row: &mut serde_json::Value) -> &mut serde_json::Value {
-        &mut row["faces"][0]["result"]["abilities"][0]["effects"][1]["steps"][0]["effects"][0]
-            ["steps"][0]
+        &mut row["faces"][0]["result"]["abilities"][0]["effects"][1]["steps"][0]["effects"][0]["steps"]
+            [0]
     }
     assert_eq!(
         captured(RAKDOS_GUILDMAGE),
@@ -3208,7 +3208,8 @@ fn delayed_move_of_a_created_token_captures_its_creation() {
         "{result:?}"
     );
     let sacrifice = changed(DARING_PIRACY, |row| {
-        *step(row) = json!({"effect": "sacrifice", "who": {"player": "you"}, "what": {"ref": "it"}});
+        *step(row) =
+            json!({"effect": "sacrifice", "who": {"player": "you"}, "what": {"ref": "it"}});
     });
     let result = compile(CURRENT, &sacrifice);
     assert!(

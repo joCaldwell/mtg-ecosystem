@@ -32,7 +32,10 @@ enum CreatorProgram {
 #[serde(untagged, deny_unknown_fields)]
 enum Capture {
     /// CR 400.7: the battlefield incarnation one move of `target` produced.
-    Moved { target: ObjectId, actual: MoveOutcome },
+    Moved {
+        target: ObjectId,
+        actual: MoveOutcome,
+    },
     /// CR 111.1, 603.7c, 607.3: every token one creation made, each as the
     /// incarnation that entered, in creation order.
     Created { created: Vec<ObjectId> },
@@ -815,9 +818,13 @@ fn created_capture_holds(
     };
     let mut timestamp = None;
     for (index, member) in created.iter().enumerate() {
-        let consecutive = index == 0
-            || created[index - 1].card.0.checked_add(1) == Some(member.card.0);
-        if !consecutive || member.incarnation != 0 || !member.face.is_front() || !made_here(member.card) {
+        let consecutive =
+            index == 0 || created[index - 1].card.0.checked_add(1) == Some(member.card.0);
+        if !consecutive
+            || member.incarnation != 0
+            || !member.face.is_front()
+            || !made_here(member.card)
+        {
             return false;
         }
         match rules.objects.get(&member.card) {

@@ -264,6 +264,11 @@ fn validate_program(
             "mana_value_requires_own_graveyard_and_announced_x",
         );
     }
+    // An X-sized target group needs an announced X. For an enters trigger
+    // that X is the entering spell's (CR 107.3m), read from history when the
+    // trigger is put on the stack; those trigger-time reads (core
+    // `api/decision/build.rs`, `divided_counters.rs`) have no admitted
+    // consumer yet.
     if matches!(
         p.variable_target_count(),
         Some(kir::VariableTargetCount::ExactlyX | kir::VariableTargetCount::UpToX)
