@@ -26,7 +26,10 @@ fn unread_gates_reject_by_class() {
         (AUTARCH_MAMMOTH, "trigger:event_gated:branch"),
         (FURIOUS_FOREBEAR, "trigger:event_gated:look_back"),
         (RELUCTANT_DOUNGUARD, "trigger:event_gated:source_state"),
-        (BRIGHTFIELD_MUSTANG, "trigger:event_gated:subject_status:saddled"),
+        (
+            BRIGHTFIELD_MUSTANG,
+            "trigger:event_gated:subject_status:saddled",
+        ),
     ] {
         let result = mtg_witness::compile_pinned(raw);
         assert!(
@@ -50,7 +53,11 @@ fn gates_lower_to_the_occurrence_condition() {
         let [ability] = definition.triggered.as_slice() else {
             panic!("one triggered ability: {}", definition.name);
         };
-        assert!(ability.condition.match_if().is_some(), "{}", definition.name);
+        assert!(
+            ability.condition.match_if().is_some(),
+            "{}",
+            definition.name
+        );
         assert!(ability.condition.intervening_if().is_none());
         assert!(
             definition
@@ -67,8 +74,6 @@ fn gates_lower_to_the_occurrence_condition() {
     assert!(heir.triggered[0].condition.match_if().is_none());
     assert!(heir.triggered[0].condition.intervening_if().is_some());
 }
-
-
 
 const SKYBOX_FERRY: &str = record!("09726c3d-f700-4bf4-a9e7-326fe41b0a4a");
 
@@ -98,8 +103,12 @@ fn ravening_warg_reads_its_gate_as_it_attacks() {
     ] {
         let mut definitions = compiled(&[RAVENING_WARG], true);
         definitions.extend(compiled(&[SKYBOX_FERRY], false));
-        let mut setup = board_with(definitions, TurnStep::BeginningCombat)
-            .permanent_or_hand("Ravening Warg", 0, 0, false);
+        let mut setup = board_with(definitions, TurnStep::BeginningCombat).permanent_or_hand(
+            "Ravening Warg",
+            0,
+            0,
+            false,
+        );
         if let Some(name) = support {
             setup = setup.permanent_or_hand(name, 0, 0, false);
         }
@@ -146,10 +155,7 @@ fn a_gate_reads_the_board_the_declaration_left() {
             pump(&mut g);
         }
         settle(&mut g);
-        assert_eq!(
-            life(&g, 0),
-            plus(&before, if pumped_first { 2 } else { 0 })
-        );
+        assert_eq!(life(&g, 0), plus(&before, if pumped_first { 2 } else { 0 }));
         assert_eq!(intervening(&g, warg), [(true, pumped_first)]);
         assert_recoverable((&g).into());
     }
@@ -164,14 +170,17 @@ fn a_gate_reads_the_board_the_declaration_left() {
 /// condition now false, and forged evidence is refused.
 #[test]
 fn a_gate_is_not_checked_again_but_an_intervening_if_is() {
-    let setup = board(&[RAVENING_WARG, HEIR_OF_THE_WILDS], TurnStep::BeginningCombat)
-        .permanent_or_hand("Ravening Warg", 0, 0, false)
-        .permanent_or_hand("Heir of the Wilds", 0, 0, false)
-        .permanent_or_hand("Colossal Dreadmaw", 0, 0, false)
-        .permanent_or_hand("Murder", 0, 0, true)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false);
+    let setup = board(
+        &[RAVENING_WARG, HEIR_OF_THE_WILDS],
+        TurnStep::BeginningCombat,
+    )
+    .permanent_or_hand("Ravening Warg", 0, 0, false)
+    .permanent_or_hand("Heir of the Wilds", 0, 0, false)
+    .permanent_or_hand("Colossal Dreadmaw", 0, 0, false)
+    .permanent_or_hand("Murder", 0, 0, true)
+    .permanent_or_hand("Swamp", 0, 0, false)
+    .permanent_or_hand("Swamp", 0, 0, false)
+    .permanent_or_hand("Swamp", 0, 0, false);
     let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
     let [warg, heir, dreadmaw] = [0, 1, 2].map(|i| Driver::object(&g, i));
     let before = life(&g, 0);
@@ -184,7 +193,10 @@ fn a_gate_is_not_checked_again_but_an_intervening_if_is() {
     drive(&mut g, &[], |g| {
         g.state.rules.stack.len() == 2 && matches!(g.state.rules.frame, Frame::Priority)
     });
-    assert_ne!(g.current(dreadmaw).ok().map(|o| o.zone), Some(Zone::Battlefield));
+    assert_ne!(
+        g.current(dreadmaw).ok().map(|o| o.zone),
+        Some(Zone::Battlefield)
+    );
     assert_recoverable((&g).into());
     for (passed, cleared) in [(false, false), (true, true)] {
         let mut forged = g.fork();
@@ -206,7 +218,10 @@ fn a_gate_is_not_checked_again_but_an_intervening_if_is() {
             check.observed.clear();
         }
         let error = forged.validate_state().unwrap_err();
-        assert!(error.contains("invalid trigger match condition proof"), "{error}");
+        assert!(
+            error.contains("invalid trigger match condition proof"),
+            "{error}"
+        );
     }
     settle(&mut g);
     assert_eq!(life(&g, 0), plus(&before, 2));
@@ -222,8 +237,12 @@ fn a_gate_is_not_checked_again_but_an_intervening_if_is() {
 #[test]
 fn brazen_blademaster_counts_noncreature_artifacts() {
     for (rings, fires) in [(2, true), (1, false)] {
-        let mut setup = board(&[BRAZEN_BLADEMASTER], TurnStep::BeginningCombat)
-            .permanent_or_hand("Brazen Blademaster", 0, 0, false);
+        let mut setup = board(&[BRAZEN_BLADEMASTER], TurnStep::BeginningCombat).permanent_or_hand(
+            "Brazen Blademaster",
+            0,
+            0,
+            false,
+        );
         for _ in 0..rings {
             setup = setup.permanent_or_hand("Sol Ring", 0, 0, false);
         }
@@ -277,7 +296,9 @@ fn burning_sun_cavalry_reads_its_gate_as_it_blocks() {
         assert_eq!(triggered(&g), fires);
         assert_eq!(intervening(&g, cavalry), [(true, fires)]);
         checked(&g);
-        drive(&mut g, &[], |g| g.state.rules.stack.is_empty() && matches!(g.state.rules.frame, Frame::Priority));
+        drive(&mut g, &[], |g| {
+            g.state.rules.stack.is_empty() && matches!(g.state.rules.frame, Frame::Priority)
+        });
         let expected = if fires { 3 } else { 2 };
         assert_eq!(power(&g, cavalry), Some(expected.into()));
         assert_recoverable((&g).into());

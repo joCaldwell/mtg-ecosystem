@@ -17,7 +17,6 @@ impl RulesTxn {
         validate_turn_history(self)
     }
 
-
     #[inline]
     pub(in crate::engine) fn followup_event_binding(
         &self,

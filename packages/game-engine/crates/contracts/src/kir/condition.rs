@@ -129,9 +129,9 @@ pub fn check_trigger_gate(pattern: &EventPattern, cond: &Cond) -> Result<(), Kir
     check_cond(CondSite::Trigger { pattern }, cond)?;
     fn controlled(set: &SetExpr) -> bool {
         matches!(set, SetExpr::Matching { zone: ZoneExpr::Battlefield, filter }
-            if filter.0.iter().any(|atom| {
-                matches!(atom, Atom::ControlledBy { player } if player.is_you())
-            }))
+        if filter.0.iter().any(|atom| {
+            matches!(atom, Atom::ControlledBy { player } if player.is_you())
+        }))
     }
     fn board(cond: &Cond) -> bool {
         match cond {

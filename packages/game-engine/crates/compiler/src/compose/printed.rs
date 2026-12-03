@@ -472,7 +472,11 @@ pub(super) fn choices_printed(
     };
     let mut expected = printed(&text, statics);
     for (index, (fields, start, end)) in segments.iter().enumerate() {
-        if event_span(fields) && !segments[..index].iter().any(|(_, s, e)| (s, e) == (start, end)) {
+        if event_span(fields)
+            && !segments[..index]
+                .iter()
+                .any(|(_, s, e)| (s, e) == (start, end))
+        {
             let piece = line
                 .get(*start..*end)
                 .ok_or_else(|| invalid("resolution.spans", "segment outside the block"))?;
