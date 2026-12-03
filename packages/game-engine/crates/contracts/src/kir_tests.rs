@@ -40,6 +40,7 @@ use crate::{BeginningStep, PermanentFilter};
 
 fn spell<'a>(targets: &'a [TargetSpec]) -> Env<'a> {
     Env {
+        granted: false,
         context: Context::Spell,
         source_zone: crate::FunctioningZone::Stack,
         targets,
@@ -207,6 +208,7 @@ fn event_players_exist_only_for_events_that_supply_the_role() {
     });
     let self_dies = TriggerCondition::on(EventPattern::self_dies());
     let triggered = |event| Env {
+        granted: false,
         context: Context::Triggered,
         source_zone: crate::FunctioningZone::Battlefield,
         targets: &[],

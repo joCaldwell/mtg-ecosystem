@@ -44,6 +44,9 @@ pub struct Env<'a> {
     pub single_cost_object: bool,
     /// CR 107.3: the object has {X} in its cost.
     pub announced_x: bool,
+    /// CR 113.10a, 201.5a: the program is an activated ability a static
+    /// grants in quotes, so `Ref::Grantor` names the granting object.
+    pub granted: bool,
 }
 
 /// What a reference denotes.
@@ -322,6 +325,7 @@ pub fn references_moved_object(instructions: &[Instruction], named: Ref) -> bool
 
 fn scan_env() -> Env<'static> {
     Env {
+        granted: false,
         context: Context::Spell,
         source_zone: FunctioningZone::Stack,
         targets: &[],
@@ -510,6 +514,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 return unaudited("spell source as an object operand");
             }
             Ref::Source => RefKind::Object,
+            Ref::Grantor if self.env.granted => RefKind::Object,
+            Ref::Grantor => return scope("grantor outside a granted ability"),
             Ref::ActivePlayer => RefKind::Player,
             Ref::Controller { role } => {
                 if *role != self.env.context.controller_role() {
@@ -2224,6 +2230,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         let admitted = check(
             child,
             &Env {
+                granted: false,
                 context: Context::Triggered,
                 source_zone: self.env.source_zone,
                 targets: &program.targets,

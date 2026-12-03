@@ -278,6 +278,7 @@ fn validate_program(
     }
     validate_target_bindings(p, Some(context), modal)?;
     let env = kir::Env {
+        granted: false,
         context,
         source_zone,
         targets: &p.targets,

@@ -397,6 +397,11 @@ pub(super) fn verify(
             continue;
         };
         let path = reference.path.as_str();
+        // CR 113.10a: a quoted ability's rows are checked against its own
+        // announcements ([`super::Resolution::quoted_target_slots`]).
+        if super::in_quoted(path) {
+            continue;
+        }
         let ResolvedRef::Target(target) = &*reference.r#ref else {
             if !paths.needs_announced_object(path) {
                 continue;

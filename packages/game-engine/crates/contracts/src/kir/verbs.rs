@@ -307,6 +307,8 @@ pub enum Layer {
 pub enum GrantedAbility {
     /// CR 113.10a, 605.1a: a mana ability.
     Mana(crate::ManaAbility),
+    /// CR 113.10a, 602.1: an activated ability that uses the stack.
+    Activated(crate::ActivatedAbility),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
