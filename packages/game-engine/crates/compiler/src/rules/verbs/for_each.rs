@@ -8,19 +8,13 @@ use super::*;
 /// [object]" count, read once as the step is performed (CR 608.2h) and
 /// performed as one event. A body that names the member ("its controller",
 /// "that player controls", one target per opponent) needs a per-member
-/// simultaneous distribution and rejects by name, as do player domains and
-/// bodies of more than one instruction.
+/// simultaneous distribution. Player domains can use the same action-wise
+/// executor as other accounted player members.
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     each: &ast::AmountCounterCountOn,
     effects: &[ast::Sentence],
 ) -> Result<Instruction, Failure> {
-    let ast::AmountCounterCountOn::ObjectRef(object) = each else {
-        return Err(step("for_each", "player_domain"));
-    };
-    let ast::ObjectRef::Each(each) = object.as_ref() else {
-        return Err(step("for_each", "domain"));
-    };
     let [sentence] = effects else {
         return Err(step("for_each", "sentences"));
     };
@@ -38,6 +32,13 @@ pub(super) fn lower(
     };
     let [body] = steps.as_slice() else {
         return Err(step("for_each", "instructions"));
+    };
+    let object = match each {
+        ast::AmountCounterCountOn::PlayerRef(who) => return player_body(cx, who, body),
+        ast::AmountCounterCountOn::ObjectRef(object) => object,
+    };
+    let ast::ObjectRef::Each(each) = object.as_ref() else {
+        return Err(step("for_each", "domain"));
     };
     if !member_free(body) {
         return Err(step("for_each", "member_reference"));
@@ -60,6 +61,50 @@ pub(super) fn lower(
         _ => unreachable!("a counted token step"),
     });
     lower_step(cx, &copy)
+}
+
+fn player_body(
+    cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
+    body: &ast::Effect,
+) -> Result<Instruction, Failure> {
+    let players = pilot_player(cx, who)?;
+    if !players.is_group() {
+        return Err(operand("for_each", "not_a_player_group"));
+    }
+    // CR 608.2f, 608.2h: if the action never refers to the member, its
+    // count is the fixed amount for one iteration times the live group.
+    if member_free(body) {
+        let Instruction::Kernel {
+            mut node,
+            source_block,
+        } = lower_step(cx, body)?;
+        if let kir::Node::Do(Verb::CreateTokens { count, .. }) = &mut node
+            && let Some(factor) = count.as_fixed()
+        {
+            *count = Amount::Times {
+                factor: factor.clone(),
+                of: Box::new(Amount::CountPlayers { players }),
+            };
+            return Ok(Instruction::Kernel { node, source_block });
+        }
+        return Err(operand("for_each_body", body.tag()));
+    }
+    let path = crate::references::player_path(who)
+        .ok_or_else(|| operand("for_each", "member_unplaced"))?;
+    let member = cx.vars.bind_named(&path);
+    let Instruction::Kernel { node, source_block } = lower_step(cx, body)?;
+    if !kir::distributes_player_actions(member.id(), &node) {
+        return Err(operand("for_each_body", body.tag()));
+    }
+    Ok(Instruction::Kernel {
+        node: kir::Node::ForEach {
+            var: member.id(),
+            over: kir::Domain::Players { players },
+            body: Box::new(node),
+        },
+        source_block,
+    })
 }
 
 /// Whether a body's references can only denote the same objects and players

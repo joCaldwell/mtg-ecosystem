@@ -789,17 +789,16 @@ fn they_and_their_are_the_steps_target_opponent_subject() {
     }
 }
 
-/// Neighbours that stay rejected, each at its located code:
-/// - Treacherous Terrain's "each opponent ... that player" names each
-///   member in turn, which the account can't bind before per-player
-///   iteration (`ref:evaluated`);
-/// - Laquatus's Champion's leaves trigger has no player mention of its
-///   own, and the enters trigger's target player is another block's
-///   (`ref:unbound`).
+/// CR 608.2c: Treacherous Terrain names the member of its own recipient
+/// group. Laquatus's Champion's leaves trigger cannot read a different
+/// block's announced target.
 #[test]
-fn a_member_or_another_blocks_player_is_no_antecedent() {
-    let failure = entries(TREACHEROUS_TERRAIN, 0).unwrap_err();
-    assert_eq!(code(&failure), "account:account_ref_evaluated");
+fn a_player_member_stays_inside_its_block() {
+    let refs = entries(TREACHEROUS_TERRAIN, 0).unwrap();
+    assert_eq!(
+        entry(&refs, "/effects/0/steps/0/amount/of/control")["ref"],
+        serde_json::json!({"ref": "bound-var", "id": "/effects/0/steps/0/to/ref"})
+    );
     let failure = entries(LAQUATUSS_CHAMPION, 1).unwrap_err();
     assert_eq!(code(&failure), "account:account_ref_unbound");
 }

@@ -260,12 +260,16 @@ fn union_triggers_read_the_one_entering_creature() {
     }
 }
 
-/// Neighbours stay rejected: "each opponent ... that player" needs a
-/// per-player binding (Treacherous Terrain). Kappa Cannoneer's "it" names
-/// its source, which the account proves; the combat restriction still
-/// rejects that pronoun as its recipient.
+/// Treacherous Terrain needs a damage amount evaluated separately for
+/// each opponent. Kappa Cannoneer's "it" names its source, and the combat
+/// restriction rejects that pronoun as its recipient.
 #[test]
-fn players_and_objects_without_one_antecedent_still_reject() {
-    crate::account_rejects_in(R7, TREACHEROUS_TERRAIN, "account:ref:evaluated");
+fn unsupported_operands_keep_their_located_rejections() {
+    crate::rejects_at(
+        R7,
+        TREACHEROUS_TERRAIN,
+        "operand",
+        "operand:ref:member_out_of_scope",
+    );
     crate::rejects_at(R7, KAPPA_CANNONEER, "operand", "operand:cant_recipient:it");
 }

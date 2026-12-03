@@ -649,6 +649,9 @@ pub(super) fn counted(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Amoun
     {
         return Err(unproved());
     }
+    if matches!(verb, Some(Verb::Discard { player, .. }) if player.is_group()) {
+        return Err(operand("amount", "quantity_per_member"));
+    }
     if cx.result_from.is_some_and(|previous| previous != from) {
         return Err(operand("amount", "quantity_ambiguous"));
     }
@@ -659,6 +662,70 @@ pub(super) fn counted(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Amoun
             role: kir::StepRole::Amount,
         },
     })
+}
+
+/// CR 608.2e: a step reading a group discard's per-player actual and
+/// its producer belong to one player binder.
+pub(super) fn member_quantity_sequence(
+    sentence: &ast::Sentence,
+) -> Option<(std::ops::RangeInclusive<usize>, Vec<&ast::PlayerRef>)> {
+    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+
+    let steps = &sentence.steps;
+    let mut sequence = None;
+    for (from, action) in steps.iter().enumerate() {
+        let ast::Effect::Discard(discard) = action else {
+            continue;
+        };
+        if !matches!(
+            discard.who.as_ref(),
+            ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::EachOpponent(_)
+        ) {
+            continue;
+        }
+        let path = references::step_path(action)?;
+        let mut readers = steps
+            .iter()
+            .enumerate()
+            .skip(from + 1)
+            .filter_map(|(at, action)| {
+                let mut reads = false;
+                action.visit_operands(|_, node| {
+                    if let ast::AbilityNode::Amount(amount) = node
+                        && let Some(references::Resolved {
+                            entry: RefEntry::Ref(row),
+                        }) = references::amount(amount)
+                        && let ResolvedRef::StepResult(producer) = row.r#ref.as_ref()
+                        && producer.role == StepResultRole::Quantity
+                        && producer.step == path
+                    {
+                        reads = true;
+                    }
+                });
+                reads.then_some(at)
+            });
+        let Some(last) = readers.next_back() else {
+            continue;
+        };
+        if sequence.is_some() {
+            return None;
+        }
+        let mut subjects = Vec::with_capacity(last - from + 1);
+        subjects.push(discard.who.as_ref());
+        for action in &steps[from + 1..=last] {
+            let who = match action {
+                ast::Effect::CreateToken(step) => step.who.as_deref()?,
+                ast::Effect::Draw(step) => &step.who,
+                _ => return None,
+            };
+            if who != discard.who.as_ref() {
+                return None;
+            }
+            subjects.push(who);
+        }
+        sequence = Some((from..=last, subjects));
+    }
+    sequence
 }
 
 fn link(cx: &mut StepCx<'_>, family: ResultFamily) -> Result<usize, Failure> {

@@ -8,13 +8,14 @@
 //! checker rejects an id that is already in scope
 //! (`mtg_contracts::kir::check`), so nothing shadows.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 /// The allocator of one ability: one per printed block, and one for each
 /// ability a resolution creates (CR 603.12 reflexive triggers).
 #[derive(Debug, Default)]
 pub(crate) struct VarIds {
     depth: Cell<u32>,
+    named: RefCell<Vec<(String, u32)>>,
 }
 
 impl VarIds {
@@ -24,6 +25,21 @@ impl VarIds {
         let id = self.depth.get();
         self.depth.set(id + 1);
         BoundId { ids: self, id }
+    }
+
+    /// Bind the printed quantifier that the block account names.
+    pub(crate) fn bind_named(&self, path: &str) -> BoundId<'_> {
+        let guard = self.bind();
+        guard.name(path);
+        guard
+    }
+
+    pub(crate) fn named(&self, path: &str) -> Option<u32> {
+        self.named
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(|(name, id)| (name == path).then_some(*id))
     }
 }
 
@@ -38,6 +54,11 @@ impl BoundId<'_> {
     pub(crate) fn id(&self) -> u32 {
         self.id
     }
+
+    /// A repeated printed group can name the same proved sequence member.
+    pub(crate) fn name(&self, path: &str) {
+        self.ids.named.borrow_mut().push((path.to_owned(), self.id));
+    }
 }
 
 impl Drop for BoundId<'_> {
@@ -45,7 +66,9 @@ impl Drop for BoundId<'_> {
         // Leaving the binder's scope frees its id and every id bound in it.
         // Taking the minimum makes the result independent of the order in
         // which guards held together drop.
-        self.ids.depth.set(self.ids.depth.get().min(self.id));
+        let depth = self.ids.depth.get().min(self.id);
+        self.ids.depth.set(depth);
+        self.ids.named.borrow_mut().retain(|(_, id)| *id < depth);
     }
 }
 

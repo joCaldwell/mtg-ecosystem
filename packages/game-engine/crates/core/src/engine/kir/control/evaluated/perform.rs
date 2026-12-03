@@ -378,68 +378,87 @@ fn perform_step(
             else {
                 return txn.complete_evaluated(&task, None, [empty]);
             };
-            // CR 111.1, 608.2b, 707.2: a copy reads its original as the
-            // step is performed; an original that left is not copied. The
-            // checker admits a copy for its one controller only.
-            let spec = match token {
-                mtg_contracts::kir::TokenSpec::Copy { original } => {
-                    let [controller] = players.as_slice() else {
-                        return Err("token copy names one creator".into());
-                    };
-                    match txn.evaluated_object(&task, original)? {
-                        Resolved::Present(original)
-                            if txn.is_controlled_token(*controller, original)? =>
-                        {
-                            TokenCreationSpec::Copy { original }
-                        }
-                        // A face-down or back-face token original is
-                        // unreachable: no admitted effect makes one. If one
-                        // is admitted, it must copy per CR 707.8 and 708.2
-                        // instead of creating nothing.
-                        _ => return txn.complete_evaluated(&task, None, [empty]),
-                    }
-                }
-                token => TokenCreationSpec::Recipe {
-                    token: Box::new(token.clone()),
-                },
-            };
-            let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-            let actuals = txn.create_evaluated_tokens(players, &amount, spec, tapped, cause)?;
-            // CR 111.1, 614.1: the step's objects are the tokens it
-            // created, however many a replacement made.
-            let mut result = performed;
-            for creation in actuals.iter().filter_map(|actual| actual.creation.as_ref()) {
-                result
-                    .amount
-                    .as_mut()
-                    .expect("token count")
-                    .add(&Quantity::from(creation.objects.len() as i64));
-                result
-                    .objects
-                    .extend(creation.objects.iter().copied().map(|object| ResultObject {
-                        prior: object,
-                        successor: None,
-                        controller_before: creation.controller,
-                        destination: None,
-                        public_card: None,
-                        last_known: None,
-                    }));
-            }
-            if actuals.is_empty() {
-                return txn.complete_evaluated(&task, Some(result), [empty]);
-            }
-            txn.complete_evaluated(
-                &task,
-                Some(result),
-                actuals
-                    .into_iter()
-                    .map(|actual| InstructionOutcome::Effect {
-                        actual: Some(actual),
-                    }),
-            )
+            let quantities = players
+                .into_iter()
+                .map(|creator| (creator, amount.clone()))
+                .collect();
+            perform_tokens(txn, &task, quantities, token, tapped, block)
         }
         _ => Err("unsupported evaluated distribution".into()),
     }
+}
+pub(super) fn perform_tokens(
+    txn: &mut RulesTxn,
+    task: &Task,
+    quantities: Vec<(PlayerId, Quantity)>,
+    token: &kir::TokenSpec,
+    tapped: bool,
+    block: u32,
+) -> Result<(), String> {
+    let empty = InstructionOutcome::Effect { actual: None };
+    let performed = StepResult {
+        amount: Some(Quantity::zero()),
+        ..StepResult::default()
+    };
+    // CR 111.1, 608.2b, 707.2: a copy reads its original as the
+    // step is performed; an original that left is not copied. The
+    // checker admits a copy for its one controller only.
+    let spec = match token {
+        mtg_contracts::kir::TokenSpec::Copy { original } => {
+            let [(controller, _)] = quantities.as_slice() else {
+                return Err("token copy names one creator".into());
+            };
+            match txn.evaluated_object(task, original)? {
+                Resolved::Present(original)
+                    if txn.is_controlled_token(*controller, original)? =>
+                {
+                    TokenCreationSpec::Copy { original }
+                }
+                // A face-down or back-face token original is
+                // unreachable: no admitted effect makes one. If one
+                // is admitted, it must copy per CR 707.8 and 708.2
+                // instead of creating nothing.
+                _ => return txn.complete_evaluated(task, None, [empty]),
+            }
+        }
+        token => TokenCreationSpec::Recipe {
+            token: Box::new(token.clone()),
+        },
+    };
+    let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+    let actuals = txn.create_evaluated_tokens(quantities, spec, tapped, cause)?;
+    // CR 111.1, 614.1: the step's objects are the tokens it
+    // created, however many a replacement made.
+    let mut result = performed;
+    for creation in actuals.iter().filter_map(|actual| actual.creation.as_ref()) {
+        result
+            .amount
+            .as_mut()
+            .expect("token count")
+            .add(&Quantity::from(creation.objects.len() as i64));
+        result
+            .objects
+            .extend(creation.objects.iter().copied().map(|object| ResultObject {
+                prior: object,
+                successor: None,
+                controller_before: creation.controller,
+                destination: None,
+                public_card: None,
+                last_known: None,
+            }));
+    }
+    if actuals.is_empty() {
+        return txn.complete_evaluated(task, Some(result), [empty]);
+    }
+    txn.complete_evaluated(
+        task,
+        Some(result),
+        actuals
+            .into_iter()
+            .map(|actual| InstructionOutcome::Effect {
+                actual: Some(actual),
+            }),
+    )
 }
 fn damage_source_facts(
     txn: &RulesTxn,
@@ -490,7 +509,13 @@ fn evaluated_recipients(
     to: &DamageTo,
 ) -> Result<Vec<TargetEntity>, String> {
     let mut out = Vec::new();
-    txn.collect_recipients(task, to, &mut out)?;
+    if let Some(members) = txn.player_action_members(task)? {
+        for (_, member) in members {
+            txn.collect_recipients(&member, to, &mut out)?;
+        }
+    } else {
+        txn.collect_recipients(task, to, &mut out)?;
+    }
     Ok(out)
 }
 fn collect_recipients(
@@ -985,6 +1010,16 @@ fn kernel_sacrifice_candidates(
     operands: &Evaluated<'_>,
     player: PlayerId,
 ) -> Result<Vec<ObjectId>, String> {
+    let bound;
+    let task = if let Some(members) = txn.player_action_members(task)? {
+        let Some((_, member)) = members.into_iter().find(|(seat, _)| *seat == player) else {
+            return Ok(vec![]);
+        };
+        bound = member;
+        &bound
+    } else {
+        task
+    };
     let Evaluated::Sacrifice {
         filter,
         greatest_power,
@@ -1049,9 +1084,13 @@ fn collect_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>
     let count = (count.to_u32().unwrap_or(u32::MAX) as usize).min(options.len());
     let reason = match operands {
         Evaluated::Discard { .. } => Reason::ResolveDiscard,
-        Evaluated::Sacrifice { player, .. } if player.is_group() => Reason::ForcedSacrifice {
-            previous: chosen.clone(),
-        },
+        Evaluated::Sacrifice { player, .. }
+            if player.is_group() || txn.player_action_scope(task)?.is_some() =>
+        {
+            Reason::ForcedSacrifice {
+                previous: chosen.clone(),
+            }
+        }
         _ => Reason::Sacrifice,
     };
     Ok((count != 0).then(|| txn.pick_objects(player, reason, options, count)))
@@ -1166,6 +1205,23 @@ fn finish_moves(
     task: &Task,
     batch: Option<&CommittedBatch>,
 ) -> Result<(), String> {
+    let discard = matches!(txn.node_at(task)?.0.verb(), Some(Verb::Discard { .. }));
+    let mut members = if discard {
+        txn.player_action_members(task)?.map(|members| {
+            members
+                .into_iter()
+                .map(|(player, task)| {
+                    let result = StepResult {
+                        amount: Some(Quantity::zero()),
+                        ..StepResult::default()
+                    };
+                    (player, (task, result))
+                })
+                .collect::<BTreeMap<_, _>>()
+        })
+    } else {
+        None
+    };
     let mut result = StepResult {
         amount: Some(Quantity::zero()),
         ..StepResult::default()
@@ -1198,8 +1254,18 @@ fn finish_moves(
             }
             ZoneAction::Mill { .. } => return Err("unexpected kernel movement action".into()),
         };
-        result.events.push(receipt.id.clone());
-        result.record_move(player, movement, facts, departed_facts(movement, batch));
+        let actual = match &mut members {
+            Some(members) => &mut members.get_mut(&player).ok_or("unbound discard actor")?.1,
+            None => &mut result,
+        };
+        actual.events.push(receipt.id.clone());
+        actual.record_move(player, movement, facts, departed_facts(movement, batch));
+    }
+    if let Some(members) = members {
+        for (_, (task, result)) in members {
+            super::operands::record_evaluated_result(txn, &task, result)?;
+        }
+        return txn.complete_evaluated(task, None, [InstructionOutcome::Effect { actual: None }]);
     }
     if let Some(Verb::Discard { player, .. }) = txn.node_at(task)?.0.verb()
         && !player.is_group()

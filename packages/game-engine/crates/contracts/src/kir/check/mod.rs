@@ -360,6 +360,9 @@ struct Walk<'a, 'e> {
     step_reads: BTreeSet<u32>,
     /// Variables bound by enclosing `ForEach`/`Choose` nodes, with their kind.
     bound: Vec<(u32, RefKind)>,
+    bound_reads: BTreeSet<u32>,
+    /// Player binder of the current action-wise sequence.
+    player_group: Option<u32>,
     /// Variables of enclosing object `Choose` nodes whose domain is
     /// battlefield tokens only (CR 111.1), so a copy reads a token.
     token_choices: Vec<u32>,
@@ -446,6 +449,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             scan: false,
             event_subject: None,
             bound: vec![],
+            bound_reads: BTreeSet::new(),
+            player_group: None,
             token_choices: vec![],
             single_choices: vec![],
             player_filter: false,
@@ -463,6 +468,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             scan: true,
             event_subject,
             bound: vec![],
+            bound_reads: BTreeSet::new(),
+            player_group: None,
             token_choices: vec![],
             single_choices: vec![],
             player_filter: false,
@@ -598,10 +605,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.out.announced_x = true;
                 RefKind::Number
             }
-            Ref::BoundVar { id } => match self.bound.iter().rev().find(|(bound, _)| bound == id) {
-                Some((_, kind)) => *kind,
-                None => return scope(format!("variable {id} is not bound")),
-            },
+            Ref::BoundVar { id } => {
+                self.bound_reads.insert(*id);
+                match self.bound.iter().rev().find(|(bound, _)| bound == id) {
+                    Some((_, kind)) => *kind,
+                    None => return scope(format!("variable {id} is not bound")),
+                }
+            }
             // CR 601.2h, 602.2b: a spell's or an activated ability's total
             // cost is paid before it resolves. When the cost records exactly
             // one object, the resolving invocation reads it, from last known
@@ -623,6 +633,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                 };
                 if !self.direct_sequence_member || !producer.signature.projections.contains(role) {
                     return scope(format!("step {step} does not supply {role:?} here"));
+                }
+                if self.player_group.is_some()
+                    && !(*role == StepRole::Amount
+                        && producer.signature.verb == EvaluatedVerb::Discard)
+                {
+                    return scope("a player member reads only its own settled discard amount");
                 }
                 match role {
                     StepRole::Objects => RefKind::Pool,
@@ -1673,23 +1689,6 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
     }
 
-    /// A child node with its own step numbering.
-    /// A direct per-player leaf: audited as the instruction's own verb.
-    fn member_leaf(&mut self, verb: &Verb) -> Result<(), KirError> {
-        let steps = std::mem::take(&mut self.steps);
-        let decisions = std::mem::take(&mut self.decisions);
-        let result = self.operands(verb).and_then(|()| {
-            if !self.scan {
-                self.out.tiers = self.out.tiers.meet(self.check_verb(verb)?);
-                verb_capabilities(verb, &mut self.out.capabilities);
-            }
-            Ok(())
-        });
-        self.steps = steps;
-        self.decisions = decisions;
-        result
-    }
-
     /// The body of a single-child control node (`If`, `Optional`, `IfPays`,
     /// `UnlessPays`): it reads the steps and decisions of its enclosing
     /// sequence before its own position (CR 608.2c). A multi-node body is a
@@ -1698,6 +1697,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         self.node(node, in_control)
     }
 
+    /// A child node with its own step numbering.
     fn nested(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
         let steps = std::mem::take(&mut self.steps);
         let decisions = std::mem::take(&mut self.decisions);
@@ -1740,9 +1740,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                     // durable token provenance; later members act on the
                     // tokens it created.
                     let own_recipe = !in_control
-                        && index == 0
                         && matches!(node.verb(), Some(Verb::CreateTokens { controller, count, .. })
-                            if controller.is_you() && count.as_fixed().is_some());
+                            if self.player_group.is_some_and(|id| *controller == PlayerExpr::Is {
+                                who: Ref::BoundVar { id },
+                            }) || index == 0 && controller.is_you() && count.as_fixed().is_some());
                     // CR 608.2c, 611.2c: a direct sequence's first member
                     // may be a continuous instruction over a battlefield
                     // query; later members read the set it captured.
@@ -1894,14 +1895,48 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                 };
                 self.bind(*var, bound)?;
-                let result = match member_control(*var, over, body) {
+                let mut distributable = true;
+                let result = match (over, body.as_ref()) {
+                    (Domain::Players { players }, body)
+                        if !in_control && signatures::distributes_player_actions(*var, body) =>
+                    {
+                        if matches!(body, Node::Seq(_))
+                            && !matches!(players, PlayerExpr::EachPlayer)
+                            && !players.is_opponents_of_you()
+                        {
+                            return unaudited("a player sequence needs a stable domain");
+                        }
+                        let previous = self.player_group.replace(*var);
+                        let result = self.nested(body, false);
+                        self.player_group = previous;
+                        result
+                    }
                     // The engine validates each member's control effect
                     // against this instruction (CR 608.2c, 611.2c).
-                    Some(verb) if !in_control => self.member_leaf(verb),
-                    _ => self.nested(body, true),
+                    (Domain::Players { .. }, Node::Do(verb))
+                        if !in_control && partitions_control(*var, verb) =>
+                    {
+                        self.nested(body, false)
+                    }
+                    (Domain::Players { .. }, _) => {
+                        distributable = false;
+                        self.nested(body, true)
+                    }
+                    (Domain::Objects { .. }, _) => self.nested(body, true),
                 };
                 self.bound.pop();
-                result
+                if result.is_ok()
+                    && !self.scan
+                    && bound == RefKind::Player
+                    && !self.bound_reads.remove(var)
+                {
+                    return unaudited("unused player member binder");
+                }
+                result?;
+                if !self.scan && !distributable {
+                    return unaudited("player body needs distributable actions");
+                }
+                Ok(())
             }
             Node::RevealTop {
                 var,
@@ -3140,31 +3175,21 @@ fn bound_player(bound: &[(u32, RefKind)], id: u32) -> bool {
 /// player control of the board set that player owns. Each permanent has one
 /// owner, so the members' sets are disjoint and each member's effect is
 /// validated against this instruction.
-fn member_control<'a>(var: u32, over: &Domain, body: &'a Node) -> Option<&'a Verb> {
+fn partitions_control(var: u32, verb: &Verb) -> bool {
     let bound = PlayerExpr::Is {
         who: Ref::BoundVar { id: var },
     };
-    match (over, body) {
-        (
-            Domain::Players { .. },
-            Node::Do(
-                verb @ Verb::Continuous {
-                    what:
-                        SetExpr::Matching {
-                            zone: ZoneExpr::Battlefield,
-                            filter,
-                        },
-                    changes,
-                    ..
+    matches!(verb,
+        Verb::Continuous {
+            what:
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
                 },
-            ),
-        ) if matches!(changes.as_slice(), [Change::Controller { player }] if *player == bound)
-            && filter.0.contains(&Atom::OwnedBy {
-                player: bound.clone(),
-            }) =>
-        {
-            Some(verb)
-        }
-        _ => None,
-    }
+            changes,
+            ..
+        } if matches!(changes.as_slice(), [Change::Controller { player }] if *player == bound)
+    && filter.0.contains(&Atom::OwnedBy {
+        player: bound.clone(),
+    }))
 }
