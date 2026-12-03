@@ -3601,26 +3601,32 @@ fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
             other => panic!("{cost}: {other:?}"),
         };
         // CR 603.12, 118.12: "When you do" is the optional payment's body.
-        let paid = definition
-            .triggered
-            .iter()
-            .find_map(|trigger| match trigger.program.instructions.last() {
+        let paid = definition.triggered.iter().find_map(|trigger| {
+            match trigger.program.instructions.last() {
                 Some(Instruction::Kernel {
-                    node: kir::Node::IfPays {
-                        payer,
-                        payment,
-                        required: false,
-                        node,
-                    },
+                    node:
+                        kir::Node::IfPays {
+                            payer,
+                            payment,
+                            required: false,
+                            node,
+                        },
                     ..
                 }) => Some((payer, payment, node)),
                 _ => None,
-            });
+            }
+        });
         let Some((payer, payment, node)) = paid else {
-            panic!("frozen payment and reflexive body: {:?}", definition.triggered);
+            panic!(
+                "frozen payment and reflexive body: {:?}",
+                definition.triggered
+            );
         };
         assert_eq!(*payer, PlayerExpr::you(Context::Triggered));
-        assert_eq!(*payment, kir::ResolutionCost::mana(mana_cost(cost).unwrap()));
+        assert_eq!(
+            *payment,
+            kir::ResolutionCost::mana(mana_cost(cost).unwrap())
+        );
         let kir::Node::Reflexive {
             when: kir::ReflexiveWhen::Paid,
             program,

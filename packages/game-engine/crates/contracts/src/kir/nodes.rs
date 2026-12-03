@@ -429,7 +429,10 @@ pub enum ReflexiveWhen {
     /// CR 118.12, 603.12: the enclosing `IfPays` payment was made. Its
     /// decision is the event, so this is admitted only as that body.
     Paid,
-    Moved { step: u32, to: ResultZone },
+    Moved {
+        step: u32,
+        to: ResultZone,
+    },
 }
 
 impl Node {

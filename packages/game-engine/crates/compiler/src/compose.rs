@@ -2053,9 +2053,11 @@ fn compose_face(
                             block,
                             &vars,
                         )?
-                    } else if let Some(body) =
-                        resolution_triggers::reflexive_after_exile(effects, &site, &result.lines[block].text)?
-                    {
+                    } else if let Some(body) = resolution_triggers::reflexive_after_exile(
+                        effects,
+                        &site,
+                        &result.lines[block].text,
+                    )? {
                         trigger(
                             &card,
                             event,

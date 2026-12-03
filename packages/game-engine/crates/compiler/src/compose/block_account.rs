@@ -2265,8 +2265,7 @@ impl<'a> Walker<'a> {
             if !matches!(
                 self.kind,
                 "triggered" | "chapter" | "activated" | "loyalty" | "spell"
-            )
-                || sentence.is_none_or(|index| index == 0)
+            ) || sentence.is_none_or(|index| index == 0)
             {
                 return Err(no("scope:nested-ability"));
             }

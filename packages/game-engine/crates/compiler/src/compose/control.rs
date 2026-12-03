@@ -843,9 +843,9 @@ impl Site<'_> {
                 // discarded card's event, which no frozen consumer
                 // witnesses yet.
                 if matches!(&*node, Node::Reflexive { .. })
-                    && payment.chosen_object().is_some_and(|cost| {
-                        cost.action == mtg_contracts::ChosenCostAction::Discard
-                    })
+                    && payment
+                        .chosen_object()
+                        .is_some_and(|cost| cost.action == mtg_contracts::ChosenCostAction::Discard)
                 {
                     return reject("reflexive:discard_payment");
                 }
