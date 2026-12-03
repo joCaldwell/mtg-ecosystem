@@ -1,13 +1,13 @@
 //! Quoted activated abilities granted by Auras: Hold for Ransom, Spawning
-//! Grounds, Hermetic Study, Compulsory Rest and (tier audit only) Archery
-//! Training from exact current-cut source. The recipient
+//! Grounds, Hermetic Study, Compulsory Rest and Archery Training from exact
+//! current-cut source. The recipient
 //! has the ability and its controller activates it (CR 113.10a, 602.1a);
 //! inside the quotation the card's name is the grantor (CR 201.5a), read
 //! as it is now or as last known (CR 113.7a, 608.2h), and "this creature"
 //! is the recipient. No pinned ruling covers Hold for Ransom. Pinned CR
 //! 113.7a, 113.10a, 201.5a, 302.6, 602.1a, 608.2h, 613.1f, 701.21a:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{Change, StaticEffect, Tiers, definition_tiers};
+use mtg_contracts::kir::{Change, CounterKind, StaticEffect, Tiers, definition_tiers};
 use mtg_contracts::strict_read;
 use mtg_core::testkit::*;
 use mtg_core::{ActivatedAbilityIdentity, GrantedAbilityId};
@@ -58,6 +58,7 @@ fn catalog() -> Catalog {
             SPAWNING_GROUNDS,
             HERMETIC_STUDY,
             COMPULSORY_REST,
+            ARCHERY_TRAINING,
             LIVING_LANDS,
             DISENCHANT,
         ]
@@ -172,6 +173,7 @@ fn main_phase_of(g: &mut Game, seat: PlayerId) {
         let answer = match r.reason {
             Reason::Priority => mtg_witness::temporary::pass(&r),
             Reason::Attackers => r.attack(vec![]),
+            Reason::OptionalEffect => r.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap(),
             ref reason => panic!("unexpected turn boundary {reason:?}"),
         };
         g.respond(r.player, r.id, answer).unwrap();
@@ -509,4 +511,110 @@ fn compulsory_rest_holder_sacrifices_itself_and_its_activator_gains() {
         Zone::Graveyard { owner: PlayerId(0) }
     );
     checked(&g);
+}
+
+fn arrows(g: &Game, object: ObjectId) -> Quantity {
+    // CR 122.1: one stack per counter kind.
+    g.current(object)
+        .unwrap()
+        .counters
+        .iter()
+        .find(|stack| matches!(&stack.kind, CounterKind::Named { name } if name == "arrow"))
+        .map_or(0.into(), |stack| stack.count.clone())
+}
+
+/// CR 113.7a, 113.10a, 608.2h: seat 0's Grizzly Bears wears Archery
+/// Training, which takes an arrow counter at each of seat 0's next two
+/// upkeeps. Seat 1 attacks with Colossal Dreadmaw, and the Bears' granted
+/// ability targets it. X counts the counters on the Aura (the grantor), not
+/// on the Bears; with `disenchant`, the Aura is destroyed in response and X
+/// is read from its last-known counters.
+fn archery_training_shot(disenchant: bool) {
+    let mut g = game(&[
+        ("Archery Training", 0, true),
+        ("Plains", 0, false),
+        ("Grizzly Bears", 0, false),
+        ("Colossal Dreadmaw", 1, false),
+        ("Disenchant", 0, true),
+        ("Plains", 0, false),
+        ("Plains", 0, false),
+    ]);
+    let bears = Driver::object(&g, 2);
+    let dreadmaw = Driver::object(&g, 3);
+    Driver::cast(&mut g, CardId(0));
+    let r = Driver::request(&mut g, u64::MAX);
+    g.respond(r.player, r.id, r.targets(vec![bears])).unwrap();
+    Driver::pay(&mut g, &[1]);
+    settle_on(&mut g, None);
+    let grant = grant_of(&g, 0);
+    let aura = grant.grantor;
+    main_phase_of(&mut g, PlayerId(1));
+    main_phase_of(&mut g, PlayerId(0));
+    main_phase_of(&mut g, PlayerId(1));
+    main_phase_of(&mut g, PlayerId(0));
+    assert_eq!(arrows(&g, aura), 2.into());
+    assert_eq!(arrows(&g, bears), 0.into());
+    // Seat 1 attacks; seat 0 gets priority in the declare attackers step.
+    let mut attacked = false;
+    loop {
+        let r = Driver::request(&mut g, u64::MAX);
+        if attacked && r.player == PlayerId(0) && r.reason == Reason::Priority {
+            break;
+        }
+        let answer = match r.reason {
+            Reason::Attackers if r.player == PlayerId(1) => {
+                attacked = true;
+                r.attack(vec![(dreadmaw, PlayerId(0))])
+            }
+            Reason::Attackers => r.attack(vec![]),
+            Reason::Priority => mtg_witness::temporary::pass(&r),
+            ref reason => panic!("unexpected boundary {reason:?}"),
+        };
+        g.respond(r.player, r.id, answer).unwrap();
+    }
+    Driver::action(&mut g, activate(bears, grant));
+    let r = Driver::request(&mut g, u64::MAX);
+    g.respond(
+        r.player,
+        r.id,
+        r.entity_targets(vec![TargetEntity::Object { object: dreadmaw }]),
+    )
+    .unwrap();
+    if disenchant {
+        Driver::cast(&mut g, CardId(4));
+        let r = Driver::request(&mut g, u64::MAX);
+        g.respond(r.player, r.id, r.targets(vec![aura])).unwrap();
+        Driver::pay(&mut g, &[5, 6]);
+        for _ in 0..8 {
+            let r = Driver::request(&mut g, u64::MAX);
+            if g.state.rules.stack.len() == 1 {
+                break;
+            }
+            g.respond(r.player, r.id, mtg_witness::temporary::pass(&r))
+                .unwrap();
+        }
+        assert!(g.current(aura).is_err());
+        checked(&g);
+    }
+    for _ in 0..8 {
+        if g.state.rules.stack.is_empty() {
+            break;
+        }
+        let r = Driver::request(&mut g, u64::MAX);
+        g.respond(r.player, r.id, mtg_witness::temporary::pass(&r))
+            .unwrap();
+    }
+    assert!(g.state.rules.stack.is_empty());
+    assert_eq!(g.current(dreadmaw).unwrap().marked_damage, 2.into());
+    checked(&g);
+}
+
+#[test]
+fn archery_training_counts_the_auras_arrows() {
+    archery_training_shot(false);
+}
+
+#[test]
+fn archery_training_counts_the_departed_auras_last_known_arrows() {
+    archery_training_shot(true);
 }
