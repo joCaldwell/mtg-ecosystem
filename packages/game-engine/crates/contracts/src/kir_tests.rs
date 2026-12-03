@@ -2535,7 +2535,7 @@ fn designation_reads_admit_their_players_per_site() {
         fn membership(&self, _: &PlayerExpr, _: &PlayerExpr, _: bool) -> Result<(), KirError> {
             Err(KirError::Unaudited("membership".into()))
         }
-        fn amount(&self, _: &Amount) -> Result<(), KirError> {
+        fn amount(&self, _: &Amount, _: &[u32]) -> Result<(), KirError> {
             Ok(())
         }
         fn set(&self, _: &SetExpr) -> Result<(), KirError> {
@@ -2605,7 +2605,7 @@ fn resolution_site_admits_through_its_scope() {
         fn membership(&self, _: &PlayerExpr, _: &PlayerExpr, _: bool) -> Result<(), KirError> {
             Err(KirError::Unaudited("membership".into()))
         }
-        fn amount(&self, _: &Amount) -> Result<(), KirError> {
+        fn amount(&self, _: &Amount, _: &[u32]) -> Result<(), KirError> {
             Ok(())
         }
         fn set(&self, _: &SetExpr) -> Result<(), KirError> {
@@ -2648,6 +2648,11 @@ fn resolution_site_admits_through_its_scope() {
         Cond::All {
             conditions: vec![exists.clone(), creature.clone()],
         },
+        Cond::AnyPlayer {
+            var: 1,
+            players: PlayerExpr::opponents(Context::Spell),
+            condition: Box::new(exists.clone()),
+        },
     ] {
         assert_eq!(check_cond(site(&open), &cond), Ok(()), "{cond:?}");
     }
@@ -2673,8 +2678,8 @@ fn resolution_site_admits_through_its_scope() {
         },
         Cond::AnyPlayer {
             var: 1,
-            players: PlayerExpr::opponents(Context::Spell),
-            condition: Box::new(exists.clone()),
+            players: you,
+            condition: Box::new(exists),
         },
         Cond::Measured {
             measure: Measure::LifeAboveStarting {},
@@ -2855,8 +2860,45 @@ fn player_groups_require_scoped_members_and_audited_reads() {
         can_gain(others(var(2), PlayerExpr::target(0))),
         Err(KirError::Unaudited(reason)) if reason == "condition:negated_absent"
     ));
+    let listed = |member| PlayerExpr::Union {
+        members: vec![you.clone(), member],
+    };
+    can_gain(others(var(2), listed(var(2)))).unwrap();
+    assert!(matches!(
+        can_gain(others(var(2), listed(PlayerExpr::target(0)))),
+        Err(KirError::Unaudited(reason)) if reason == "condition:negated_absent"
+    ));
+    assert!(can_gain(others(var(2), others(var(2), you.clone()))).is_err());
     assert!(can_gain(others(PlayerExpr::EachPlayer, you.clone())).is_err());
     assert!(can_gain(PlayerExpr::opponents_of(PlayerExpr::EachPlayer)).is_err());
+    let when = |condition| Node::If {
+        condition,
+        then: Box::new(gain(you.clone(), Amount::fixed(1))),
+        otherwise: None,
+    };
+    let not_active = |players| {
+        when(Cond::Not {
+            condition: Box::new(Cond::Among {
+                player: PlayerExpr::active(),
+                players,
+            }),
+        })
+    };
+    check(&not_active(you.clone()), &env).unwrap();
+    assert!(matches!(
+        check(&not_active(PlayerExpr::target(0)), &env),
+        Err(KirError::Unaudited(reason)) if reason == "condition:negated_absent"
+    ));
+    assert!(
+        check(
+            &when(Cond::Among {
+                player: you.clone(),
+                players: PlayerExpr::active(),
+            }),
+            &env
+        )
+        .is_err()
+    );
     assert!(
         check(
             &gain(
@@ -2874,6 +2916,35 @@ fn player_groups_require_scoped_members_and_audited_reads() {
         serde_json::json!({"cond":"same_player","left":{"player":"each_player"},"right":{"player":"each_player"}}),
     ] {
         assert!(serde_json::from_value::<Cond>(obsolete).is_err());
+    }
+}
+
+/// CR 119.1, 614.12: the life read requires a player in this condition's
+/// lexical scope, and a local existential cannot rebind an outer member.
+#[test]
+fn quantified_life_requires_the_sites_lexical_player() {
+    let life = Cond::Compare {
+        left: Amount::LifeOf {
+            player: PlayerExpr::Is {
+                who: Ref::BoundVar { id: 0 },
+            },
+        },
+        cmp: Cmp::AtMost,
+        right: Amount::fixed(13),
+    };
+    let a_player = |var, condition| Cond::AnyPlayer {
+        var,
+        players: PlayerExpr::EachPlayer,
+        condition: Box::new(condition),
+    };
+    for site in [CondSite::Static, CondSite::Entry] {
+        assert!(check_cond(site, &life).is_err());
+        assert!(check_cond(site, &a_player(1, life.clone())).is_err());
+        assert!(check_cond(site, &a_player(0, a_player(0, life.clone()))).is_err());
+        assert_eq!(
+            check_cond(site, &a_player(0, a_player(1, life.clone()))),
+            Ok(())
+        );
     }
 }
 

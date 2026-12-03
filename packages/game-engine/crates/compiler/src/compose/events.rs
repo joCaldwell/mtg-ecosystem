@@ -1115,6 +1115,7 @@ pub(super) fn intervening(
         you: PlayerExpr::you(Context::Triggered),
         resolved: None,
         event_player: Some(match pattern {
+            EventPattern::Cast { .. } => kir::EventPlayerRole::Caster,
             EventPattern::StepBegins { .. } => kir::EventPlayerRole::ActivePlayer,
             _ => kir::EventPlayerRole::ControllerOfEventObject,
         }),

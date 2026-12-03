@@ -1584,8 +1584,9 @@ fn publish_full(
     // Dependencies of project_visible_object, its derived characteristics and
     // ability restrictions: the physical card/token definitions, entry copies
     // and back faces above; the object incarnation and its dirty chunk; active
-    // effects, stack, turn number, mana uses, combat and the designation
-    // holders a static condition reads (CR 725.3) below.
+    // effects, stack, turn number, mana uses, combat, and the designations,
+    // life totals and live seats a static condition can read (CR 611.3a,
+    // 725.3, 800.4a).
     // Static sources can read other permanents, so a dirty board with a static
     // source in either revision or an active effect invalidates the whole layer.
     // Reusing a viewer row also requires unchanged viewer knowledge, the same
@@ -1600,6 +1601,12 @@ fn publish_full(
                 && rules.turn.number == old.rules.turn.number
                 && rules.active == old.rules.active
                 && rules.monarch == old.rules.monarch
+                && (old.cache.index.static_sources.is_empty()
+                    || rules
+                        .players
+                        .iter()
+                        .zip(&old.rules.players)
+                        .all(|(new, old)| new.life == old.life && new.status == old.status))
                 && rules.mana_ability_uses == old.rules.mana_ability_uses
                 && rules.combat == old.rules.combat
                 && (dirty.as_ref().is_some_and(BTreeSet::is_empty)

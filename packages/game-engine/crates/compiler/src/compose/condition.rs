@@ -103,7 +103,7 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
         }),
         C::TurnOf(turn) => Cond::Among {
             player: PlayerExpr::active(),
-            players: player(site, &format!("{path}/who"), &turn.who)?,
+            players: turn_player(site, &format!("{path}/who"), &turn.who)?,
         },
         C::Not(negated) => not(lower(site, &format!("{path}/of"), &negated.of)?),
         C::Conditions(group) => {
@@ -243,6 +243,31 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
         }
         C::LifeTotal(life) => {
             let ast::ConditionLifeTotal { who, comparison } = life.as_ref();
+            if matches!(
+                who.as_ref(),
+                ast::PlayerRef::APlayer(_) | ast::PlayerRef::AnOpponent(_)
+            ) {
+                let players = if matches!(who.as_ref(), ast::PlayerRef::APlayer(_)) {
+                    PlayerExpr::EachPlayer
+                } else {
+                    PlayerExpr::opponents_of(site.you.clone())
+                };
+                let (cmp, n) = compared(site, comparison)?;
+                let member = site.vars.bind();
+                return Ok(Cond::AnyPlayer {
+                    var: member.id(),
+                    players,
+                    condition: Box::new(fixed_compare(
+                        kir::Amount::LifeOf {
+                            player: PlayerExpr::Is {
+                                who: kir::Ref::BoundVar { id: member.id() },
+                            },
+                        },
+                        cmp,
+                        n,
+                    )),
+                });
+            }
             let who = player(site, &format!("{path}/who"), who)?;
             // CR 103.4: "at least N life more than your starting life
             // total"; the measure is zero when the total is not above it.
@@ -655,6 +680,26 @@ fn player(site: &Site<'_>, path: &str, who: &ast::PlayerRef) -> Result<PlayerExp
         require(site, resolved(path)? == Some(lowered.clone()), "player")?;
     }
     Ok(lowered)
+}
+
+/// CR 102.1, 505.1, 603.4: the turn can be compared with the player
+/// named by the account, including the recorded caster of a spell.
+fn turn_player(site: &Site<'_>, path: &str, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+    if let Some(resolved) = site.resolved {
+        return resolved(path)?.ok_or_else(|| (site.reject)("player"));
+    }
+    if matches!(who, ast::PlayerRef::They(_) | ast::PlayerRef::ThatPlayer(_))
+        && site.event_player == Some(kir::EventPlayerRole::Caster)
+    {
+        let is_caster = crate::references::player(who).is_some_and(|answer| {
+            use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
+            matches!(answer.entry, RefEntry::Ref(entry) if entry.scope.is_none()
+                && matches!(entry.r#ref.as_ref(), ResolvedRef::EventPlayer(player) if player.role == "caster"))
+        });
+        require(site, is_caster, "player")?;
+        return Ok(PlayerExpr::event(kir::EventPlayerRole::Caster));
+    }
+    player(site, path, who)
 }
 
 /// CR 725.3: the players a designation read tests. "an opponent" and "a
