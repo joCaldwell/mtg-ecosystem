@@ -47,7 +47,8 @@ mod transform;
 pub(crate) struct StepCx<'a> {
     pub program: &'a mut SpellProgram,
     pub slots: &'a mut BTreeMap<String, u32>,
-    pub player_binding: PlayerBinding,
+    /// CR 603.2: the trigger's event roles.
+    pub event: EventRoles,
     /// CR 201.5, 700.7: the trigger's event object is the source itself.
     pub event_is_source: bool,
     /// CR 700.2: the current mode's first target and instruction.
@@ -157,37 +158,12 @@ pub(crate) fn each_other_player(player: &ast::PlayerRef) -> bool {
 
 fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
     match who {
-        // CR 608.2c: "that player" or "they" the account resolved to a
-        // target player or a target's controller or owner.
-        ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::They(_)
-            if let Some(player) = referent::player(cx, who)? =>
-        {
-            Ok(player)
-        }
+        // CR 608.2c, 608.2h: "that player" or "they" is the player the
+        // block account resolved it to.
         ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::They(_) => {
-            if matches!(cx.player_binding, PlayerBinding::DeathController)
-                && cx.program.instructions.len() == cx.floor.instructions
-                && cx.program.targets.len() == cx.floor.targets
-            {
-                // CR 603.10a: the opponent named by a creature's death
-                // was its controller in the common prior battlefield.
-                Ok(PlayerExpr::ControllerOf {
-                    object: Ref::EventObject {
-                        role: kir::EventObjectRole::Died,
-                    },
-                })
-            } else {
-                cx.player_binding
-                    .event_role()
-                    .map(PlayerExpr::event)
-                    .ok_or_else(|| operand("player", "unbound event player"))
-            }
+            referent::player(cx, who)?.ok_or_else(|| operand("player", "unresolved"))
         }
-        ast::PlayerRef::DefendingPlayer(_)
-            if cx.player_binding.event_object_role() == Some(kir::EventObjectRole::Attacked)
-                || cx.player_binding.event_role()
-                    == Some(kir::EventPlayerRole::DefendingPlayer) =>
-        {
+        ast::PlayerRef::DefendingPlayer(_) if referent::defending_player(cx.event) => {
             Ok(PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer))
         }
         ast::PlayerRef::Controller(relation) => Ok(PlayerExpr::ControllerOf {
@@ -219,13 +195,7 @@ fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr,
             )?)),
             _ => Err(operand("player", "target_opponent:qualified")),
         },
-        who => lower_player_ref(
-            cx.program,
-            cx.slots,
-            who.clone(),
-            cx.context,
-            cx.player_binding.event_role(),
-        ),
+        who => lower_player_ref(cx.program, cx.slots, who.clone(), cx.context),
     }
 }
 
@@ -312,14 +282,11 @@ fn pilot_filter_relative(
     let printed = filter;
     let mut filter = filter.clone();
     let controller = match filter.control {
+        // CR 608.2c: "that player controls", the player the block account
+        // resolved the printed filter's word to.
         Some(ast::ObjectFilterControl::ThatPlayer) => {
             filter.control = None;
-            Some(
-                cx.player_binding
-                    .event_role()
-                    .map(PlayerExpr::event)
-                    .ok_or_else(|| operand("filter", "unbound event player"))?,
-            )
+            Some(referent::filter_controller(cx, printed)?)
         }
         // The account answers for the printed node, not the copy.
         _ => {
@@ -505,7 +472,7 @@ fn pilot_amount_relative(
     match amount {
         ast::Amount::Fixed(number) if number.value >= 0 => Ok(Amount::fixed(number.value)),
         ast::Amount::X(_) => Ok(cx.bound_x().unwrap_or_else(Amount::announced_x)),
-        ast::Amount::ThatMuch(_) if cx.player_binding.supplies_amount() => Ok(Amount::Var {
+        ast::Amount::ThatMuch(_) if cx.event.amount => Ok(Amount::Var {
             of: Ref::EventAmount,
         }),
         ast::Amount::ThatMuch(_) => card_result::counted(cx),
@@ -722,7 +689,7 @@ pub(crate) fn append_spell_effects(
     vars: &VarIds,
 ) -> Result<(), Failure> {
     let scope = scope.into();
-    let player_binding = scope.player;
+    let event = scope.event;
     if effects.is_empty() {
         return Err(unsupported("abilities.effects", "empty spell effects"));
     }
@@ -844,7 +811,7 @@ pub(crate) fn append_spell_effects(
                 program,
                 slots,
                 context,
-                player_binding,
+                event,
                 event_is_source: scope.event_is_source,
                 floor: scope.floor,
                 subject: None,
@@ -872,7 +839,7 @@ pub(crate) fn append_spell_effects(
             let mut cx = StepCx {
                 program: &mut *program,
                 slots: &mut *slots,
-                player_binding,
+                event,
                 event_is_source: scope.event_is_source,
                 floor: scope.floor,
                 subject: None,
@@ -1525,7 +1492,7 @@ mod tests {
         let mut cx = StepCx {
             program: &mut program,
             slots: &mut slots,
-            player_binding: PlayerBinding::Unbound,
+            event: EventRoles::default(),
             event_is_source: false,
             floor: Floor::default(),
             subject: None,

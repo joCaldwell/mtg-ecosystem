@@ -50,10 +50,10 @@ pub(crate) fn cast_trigger(cast: &ast::TriggerCast) -> Result<EventPattern, Fail
     })
 }
 
-/// CR 201.5, 700.7, 603.2: the trigger's bindings, and whether its event object is
-/// the source itself ("when this creature enters").
+/// CR 201.5, 700.7, 603.2: the trigger's event roles, and whether its event
+/// object is the source itself ("when this creature enters").
 pub(crate) fn trigger_scope(condition: &TriggerCondition) -> Scope {
-    let player = trigger_player_binding(condition);
+    let event = event_roles(condition);
     // The pattern of the object the event role names: a blocked-by trigger
     // names the blocker, though its matched object is the attacker.
     let object = match condition.pattern() {
@@ -64,47 +64,48 @@ pub(crate) fn trigger_scope(condition: &TriggerCondition) -> Scope {
         } => Some(blocker),
         pattern => pattern.object(),
     };
-    let event_is_source = player.event_object_role().is_some()
+    let event_is_source = event.object.is_some()
         && object.is_some_and(|object| {
             object.0.contains(&Atom::Is {
                 object: Ref::Source,
             })
         });
     Scope {
+        event,
         event_is_source,
-        ..player.into()
+        ..Scope::default()
     }
 }
 
-pub(crate) fn trigger_player_binding(condition: &TriggerCondition) -> PlayerBinding {
-    if let Some(role) = kir::event_player_role(condition) {
-        PlayerBinding::EventPlayer(role, condition.pattern().object_role())
-    } else if condition
-        .pattern()
+/// CR 603.2: the roles the trigger's lowered pattern supplies. The player
+/// is the one the event names in its own right, or the player a damage
+/// event dealt damage to.
+pub(crate) fn event_roles(condition: &TriggerCondition) -> EventRoles {
+    let pattern = condition.pattern();
+    let named = kir::event_player_role(condition);
+    let damaged = pattern
         .supplies_player(kir::EventPlayerRole::DamagedPlayer)
-    {
-        PlayerBinding::DamageRecipient
-    } else if matches!(condition.pattern(), EventPattern::GainsLife { .. }) {
-        PlayerBinding::LifeGain
-    } else if *condition.pattern() == EventPattern::opponent_creature_dies() {
-        PlayerBinding::DeathController
-    } else if let Some(role) = condition.pattern().object_role()
-        && condition.pattern().object().is_some_and(|object| {
-            object.0.contains(&Atom::ControlledBy {
-                player: PlayerExpr::EachOpponent,
-            })
+        .then_some(kir::EventPlayerRole::DamagedPlayer);
+    let opponents_object = pattern.object().is_some_and(|object| {
+        object.0.contains(&Atom::ControlledBy {
+            player: PlayerExpr::EachOpponent,
         })
-    {
-        // CR 603.2, 608.2h: "a creature an opponent controls" names the
-        // opponent who controlled it as the event occurred; "that player"
-        // is that opponent.
-        PlayerBinding::EventPlayer(kir::EventPlayerRole::ControllerOfEventObject, Some(role))
-    } else if let Some(role) = condition.pattern().object_role() {
-        PlayerBinding::EventObject(role)
-    } else if condition.pattern().supplies_amount() {
-        PlayerBinding::EventAmount
-    } else {
-        PlayerBinding::Unbound
+    });
+    // CR 608.2c: "that much" is the event's amount where the event's only
+    // amount is the damage dealt to its player or object, the life gained,
+    // or a grouped source's damage; any other "that much" counts a step.
+    let amount = named.is_none()
+        && (damaged.is_some()
+            || matches!(pattern, EventPattern::GainsLife { .. })
+            || (!opponents_object
+                && match pattern.object_role() {
+                    Some(role) => role == kir::EventObjectRole::Damaged,
+                    None => pattern.supplies_amount(),
+                }));
+    EventRoles {
+        player: named.or(damaged),
+        object: pattern.object_role(),
+        amount,
     }
 }
 

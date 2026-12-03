@@ -355,8 +355,8 @@ pub(super) fn shuffle_into(
     }))
 }
 
-/// "You", or "its controller" or "that player": the last-known controller
-/// of the announced target the pronoun names (CR 608.2c, 608.2h).
+/// "You", or "its controller" or "that player": the current or last-known
+/// controller of the object the pronoun names (CR 608.2c, 608.2h).
 fn searcher(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
     match who {
         ast::PlayerRef::You(_) => Ok(PlayerExpr::you(cx.context)),
@@ -364,7 +364,7 @@ fn searcher(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Fai
             Ok(player)
         }
         ast::PlayerRef::Controller(controller) => Ok(PlayerExpr::ControllerOf {
-            object: referent::target(cx, &controller.of)?,
+            object: pilot_object(cx, &controller.of)?,
         }),
         other => Err(operand("player", variant(other))),
     }

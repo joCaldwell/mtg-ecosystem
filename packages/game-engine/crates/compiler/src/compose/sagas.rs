@@ -43,7 +43,7 @@ pub(super) fn chapters(
             site.index,
             &mut BTreeMap::new(),
             Context::Triggered,
-            PlayerBinding::Unbound,
+            Scope::default(),
             site.vars,
         )?;
         Ok::<_, Failure>(program)

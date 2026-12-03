@@ -210,7 +210,6 @@ fn amounts_players_destinations_and_durations_are_typed() {
             &mut BTreeMap::new(),
             selector(v),
             Context::Activated,
-            None,
         )
     };
     assert_eq!(
@@ -219,7 +218,7 @@ fn amounts_players_destinations_and_durations_are_typed() {
     );
     assert_eq!(
         code(player(json!({"player":"that-player"})).unwrap_err()),
-        "operand:player:that_player:unbound"
+        "operand:player:that_player"
     );
     assert_eq!(
         code(player(json!({"player":"each-player"})).unwrap_err()),
@@ -261,7 +260,7 @@ fn verbs_without_a_module_name_their_effect_tag() {
         &[sentence],
         0,
         &mut BTreeMap::new(),
-        PlayerBinding::Unbound,
+        Scope::default(),
         Context::Spell,
         &crate::compose::vars::VarIds::default(),
     )
@@ -283,7 +282,7 @@ fn counter_recipients_decode_as_generated_objects() {
         &[sentence],
         0,
         &mut BTreeMap::new(),
-        PlayerBinding::Unbound,
+        Scope::default(),
         Context::Activated,
         &crate::compose::vars::VarIds::default(),
     )
@@ -324,7 +323,7 @@ fn counted_target_groups_lower_one_leaf_per_member_and_step() {
         &[sentence],
         0,
         &mut BTreeMap::new(),
-        PlayerBinding::Unbound,
+        Scope::default(),
         Context::Spell,
         &crate::compose::vars::VarIds::default(),
     )
@@ -348,7 +347,7 @@ fn counted_target_groups_lower_one_leaf_per_member_and_step() {
         &[damage],
         0,
         &mut BTreeMap::new(),
-        PlayerBinding::Unbound,
+        Scope::default(),
         Context::Triggered,
         &crate::compose::vars::VarIds::default(),
     )
@@ -376,7 +375,7 @@ fn another_player_can_choose_their_own_optional_draw() {
                 &[sentence],
                 0,
                 &mut BTreeMap::new(),
-                PlayerBinding::Unbound,
+                Scope::default(),
                 Context::Spell,
                 &crate::compose::vars::VarIds::default(),
             )?;
@@ -435,7 +434,7 @@ fn bound_x_rejects_by_name_where_its_reads_are_not_exact() {
             &[sentence],
             0,
             &mut BTreeMap::new(),
-            PlayerBinding::Unbound,
+            Scope::default(),
             Context::Spell,
             &crate::compose::vars::VarIds::default(),
         )

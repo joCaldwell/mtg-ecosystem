@@ -48,8 +48,13 @@ enum Owned {
     Object(ast::ObjectRef),
     Player(ast::PlayerRef),
     Amount(ast::Amount),
+    Filter(ast::ObjectFilter),
     Recipient(ast::EffectGainAbilitiesWhat),
 }
+
+/// A node's kind and address: a field at offset 0 shares its parent's
+/// address, so the kind keeps the two apart.
+type Address = (u8, usize);
 
 #[derive(Default)]
 struct Table {
@@ -60,7 +65,7 @@ struct Table {
     /// be rebuilt, but its fields live in its boxed payload, so these nodes
     /// place the step at the path the account's step results
     /// (`StepResult { step }`) name.
-    nodes: HashMap<usize, Held>,
+    nodes: HashMap<Address, Held>,
     /// The selection id of each of the account's block-local target slots
     /// (CR 115.1, 601.2c), read from the target mention it resolved.
     selections: HashMap<i64, String>,
@@ -127,13 +132,15 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
             return;
         };
         let answer = match node {
-            Node::Object(_) | Node::Player(_) | Node::Recipient(_) => {
-                by_path.get(path).map(|entry| Resolved {
-                    entry: (*entry).clone(),
-                })
-            }
+            Node::Object(_) | Node::Player(_) | Node::Recipient(_) => by_path.get(path),
+            // CR 608.2c: the account's answer for the filter's printed
+            // "that player controls" or "that player owns".
+            Node::Filter(_) => by_path.get(format!("{path}/control").as_str()),
             Node::Amount(_) => None,
-        };
+        }
+        .map(|entry| Resolved {
+            entry: (*entry).clone(),
+        });
         let distinct_target = if let Node::Object(ast::ObjectRef::Target(target)) = node
             && target.selection_id.is_some()
             && target.filter.other == Some(true)
@@ -264,6 +271,12 @@ pub(crate) fn player(node: &ast::PlayerRef) -> Option<Resolved> {
     lookup(Node::Player(node))
 }
 
+/// The account's entry for the player a filter of the block lowering now
+/// prints as "that player" in its `control` word.
+pub(crate) fn filter_control(node: &ast::ObjectFilter) -> Option<Resolved> {
+    lookup(Node::Filter(node))
+}
+
 /// A typed tree a lowerer may copy: its operand nodes at tree-relative
 /// paths.
 pub(crate) trait Operands {
@@ -295,7 +308,7 @@ impl Operands for ast::ObjectFilter {
 pub(crate) struct Copied<T> {
     value: Box<T>,
     table: u64,
-    addresses: Vec<usize>,
+    addresses: Vec<Address>,
 }
 
 impl<T> Copied<T> {
@@ -415,6 +428,7 @@ enum Node<'a> {
     Object(&'a ast::ObjectRef),
     Player(&'a ast::PlayerRef),
     Amount(&'a ast::Amount),
+    Filter(&'a ast::ObjectFilter),
     /// "They gain haste": a grant's recipient pronoun, held by the grant's
     /// `what` field. The pronoun node itself is zero-sized, so every one
     /// has the same address; the field's address is the grant's own.
@@ -422,12 +436,13 @@ enum Node<'a> {
 }
 
 impl Node<'_> {
-    fn address(self) -> usize {
+    fn address(self) -> Address {
         match self {
-            Self::Object(node) => key(node),
-            Self::Player(node) => key(node),
-            Self::Amount(node) => key(node),
-            Self::Recipient(node) => key(node),
+            Self::Object(node) => (0, key(node)),
+            Self::Player(node) => (1, key(node)),
+            Self::Amount(node) => (2, key(node)),
+            Self::Filter(node) => (3, key(node)),
+            Self::Recipient(node) => (4, key(node)),
         }
     }
 
@@ -436,6 +451,7 @@ impl Node<'_> {
             (Self::Object(a), Self::Object(b)) => a == b,
             (Self::Player(a), Self::Player(b)) => a == b,
             (Self::Amount(a), Self::Amount(b)) => a == b,
+            (Self::Filter(a), Self::Filter(b)) => a == b,
             (Self::Recipient(a), Self::Recipient(b)) => a == b,
             _ => false,
         }
@@ -447,6 +463,7 @@ impl Node<'_> {
             (Self::Object(a), Owned::Object(b)) => a == b,
             (Self::Player(a), Owned::Player(b)) => a == b,
             (Self::Amount(a), Owned::Amount(b)) => a == b,
+            (Self::Filter(a), Owned::Filter(b)) => a == b,
             (Self::Recipient(a), Owned::Recipient(b)) => a == b,
             _ => false,
         }
@@ -457,6 +474,7 @@ impl Node<'_> {
             Self::Object(node) => Owned::Object(node.clone()),
             Self::Player(node) => Owned::Player(node.clone()),
             Self::Amount(node) => Owned::Amount(node.clone()),
+            Self::Filter(node) => Owned::Filter(node.clone()),
             Self::Recipient(node) => Owned::Recipient(node.clone()),
         }
     }
@@ -480,6 +498,7 @@ fn typed_node<'a>(node: &ast::AbilityNode<'a>) -> Option<Node<'a>> {
         ast::AbilityNode::Object(object) => Some(Node::Object(object)),
         ast::AbilityNode::Player(player) => Some(Node::Player(player)),
         ast::AbilityNode::Amount(amount) => Some(Node::Amount(amount)),
+        ast::AbilityNode::Filter(filter) => Some(Node::Filter(filter)),
         _ => None,
     }
 }
@@ -650,7 +669,7 @@ fn lookup(node: Node<'_>) -> Option<Resolved> {
 mod tests {
     use super::*;
 
-    fn held_at(address: usize) -> bool {
+    fn held_at(address: Address) -> bool {
         BLOCK.with(|block| {
             block
                 .borrow()
@@ -681,7 +700,7 @@ mod tests {
         let copy = copied(step, step.clone());
         assert!(names_source(what(step)));
         assert!(names_source(what(&copy)));
-        let address = key(what(&copy));
+        let address = Node::Object(what(&copy)).address();
         assert!(held_at(address));
         drop(copy);
         assert!(!held_at(address));
