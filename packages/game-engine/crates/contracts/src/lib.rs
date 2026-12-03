@@ -2441,10 +2441,8 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
         }
         E::Attacks { .. }
         | E::AttackDeclaration { .. }
-        | E::AttachedPlayerAttacked
         | E::AttacksAlone { .. }
-        | E::AttacksWithGreaterPower { .. }
-        | E::AttacksPlayerWithMostLife { .. } => Capability::AttackTriggerV1,
+        | E::AttacksWithGreaterPower { .. } => Capability::AttackTriggerV1,
         E::Cast { spell, .. } => {
             if matches!(spell.0.as_slice(), [Atom::Color { .. }]) {
                 caps.push(Capability::CastColorPredicateV1);

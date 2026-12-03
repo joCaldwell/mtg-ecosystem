@@ -385,6 +385,21 @@ describe("attacking a planeswalker or a player or planeswalker (CR 506.3, 508.3)
       trigger("Whenever an opponent attacks one or more planeswalkers you control"));
     unsupported("Whenever an opponent attacks a creature you control");
   });
+  it("keeps planeswalker destinations in the you and commander forms", () => {
+    const planeswalker = a({ types: ["planeswalker"] });
+    assert.deepEqual(trigger("Whenever you attack a planeswalker"), {
+      trigger: "player-attacks", who: you, per: "declaration", whomPermanents: planeswalker,
+    });
+    assert.deepEqual(trigger("Whenever you attack a planeswalker with your commander"), {
+      trigger: "player-attacks", who: you, per: "attacker", whomPermanents: planeswalker,
+      with: { commander: true, own: "you" },
+    });
+    assert.deepEqual(trigger("Whenever you attack one or more planeswalkers with your commander"), {
+      trigger: "player-attacks", who: you, per: "attacker",
+      whomPermanents: planeswalker, whomGrouping: "one-or-more",
+      with: { commander: true, own: "you" },
+    });
+  });
 });
 
 describe("power greater than its base power (CR 208.4b)", () => {

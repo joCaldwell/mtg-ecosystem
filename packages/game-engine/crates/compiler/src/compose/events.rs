@@ -51,8 +51,9 @@ use super::*;
 /// | Trigger | Fields read |
 /// | --- | --- |
 /// | `deals-damage` | `what`, `combat`, `to` (required), `grouping` |
-/// | `attacks`, `attacks-and-isnt-blocked` | `what` |
-/// | `player-attacks` | `who`, `per`, `with`, `count` |
+/// | `attacks` | `what`, `whom` |
+/// | `attacks-and-isnt-blocked` | `what` |
+/// | `player-attacks` | `who`, `per`, `with`, `count`, `whom`, `whomPermanents`, `whomGrouping` |
 /// | `cast` | `who`, `what`, `notFrom` |
 /// | `draws` | `who` |
 /// | `phase` (no `firstEachTurn`) | `phase`, `whose` |
@@ -82,15 +83,25 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             shaped(&damage.what, Shape::Damage)?;
         }
         T::Attacks(attack) => {
-            reads(&["what"])?;
+            // CR 508.3a/e: "one or more creatures attack a player"
+            // needs a group of attackers for one defending seat.
+            reads(&["what", "whom"])?;
             shaped(&attack.what, Shape::Attacker)?;
         }
         T::AttacksAndIsntBlocked(attack) => {
             reads(&["what"])?;
             shaped(&attack.what, Shape::Attacker)?;
         }
-        T::IsAttacked(_) if attached_player::event(trigger) => reads(&["who"])?,
-        T::PlayerAttacks(_) => reads(&["who", "per", "with", "count"])?,
+        T::IsAttacked(_) => reads(&["who"])?,
+        T::PlayerAttacks(_) => reads(&[
+            "who",
+            "per",
+            "with",
+            "count",
+            "whom",
+            "whomPermanents",
+            "whomGrouping",
+        ])?,
         T::Cast(cast) => {
             reads(&["who", "what", "notFrom"])?;
             cast_operands(cast)?;
@@ -129,25 +140,153 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
     Ok(())
 }
 
-/// CR 508.1m, 508.2 and 603.2c: count the matching members of one
-/// completed declaration together, regardless of which players they attack.
-fn attack_declaration(attack: &ast::TriggerPlayerAttacks) -> Result<EventPattern, Failure> {
-    let reject = |field| trigger_field("player-attacks", field);
-    if attack.per != ast::TriggerPlayerAttacksPer::Declaration {
-        return Err(reject("per"));
+/// CR 508.3a–e: the player test for a directly attacked seat.
+pub(super) fn attack_player(who: &ast::PlayerRef) -> Option<kir::AttackPlayerTest> {
+    use ast::PlayerRef as P;
+    use kir::AttackPlayerTest as Test;
+    let players = |who| Test::Player { who };
+    match who {
+        P::EnchantedPlayer(_) => Some(Test::AttachedPlayer),
+        P::Filtered(who) if who.random.is_none() && matches!(*who.base, P::APlayer(_)) => {
+            match crate::operands::player_filter_fields(&who.filter).as_slice() {
+                ["otherThan"] if matches!(who.filter.other_than.as_deref(), Some(P::You(_))) => {
+                    // CR 102.2–3: each other player is an opponent in this
+                    // game's free-for-all seating.
+                    Some(players(PlayerExpr::opponents(Context::Triggered)))
+                }
+                ["lifeTotal"]
+                    if matches!(who.filter.life_total.as_deref(),
+                    Some(ast::Comparison { op: ast::ComparisonOp::Eq, value })
+                        if matches!(value.as_ref(), ast::Amount::LifeTotalExtremum(x)
+                            if x.extremum == ast::AmountAttributeExtremumExtremum::Maximum
+                            && matches!(*x.among, P::EachPlayer(_)))) =>
+                {
+                    Some(Test::MostLife)
+                }
+                _ => None,
+            }
+        }
+        _ => event_player(who).map(players),
     }
-    let player = match attack.who.as_ref() {
-        ast::PlayerRef::You(_) => PlayerExpr::you(Context::Triggered),
-        ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
-        ast::PlayerRef::AnOpponent(_) => PlayerExpr::opponents(Context::Triggered),
-        _ => return Err(reject("who")),
-    };
-    let attackers = attack
+}
+
+fn attack_planeswalker(
+    what: &ast::ObjectRef,
+    trigger: &str,
+    field: &str,
+) -> Result<PlayerExpr, Failure> {
+    let reject = || trigger_field(trigger, field);
+    let filter = one(what).ok_or_else(reject)?;
+    let types = filter.types.as_deref().ok_or_else(reject)?;
+    if types.iter().any(|kind| kind == "battle") {
+        return Err(trigger_field(trigger, &format!("{field}:battle")));
+    }
+    if types != ["planeswalker"]
+        || !matches!(
+            present_fields(filter).as_slice(),
+            ["types"] | ["types", "control"]
+        )
+    {
+        return Err(reject());
+    }
+    match filter.control {
+        None => Ok(PlayerExpr::EachPlayer),
+        Some(ast::ObjectFilterControl::You) => Ok(PlayerExpr::you(Context::Triggered)),
+        Some(ast::ObjectFilterControl::Opponent | ast::ObjectFilterControl::NotYou) => {
+            Ok(PlayerExpr::opponents(Context::Triggered))
+        }
+        _ => Err(reject()),
+    }
+}
+
+fn creature_attack_defender(
+    whom: &[ast::AmountCounterCountOn],
+) -> Result<kir::AttackDefenderTest, Failure> {
+    use ast::AmountCounterCountOn as Destination;
+    let reject = || trigger_field("attacks", "whom");
+    let mut result = kir::AttackDefenderTest::default();
+    if whom.is_empty() {
+        return Err(reject());
+    }
+    for entry in whom {
+        match entry {
+            Destination::PlayerRef(who) if result.player.is_none() => {
+                result.player = Some(attack_player(who).ok_or_else(reject)?);
+            }
+            Destination::ObjectRef(what) if result.planeswalker_controller.is_none() => {
+                result.planeswalker_controller =
+                    Some(attack_planeswalker(what, "attacks", "whom")?);
+            }
+            _ => return Err(reject()),
+        }
+    }
+    Ok(result)
+}
+
+fn attacked(attack: &ast::TriggerIsAttacked) -> Result<EventPattern, Failure> {
+    let player = attack_player(&attack.who).ok_or_else(|| trigger_field("is-attacked", "who"))?;
+    Ok(EventPattern::AttackDeclaration {
+        player: PlayerExpr::EachPlayer,
+        attackers: Pred::default(),
+        cmp: kir::Cmp::AtLeast,
+        count: 1,
+        defender: Some(kir::AttackDefenderTest {
+            player: Some(player),
+            planeswalker_controller: None,
+        }),
+        per_defender: true,
+    })
+}
+
+/// CR 508.3c–e and 603.2c: count matching members of a completed declaration,
+/// together or by exact destination as printed. The singular attacker form
+/// can instead fire independently for each matching attacker.
+fn attack_declaration(attack: &ast::TriggerPlayerAttacks) -> Result<EventPattern, Failure> {
+    let trigger = "player-attacks";
+    let reject = |field| trigger_field(trigger, field);
+    let player = event_player(&attack.who).ok_or_else(|| reject("who"))?;
+    let mut attackers = attack
         .with
         .as_deref()
         .map(crate::operands::lower_event_filter)
         .transpose()?
         .unwrap_or_default();
+    let direct = attack
+        .whom
+        .as_deref()
+        .map(|whom| attack_player(whom).ok_or_else(|| reject("whom")))
+        .transpose()?;
+    let planeswalker = attack
+        .whom_permanents
+        .as_deref()
+        .map(|what| attack_planeswalker(what, trigger, "whomPermanents"))
+        .transpose()?;
+    let defender =
+        (direct.is_some() || planeswalker.is_some()).then_some(kir::AttackDefenderTest {
+            player: direct,
+            planeswalker_controller: planeswalker,
+        });
+    if attack.per == ast::TriggerPlayerAttacksPer::Attacker {
+        if attack.count.is_some() {
+            return Err(reject("count"));
+        }
+        if attack.whom_grouping.is_some() {
+            return Err(reject("whomGrouping"));
+        }
+        if attack.with.is_none() {
+            return Err(reject("with"));
+        }
+        if player != PlayerExpr::EachPlayer {
+            attackers.0.push(Atom::ControlledBy { player });
+        }
+        return Ok(EventPattern::Attacks {
+            attacker: attackers,
+            defender,
+        });
+    }
+    if defender.is_none() && attack.whom_grouping.is_some() {
+        return Err(reject("whomGrouping"));
+    }
     let (cmp, count) = match attack.count.as_deref() {
         Some(comparison) => {
             let (cmp, value) = control::compare_fixed(comparison)?;
@@ -167,6 +306,8 @@ fn attack_declaration(attack: &ast::TriggerPlayerAttacks) -> Result<EventPattern
         attackers,
         cmp,
         count,
+        per_defender: defender.is_some() && attack.whom_grouping.is_none(),
+        defender,
     })
 }
 
@@ -186,7 +327,10 @@ impl Kind {
         match self {
             Self::Enters => EventPattern::Enters { object },
             Self::Dies => EventPattern::Dies { object },
-            Self::Attacks => EventPattern::Attacks { attacker: object },
+            Self::Attacks => EventPattern::Attacks {
+                attacker: object,
+                defender: None,
+            },
             Self::Leaves => EventPattern::LeavesBattlefield {
                 object,
                 without_dying: false,
@@ -453,16 +597,28 @@ pub(super) fn pattern(
         }
         T::Attacks(attack) => {
             let what = shaped(&attack.what, Shape::Attacker);
+            let defender = attack
+                .whom
+                .as_deref()
+                .map(creature_attack_defender)
+                .transpose()?;
             let attached = match &what {
                 Ok(Subject::Equipped(noun)) => attached_event(card, Equipped, noun, Host::Attacks),
                 Ok(Subject::Enchanted(noun)) => {
                     attached_event(card, Enchanted, noun, Host::Attacks)
                 }
                 _ => None,
-            };
+            }
+            .map(|mut event| {
+                if let EventPattern::Attacks { defender: test, .. } = &mut event {
+                    test.clone_from(&defender);
+                }
+                event
+            });
             let typed = what.and_then(|what| {
                 Ok(EventPattern::Attacks {
                     attacker: lower_attack_subject(&what)?,
+                    defender,
                 })
             });
             tiers(attached, typed, &|| single(trigger))
@@ -475,9 +631,7 @@ pub(super) fn pattern(
             });
             tiers(None, typed, &none)
         }
-        T::IsAttacked(_) if attached_player::event(trigger) => {
-            Ok(EventPattern::AttachedPlayerAttacked)
-        }
+        T::IsAttacked(attack) => tiers(None, attacked(attack), &none),
         T::PlayerAttacks(attack) => tiers(
             None,
             typed_fields(trigger).and_then(|()| attack_declaration(attack)),
@@ -838,7 +992,10 @@ fn attached_event(
     }
     let object = Pred::attached_creature();
     Some(match host {
-        Host::Attacks => EventPattern::Attacks { attacker: object },
+        Host::Attacks => EventPattern::Attacks {
+            attacker: object,
+            defender: None,
+        },
         Host::Dies => EventPattern::Dies { object },
         Host::CombatDamageToPlayer => EventPattern::DealsDamage {
             source: object,
@@ -1183,7 +1340,7 @@ fn gated(
         _ => {}
     }
     let reads = pattern.alternatives().all(|event| {
-        matches!(event, EventPattern::Attacks { attacker: object }
+        matches!(event, EventPattern::Attacks { attacker: object, .. }
             | EventPattern::Blocks { blocker: object } if *object == Pred::source())
     });
     if !reads {
