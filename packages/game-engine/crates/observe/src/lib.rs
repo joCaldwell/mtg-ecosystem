@@ -475,9 +475,10 @@ pub fn encode(
                 Action::CastFaceDown { card: h } => (11, object(h), -1, 2, 0),
                 Action::TurnFaceUp { object: h } => (16, object(h), -1, 0, 0),
                 Action::ActivateMana { object: h } => (12, object(h), -1, 0, 0),
-                Action::ActivateAbility { object: h, ability } => {
-                    (13, object(h), -1, *ability as i32, 0)
-                }
+                Action::ActivateAbility {
+                    object: h,
+                    ability: ActivatedAbilityIdentity::Printed { index },
+                } => (13, object(h), -1, *index as i32, 0),
             },
         };
         let funding = funding[offset + i];

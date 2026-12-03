@@ -377,7 +377,7 @@ fn lord_loses_its_anthem_and_abilities_stop() {
         &mut g,
         Action::ActivateAbility {
             object: follower,
-            ability: 0
+            ability: ActivatedAbilityIdentity::Printed { index: 0 }
         }
     ));
 
@@ -399,7 +399,7 @@ fn lord_loses_its_anthem_and_abilities_stop() {
         &mut g,
         Action::ActivateAbility {
             object: follower,
-            ability: 0
+            ability: ActivatedAbilityIdentity::Printed { index: 0 }
         }
     ));
     assert!(!can(&mut g, Action::ActivateMana { object: elves }));
@@ -895,7 +895,7 @@ fn former_equipment_becomes_unattached() {
         &mut g,
         Action::ActivateAbility {
             object: hammer,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     let r = Driver::request(&mut g, u64::MAX);

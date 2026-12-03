@@ -202,7 +202,12 @@ fn noncombat_game(mode: TraceMode) -> Game {
 
 fn prepare_hit(g: &mut Game, recipient: DamageRecipient) -> DamageTransactionId {
     let source = Driver::object(g, 0);
-    Driver::prepare_damage_activation(g, source, 0, recipient);
+    Driver::prepare_damage_activation(
+        g,
+        source,
+        ActivatedAbilityIdentity::Printed { index: 0 },
+        recipient,
+    );
     g.pending_damage().unwrap().id
 }
 

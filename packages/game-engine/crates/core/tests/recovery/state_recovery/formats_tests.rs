@@ -715,7 +715,7 @@ fn chosen_cost_shapes() -> Vec<Game> {
             &mut game,
             Action::ActivateAbility {
                 object: source,
-                ability,
+                ability: ActivatedAbilityIdentity::Printed { index: ability },
             },
         );
         assert!(matches!(
@@ -802,7 +802,7 @@ fn activation_condition_shapes() -> Vec<Game> {
         &mut game,
         Action::ActivateAbility {
             object: forest,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     let d = Driver::request(&mut game, u64::MAX);
@@ -1251,7 +1251,10 @@ fn suspended_activation_orders() -> Vec<Game> {
                 if mana {
                     Action::ActivateMana { object }
                 } else {
-                    Action::ActivateAbility { object, ability: 0 }
+                    Action::ActivateAbility {
+                        object,
+                        ability: ActivatedAbilityIdentity::Printed { index: 0 },
+                    }
                 },
             );
             assert_eq!(Driver::request(&mut game, 1).reason, Reason::SacrificeCost);
@@ -1683,7 +1686,7 @@ fn loyalty_activation() -> String {
         &mut game,
         Action::ActivateAbility {
             object: walker,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::request(&mut game, u64::MAX);
@@ -1969,7 +1972,13 @@ fn registered_move_capture() -> Game {
             .prepare(),
     );
     let object = Driver::object(&game, 0);
-    Driver::action(&mut game, Action::ActivateAbility { object, ability: 0 });
+    Driver::action(
+        &mut game,
+        Action::ActivateAbility {
+            object,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
     Driver::pay(&mut game, &[1]);
     for _ in 0..game.live_players().len() {
         Driver::pass(&mut game);

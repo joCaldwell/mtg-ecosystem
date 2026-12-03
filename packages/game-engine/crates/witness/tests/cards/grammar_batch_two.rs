@@ -253,7 +253,7 @@ fn grammar_batch_two_hellkite_destroys_only_the_damaged_controllers_permanents()
             &mut game,
             Action::ActivateAbility {
                 object: hellkite,
-                ability: 1,
+                ability: ActivatedAbilityIdentity::Printed { index: 1 },
             },
         );
         choose_x(&mut game, 1);

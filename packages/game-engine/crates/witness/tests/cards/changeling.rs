@@ -235,7 +235,7 @@ fn equipment_makes_the_equipped_creature_every_creature_type() {
         &mut g,
         Action::ActivateAbility {
             object: gear,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     let r = Driver::request(&mut g, u64::MAX);

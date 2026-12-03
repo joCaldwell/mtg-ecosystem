@@ -128,7 +128,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         object: ObjectId,
-        ability: u32,
+        ability: ActivatedAbilityIdentity,
     ) -> Result<(), String> {
         validate_activation(self, player, object, ability)
     }
@@ -142,7 +142,7 @@ impl RulesTxn {
         player: PlayerId,
         decision_id: u64,
         object: ObjectId,
-        ability: u32,
+        ability: ActivatedAbilityIdentity,
     ) -> Result<(), String> {
         activate_ability(self, player, decision_id, object, ability)
     }
@@ -428,18 +428,13 @@ fn validate_activation(
     txn: &RulesTxn,
     player: PlayerId,
     object: ObjectId,
-    ability: u32,
+    identity: ActivatedAbilityIdentity,
 ) -> Result<(), String> {
     if txn.stack_restricts_actions() {
         return Err("a spell on the stack prohibits nonmana activation".into());
     }
     let source = txn.current(object)?;
-    let definition = txn.copiable_definition(object)?;
-    let index = ability;
-    let ability = definition
-        .activated
-        .get(ability as usize)
-        .ok_or("unknown activated ability")?;
+    let ability = txn.object_activated(object, identity)?;
     if !txn.is_live(player)
         || match ability.functioning_zone {
             // CR 113.10, 305.7: a permanent without its abilities has
@@ -462,7 +457,7 @@ fn validate_activation(
     if ability
         .restriction
         .as_ref()
-        .is_some_and(|r| !txn.activation_restriction_allows(player, object, index, r))
+        .is_some_and(|r| !txn.activation_restriction_allows(player, object, identity, r))
     {
         return Err("activation restriction is not met".into());
     }
@@ -487,7 +482,7 @@ fn activate_ability(
     player: PlayerId,
     decision_id: u64,
     object: ObjectId,
-    ability: u32,
+    ability: ActivatedAbilityIdentity,
 ) -> Result<(), String> {
     txn.check_stack_capacity(1)?;
     txn.validate_activation(player, object, ability)?;

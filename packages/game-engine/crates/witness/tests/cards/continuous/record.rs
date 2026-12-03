@@ -214,7 +214,7 @@ fn singing_tree_sets_only_the_attackers_base_power() {
         &mut g,
         Action::ActivateAbility {
             object: tree,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     let r = Driver::request(&mut g, u64::MAX);
@@ -255,7 +255,7 @@ fn chariot_of_the_sun_sets_base_toughness_under_a_later_pump() {
         &mut g,
         Action::ActivateAbility {
             object: chariot,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     let r = Driver::request(&mut g, u64::MAX);

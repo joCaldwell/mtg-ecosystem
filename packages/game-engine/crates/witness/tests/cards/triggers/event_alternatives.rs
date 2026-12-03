@@ -127,7 +127,13 @@ fn event_alternatives_match_the_committed_destination_once() {
         let observer = Driver::object(&game, 0);
         if unearth {
             let object = Driver::object(&game, 1);
-            Driver::action(&mut game, Action::ActivateAbility { object, ability: 0 });
+            Driver::action(
+                &mut game,
+                Action::ActivateAbility {
+                    object,
+                    ability: ActivatedAbilityIdentity::Printed { index: 0 },
+                },
+            );
             Driver::pay(&mut game, &[2]);
             settle(&mut game);
         }

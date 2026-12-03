@@ -300,7 +300,7 @@ fn elvish_piper_offers_only_creature_cards() {
         &mut g,
         Action::ActivateAbility {
             object: piper,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut g, &[1]);
@@ -438,7 +438,7 @@ fn port_of_karfell_returns_a_milled_creature_tapped() {
         &mut g,
         Action::ActivateAbility {
             object: port,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6]);
@@ -536,7 +536,7 @@ fn haunted_fengraf_returns_a_creature_card_at_random() {
             &mut g,
             Action::ActivateAbility {
                 object: fengraf,
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         );
         Driver::pay(&mut g, &[1, 2, 3]);
@@ -663,7 +663,7 @@ fn tomb_tyrant_reanimates_a_random_zombie_whose_trigger_returns_another() {
         &mut g,
         Action::ActivateAbility {
             object: tyrant,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut g, &[2, 3, 4]);
@@ -850,7 +850,7 @@ fn a_random_selection_rejects_a_forged_player_choice() {
         &mut g,
         Action::ActivateAbility {
             object: fengraf,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut g, &[1, 2, 3]);
@@ -941,7 +941,7 @@ fn a_paused_random_selection_keeps_exactly_its_sampled_card() {
             &mut g,
             Action::ActivateAbility {
                 object: fengraf,
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         );
         Driver::pay(&mut g, &[1, 2, 3]);

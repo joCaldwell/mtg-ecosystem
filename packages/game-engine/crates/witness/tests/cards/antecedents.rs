@@ -396,7 +396,7 @@ fn heroes_bane_doubles_its_own_counters() {
         &mut game,
         Action::ActivateAbility {
             object: bane,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut game, &[6, 7, 8, 9]);

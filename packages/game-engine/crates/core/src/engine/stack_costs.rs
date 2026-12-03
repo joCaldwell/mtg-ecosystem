@@ -72,7 +72,7 @@ impl RulesTxn {
         &self,
         source: ObjectId,
         face: CardFace,
-        ability: u32,
+        ability: ActivatedAbilityIdentity,
     ) -> Result<Option<KirCond>, String> {
         activated_condition(self, source, face, ability)
     }
@@ -82,7 +82,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         source: ObjectId,
-        ability: u32,
+        ability: ActivatedAbilityIdentity,
         restriction: &ActivationRestriction,
     ) -> bool {
         activation_restriction_allows(self, player, source, ability, restriction)
@@ -118,7 +118,7 @@ impl RulesTxn {
         stack_id: StackId,
         source: ObjectId,
         player: PlayerId,
-        ability: u32,
+        ability: ActivatedAbilityIdentity,
     ) -> Result<(), String> {
         record_ability_activated(self, stack_id, source, player, ability)
     }
@@ -199,7 +199,7 @@ impl RulesTxn {
         player: PlayerId,
         _decision_id: u64,
         object: ObjectId,
-        ability: u32,
+        ability: ActivatedAbilityIdentity,
     ) -> Result<(), String> {
         announce_ability(self, player, _decision_id, object, ability)
     }
@@ -226,7 +226,7 @@ impl RulesTxn {
     pub(super) fn validate_activated_entry(
         &self,
         entry: &StackInstance,
-        ability: u32,
+        ability: ActivatedAbilityIdentity,
         source_handles: &[publish::StoredObjectHandle],
     ) -> Result<(), String> {
         validate_activated_entry(self, entry, ability, source_handles)
@@ -294,12 +294,13 @@ fn activated_condition(
     txn: &RulesTxn,
     source: ObjectId,
     face: CardFace,
-    ability: u32,
+    ability: ActivatedAbilityIdentity,
 ) -> Result<Option<KirCond>, String> {
+    let ActivatedAbilityIdentity::Printed { index } = ability;
     Ok(txn
         .face_definition(source.card, face)?
         .activated
-        .get(ability as usize)
+        .get(index as usize)
         .ok_or("missing activated ability")?
         .restriction
         .as_ref()
@@ -309,7 +310,7 @@ fn activation_restriction_allows(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    ability: u32,
+    ability: ActivatedAbilityIdentity,
     restriction: &ActivationRestriction,
 ) -> bool {
     let own_turn = txn.state.rules.active == Some(player);
@@ -338,8 +339,11 @@ fn activation_restriction_allows(
             .as_ref()
             .is_none_or(|c| txn.activation_condition_check(player, source, c).is_ok())
         && restriction.each_turn_limit().is_none_or(|limit| {
+            // Use rows are keyed by printed index (CR 602.5b).
             let face = txn.current(source).map_or(source.face, Object::face);
-            txn.activation_use_count(source, face, ability) < limit
+            ability
+                .printed_index()
+                .is_some_and(|index| txn.activation_use_count(source, face, index) < limit)
         })
 }
 fn activation_use_count(txn: &RulesTxn, source: ObjectId, face: CardFace, ability: u32) -> u32 {
@@ -392,21 +396,22 @@ fn record_ability_activated(
     stack_id: StackId,
     source: ObjectId,
     player: PlayerId,
-    ability: u32,
+    ability: ActivatedAbilityIdentity,
 ) -> Result<(), String> {
     // The activated face, fixed as the ability was put on the stack.
     let entry = txn.entry(stack_id)?;
     let face = entry.source_face;
     let from = entry.cast_from;
-    if let Some(limit) = txn.activation_limit(source, face, ability)?
+    if let Some(index) = ability.printed_index()
+        && let Some(limit) = txn.activation_limit(source, face, index)?
         && txn.current(source).is_ok()
     {
-        let nth = txn.activation_use_count(source, face, ability);
+        let nth = txn.activation_use_count(source, face, index);
         if nth >= limit
             || !txn.rules_mut().activation_uses.insert(ActivationUse {
                 source,
                 face,
-                ability,
+                ability: index,
                 nth,
             })
         {
@@ -558,7 +563,7 @@ fn announce_ability(
     player: PlayerId,
     _decision_id: u64,
     object: ObjectId,
-    ability: u32,
+    ability: ActivatedAbilityIdentity,
 ) -> Result<(), String> {
     // CR602.2a/701.20a: reveal only after the ordinary priority authority
     // and exact source/ability permission have succeeded. This precedes
@@ -572,13 +577,7 @@ fn announce_ability(
         .activated_condition(object, txn.current(object)?.face(), ability)?
         .map(|c| txn.activation_condition_check(player, object, &c))
         .transpose()?;
-    let cost = txn
-        .copiable_definition(object)?
-        .activated
-        .get(ability as usize)
-        .ok_or("missing activated cost")?
-        .cost
-        .clone();
+    let cost = txn.object_activated(object, ability)?.cost.clone();
     let cast_from = txn.current(object)?.zone;
     let source_handles = txn.capture_trigger_source_handles(object)?;
     let id = StackId(txn.state.rules.next_stack_id);
@@ -588,16 +587,10 @@ fn announce_ability(
         .next_stack_id
         .checked_add(1)
         .ok_or("stack ID resource limit")?;
-    let cost_lock = txn.activation_cost_lock(
-        object,
-        &txn.copiable_definition(object)?
-            .activated
-            .get(ability as usize)
-            .ok_or("missing activated cost")?
-            .cost_changes,
-    )?;
+    let cost_lock =
+        txn.activation_cost_lock(object, &txn.object_activated(object, ability)?.cost_changes)?;
     let total_cost = costs::locked_activation_total(cost.fixed_mana(), cost_lock.as_ref())?;
-    let activated = &txn.copiable_definition(object)?.activated[ability as usize];
+    let activated = txn.object_activated(object, ability)?;
     // CR 107.3a, 107.4e-f, 602.2b: hybrid symbols, then X, are announced
     // before targets and the mana window.
     let announces = activated.x_mana_cost || !activated.hybrid_mana.is_empty();
@@ -671,18 +664,13 @@ fn announce_ability(
 }
 fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
     let entry = txn.top()?;
-    let StackKind::Activated { ability, .. } = entry.kind else {
-        return Err("activation announcement binding invariant".into());
-    };
-    if entry.id != cast.stack_id || cast.origin != AnnouncementOrigin::Activated {
+    if entry.kind.activated().is_none()
+        || entry.id != cast.stack_id
+        || cast.origin != AnnouncementOrigin::Activated
+    {
         return Err("activation announcement binding invariant".into());
     }
-    let activated = txn
-        .stack_definition(entry)?
-        .activated
-        .get(ability as usize)
-        .ok_or("missing announced activated ability")?
-        .clone();
+    let activated = txn.entry_activated(entry)?.clone();
     if !entry.hybrid_colors.is_empty() {
         validate_hybrid_choice(&activated.hybrid_mana, &entry.hybrid_colors)?;
     }
@@ -723,14 +711,10 @@ fn continue_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), String
 fn validate_activated_entry(
     txn: &RulesTxn,
     entry: &StackInstance,
-    ability: u32,
+    ability: ActivatedAbilityIdentity,
     source_handles: &[publish::StoredObjectHandle],
 ) -> Result<(), String> {
-    let definition = txn.stack_definition(entry)?;
-    let activated = definition
-        .activated
-        .get(ability as usize)
-        .ok_or("snapshot missing activated definition")?;
+    let activated = txn.entry_activated(entry)?;
     // CR 606.3: payment consumes the turn's activation for this incarnation.
     if entry.paid.is_some()
         && activated.cost.loyalty().is_some()
@@ -754,7 +738,10 @@ fn validate_activated_entry(
         .and_then(ActivationRestriction::each_turn_limit)
         && txn.current(entry.source_id()?).is_ok()
     {
-        let uses = txn.activation_use_count(entry.source_id()?, entry.source_face, ability);
+        let source = entry.source_id()?;
+        let uses = ability.printed_index().map_or(0, |index| {
+            txn.activation_use_count(source, entry.source_face, index)
+        });
         // Every paid activation of this ability still on the stack
         // recorded one use; resolved ones may account for the rest.
         let paid_waiting = txn
@@ -766,7 +753,7 @@ fn validate_activated_entry(
                 e.paid.is_some()
                     && e.source == entry.source
                     && e.source_face == entry.source_face
-                    && e.kind.activated_index() == Some(ability)
+                    && e.kind.activated() == Some(ability)
             })
             .count();
         let paid_waiting = u32::try_from(paid_waiting).unwrap_or(u32::MAX);
@@ -991,11 +978,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     // CR 107.3a, 602.2b: a spell or activated ability announces its X.
     let x_spell = match entry.kind {
         StackKind::Spell => txn.stack_definition(entry)?.x_mana_cost,
-        StackKind::Activated { ability, .. } => txn
-            .stack_definition(entry)?
-            .activated
-            .get(ability as usize)
-            .is_some_and(|a| a.x_mana_cost),
+        StackKind::Activated { .. } => txn.entry_activated(entry).is_ok_and(|a| a.x_mana_cost),
         _ => false,
     };
     let announcing_x =

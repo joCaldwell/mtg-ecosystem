@@ -668,7 +668,7 @@ fn verb_operands_damage_and_life_share_the_paid_sacrifice_object() {
         &mut game,
         Action::ActivateAbility {
             object: cyclops,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     let targets = Driver::request(&mut game, 1);
@@ -685,7 +685,7 @@ fn verb_operands_damage_and_life_share_the_paid_sacrifice_object() {
         &mut game,
         Action::ActivateAbility {
             object: disciple,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut game, &[6]);
@@ -909,7 +909,7 @@ fn lane1_counter_target_rechecks_after_annihilation() {
     );
     let abolition = Action::ActivateAbility {
         object: Driver::object(&game, 1),
-        ability: 0,
+        ability: ActivatedAbilityIdentity::Printed { index: 0 },
     };
     Driver::action(&mut game, abolition);
     let targets = Driver::request(&mut game, 1);
@@ -919,7 +919,7 @@ fn lane1_counter_target_rechecks_after_annihilation() {
     Driver::pass(&mut game);
     let spit = Action::ActivateAbility {
         object: Driver::object(&game, 2),
-        ability: 0,
+        ability: ActivatedAbilityIdentity::Printed { index: 0 },
     };
     Driver::action(&mut game, spit);
     Driver::pick_object(&mut game, bear);
@@ -989,7 +989,7 @@ fn lane1_defender_set_drives_life_loss_and_damage() {
         &mut game,
         Action::ActivateAbility {
             object: pile,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut game, &[4, 5, 6]);
@@ -999,7 +999,7 @@ fn lane1_defender_set_drives_life_loss_and_damage() {
         &mut game,
         Action::ActivateAbility {
             object: sentinel,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     let decision = Driver::request(&mut game, 1);

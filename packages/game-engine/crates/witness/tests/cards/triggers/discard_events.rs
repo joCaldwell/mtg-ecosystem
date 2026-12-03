@@ -54,7 +54,7 @@ fn discard_events_cycling_triggers_cycle_observers_once() {
         &mut g,
         Action::ActivateAbility {
             object: cycled,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut g, &[3]);
@@ -170,7 +170,7 @@ fn discard_events_cycled_card_triggers_from_its_graveyard() {
         &mut g,
         Action::ActivateAbility {
             object: vizier,
-            ability,
+            ability: ActivatedAbilityIdentity::Printed { index: ability },
         },
     );
     Driver::pay(&mut g, &[1, 2]);
@@ -272,7 +272,13 @@ fn discard_events_first_cycle_each_turn_triggers_once() {
     assert_eq!(condition.match_if(), Some(&expected));
     for (card, land) in [(1, 3), (2, 4)] {
         let object = Driver::object(&g, card);
-        Driver::action(&mut g, Action::ActivateAbility { object, ability: 0 });
+        Driver::action(
+            &mut g,
+            Action::ActivateAbility {
+                object,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
+            },
+        );
         Driver::pay(&mut g, &[land]);
         checked(&g);
         settle(&mut g);
@@ -331,7 +337,13 @@ fn discard_events_first_cycle_counts_per_player_and_turn() {
     };
     let cycle = |g: &mut Game, card: u32, land: u32| {
         let object = Driver::object(g, card);
-        Driver::action(g, Action::ActivateAbility { object, ability: 0 });
+        Driver::action(
+            g,
+            Action::ActivateAbility {
+                object,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
+            },
+        );
         Driver::pay(g, &[land]);
         settle(g);
     };

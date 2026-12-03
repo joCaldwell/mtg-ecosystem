@@ -318,7 +318,7 @@ fn distinct_damage_publications_trigger_separately() {
         Driver::prepare_damage_activation(
             &mut g,
             source,
-            0,
+            ActivatedAbilityIdentity::Printed { index: 0 },
             DamageRecipient::Player { player: P1 },
         );
         assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);

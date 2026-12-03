@@ -84,7 +84,13 @@ fn bottom(g: &Game, n: usize) -> Vec<CardId> {
 /// `sacrifice` (CR 602.2b, 701.21a).
 fn activate_sacrificing(g: &mut Game, source: u32, lands: &[u32], sacrifice: ObjectId) {
     let object = Driver::object(g, source);
-    Driver::action(g, Action::ActivateAbility { object, ability: 0 });
+    Driver::action(
+        g,
+        Action::ActivateAbility {
+            object,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
     Driver::pay(g, lands);
     let d = Driver::request(g, u64::MAX);
     assert_eq!(d.reason, Reason::SacrificeCost, "{d:?}");
@@ -195,7 +201,7 @@ fn atla_palani_reveals_before_the_leap_that_sacrificed_its_egg() {
         &mut g,
         Action::ActivateAbility {
             object: atla,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut g, &[2, 3]);

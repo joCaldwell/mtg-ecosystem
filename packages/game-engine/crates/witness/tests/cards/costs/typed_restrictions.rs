@@ -41,7 +41,12 @@ fn r7_board(cards: &[&str]) -> Board {
 }
 
 fn offered(g: &Game, object: ObjectId) -> bool {
-    g.validate_activation(PlayerId(0), object, 0).is_ok()
+    g.validate_activation(
+        PlayerId(0),
+        object,
+        ActivatedAbilityIdentity::Printed { index: 0 },
+    )
+    .is_ok()
 }
 
 /// Fixer, Techno Terror: "{T}, Pay 2 life: Draw a card. Activate only if an

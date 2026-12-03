@@ -292,7 +292,7 @@ fn activate_on(g: &mut Game, quantum: u64, target: ObjectId) {
         g,
         Action::ActivateAbility {
             object: Driver::object(g, 0),
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     mtg_witness::equipped::pay_to_priority(

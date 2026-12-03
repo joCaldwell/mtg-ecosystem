@@ -116,7 +116,13 @@ fn zone(g: &Game, card: u32) -> Zone {
 
 fn activate(g: &mut Game, card: u32, ability: u32) {
     let object = Driver::object(g, card);
-    Driver::action(g, Action::ActivateAbility { object, ability });
+    Driver::action(
+        g,
+        Action::ActivateAbility {
+            object,
+            ability: ActivatedAbilityIdentity::Printed { index: ability },
+        },
+    );
 }
 
 /// Blossoming Defense: "Target creature you control gets +2/+2 and gains

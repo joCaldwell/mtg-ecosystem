@@ -129,7 +129,7 @@ fn activate(g: &mut Game, quantum: u64, target: ObjectId) -> StackId {
         g.next_test_decision().select(Candidate::Action {
             action: Action::ActivateAbility {
                 object: source,
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         }),
     );
@@ -290,7 +290,7 @@ fn activated_permanent_tap_union_targets_pay_cost_and_reject_ineligible_objects_
             let selected_answer = g.next_test_decision().select(Candidate::Action {
                 action: Action::ActivateAbility {
                     object: source,
-                    ability: 0,
+                    ability: ActivatedAbilityIdentity::Printed { index: 0 },
                 },
             });
             Driver::answer(&mut g, quantum, selected_answer)
@@ -327,7 +327,7 @@ fn activated_permanent_tap_union_targets_pay_cost_and_reject_ineligible_objects_
             let selected = g.next_test_decision().select(Candidate::Action {
                 action: Action::ActivateAbility {
                     object: source,
-                    ability: 0,
+                    ability: ActivatedAbilityIdentity::Printed { index: 0 },
                 },
             });
             reject(&mut g, &r, PlayerId(0), selected)
@@ -391,7 +391,7 @@ fn paid_creature_source_tap_checks_target_and_pays_before_resolution() {
         let selected_answer = game.next_test_decision().select(Candidate::Action {
             action: Action::ActivateAbility {
                 object: source,
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         });
         Driver::answer(&mut game, WORK, selected_answer)

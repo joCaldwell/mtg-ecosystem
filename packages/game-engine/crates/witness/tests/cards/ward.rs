@@ -269,7 +269,7 @@ fn ward_counters_an_activated_ability_unless_life_is_paid() {
             &mut g,
             Action::ActivateAbility {
                 object: icy,
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         );
         pick(&mut g, Candidate::Object { object: shieldmage });
@@ -324,7 +324,7 @@ fn ward_life_payment_is_unpayable_with_too_little_life() {
         &mut g,
         Action::ActivateAbility {
             object: icy,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     pick(&mut g, Candidate::Object { object: shieldmage });

@@ -1134,7 +1134,7 @@ fn activation_only_mana_keeps_a_payable_activation_in_the_environment_mask() {
         .index(&Candidate::Action {
             action: Action::ActivateAbility {
                 object: game.handle_for(PlayerId(0), drake).unwrap(),
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         })
         .unwrap() as usize;
