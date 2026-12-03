@@ -138,13 +138,19 @@ def test_module_errors(root):
 
 
 SKIPS_DOCTESTS = re.compile(r'^#!\[cfg\(not\(doctest\)\)\]$', re.M)
-DOC_FENCE = re.compile(r'^\s*(?://[/!]|#!?\[doc\s*=).*```', re.M)
+# A ``` or ~~~ fence on a line doc comment or `#[doc = ...]` line, a fence
+# inside a `/** */` or `/*! */` block doc comment, or a doc included from a file.
+DOC_FENCE = re.compile(
+    r'^[ \t]*(?://[/!]|#!?\[doc\s*=)[^\n]*(?:```|~~~)'
+    r'|/\*[*!](?:(?!\*/).)*?(?:```|~~~)'
+    r'|#!?\[doc\s*=\s*include_str!', re.M | re.S)
 
 
 def doctest_errors(root):
     """A crate whose root is `#![cfg(not(doctest))]` is empty to rustdoc's
     doctest collection (only mtg-core keeps doctests), so an example added
-    there would silently never run; reject its doc-comment code fences."""
+    there would silently never run; reject its doc code fences and included
+    docs. Indented (unfenced) doc code blocks are not detected."""
     errors = []
     for member in tomllib.loads((root / 'Cargo.toml').read_text())['workspace']['members']:
         src = root / member / 'src'
