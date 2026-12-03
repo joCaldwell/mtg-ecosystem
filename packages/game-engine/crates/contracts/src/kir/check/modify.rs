@@ -264,6 +264,23 @@ impl Walk<'_, '_> {
                 )?;
                 Ok(Tiers::EXECUTES)
             }
+            // CR 611.2c, 608.2c: "they" is the set an earlier continuous
+            // step of this sequence captured, every member a battlefield
+            // incarnation. The reference walk proves the step dominates.
+            SetExpr::Pool {
+                pool:
+                    Ref::StepResult {
+                        step,
+                        role: StepRole::Objects,
+                    },
+            } if self
+                .steps
+                .get(*step as usize)
+                .and_then(Option::as_ref)
+                .is_some_and(|p| p.signature.verb == EvaluatedVerb::Continuous) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             _ => unaudited("keyword grant targets"),
         }
     }
