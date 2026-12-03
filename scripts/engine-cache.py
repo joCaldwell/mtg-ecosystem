@@ -248,7 +248,12 @@ def has_directory(descriptor, *parts):
 
 
 def eviction_stages(target):
-    """Relative candidate paths in eviction order, from the pinned target."""
+    """Relative candidate paths in eviction order, from the pinned target.
+
+    Profiles the gate does not use (a release build from compile-oracle.sh or
+    play-deck.sh) go first: an active debug target fills most of the budget, and
+    evicting its incremental state while a release build stayed would repeat at
+    every admission until that build aged out."""
     profiles = [name for name, is_directory in entries(target) if is_directory]
     nested = []
     for profile in profiles:
@@ -260,9 +265,10 @@ def eviction_stages(target):
             os.close(child)
     incremental = [(*path, 'incremental') for path in [(name,) for name in profiles] + nested
                    if has_directory(target, *path, 'incremental')]
-    stale = [(name,) for name in profiles if name != GATE_PROFILE]
+    # gate-stamps/ (check-engine-fast-gate.ts) is a few kilobytes that spare gate phases.
+    stale = [(name,) for name in profiles if name not in (GATE_PROFILE, 'gate-stamps')]
     everything = [(name,) for name, _ in entries(target) if name != 'CACHEDIR.TAG']
-    return [('incremental', incremental), ('non-gate-profiles', stale), ('target-reset', everything)]
+    return [('non-gate-profiles', stale), ('incremental', incremental), ('target-reset', everything)]
 
 
 def open_relative(target, path):

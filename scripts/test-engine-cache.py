@@ -123,6 +123,8 @@ class CacheTests(unittest.TestCase):
         (target / 'x86_64-unknown-linux-gnu/release/deps').mkdir(parents=True)
         (target / 'x86_64-unknown-linux-gnu/release/incremental').mkdir()
         (target / 'CACHEDIR.TAG').write_text('Signature: 8a477f597d28d172789f06886806bc55\n')
+        (target / 'gate-stamps').mkdir()
+        (target / 'gate-stamps/format.json').write_text('{}')
         evidence = repo / 'generated/receipt.json'
         evidence.parent.mkdir(parents=True)
         evidence.write_text('keep')
@@ -135,22 +137,22 @@ class CacheTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo, target, evidence, env = self.cargo_target(tmp)
             total = storage.usage(target)
+            # Profiles the gate does not use go first; the gate's incremental state stays.
+            env['ENGINE_CACHE_MAX_GIB'] = str((total - storage.usage(target / 'release') // 2) / cache.GIB)
+            report = cache.check(repo, env)
+            self.assertEqual([], report['errors'])
+            self.assertEqual({'non-gate-profiles'}, {row['stage'] for row in report['evicted']})
+            self.assertFalse((target / 'release').exists())
+            self.assertFalse((target / 'x86_64-unknown-linux-gnu').exists())
+            self.assertTrue((target / 'debug/incremental/mtg_core-1/s.bin').exists())
+            self.assertTrue((target / 'gate-stamps/format.json').exists())
+            # Next, incremental state; executables stay.
             incremental = storage.usage(target / 'debug/incremental')
-            # Dropping incremental state alone fits: executables stay.
-            env['ENGINE_CACHE_MAX_GIB'] = str((total - incremental // 2) / cache.GIB)
+            env['ENGINE_CACHE_MAX_GIB'] = str((storage.usage(target) - incremental // 2) / cache.GIB)
             report = cache.check(repo, env)
             self.assertEqual([], report['errors'])
             self.assertEqual({'incremental'}, {row['stage'] for row in report['evicted']})
             self.assertFalse((target / 'debug/incremental').exists())
-            self.assertFalse((target / 'x86_64-unknown-linux-gnu/release/incremental').exists())
-            self.assertTrue((target / 'debug/deps/mtg-sim').exists())
-            self.assertTrue((target / 'release/mtg-sim').exists())
-            # Next, profiles the gate does not use; the gate profile survives.
-            env['ENGINE_CACHE_MAX_GIB'] = str((storage.usage(target / 'debug') + 16384) / cache.GIB)
-            report = cache.check(repo, env)
-            self.assertEqual([], report['errors'])
-            self.assertIn('non-gate-profiles', {row['stage'] for row in report['evicted']})
-            self.assertFalse((target / 'release').exists())
             self.assertTrue((target / 'debug/deps/mtg-sim').exists())
             # Finally the whole target resets; the cache tag and siblings remain.
             env['ENGINE_CACHE_MAX_GIB'] = '0'

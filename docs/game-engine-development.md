@@ -244,8 +244,8 @@ python3 packages/game-engine/rl/poolb.py "$cache/mtgjson" RECORDS BLOCKERS OUT "
 Every Cargo route, bare `cargo` included, builds in the worktree's
 `target/engine` ([.cargo/config.toml](../.cargo/config.toml)), which
 [engine-cache.py](../scripts/engine-cache.py) owns. `status|list|check` report
-and bound it: over `ENGINE_CACHE_MAX_GIB` (8), `check` evicts incremental state,
-then other profiles, then the target. `engine:dev` and `check:engine*` run
+and bound it: over `ENGINE_CACHE_MAX_GIB` (8), `check` evicts profiles other than
+the gate's `debug`, then incremental state, then the target. `engine:dev` and `check:engine*` run
 `prune` after Cargo. The
 regenerated `mtg-oracle-ast` crate keeps no incremental state, which little
 reuses. Prune and idle
