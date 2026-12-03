@@ -2009,28 +2009,6 @@ export type CostTerm2 =
       term: "loyalty";
     };
 /**
- * CR 603.7: when a delayed triggered ability triggers.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "DelayedEvent".
- */
-export type DelayedEvent =
-  | {
-      at: "next_end_step";
-    }
-  | {
-      at: "next_turn_upkeep";
-    }
-  | {
-      at: "next_upkeep";
-      of: PlayerExpr;
-    }
-  | {
-      at: "event";
-      event: TriggerCondition;
-      until: Until;
-    };
-/**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "ReflexiveWhen".
  */
@@ -3109,6 +3087,16 @@ export interface ManaRequirement {
   colored: Color[];
   generic: Amount;
   hybrid_mana?: ColorHybridSymbol[];
+}
+/**
+ * CR 603.7b, 603.7c: a one-shot watch of an ordinary event pattern.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "DelayedEvent".
+ */
+export interface DelayedEvent {
+  next_turn_only?: boolean;
+  pattern: EventPattern;
 }
 /**
  * CR 702.33a/e: one source-bound optional fixed mana declaration. The

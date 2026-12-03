@@ -1040,8 +1040,7 @@ fn validate_trigger_branch(
                 && turn.number <= txn.state.rules.turn.number
                 && owner.0 < 4
                 && active.is_none_or(|p| p == *owner)
-                && matches!(pattern, EventPattern::StepBegins { step, active: player }
-                        if step_matches(*step, turn) && player_in(player, *active, controller))
+                && step_pattern_holds(pattern, witness, controller)
                 && death_controller.is_none()
         }
         TriggerEventWitness::TokenEntered { object } => {

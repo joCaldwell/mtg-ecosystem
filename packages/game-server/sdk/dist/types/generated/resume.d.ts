@@ -2556,59 +2556,6 @@ export type CostTerm2 =
       term: "loyalty";
     };
 /**
- * CR 603.7: when a delayed triggered ability triggers.
- *
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "DelayedEvent".
- */
-export type DelayedEvent =
-  | {
-      at: "next_end_step";
-    }
-  | {
-      at: "next_turn_upkeep";
-    }
-  | {
-      at: "next_upkeep";
-      of: PlayerExpr;
-    }
-  | {
-      at: "event";
-      event: TriggerCondition;
-      until: Until;
-    };
-/**
- * CR 603.2: an ordinary triggered ability's event, and the intervening
- * "if" it checks when the event occurs and again as it resolves (CR 603.4).
- * [`kir::check_event`] admits the pattern and [`kir::check_cond`] at the
- * trigger site the condition.
- *
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "TriggerCondition".
- */
-export type TriggerCondition = {
-  event: {
-    intervening_if?: Cond | null;
-    /**
-     * CR 603.2: a condition of the triggering occurrence itself, read
-     * once as the event occurs: a turn ordinal, or a printed "while"
-     * ([`kir::check_trigger_gate`]). Never beside `intervening_if`.
-     */
-    match_if?: Cond | null;
-    /**
-     * "This ability triggers only once each turn": each incarnation of
-     * the source triggers this ability at most once per turn (CR 400.7).
-     */
-    once_each_turn?: boolean;
-    pattern: EventPattern;
-    /**
-     * "[Event] during your turn": the event occurs while the ability's
-     * controller is the active player (CR 102.1, 500.1).
-     */
-    your_turn?: boolean;
-  };
-};
-/**
  * One event an ordinary triggered ability triggers on (CR 603.2).
  *
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -2890,6 +2837,37 @@ export type ModeCost =
  */
 export type ActivationWindow =
   ("your_turn" | "your_upkeep" | "your_turn_before_attackers") | "combat" | "end_of_combat" | "not_your_turn";
+/**
+ * CR 603.2: an ordinary triggered ability's event, and the intervening
+ * "if" it checks when the event occurs and again as it resolves (CR 603.4).
+ * [`kir::check_event`] admits the pattern and [`kir::check_cond`] at the
+ * trigger site the condition.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "TriggerCondition".
+ */
+export type TriggerCondition = {
+  event: {
+    intervening_if?: Cond | null;
+    /**
+     * CR 603.2: a condition of the triggering occurrence itself, read
+     * once as the event occurs: a turn ordinal, or a printed "while"
+     * ([`kir::check_trigger_gate`]). Never beside `intervening_if`.
+     */
+    match_if?: Cond | null;
+    /**
+     * "This ability triggers only once each turn": each incarnation of
+     * the source triggers this ability at most once per turn (CR 400.7).
+     */
+    once_each_turn?: boolean;
+    pattern: EventPattern;
+    /**
+     * "[Event] during your turn": the event occurs while the ability's
+     * controller is the active player (CR 102.1, 500.1).
+     */
+    your_turn?: boolean;
+  };
+};
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "CreatureRestriction".
@@ -3634,6 +3612,16 @@ export interface ManaRequirement {
   colored: Color[];
   generic: Amount;
   hybrid_mana?: ColorHybridSymbol[];
+}
+/**
+ * CR 603.7b, 603.7c: a one-shot watch of an ordinary event pattern.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "DelayedEvent".
+ */
+export interface DelayedEvent {
+  next_turn_only?: boolean;
+  pattern: EventPattern;
 }
 /**
  * CR 508.1b, 508.3a–e: the player or planeswalker that was actually

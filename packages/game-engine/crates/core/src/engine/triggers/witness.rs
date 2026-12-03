@@ -258,13 +258,7 @@ fn collect_trigger_witness_staged(
                         matches!(&witness, TriggerEventWitness::CardDrawn { player: drawing, .. }
                             if player_in(player, Some(*drawing), you))
                     }
-                    EventPattern::StepBegins {
-                        step,
-                        active: player,
-                    } => {
-                        matches!(&witness, TriggerEventWitness::StepBegan { turn, active, .. }
-                            if step_matches(*step, turn) && player_in(player, *active, you))
-                    }
+                    EventPattern::StepBegins { .. } => step_pattern_holds(pattern, &witness, you),
                     EventPattern::DealsDamage { .. } => {
                         matches!(&witness, TriggerEventWitness::DamageDealt { kind, damage, .. }
                         if grouping::damage_holds(

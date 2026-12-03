@@ -1,7 +1,6 @@
 //! One-shot triggered abilities owned by a resolving invocation.
 //!
-//! Step watchers cover the next end step, next turn's upkeep and a
-//! controller's upkeep.
+//! Step watchers consume committed step-beginning occurrences.
 //! Reflexive watchers fire on the invocation's actual payment or move. A permanent
 //! spell's paid alternative cost can register a step watcher against the
 //! battlefield incarnation produced by resolution.
@@ -11,7 +10,7 @@
 use super::tokens::{TokenOrigin, TokenTemplate};
 use super::*;
 use history_query::{ExilingInstruction, HistoryFact, HistoryId};
-use mtg_contracts::kir::{DelayedEvent, Node};
+use mtg_contracts::kir::{DelayedEvent, EventPattern, Node, PlayerExpr};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -86,24 +85,12 @@ pub struct ResolutionTrigger {
     first_batch: u64,
     turn: u64,
     step: TurnStep,
+    turn_owner: PlayerId,
+    controller_upkeeps: u64,
     source_facts: ObjectBefore,
     capture: Option<Capture>,
     firing: Option<Firing>,
     retired: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StepStamp {
-    batch: u64,
-    turn: u64,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ResolutionTriggerClock {
-    end: Option<StepStamp>,
-    upkeep: [Option<StepStamp>; 4],
 }
 
 impl CreatorProgram {
@@ -168,20 +155,47 @@ impl CreatorProgram {
 }
 
 impl ResolutionTrigger {
-    fn due(&self, event: &DelayedEvent, step: TurnStep, owner: PlayerId, turn: u64) -> bool {
-        match event {
-            DelayedEvent::NextEndStep => {
-                let offset = u64::from(matches!(self.step, TurnStep::End | TurnStep::Cleanup));
-                step == TurnStep::End && self.turn.checked_add(offset) == Some(turn)
-            }
-            DelayedEvent::NextTurnUpkeep => {
-                step == TurnStep::Upkeep && self.turn.checked_add(1) == Some(turn)
-            }
-            DelayedEvent::NextUpkeep { .. } => {
-                step == TurnStep::Upkeep && turn > self.turn && owner == self.controller
-            }
-            _ => false,
+    fn observes_step(
+        &self,
+        event: &DelayedEvent,
+        occurrence: &OccurrenceId,
+        witness: &TriggerEventWitness,
+    ) -> bool {
+        let TriggerEventWitness::StepBegan { turn, .. } = witness else {
+            return false;
+        };
+        occurrence.batch >= self.first_batch
+            && (turn.number, turn.step) > (self.turn, self.step)
+            && (!event.next_turn_only || self.turn.checked_add(1) == Some(turn.number))
+            && triggers::step_pattern_holds(&event.pattern, witness, self.controller)
+    }
+
+    /// CR 503.1a, 511.2, 513.2, 603.7b. The checked steps occur in order
+    /// once per supported turn. A controller's committed upkeep count
+    /// distinguishes that player's turns even as the seating changes.
+    fn step_watch_reached(&self, event: &DelayedEvent, rules: &RulesState) -> Result<bool, String> {
+        let EventPattern::StepBegins { step, active } = &event.pattern else {
+            return Err("unsupported delayed trigger event".into());
+        };
+        let step = triggers::beginning_step(*step);
+        let still_ahead = self.step < step && !event.next_turn_only;
+        if *active == PlayerExpr::EachPlayer {
+            let turn = self.turn.checked_add(u64::from(!still_ahead));
+            return Ok(
+                turn.is_some_and(|turn| (rules.turn.number, rules.turn.step) >= (turn, step))
+            );
         }
+        let in_controller_turn = self.turn_owner == self.controller && still_ahead;
+        // If the watch was registered before its controller's upkeep, the
+        // counter has not yet advanced for even that same turn.
+        let increment = !in_controller_turn || self.step < TurnStep::Upkeep;
+        let first_upkeep = self.controller_upkeeps.checked_add(u64::from(increment));
+        let upkeeps = rules.players[usize::from(self.controller.0)].upkeeps;
+        Ok(first_upkeep.is_some_and(|first| {
+            upkeeps > first
+                || (upkeeps == first
+                    && (rules.turn_owner != self.controller || rules.turn.step >= step))
+        }))
     }
 
     pub(super) fn refresh_source(&mut self, facts: &ObjectBefore) {
@@ -468,6 +482,8 @@ fn register_resolution_trigger(
         first_batch: txn.state.rules.next_batch_id,
         turn: txn.state.rules.turn.number,
         step: txn.state.rules.turn.step,
+        turn_owner: txn.state.rules.turn_owner,
+        controller_upkeeps: txn.state.rules.players[usize::from(entry.controller.0)].upkeeps,
         source_facts,
         capture,
         firing: None,
@@ -517,6 +533,8 @@ fn register_permanent_completion(
         first_batch: txn.state.rules.next_batch_id,
         turn: txn.state.rules.turn.number,
         step: txn.state.rules.turn.step,
+        turn_owner: txn.state.rules.turn_owner,
+        controller_upkeeps: txn.state.rules.players[usize::from(controller.0)].upkeeps,
         capture: Some(Capture::Moved {
             target: source_facts.object,
             actual: movement,
@@ -892,19 +910,8 @@ fn collect_resolution_step(
     event: &OccurrenceId,
     witness: &TriggerEventWitness,
 ) -> Result<(), String> {
-    let TriggerEventWitness::StepBegan { turn, owner, .. } = witness else {
+    if !matches!(witness, TriggerEventWitness::StepBegan { .. }) {
         return Ok(());
-    };
-    let stamp = Some(StepStamp {
-        batch: event.batch,
-        turn: turn.number,
-    });
-    match turn.step {
-        TurnStep::End => txn.rules_mut().resolution_trigger_clock.end = stamp,
-        TurnStep::Upkeep => {
-            txn.rules_mut().resolution_trigger_clock.upkeep[owner.0 as usize] = stamp
-        }
-        _ => return Ok(()),
     }
     let mut ready = Vec::new();
     let unreserved = txn.remaining_stack_slots();
@@ -913,7 +920,7 @@ fn collect_resolution_step(
             continue;
         }
         if let Node::Delayed { event: pattern, .. } = txn.resolution_trigger_node(row)?
-            && row.due(pattern, turn.step, *owner, turn.number)
+            && row.observes_step(pattern, event, witness)
         {
             if ready.len() == unreserved {
                 return txn.preflight_trigger_emission(ready.len() + 1);
@@ -1205,21 +1212,18 @@ fn validate_resolution_trigger_invocation(
 }
 fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
     let rules = &txn.state.rules;
-    let clock = &rules.resolution_trigger_clock;
     let seated = |player| rules.original_seating.contains(&player);
-    for stamp in clock.end.iter().chain(clock.upkeep.iter().flatten()) {
-        if stamp.batch >= rules.next_batch_id || stamp.turn > rules.turn.number {
-            return Err("resolution trigger step clock invariant".into());
-        }
-    }
     let in_flight = txn.resolution_triggers_in_flight();
     let mut consumed_ids = BTreeSet::new();
     for (&creator, row) in &rules.resolution_triggers {
         if creator.0 >= rules.next_stack_id
                 || row.first_batch > rules.next_batch_id
                 || row.turn == 0
-                || row.turn > rules.turn.number
+                || (row.turn, row.step) > (rules.turn.number, rules.turn.step)
+                || !seated(row.turn_owner)
+                || (row.turn == rules.turn.number && row.turn_owner != rules.turn_owner)
                 || !seated(row.controller)
+                || row.controller_upkeeps > rules.players[usize::from(row.controller.0)].upkeeps
                 || row.source != row.source_facts.object
                 || rules.objects.get(&row.source.card).is_some_and(|object| {
                     object.id.incarnation < row.source.incarnation
@@ -1292,22 +1296,21 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 } else if matches!(row.capture, Some(Capture::Exiled { .. })) {
                     return Err("resolution trigger has no exiling instruction".into());
                 } else if let Some(Capture::Created { created }) = &row.capture {
-                    let holds = *event == DelayedEvent::NextEndStep
-                        && capture_from
-                            .zip(producer.and_then(|(instruction, _)| instruction.token_recipe()))
-                            .is_some_and(|(instruction, recipe)| {
-                                created_members_match(
-                                    txn,
-                                    TokenOrigin {
-                                        stack_id: creator,
-                                        instruction,
-                                    },
-                                    row.source,
-                                    row.controller,
-                                    recipe,
-                                    created,
-                                )
-                            });
+                    let holds = capture_from
+                        .zip(producer.and_then(|(instruction, _)| instruction.token_recipe()))
+                        .is_some_and(|(instruction, recipe)| {
+                            created_members_match(
+                                txn,
+                                TokenOrigin {
+                                    stack_id: creator,
+                                    instruction,
+                                },
+                                row.source,
+                                row.controller,
+                                recipe,
+                                created,
+                            )
+                        });
                     if !holds {
                         return Err("resolution trigger created capture invariant".into());
                     }
@@ -1318,20 +1321,17 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 {
                     let capture_target = *target;
                     let landed = Zone::Battlefield;
-                    let bound = match event {
-                        DelayedEvent::NextEndStep if from_completion => {
-                            movement.from == Zone::Stack && capture_target == row.source
-                        }
-                        DelayedEvent::NextEndStep if capture_from.is_some() => {
-                            movement.from
+                    let bound = if from_completion {
+                        movement.from == Zone::Stack && capture_target == row.source
+                    } else {
+                        capture_from.is_some()
+                            && movement.from
                                 == (Zone::Graveyard {
                                     owner: row.controller,
                                 })
-                                && capture_target == row.source
-                                && row.source_facts.owner == row.controller
-                                && producer.is_some_and(|(i, _)| i.token_recipe().is_none())
-                        }
-                        _ => false,
+                            && capture_target == row.source
+                            && row.source_facts.owner == row.controller
+                            && producer.is_some_and(|(i, _)| i.token_recipe().is_none())
                     };
                     if !bound
                         || movement.previous != capture_target
@@ -1356,19 +1356,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 } else if from_completion || capture_from.is_some() {
                     return Err("resolution trigger lacks captured movement".into());
                 }
-                let after = |stamp: &StepStamp| stamp.batch >= row.first_batch;
-                let due = match event {
-                    DelayedEvent::NextEndStep => clock.end.as_ref().is_some_and(after),
-                    DelayedEvent::NextTurnUpkeep => clock
-                        .upkeep
-                        .iter()
-                        .flatten()
-                        .any(|stamp| after(stamp) && stamp.turn > row.turn),
-                    DelayedEvent::NextUpkeep { .. } => clock.upkeep[row.controller.0 as usize]
-                        .as_ref()
-                        .is_some_and(after),
-                    _ => return Err("unsupported delayed trigger event".into()),
-                };
+                let reached = row.step_watch_reached(event, rules)?;
                 if let Some(firing) = &row.firing {
                     let (
                         TriggerOccurrenceId::Batch(event_id),
@@ -1381,26 +1369,21 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     else {
                         return Err("invalid delayed trigger occurrence".into());
                     };
-                    let last = match turn.step {
-                        TurnStep::End => clock.end,
-                        TurnStep::Upkeep if seated(*owner) => clock.upkeep[owner.0 as usize],
-                        _ => None,
-                    };
-                    if !due
+                    // Replay proves the occurrence was actually committed.
+                    // Check that this witness fits the registration and the
+                    // turn progress recorded in the restored state.
+                    if !reached
                         || !seated(*owner)
                         || active.is_some_and(|p| p != *owner)
-                        || event_id.batch < row.first_batch
-                        || turn.number < row.turn
-                        || !row.due(event, turn.step, *owner, turn.number)
-                        || last.is_none_or(|stamp| {
-                            stamp.batch < event_id.batch
-                                || stamp.turn < turn.number
-                                || ((stamp.turn == turn.number) != (stamp.batch == event_id.batch))
-                        })
+                        || (turn.number == row.turn && *owner != row.turn_owner)
+                        || (turn.number == rules.turn.number && *owner != rules.turn_owner)
+                        || (turn.number, turn.step) > (rules.turn.number, rules.turn.step)
+                        || event_id.batch >= rules.next_batch_id
+                        || !row.observes_step(event, event_id, &firing.witness)
                     {
                         return Err("delayed trigger step evidence invariant".into());
                     }
-                } else if due && !row.retired {
+                } else if reached && !row.retired {
                     return Err("delayed trigger already passed its matching step".into());
                 }
             }

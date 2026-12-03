@@ -176,7 +176,7 @@ test('stream validates consolidated event patterns in a granted mana rider', () 
     [{ ...pair, event: 'blocked_by_creature' }, false],
   ]) {
     ability.riders = [{
-      delayed: { event: { at: 'event', event: { event: { pattern } }, until: 'end_of_turn' }, program },
+      delayed: { event: { pattern }, program },
     }];
     assert.equal(emitted.streamValidator(sample), valid, JSON.stringify(emitted.streamValidator.errors));
     parity('stream', [sample]);
