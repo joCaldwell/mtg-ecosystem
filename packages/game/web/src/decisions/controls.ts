@@ -114,6 +114,8 @@ function candidateFallback(c: Candidate): string {
     case 'creature_type':
     case 'card_type':
       return c.kind;
+    case 'instruction':
+      return `Option ${c.index + 1}`;
     case 'mana_bundle':
       return c.symbols.join(' ');
     // Core renders one label per selected mode bit (CR 700.2).

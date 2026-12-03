@@ -252,6 +252,12 @@ fn node_at<'txn>(txn: &'txn RulesTxn, task: &Task) -> Result<(&'txn Node, u32), 
                 1 => otherwise.as_deref(),
                 _ => None,
             },
+            // CR 608.2d: option `i` of an instruction choice is at
+            // `i + 1`; its (empty) body keeps index 0.
+            Node::Choose {
+                domain: ChoiceDomain::Instructions { options },
+                ..
+            } if index > 0 => options.get(index as usize - 1),
             Node::ForEach { body, .. }
             | Node::Choose { body, .. }
             | Node::RevealTop { body, .. }
@@ -610,28 +616,40 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
         ));
     }
     if matches!(task.stage, Stage::Ask(AskKind::Value { .. })) {
-        let (
-            Node::Choose {
-                domain: ChoiceDomain::Value { kind },
-                ..
-            },
-            _,
-        ) = txn.node_at(task)?
-        else {
+        let (Node::Choose { domain, .. }, _) = txn.node_at(task)? else {
             return Err("missing value choice node".into());
         };
-        let candidates = match kind {
-            ValueDomain::CreatureType => CreatureType::all()
-                .map(|kind| Candidate::CreatureType { kind })
-                .collect(),
-            ValueDomain::CardType { among } => among
-                .iter()
-                .map(|&kind| Candidate::CardType { kind })
-                .collect(),
+        let (kind, candidates) = match domain {
+            ChoiceDomain::Value {
+                kind: ValueDomain::CreatureType,
+            } => (
+                ValueKind::CreatureType,
+                CreatureType::all()
+                    .map(|kind| Candidate::CreatureType { kind })
+                    .collect(),
+            ),
+            ChoiceDomain::Value {
+                kind: ValueDomain::CardType { among },
+            } => (
+                ValueKind::CardType,
+                among
+                    .iter()
+                    .map(|&kind| Candidate::CardType { kind })
+                    .collect(),
+            ),
+            // CR 608.2d: only the options possible now are offered.
+            ChoiceDomain::Instructions { options } => (
+                ValueKind::Instruction,
+                txn.possible_options(task, options)?
+                    .into_iter()
+                    .map(|index| Candidate::Instruction { index })
+                    .collect(),
+            ),
+            ChoiceDomain::Objects { .. } => return Err("missing value choice node".into()),
         };
         return Ok(Some(txn.pick(
             player,
-            Reason::ChooseValue { kind: kind.kind() },
+            Reason::ChooseValue { kind },
             candidates,
             1,
             1,
