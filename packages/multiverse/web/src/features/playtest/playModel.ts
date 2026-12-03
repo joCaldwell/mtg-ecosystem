@@ -44,6 +44,11 @@ function faceImage(card: TableCard, face: number): string | null {
   return card.image_normal ?? card.image_small ?? null;
 }
 
+/** What every player sees of a face-down permanent: a 2/2 creature with no
+ * name, text or mana cost (CR 708.2a). */
+export const FACE_DOWN: PlayFace = { name: "Face-down creature", image: null, typeLine: "Creature", stats: "2/2" };
+const FACE_DOWN_STATS = { power: "2", toughness: "2" };
+
 function playFace(card: TableCard, face: number): PlayFace {
   const f = faceOf(card, face);
   const stats = f.power != null && f.toughness != null ? `${f.power}/${f.toughness}` : f.loyalty ?? null;
@@ -98,6 +103,8 @@ export interface ModelOptions {
   /** Recently drawn cards, marked briefly. */
   drawn: readonly string[];
   bottomRequired: number;
+  /** Show the library's top card face up: played revealed, or just revealed. */
+  revealTop?: boolean;
 }
 
 /** Builds the display card for any table object, with its tucked attachments. */
@@ -125,7 +132,8 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     const bottom = f.opening.bottom.indexOf(id);
     if (bottom >= 0) marks.push({ key: "bottom", short: `Bottom ${bottom + 1}`, label: `Bottom, position ${bottom + 1}`, tone: "bad" });
     if (options.drawn.includes(id)) marks.push({ key: "new", short: "New", label: "Just drawn", tone: "good" });
-    const otherIndex = tc.faces.length > 1 ? (obj.face === 0 ? 1 : 0) : null;
+    const down = onField && obj.face_down;
+    const otherIndex = !down && tc.faces.length > 1 ? (obj.face === 0 ? 1 : 0) : null;
     const host = obj.attached_to && zoneOf.get(obj.attached_to) === "battlefield" ? obj.attached_to : null;
     const tucked = onField ? attachments.get(id) ?? [] : [];
     const facts = [
@@ -136,18 +144,22 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       zone !== "battlefield" && zone !== "hand" ? ZONE_LABELS[zone] : null,
     ].filter((x): x is string => !!x);
     const manual = obj.power != null || obj.toughness != null ? `${obj.power ?? "—"}/${obj.toughness ?? "—"}` : null;
+    // A face-down permanent reads as a 2/2 with no name; its real face is the
+    // owner's, shown only in the preview.
+    const stats = down ? liveStats(FACE_DOWN_STATS, obj) ?? "2/2" : onField ? liveStats(faceOf(tc, obj.face), obj) : null;
     return {
       id,
-      face: playFace(tc, obj.face),
+      face: down ? FACE_DOWN : playFace(tc, obj.face),
+      hiddenFace: down ? playFace(tc, obj.face) : null,
       otherFace: otherIndex === null ? null : playFace(tc, otherIndex),
       tapped: onField && obj.tapped,
       token: obj.token,
       counters,
       marks,
       manualStats: manual,
-      liveStats: onField ? liveStats(faceOf(tc, obj.face), obj) : null,
+      liveStats: stats,
       facts,
-      faceDown: obj.face_down,
+      faceDown: down,
       // Identical permanents group; anything attached, a commander, or a card
       // with set power/toughness stays on its own. The key is a structured
       // tuple, so no free-text name can collide with another field.
@@ -179,7 +191,8 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     const ids = f.zones[zone];
     return ids.length ? card(ids[ids.length - 1]) : null;
   };
-  const player = f.player ?? { counters: {}, monarch: false, initiative: false };
+  const player = f.player ?? { counters: {}, monarch: false, initiative: false, top_revealed: false };
+  const dayNight = f.day_night ?? "neither";
   return {
     player: {
       name: "You",
@@ -191,6 +204,9 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       designations: [
         { key: "monarch", short: "Monarch", label: "You are the monarch", icon: "monarch", active: player.monarch },
         { key: "initiative", short: "Initiative", label: "You have the initiative", icon: "initiative", active: player.initiative },
+        // The game's day/night designation (CR 731): at most one is active.
+        { key: "day", short: "Day", label: "It is day", icon: "day", active: dayNight === "day" },
+        { key: "night", short: "Night", label: "It is night", icon: "night", active: dayNight === "night" },
       ],
       // The companion zone stays a destination once the session has a companion.
       zones: (["command", "companion"] as const)
@@ -203,7 +219,9 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       // Graveyard and exile above the library, which sits nearest the hand.
       { id: "graveyard", label: "Graveyard", count: f.zones.graveyard.length, top: top("graveyard") },
       { id: "exile", label: "Exile", count: f.zones.exile.length, top: top("exile") },
-      { id: "library", label: "Library", count: f.zones.library.length, top: null, dragId: options.playing ? f.zones.library[0] ?? null : null },
+      { id: "library", label: "Library", count: f.zones.library.length,
+        top: options.playing && (player.top_revealed || options.revealTop) && f.zones.library.length ? card(f.zones.library[0]) : null,
+        dragId: options.playing ? f.zones.library[0] ?? null : null },
     ],
     stack: options.playing ? { id: "stack", label: "Stack", cards: f.zones.stack.map(card) } : null,
     handReveal: options.playing ? "peek" : "full",

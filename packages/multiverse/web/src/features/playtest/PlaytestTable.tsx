@@ -1,13 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GameSurface, PlayTable, TablePrompt } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { faceOf } from "../../domain/table.ts";
-import { Banner, Button, Dialog, Segmented, TextField, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
+import { Banner, Button, Dialog, Segmented, Tabs, TextField, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
 import { HotkeySheet } from "./HotkeySheet.tsx";
 import { NewGameDialog } from "./NewGameDialog.tsx";
 import { playtestActions, type Destination } from "./playAdapter.ts";
 import { buildModel, cardMaker, type ModelOptions } from "./playModel.ts";
 import { PlaytestHeader } from "./PlaytestHeader.tsx";
+import { PlaytestLog } from "./PlaytestLog.tsx";
 import { PlaytestNotes } from "./PlaytestNotes.tsx";
 import { ProliferateDialog } from "./ProliferateDialog.tsx";
 import { RandomNumberDialog, type Roll } from "./RandomNumberDialog.tsx";
@@ -21,7 +22,7 @@ import styles from "./PlaytestTable.module.css";
 const DRAWN_MARK_MS = 3000;
 const DEFAULT_SETTINGS: TableSettings = { textCards: false, activation: "click" };
 type Build = (latest: PlaytestView) => PlaytestAction | null;
-type Dialogs = "restart" | "token" | "draw" | "roll" | "proliferate" | "hotkeys" | null;
+type Dialogs = "restart" | "token" | "draw" | "mill" | "roll" | "proliferate" | "hotkeys" | null;
 
 function decodeSettings(raw: string | null): TableSettings {
   try {
@@ -44,7 +45,11 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     [drawCount, setDrawCount] = useState("3"),
     [notes, setNotes] = useState(false),
     [alternate, setAlternate] = useState(false),
-    [drawn, setDrawn] = useState<string[]>([]);
+    [drawn, setDrawn] = useState<string[]>([]),
+    [viewerKind, setViewerKind] = useState<"top" | "all">("top"),
+    [drawerTab, setDrawerTab] = useState<"notes" | "log">("notes"),
+    // A one-off reveal shows the top card until the table next changes.
+    [revealedStep, setRevealedStep] = useState<number | null>(null);
   const [settings, setSettings] = useLocalStorage("playtest.table", decodeSettings, (x) => JSON.stringify(x));
   const hovered = useRef<string | null>(null);
   const { toast, dismiss } = useToast();
@@ -65,6 +70,12 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     const next = await c.act(action);
     if (!next) return;
     const after = next.session.frame;
+    if (action.type === "reveal" && after.step !== before.step) {
+      const top = after.objects[after.zones.library[0]!]!;
+      setRevealedStep(after.step);
+      toast(`Revealed ${faceOf(next.session.cards[top.oracle_id], top.face).name}.`);
+      return;
+    }
     if (action.type === "draw") {
       const ids = after.zones.hand.filter((id) => !before.zones.hand.includes(id));
       if (!ids.length) return;
@@ -119,11 +130,17 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const selectedIds = c.ui.selected.filter((id) => !!f.objects[id]);
   const selected = useMemo(() => new Set(selectedIds), [selectedIds.join(" ")]); // eslint-disable-line react-hooks/exhaustive-deps
   const pinned = c.ui.pinned && f.objects[c.ui.pinned] ? c.ui.pinned : null;
-  const options: ModelOptions = { playing, drawn, bottomRequired: v.computed.bottom_required };
-  const model = useMemo(() => buildModel(v, options), [v, playing, drawn]); // eslint-disable-line react-hooks/exhaustive-deps
-  const card = useMemo(() => cardMaker(v, options), [v, playing, drawn]); // eslint-disable-line react-hooks/exhaustive-deps
-  const openViewer = (zone: Zone) => c.editUi({ viewer: c.ui.viewer === zone ? null : zone });
-  const play = playtestActions(v, act, openViewer);
+  const revealTop = revealedStep === f.step;
+  const options: ModelOptions = { playing, drawn, bottomRequired: v.computed.bottom_required, revealTop };
+  const model = useMemo(() => buildModel(v, options), [v, playing, drawn, revealTop]); // eslint-disable-line react-hooks/exhaustive-deps
+  const card = useMemo(() => cardMaker(v, options), [v, playing, drawn, revealTop]); // eslint-disable-line react-hooks/exhaustive-deps
+  const openViewer = (zone: Zone, search = false) => {
+    const kind = search ? "all" : "top";
+    const same = c.ui.viewer === zone && (zone !== "library" || viewerKind === kind);
+    setViewerKind(kind);
+    c.editUi({ viewer: same ? null : zone });
+  };
+  const play = playtestActions(v, act, { openViewer, askCount: (kind) => setDialog(kind) });
 
   const setSelection = (ids: Iterable<string>) => {
     const list = [...ids];
@@ -144,6 +161,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   useHotkeys({
     t: onTargets(play.toggleTap),
     f: onTargets(play.flip),
+    "shift+f": onTargets(play.faceDown),
     h: moveKey("hand"),
     b: moveKey("battlefield"),
     g: moveKey("graveyard"),
@@ -157,6 +175,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     "-": onTargets((ids) => play.stepCounter(ids, -1)),
     d: () => playing && act({ type: "draw", count: 1 }),
     "shift+d": () => playing && setDialog("draw"),
+    m: () => playing && act({ type: "mill", count: 1 }),
+    "shift+m": () => playing && setDialog("mill"),
+    s: () => playing && openViewer("library"),
     n: () => playing && act({ type: "next-turn" }),
     u: () => playing && act({ type: "untap-all" }),
     "mod+s": (e) => {
@@ -194,6 +215,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   );
 
   const viewer = c.ui.viewer;
+  const closeViewer = useCallback(() => c.editUi({ viewer: null }), [c.editUi]) // eslint-disable-line react-hooks/exhaustive-deps;
+  const counting = dialog === "draw" || dialog === "mill" ? dialog : null;
   return (
     <GameSurface className={styles.page}>
       <PlaytestHeader deckId={s.deck_id} title={s.deck_name}
@@ -230,27 +253,36 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           prompt={prompt}
           overlayAnchor={viewer}
           overlay={viewer && (
-            <ZoneViewer key={viewer} zone={viewer} order={f.zones[viewer]} card={card} selected={selectedIds} playing={playing}
+            <ZoneViewer key={`${viewer} ${viewerKind}`} zone={viewer} order={f.zones[viewer]} card={card} selected={selectedIds}
+              playing={playing} initialKind={viewerKind}
               onSelect={setSelection} onMove={(ids, to, index) => play.moveTo(ids, to, undefined, index)}
-              onClose={() => c.editUi({ viewer: null })} />
+              onArrange={(action) => { c.editUi({ viewer: null }); act(action); }}
+              onClose={closeViewer} />
           )}
           drawer={{
             open: notes,
             title: "Notes",
             onClose: () => setNotes(false),
-            content: <PlaytestNotes controller={c} deck={deck} objectId={pinned} onDeckReload={onDeckReload} />,
+            content: <div className={styles.drawerTabs}>
+              <Tabs aria-label="Drawer" value={drawerTab} onChange={(id) => setDrawerTab(id as "notes" | "log")}
+                tabs={[{ id: "notes", label: "Notes" }, { id: "log", label: "Log" }]} />
+              {drawerTab === "log" ? <PlaytestLog view={v} />
+                : <PlaytestNotes controller={c} deck={deck} objectId={pinned} onDeckReload={onDeckReload} />}
+            </div>,
           }}
         />
       </div>
-      {dialog === "draw" && (
-        <Dialog title="Draw cards" onClose={() => setDialog(null)} footer={
+      {counting && (
+        <Dialog title={counting === "draw" ? "Draw cards" : "Mill cards"} onClose={() => setDialog(null)} footer={
           <Button variant="primary"
             disabled={busy || !playing || !Number.isInteger(Number(drawCount)) || Number(drawCount) < 1 || Number(drawCount) > 1000}
-            onClick={() => { act({ type: "draw", count: Number(drawCount) }); setDialog(null); }}>Draw cards</Button>
+            onClick={() => { act({ type: counting, count: Number(drawCount) }); setDialog(null); }}>
+            {counting === "draw" ? "Draw cards" : "Mill cards"}
+          </Button>
         }>
           <label className={styles.drawField}>
             Number of cards
-            <TextField data-autofocus type="number" min={1} max={1000} aria-label="Number of cards to draw"
+            <TextField data-autofocus type="number" min={1} max={1000} aria-label={`Number of cards to ${counting}`}
               value={drawCount} onChange={(e) => setDrawCount(e.target.value)} />
           </label>
         </Dialog>

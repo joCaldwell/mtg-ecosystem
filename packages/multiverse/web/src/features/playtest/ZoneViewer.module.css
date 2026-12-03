@@ -76,6 +76,7 @@
   padding: var(--s-6) 0;
   color: var(--faint);
 }
+.lookEmpty { margin: 0; padding: var(--s-6); color: var(--faint); }
 .footer {
   display: flex;
   flex-wrap: wrap;

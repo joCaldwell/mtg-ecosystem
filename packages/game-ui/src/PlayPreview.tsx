@@ -30,7 +30,9 @@ export function PlayPreview({ card, dock, alternate, textOnly }: {
   alternate: boolean;
   textOnly: boolean;
 }) {
-  const face = alternate && card.otherFace ? card.otherFace : card.face;
+  // A face-down card shows its real face to a viewer allowed to see it.
+  const shown = card.faceDown && card.hiddenFace ? card.hiddenFace : card.face;
+  const face = alternate && card.otherFace ? card.otherFace : shown;
   const counters = card.counters ?? [], marks = card.marks ?? [], attached = attachmentTree(card);
   const stats = card.liveStats ?? card.manualStats;
   return <div className={styles.preview} aria-hidden="true" data-thumbs={dock.thumbs}
@@ -38,7 +40,7 @@ export function PlayPreview({ card, dock, alternate, textOnly }: {
     <div className={styles.frame}>
       <div className={styles.card} data-tapped={card.tapped || undefined}>
         <PlayFaceView face={face} textOnly={textOnly || !face.image} className={styles.face} />
-        {stats && face === card.face && <span className={styles.stats}>{stats}</span>}
+        {stats && face === shown && <span className={styles.stats}>{stats}</span>}
       </div>
       {(counters.length > 0 || marks.length > 0) && <div className={styles.state}>
         {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}

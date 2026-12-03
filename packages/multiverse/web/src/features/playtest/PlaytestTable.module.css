@@ -96,3 +96,11 @@
 .sheet dl > div { display: flex; align-items: baseline; gap: var(--s-4); }
 .sheet dt { flex: 0 0 5.5rem; }
 .sheet dd { margin: 0; color: var(--text-soft); font-size: var(--text-sm); }
+.drawerTabs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-5);
+  height: 100%;
+  min-height: 0;
+}
+.drawerTabs > :last-child { flex: 1; min-height: 0; }

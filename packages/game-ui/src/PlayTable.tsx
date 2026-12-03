@@ -37,7 +37,11 @@ export interface PlayTableProps {
 }
 
 interface Hovered { card: PlayCard; element: HTMLElement }
-interface MenuState { target: PlayMenuTarget; x: number; y: number; element: HTMLElement; beside?: { left: number; right: number } | undefined }
+interface MenuState {
+  target: PlayMenuTarget; x: number; y: number; element: HTMLElement; beside?: { left: number; right: number } | undefined;
+  /** A pile's menu instead of a card's. */
+  pile?: string;
+}
 
 /** The interactive single-seat table: battlefield lanes, hand, piles, player
  * panel, hover preview, card menu and side drawer. The host supplies the
@@ -136,6 +140,9 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
     const box = element.getBoundingClientRect();
     setMenu({ target, x: box.right + 6, y: Math.max(box.top, Math.min(y, box.bottom - 24)), element, beside: { left: box.left - 6, right: box.right + 6 } });
   }, []);
+  const openPileMenu = useCallback((id: string, x: number, y: number, element: HTMLElement) => {
+    setMenu({ target: { id, ids: [], group: [], zone: id }, x, y, element, pile: id });
+  }, []);
   // The panel sits beside the card it edits, whichever control opened it.
   const openCounters = useCallback((id: string, element: HTMLElement, ids: readonly string[] = [id]) => {
     const card = element.hasAttribute('data-play-card') ? element
@@ -144,9 +151,9 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
   }, []);
 
   const context = useMemo<PlayContextValue>(() => ({
-    adapter, settings, selected, select, hover, openMenu, dragging, setDragging, over, setOver, openCounters,
+    adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, setDragging, over, setOver, openCounters,
     counting: counters?.id ?? null, renderText,
-  }), [adapter, settings, selected, select, hover, openMenu, dragging, over, openCounters, counters, renderText]);
+  }), [adapter, settings, selected, select, hover, openMenu, openPileMenu, dragging, over, openCounters, counters, renderText]);
 
   // Size cards from the measured layout box and what is on the table.
   const layout = useRef<HTMLDivElement>(null);
@@ -239,7 +246,9 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
   }, [overlay, overlayAnchor, box, model]);
 
   const live = shown ? cards.get(shown.card.id) ?? shown.card : null;
-  const menuLabel = menu ? menuTitle(menu.target, cards) : '';
+  const menuLabel = menu?.pile ? model.piles.find((pile) => pile.id === menu.pile)?.label ?? menu.pile
+    : menu ? menuTitle(menu.target, cards) : '';
+  const menuItems = menu ? (menu.pile ? adapter.pileMenu?.(menu.pile) ?? [] : adapter.menu(menu.target)) : [];
   const [front = [], ...rest] = model.battlefield;
   const stack = model.stack;
   const counterCard = counters ? cards.get(counters.id) : undefined;
@@ -282,13 +291,13 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
       {live && dock && !dragging && !menu && !counters && <PlayPreview card={live} dock={dock} alternate={alternate}
         textOnly={settings.textCards} />}
       {menu && <PlayMenu key={`${menu.target.id}:${menu.x}:${menu.y}`} label={menuLabel}
-        items={withPanels(adapter.menu(menu.target), () => { pendingCounters.current = menu.target; })}
+        items={withPanels(menuItems, () => { pendingCounters.current = menu.target; })}
         x={menu.x} y={menu.y} beside={menu.beside} returnFocus={menu.element} onClose={(inside) => {
           const target = pendingCounters.current;
           pendingCounters.current = null;
           // The panel opens once the menu has handed focus back to the card.
           if (target) openCounters(target.id, menu.element, target.ids);
-          else if (inside) refocus.current = menu.target.id;
+          else if (inside && !menu.pile) refocus.current = menu.target.id;
           setMenu(null);
         }} />}
       {counters && counterCard && adapter.counterKinds && <PlayCounterPanel key={counters.id}
@@ -452,13 +461,25 @@ function PileView({ pile }: { pile: PlayPile }) {
   const top = pile.top;
   const text = play.settings.textCards || !top?.face.image;
   const empty = pile.count === 0;
+  const hasMenu = (play.adapter.pileMenu?.(pile.id).length ?? 0) > 0;
   return <div ref={drop.ref} className={styles.pile} data-play-pile={pile.id} data-empty={empty || undefined} {...drop.state} {...drop.handlers}>
     <button type="button" className={styles.pileCard} data-play-id={top?.id}
       aria-label={`${pile.label}, ${pile.count} ${pile.count === 1 ? 'card' : 'cards'}${top ? `, top card ${top.face.name}` : ''}. Open`}
       disabled={!play.adapter.openPile}
       draggable={Boolean(pile.dragId)}
       onClick={() => { play.hover(null, null); play.adapter.openPile?.(pile.id); }}
-      onContextMenu={(e) => { e.preventDefault(); play.hover(null, null); play.adapter.openPile?.(pile.id); }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        play.hover(null, null);
+        if (hasMenu) play.openPileMenu(pile.id, e.clientX, e.clientY, e.currentTarget);
+        else play.adapter.openPile?.(pile.id);
+      }}
+      onKeyDown={(e) => {
+        if (!hasMenu || !(e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) return;
+        e.preventDefault();
+        const box = e.currentTarget.getBoundingClientRect();
+        play.openPileMenu(pile.id, box.left + box.width / 2, box.top + box.height / 2, e.currentTarget);
+      }}
       onPointerEnter={(e) => { if (top && e.pointerType !== 'touch') play.hover(top, e.currentTarget); }}
       onPointerLeave={() => { if (top) play.hover(null, null); }}
       onDragStart={(e) => {

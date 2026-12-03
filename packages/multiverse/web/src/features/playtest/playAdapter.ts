@@ -27,7 +27,15 @@ type Frame = PlaytestView["session"]["frame"];
  * flight, so toggles and absolute values read the latest frame. */
 export type LateAction = (latest: PlaytestView) => PlaytestAction | null;
 
-export function playtestActions(view: PlaytestView, act: (action: PlaytestAction | LateAction) => void, openViewer: (zone: Zone) => void) {
+/** Table panels the adapter opens in the host. */
+export interface TableHost {
+  /** Opens a zone's viewer; the library opens on its top cards unless `search`. */
+  openViewer(zone: Zone, search?: boolean): void;
+  /** Asks how many cards to draw or mill. */
+  askCount(kind: "draw" | "mill"): void;
+}
+
+export function playtestActions(view: PlaytestView, act: (action: PlaytestAction | LateAction) => void, host: TableHost) {
   const s = view.session, f = s.frame;
   const later = (build: (frame: Frame, latest: PlaytestView) => PlaytestAction | null) => act((latest) => build(latest.session.frame, latest));
   const playing = f.opening.stage === "playing";
@@ -66,6 +74,14 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         return faces > 1 ? [{ type: "edit" as const, id, face: (obj.face + 1) % faces }] : [];
       });
       return edits.length > 1 ? { type: "batch", actions: edits } : edits[0] ?? null;
+    });
+  }
+  /** Turns battlefield targets face down, or face up when all already are. */
+  function faceDown(ids: readonly string[]) {
+    if (!playing) return;
+    later((lf) => {
+      const field = ids.filter((id) => lf.zones.battlefield.includes(id));
+      return field.length ? { type: "face-down", ids: field, face_down: !field.every((id) => lf.objects[id].face_down) } : null;
     });
   }
   function toggleBottom(id: string) {
@@ -123,7 +139,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     const single = ids.length === 1 ? objs[0] : null;
     const card = single ? s.cards[single.oracle_id] : null;
     const items: PlayMenuItem[] = [];
-    const flipItem = (): PlayMenuItem | null => single && card && card.faces.length > 1
+    const flipItem = (): PlayMenuItem | null => single && card && card.faces.length > 1 && !(single.face_down && zone === "battlefield")
       ? { id: "flip", label: `Turn to ${faceOf(card, (single.face + 1) % card.faces.length).name}`, hint: "F", onSelect: () => flip([single.id]) }
       : null;
     if (!playing) {
@@ -171,6 +187,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     }
     const flipping = flipItem();
     if (flipping) items.push(flipping);
+    if (onField) items.push({ id: "face-down", label: objs.every((o) => o.face_down) ? "Turn face up" : "Turn face down", hint: "Shift+F",
+      onSelect: () => faceDown(ids) });
     if (onField && single) {
       const hosts = f.zones.battlefield.filter((id) => id !== single.id && f.objects[id].attached_to !== single.id);
       const seen = new Map<string, number>();
@@ -188,7 +206,14 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     ] });
     items.push({ id: "move", label: "Move to", separated: true, items: DESTINATIONS
       .filter(({ to }) => reachable(to) && (to === "library" || to === "library-bottom" || zones.size !== 1 || !zones.has(to)))
-      .map(({ to, label, hint }) => ({ id: `move-${to}`, label, hint, onSelect: () => moveTo(ids, to) })) });
+      .map(({ to, label, hint }): PlayMenuItem => ({ id: `move-${to}`, label, hint, onSelect: () => moveTo(ids, to) }))
+      .concat({ id: "move-library-nth", label: "Library, from the top…", input: {
+        placeholder: "Position from the top, such as 3", submitLabel: "Move",
+        onSubmit: (value) => {
+          const n = Number(value);
+          if (Number.isInteger(n) && n >= 1) moveTo(ids, "library", undefined, Math.min(n, 10000) - 1);
+        },
+      } }) });
     if (onField) {
       const rows = new Set(objs.map((o) => o.row));
       items.push({ id: "lane", label: "Lane", items: (Object.keys(ROW_LABELS) as TableRow[])
@@ -258,7 +283,24 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       moveTo(moving, zone, row, zone === "library" ? 0 : index);
     },
     openPile(id) {
-      openViewer(id as Zone);
+      host.openViewer(id as Zone);
+    },
+    pileMenu(id) {
+      if (id !== "library" || !playing) return [];
+      const empty = !f.zones.library.length;
+      return [
+        { id: "draw", label: "Draw", hint: "D", disabled: empty, onSelect: () => act({ type: "draw", count: 1 }) },
+        { id: "draw-several", label: "Draw several…", hint: "Shift+D", disabled: empty, onSelect: () => host.askCount("draw") },
+        { id: "draw-bottom", label: "Draw from the bottom", disabled: empty, onSelect: () => act({ type: "draw", count: 1, bottom: true }) },
+        { id: "mill", label: "Mill one", hint: "M", disabled: empty, separated: true, onSelect: () => act({ type: "mill", count: 1 }) },
+        { id: "mill-several", label: "Mill several…", hint: "Shift+M", disabled: empty, onSelect: () => host.askCount("mill") },
+        { id: "look", label: "Look at the top…", hint: "S", disabled: empty, separated: true, onSelect: () => host.openViewer("library") },
+        { id: "reveal", label: "Reveal the top card", disabled: empty, onSelect: () => act({ type: "reveal" }) },
+        { id: "top-revealed", label: f.player?.top_revealed ? "Stop revealing the top card" : "Play with the top card revealed",
+          onSelect: () => later((lf) => ({ type: "top-revealed", value: !lf.player?.top_revealed })) },
+        { id: "search", label: "Search the library", separated: true, onSelect: () => host.openViewer("library", true) },
+        { id: "shuffle", label: "Shuffle", hint: "Ctrl+S", onSelect: () => act({ type: "shuffle" }) },
+      ];
     },
     // Before keep the server accepts only opening choices, so the counter,
     // life and designation controls are offered only while playing.
@@ -282,6 +324,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       },
       toggleDesignation(key: string) {
         if (key === "monarch" || key === "initiative") later((lf) => ({ type: "designation", name: key, value: !lf.player?.[key] }));
+        // Day and night replace each other; turning the active one off leaves neither.
+        if (key === "day" || key === "night") later((lf) => ({ type: "day-night", value: (lf.day_night ?? "neither") === key ? "neither" : key }));
       },
       // The panel asks for an absolute total; repeated steps add up.
       setLife(value: number) {
@@ -290,5 +334,5 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       },
     } : {}),
   };
-  return { adapter, moveTo, toggleTap, flip, stepCounter, tokenCopy, exists, zoneOf };
+  return { adapter, moveTo, toggleTap, flip, faceDown, stepCounter, tokenCopy, exists, zoneOf };
 }
