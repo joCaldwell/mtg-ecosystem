@@ -125,6 +125,39 @@ impl RulesTxn {
         begin_kernel_counters(self, task, counter, recipients, amount, block)
     }
 
+    /// CR 701.34a, 800.4a: of the chosen holders, the permanents still on
+    /// the battlefield and the players still in the game that have a counter.
+    #[inline]
+    pub(in crate::engine::kir::control) fn existing_counter_holders(
+        &self,
+        task: &Task,
+        on: &SetExpr,
+        players: &PlayerExpr,
+    ) -> Result<(Vec<ObjectId>, Vec<PlayerId>), String> {
+        existing_counter_holders(self, task, on, players)
+    }
+
+    #[inline]
+    fn begin_existing_counters(
+        &mut self,
+        task: Task,
+        objects: Vec<ObjectId>,
+        players: Vec<PlayerId>,
+        amount: Quantity,
+        block: u32,
+    ) -> Result<(), String> {
+        begin_existing_counters(self, task, objects, players, amount, block)
+    }
+
+    /// Whether the kernel step `resume` saved adds existing counters.
+    #[inline]
+    pub(in crate::engine) fn kernel_places_existing_counters(
+        &self,
+        resume: FrameLink,
+    ) -> Result<bool, String> {
+        kernel_places_existing_counters(self, resume)
+    }
+
     /// CR 122.6: record the counters actually put on each permanent.
     #[inline]
     pub(in crate::engine) fn finish_kernel_counters<'a>(
@@ -139,11 +172,10 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn validate_kernel_counters(
         &self,
-        members: &[crate::engine::counter_placement::CounterPlacementMember],
-        cause: &BatchCause,
+        tx: &crate::engine::counter_placement::CounterPlacementTransaction,
         resume: FrameLink,
     ) -> Result<(), String> {
-        validate_kernel_counters(self, members, cause, resume)
+        validate_kernel_counters(self, tx, resume)
     }
 
     /// CR 701.21a: whether `player` can sacrifice `object` now.
@@ -259,6 +291,13 @@ fn perform_step(
                 return txn.complete_evaluated(&task, Some(performed), [empty]);
             }
             txn.begin_kernel_counters(task, counter.clone(), recipients, amount, block)
+        }
+        (Distribution::EachSimultaneous, Evaluated::ExistingCounters { on, players, .. }) => {
+            let (objects, players) = txn.existing_counter_holders(&task, on, players)?;
+            if amount == Quantity::zero() || (objects.is_empty() && players.is_empty()) {
+                return txn.complete_evaluated(&task, Some(performed), [empty]);
+            }
+            txn.begin_existing_counters(task, objects, players, amount, block)
         }
         (
             Distribution::CollectThenSimultaneous,
@@ -530,11 +569,13 @@ fn collect_recipients(
         }
         DamageTo::Ref {
             who: Ref::BoundVar { id },
-        } if matches!(task.bindings.get(id), Some(Binding::Player(_))) => {
-            let Some(Binding::Player(player)) = task.bindings.get(id) else {
+        } if matches!(task.bindings.get(id), Some(Binding::Players(_))) => {
+            let Some(Binding::Players(players)) = task.bindings.get(id) else {
                 unreachable!("bound player");
             };
-            push(TargetEntity::Player { player: *player }, out)?;
+            for &player in players {
+                push(TargetEntity::Player { player }, out)?;
+            }
         }
         DamageTo::Ref { who } => {
             if let Resolved::Present(object) = txn.evaluated_object(task, who)?
@@ -797,12 +838,72 @@ fn begin_kernel_counters(
 ) -> Result<(), String> {
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
     let allocations = recipients.iter().map(|o| (*o, amount.clone())).collect();
-    task.stage = Stage::Step(StepProgress::Counters { recipients, amount });
+    task.stage = Stage::Step(StepProgress::Counters {
+        recipients,
+        amount,
+        players: vec![],
+    });
     let resume = txn.save_frame(Frame::Kernel {
         task: Box::new(task),
     });
     let frame = txn.kernel_root()?.clone();
     txn.begin_kernel_counter_placements(frame, counter, allocations, cause, resume)
+}
+fn existing_counter_holders(
+    txn: &RulesTxn,
+    task: &Task,
+    on: &SetExpr,
+    players: &PlayerExpr,
+) -> Result<(Vec<ObjectId>, Vec<PlayerId>), String> {
+    let mut objects = Vec::new();
+    if let Resolved::Present(chosen) = txn.evaluated_objects(task, on)? {
+        for object in chosen {
+            if txn.current(object).is_ok_and(|o| o.id == object)
+                && txn.has_object_counters(object)
+                && !objects.contains(&object)
+            {
+                objects.push(object);
+            }
+        }
+    }
+    let mut holders = Vec::new();
+    if let Resolved::Present(chosen) = txn.evaluated_players(task, players)? {
+        for player in chosen {
+            if txn.has_player_counters(player) && !holders.contains(&player) {
+                holders.push(player);
+            }
+        }
+    }
+    Ok((objects, holders))
+}
+fn begin_existing_counters(
+    txn: &mut RulesTxn,
+    mut task: Task,
+    objects: Vec<ObjectId>,
+    players: Vec<PlayerId>,
+    amount: Quantity,
+    block: u32,
+) -> Result<(), String> {
+    let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+    task.stage = Stage::Step(StepProgress::Counters {
+        recipients: objects.clone(),
+        amount: amount.clone(),
+        players: players.clone(),
+    });
+    let resume = txn.save_frame(Frame::Kernel {
+        task: Box::new(task),
+    });
+    let frame = txn.kernel_root()?.clone();
+    txn.begin_kernel_existing_counters(frame, &objects, &players, &amount, cause, resume)
+}
+fn kernel_places_existing_counters(txn: &RulesTxn, resume: FrameLink) -> Result<bool, String> {
+    let Frame::Kernel { task } = txn.saved_frame(resume)? else {
+        return Err("missing kernel counter task".into());
+    };
+    Ok(matches!(
+        txn.node_at(task)?.0.verb().and_then(Verb::evaluated),
+        Some((_, Evaluated::ExistingCounters { .. }))
+    ))
 }
 fn finish_kernel_counters<'a>(
     txn: &mut RulesTxn,
@@ -819,9 +920,6 @@ fn finish_kernel_counters<'a>(
         let Some(change) = actual.counters() else {
             return Err("counter step received a non-counter actual".into());
         };
-        let CounterHolder::Permanent { object, controller } = change.holder else {
-            return Err("counter step received a player counter".into());
-        };
         let delta = change.delta();
         if delta <= Quantity::zero() {
             return Err("counter step received a non-placement".into());
@@ -831,6 +929,17 @@ fn finish_kernel_counters<'a>(
         if result.events.last() != Some(&actual.id.occurrence) {
             result.events.push(actual.id.occurrence.clone());
         }
+        let (object, controller) = match change.holder {
+            CounterHolder::Permanent { object, controller } => (object, controller),
+            // CR 122.1, 701.34a: only existing counters reach a player
+            // (`validate_kernel_counters`).
+            CounterHolder::Player { player } => {
+                if !result.players.contains(&player) {
+                    result.players.push(player);
+                }
+                continue;
+            }
+        };
         if !result.objects.iter().any(|o| o.prior == object) {
             result.objects.push(ResultObject {
                 prior: object,
@@ -851,23 +960,34 @@ fn finish_kernel_counters<'a>(
 }
 fn validate_kernel_counters(
     txn: &RulesTxn,
-    members: &[crate::engine::counter_placement::CounterPlacementMember],
-    cause: &BatchCause,
+    tx: &crate::engine::counter_placement::CounterPlacementTransaction,
     resume: FrameLink,
 ) -> Result<(), String> {
     let Frame::Kernel { task } = txn.saved_frame(resume)? else {
         return Err("missing kernel counter task".into());
     };
-    let Stage::Step(StepProgress::Counters { recipients, amount }) = &task.stage else {
+    let Stage::Step(StepProgress::Counters {
+        recipients,
+        amount,
+        players,
+    }) = &task.stage
+    else {
         return Err("kernel counter task is not placing counters".into());
     };
     let (node, block) = txn.node_at(task)?;
-    let Some((_, Evaluated::Counters { counter, .. })) = node.verb().and_then(Verb::evaluated)
-    else {
-        return Err("kernel counter task does not name counters".into());
+    if tx.cause != txn.instruction_cause(txn.kernel_root()?, block)? || *amount <= Quantity::zero()
+    {
+        return Err("kernel counter placement differs from its step".into());
+    }
+    let members = &tx.members;
+    let counter = match node.verb().and_then(Verb::evaluated) {
+        Some((_, Evaluated::Counters { counter, .. })) if players.is_empty() => counter,
+        Some((_, Evaluated::ExistingCounters { .. })) => {
+            return txn.validate_existing_allocation(tx, recipients, players, amount);
+        }
+        _ => return Err("kernel counter task does not name counters".into()),
     };
-    if *cause != txn.instruction_cause(txn.kernel_root()?, block)?
-        || *amount <= Quantity::zero()
+    if tx.has_players()
         || members.len() != recipients.len()
         || members
             .iter()

@@ -169,6 +169,13 @@ pub enum ChoiceDomain {
         minimum: Amount,
         maximum: Amount,
     },
+    /// CR 608.2d: between `minimum` and `maximum` of the live players
+    /// `players` denotes, chosen together and bound as one set.
+    Players {
+        players: PlayerExpr,
+        minimum: Amount,
+        maximum: Amount,
+    },
     /// One public value of a kind (CR 608.2d), not an object.
     Value { kind: ValueDomain },
     /// CR 608.2d: one of `options`, each an instruction, chosen while
@@ -329,22 +336,6 @@ impl ChosenValue {
     }
 }
 
-/// A public domain for a resolution choice. Proliferate's remnant: CAP-10
-/// slice 2d folds it into `Choose` and deletes it; no new producer.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "domain", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ChoiceSubjects {
-    CounterHolders,
-}
-
-/// The instruction performed on the selected subjects. Proliferate's
-/// remnant until CAP-10 slice 2d; no new producer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-pub enum SubjectChoiceAction {
-    AddExistingCounters { amount: u32 },
-}
-
 /// CR 701.20a, 608.2c: reveal "until" cards matching `filter` are found;
 /// the found cards are also bound as `BoundVar { id: found }`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -399,11 +390,6 @@ pub enum Node {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<RevealUntil>,
         body: Box<Node>,
-    },
-    /// CR 608.2d: the controller chooses from the current public domain.
-    ChooseSubjects {
-        from: ChoiceSubjects,
-        action: SubjectChoiceAction,
     },
     /// CR 118.12a: perform `node` unless `payer` pays.
     UnlessPays {
@@ -491,7 +477,7 @@ impl Node {
             return true;
         }
         match self {
-            Self::Do(_) | Self::ChooseSubjects { .. } => false,
+            Self::Do(_) => false,
             Self::Seq(nodes) => nodes.iter().any(|node| node.any_node(wanted)),
             Self::If {
                 then, otherwise, ..
@@ -568,7 +554,7 @@ impl Node {
             | Self::UnlessPays { .. }
             | Self::IfPays { .. } => true,
             Self::Reflexive { .. } => true,
-            Self::Do(_) | Self::Delayed { .. } | Self::ChooseSubjects { .. } => false,
+            Self::Do(_) | Self::Delayed { .. } => false,
         }
     }
 }

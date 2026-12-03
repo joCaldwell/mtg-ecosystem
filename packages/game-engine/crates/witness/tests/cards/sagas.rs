@@ -227,24 +227,9 @@ fn saga_entry_precombat_proliferate_and_sacrifice() {
         },
     );
     Driver::pay(&mut g, &[1, 2, 3, 5]);
-    let d = loop {
-        let d = Driver::request(&mut g, 1);
-        if d.reason == Reason::ResolveEntityChoice {
-            break d;
-        }
-        assert_eq!(d.reason, Reason::Priority);
-        Driver::pass(&mut g);
-    };
-    checked(&g);
-    let picks = [saga, other].map(|object| d.index(&Candidate::Object { object }).unwrap());
-    g.respond(
-        d.player,
-        d.id,
-        Answer::Pick {
-            picks: vec![picks.into()],
-        },
-    )
-    .unwrap();
+    // Both Sagas have lore counters; each is asked in turn (the cast one
+    // is the newer object) and included.
+    crate::proliferate(&mut g, 0, &[(other, true), (saga, true)], None);
     priority(&mut g);
     assert_eq!(lore(&g, 0), 3.into());
     assert_eq!(lore(&g, 7), 2.into());

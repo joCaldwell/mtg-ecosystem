@@ -30,11 +30,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "97b7ecc23f4aaea68812ad5a42acb630ce3bc0154cd5650cfd5912cb8de82df9",
+    "e9334788744ec8f5916aea7e6846f945e039ae7c40c6c86715b584e5f9695fb2",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "c9f081d53ce6a4c183d03fa81ae148a5b333443eccc8246e6bd1903642ad130c",
+    "5835f1b356615325ef7c5d2b6a23ddc1896cb835a0d0371259f62d9ead14a84c",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -650,18 +650,6 @@ fn library_entry_shapes() -> Vec<String> {
     .collect()
 }
 
-/// CR 608.2d: the open object choice carries only the resolving frame and a tag.
-fn object_choice_shape() -> String {
-    let mut sample: Value = serde_json::from_str(&mid_resolution().snapshot().unwrap()).unwrap();
-    let frame = sample["state"]["frames"][0]["frame"].clone();
-    sample["state"]["frame"] = serde_json::json!({
-        "stage": "resolution_choice",
-        "frame": frame,
-        "choice": ResolutionChoice::Subjects {},
-    });
-    serde_json::to_string(&sample).unwrap()
-}
-
 fn chosen_cost_shapes() -> Vec<Game> {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     let forest = catalog
@@ -952,7 +940,66 @@ fn intervening_comparison_shapes() -> impl Iterator<Item = String> {
     })
 }
 
-/// A paused keyword choice with real player counters from its preceding leaf.
+/// CR 701.34a: proliferate as `rules::verbs::keyword_actions` lowers it: a
+/// pick of permanents with counters, then of players with counters.
+fn proliferate() -> Instruction {
+    use mtg_contracts::kir::{
+        Amount, ChoiceDomain, Cmp, Cond, Context, Node, PlayerExpr, Ref, SetExpr, Verb,
+    };
+    let you = PlayerExpr::you(Context::Spell);
+    let holders = SetExpr::battlefield(Pred(vec![Atom::Counters {
+        counter: None,
+        cmp: Cmp::AtLeast,
+        value: 1.into(),
+    }]));
+    let holding = PlayerExpr::Where {
+        players: Box::new(PlayerExpr::EachPlayer),
+        var: 2,
+        condition: Box::new(Cond::Compare {
+            left: Amount::PlayerCounters {
+                player: PlayerExpr::Is {
+                    who: Ref::BoundVar { id: 2 },
+                },
+                counter: None,
+            },
+            cmp: Cmp::AtLeast,
+            right: Amount::fixed(1),
+        }),
+    };
+    Instruction::Kernel {
+        source_block: 0,
+        node: Node::Choose {
+            var: 0,
+            chooser: you.clone(),
+            domain: ChoiceDomain::Objects {
+                set: holders.clone(),
+                minimum: Amount::fixed(0),
+                maximum: Amount::Count { set: holders },
+            },
+            body: Box::new(Node::Choose {
+                var: 1,
+                chooser: you,
+                domain: ChoiceDomain::Players {
+                    players: holding.clone(),
+                    minimum: Amount::fixed(0),
+                    maximum: Amount::CountPlayers { players: holding },
+                },
+                body: Box::new(Node::Do(Verb::AddExistingCounters {
+                    on: SetExpr::Pool {
+                        pool: Ref::BoundVar { id: 0 },
+                    },
+                    players: PlayerExpr::Is {
+                        who: Ref::BoundVar { id: 1 },
+                    },
+                    amount: Amount::fixed(1),
+                })),
+            }),
+        },
+    }
+}
+
+/// A paused proliferate player pick, offering the one player whose
+/// counters came from the preceding leaf (CR 608.2d: still asked).
 fn suspended_proliferate() -> Game {
     use mtg_contracts::kir::{Amount, Context, PlayerCounterKind, PlayerExpr, Verb};
 
@@ -975,13 +1022,7 @@ fn suspended_proliferate() -> Game {
             },
             0,
         ),
-        Instruction::Kernel {
-            source_block: 0,
-            node: mtg_contracts::kir::Node::ChooseSubjects {
-                from: mtg_contracts::kir::ChoiceSubjects::CounterHolders,
-                action: mtg_contracts::kir::SubjectChoiceAction::AddExistingCounters { amount: 1 },
-            },
-        },
+        proliferate(),
     ];
     spell.capabilities = spell.requirements();
     let mut game = Game::new(
@@ -1004,8 +1045,8 @@ fn suspended_proliferate() -> Game {
 }
 
 /// CR 616.1: a proliferate whose +1/+1 placement meets an addition and a
-/// multiplication suspends on the creature controller's order, keeping the
-/// consumed proliferate input; answering it commits the placement with its
+/// multiplication suspends on the creature controller's order inside the
+/// kernel's counter placement; answering it commits the placement with its
 /// recorded lineage (traced in detail).
 fn quantity_replacement_catalog() -> Catalog {
     use mtg_contracts::QuantityModification;
@@ -1337,13 +1378,7 @@ fn suspended_replacement_order() -> [Game; 4] {
     spell.source_labels = None;
     let program = spell.spell.as_mut().unwrap();
     program.targets.clear();
-    program.instructions = vec![Instruction::Kernel {
-        source_block: 0,
-        node: mtg_contracts::kir::Node::ChooseSubjects {
-            from: mtg_contracts::kir::ChoiceSubjects::CounterHolders,
-            action: mtg_contracts::kir::SubjectChoiceAction::AddExistingCounters { amount: 1 },
-        },
-    }];
+    program.instructions = vec![proliferate()];
     spell.capabilities = spell.requirements();
     let mut game = Game::with_trace(
         Board::new(catalog, "snapshot-replacement-order")
@@ -1372,9 +1407,10 @@ fn suspended_replacement_order() -> [Game; 4] {
     for _ in 0..game.live_players().len() {
         Driver::pass(&mut game);
     }
+    // The one permanent with a counter is offered; no player has one.
     let d = Driver::request(&mut game, u64::MAX);
-    assert_eq!(d.reason, Reason::ResolveEntityChoice);
-    let answer = d.pick_one(&Candidate::Object { object: bears }).unwrap();
+    assert_eq!(d.reason, Reason::OptionalEffect);
+    let answer = d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap();
     game.respond(d.player, d.id, answer).unwrap();
     let d = Driver::request(&mut game, u64::MAX);
     assert_eq!(
@@ -2301,7 +2337,6 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             serde_json::to_string(&sample).unwrap()
         }])
         .chain([
-            object_choice_shape(),
             loyalty_activation(),
             sacrificed_mana_receipt(),
             token_identity_shapes(),
@@ -2688,7 +2723,10 @@ fn suspended_evaluated_procedure_shape() -> String {
     let frame = serde_json::json!({
         "stage": "resolution_choice",
         "frame": resolving,
-        "choice": { "choice": "subjects" },
+        "choice": {
+            "choice": "copy_targets",
+            "progress": { "copier": PlayerId(0), "selected": [] },
+        },
     });
     let child: Frame = serde_json::from_value(frame.clone()).unwrap();
     assert_eq!(frame, serde_json::to_value(child).unwrap());

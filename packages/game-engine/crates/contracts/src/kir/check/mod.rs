@@ -62,6 +62,9 @@ pub enum RefKind {
     ChosenValue,
     RevealedLibrary,
     Pool,
+    /// CR 608.2d: the players a player choice chose together; it denotes
+    /// a group, never one player.
+    Players,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -754,7 +757,9 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     fn player(&mut self, player: &PlayerExpr) -> Result<(), KirError> {
         match player {
-            PlayerExpr::Is { who } => self.expect(who, &[RefKind::Player], "player").map(drop),
+            PlayerExpr::Is { who } => self
+                .expect(who, &[RefKind::Player, RefKind::Players], "player")
+                .map(drop),
             PlayerExpr::ControllerOf { object } => self
                 .expect(
                     object,
@@ -1066,6 +1071,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.amount(subtrahend)
             }
             Amount::Devotion { player, .. } | Amount::LifeOf { player } => self.player(player),
+            // CR 122.1: a player's counters are read at runtime.
+            Amount::PlayerCounters { player, .. } => {
+                if !self.scan {
+                    self.out.capabilities.insert(Capability::PlayerCountersV1);
+                }
+                self.player(player)
+            }
             // CR 102.2-102.3, 608.2h: the live players of a relative set as
             // the verb reads it.
             Amount::CountPlayers { players } => self.player(players),
@@ -1137,6 +1149,11 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
         match player {
             PlayerExpr::Is {
+                who: Ref::BoundVar { id },
+            } if single && self.bound_kind(*id) == Some(RefKind::Players) => {
+                unaudited("a chosen set of players names no single player")
+            }
+            PlayerExpr::Is {
                 who: Ref::Controller { .. } | Ref::BoundVar { .. },
             } => Ok(()),
             player if self.supplies_event_player(player) => Ok(()),
@@ -1163,6 +1180,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             {
                 Ok(())
             }
+            // CR 608.2c: the members of an audited group that satisfy a
+            // condition `player` has already checked.
+            PlayerExpr::Where { players, .. } if !single => self.control_player(players, false),
             // Object-derived players can need an absent object's last
             // known information (CR 608.2h). The continuation has no such
             // lookup, and a target may already be illegal at resolution.
@@ -1263,6 +1283,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.audited_relative_filter(filter)
             }
             Amount::Count { set } => self.audit_control_set(set),
+            // CR 122.1, 800.4a: a player's counters; one who has left has
+            // none, so no last-known read is needed.
+            Amount::PlayerCounters { player, .. } if player.is_you() || member(player) => Ok(()),
             Amount::Sum { terms } if scoped && terms.len() >= 2 => terms
                 .iter()
                 .try_for_each(|term| self.audit_control_amount(term, members)),
@@ -1514,6 +1537,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 self.expect(from, &[RefKind::Object], "counter removal target")
                     .map(|_| ())
+            }
+            Verb::AddExistingCounters {
+                on,
+                players,
+                amount,
+            } => {
+                self.set(on)?;
+                self.player(players)?;
+                self.amount(amount)
             }
             Verb::PutCounters {
                 on,
@@ -2094,26 +2126,42 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.bound.pop();
                 result
             }
-            // CR 701.34a: proliferate's remnant until CAP-10 slice 2d.
-            Node::ChooseSubjects { from, action } => {
-                if self.scan {
-                    return Ok(());
+            // CR 608.2d: players chosen together as the instruction
+            // resolves, bound as one set the body reads by `var`.
+            Node::Choose {
+                var,
+                chooser,
+                domain:
+                    ChoiceDomain::Players {
+                        players,
+                        minimum,
+                        maximum,
+                    },
+                body,
+            } => {
+                self.control_player(chooser, true)?;
+                self.control_player(players, false)?;
+                self.nonnegative_control_amount(minimum)?;
+                // The maximum is the audited domain's count (below).
+                self.amount(maximum)?;
+                if !self.scan {
+                    // CR 608.2d: the controller chooses; another chooser
+                    // waits for its consumer.
+                    if !chooser.is_you() {
+                        return unaudited("player choice needs its controller");
+                    }
+                    // CR 800.4a: a player who leaves is no longer offered,
+                    // so only "any number" stays satisfiable.
+                    if minimum.as_fixed() != Some(&Quantity::zero())
+                        || !matches!(maximum, Amount::CountPlayers { players: counted } if counted == players)
+                    {
+                        return unaudited("player choice needs any number");
+                    }
                 }
-                if in_control {
-                    return unaudited("nested resolution subject choice");
-                }
-                match (from, action) {
-                    (
-                        ChoiceSubjects::CounterHolders,
-                        SubjectChoiceAction::AddExistingCounters { amount: 1 },
-                    ) => {}
-                    _ => return unaudited("resolution subject choice"),
-                };
-                self.out.tiers = Tiers::EXECUTES;
-                self.out
-                    .capabilities
-                    .insert(subject_choice_capability(*action));
-                Ok(())
+                self.bind(*var, RefKind::Players)?;
+                let result = self.nested(body, true);
+                self.bound.pop();
+                result
             }
             Node::UnlessPays {
                 payer,
@@ -2400,6 +2448,20 @@ impl<'a, 'e> Walk<'a, 'e> {
         {
             return Ok(());
         }
+        // CR 608.2d, 800.4a: "any number" of the public battlefield set
+        // stays satisfiable as members leave; the kernel no longer offers a
+        // member that has left.
+        if matches!(
+            from,
+            SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                ..
+            }
+        ) && minimum.as_fixed() == Some(&Quantity::zero())
+            && matches!(maximum, Amount::Count { set } if set == from)
+        {
+            return Ok(());
+        }
         // CR 800.4a/g: an interactive choice stores candidates and a chooser
         // across concessions. Core cannot replace a departed chooser or
         // refresh candidates. These bounds force the empty or entire set.
@@ -2596,6 +2658,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Verb::Draw { .. }
             | Verb::Damage { .. }
             | Verb::PutCounters { .. }
+            | Verb::AddExistingCounters { .. }
             | Verb::Sacrifice { .. }
             | Verb::Mill { .. }
             | Verb::ExileLibraryTop { .. }
@@ -2724,6 +2787,14 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     /// Whether `id` is a player variable an enclosing `ForEach` binds.
+    fn bound_kind(&self, id: u32) -> Option<RefKind> {
+        self.bound
+            .iter()
+            .rev()
+            .find(|(var, _)| *var == id)
+            .map(|(_, kind)| *kind)
+    }
+
     pub(super) fn bound_player(&self, id: u32) -> bool {
         bound_player(&self.bound, id)
     }
@@ -2933,6 +3004,10 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         Verb::GiveCounters { .. } => {
             out.insert(Capability::PlayerCountersV1);
         }
+        // CR 701.34a.
+        Verb::AddExistingCounters { .. } => {
+            out.insert(Capability::ProliferateV1);
+        }
         Verb::Fight { .. } => {
             out.extend([Capability::FightV1, Capability::NoncombatDamageV1]);
         }
@@ -3069,9 +3144,6 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
     if node.resolution_followup().is_some() {
         out.insert(Capability::ResolutionTriggerV1);
     }
-    if let Node::ChooseSubjects { action, .. } = node {
-        out.insert(subject_choice_capability(*action));
-    }
     // CR 608.2d: a choice among public objects as the instruction resolves.
     if node.any_node(&mut |node| {
         matches!(node, Node::Choose { domain: ChoiceDomain::Objects { set, .. }, .. }
@@ -3083,12 +3155,6 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
         out.insert(Capability::KernelControlV1);
     }
     out
-}
-
-fn subject_choice_capability(action: SubjectChoiceAction) -> Capability {
-    match action {
-        SubjectChoiceAction::AddExistingCounters { .. } => Capability::ProliferateV1,
-    }
 }
 
 /// Calls `visit` for every verb of a node, in written order.
@@ -3131,7 +3197,7 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
                 visit_verbs_in(node, enter_triggers, visit);
             }
         }
-        Node::Delayed { .. } | Node::Reflexive { .. } | Node::ChooseSubjects { .. } => {}
+        Node::Delayed { .. } | Node::Reflexive { .. } => {}
     }
 }
 

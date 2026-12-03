@@ -248,8 +248,9 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
     if let Some((var, players)) = txn.player_action_scope(task)? {
         match (task.iterations.as_slice(), task.bindings.get(&var)) {
             ([], None) if task.bindings.is_empty() => return Ok(()),
-            ([ordinal], Some(Binding::Player(player)))
-                if task.bindings.len() == 1
+            ([ordinal], Some(Binding::Players(members)))
+                if let [player] = members.as_slice()
+                    && task.bindings.len() == 1
                     && txn.apnap_seats().nth(*ordinal as usize) == Some(*player)
                     && matches!(txn.node_at(task)?.0, Node::Do(Verb::Draw { .. }))
                     && (!txn.is_live(*player)
@@ -307,6 +308,13 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 };
                 scope.insert(*var, kind);
             }
+            Node::Choose {
+                var,
+                domain: ChoiceDomain::Players { .. },
+                ..
+            } => {
+                scope.insert(*var, kir::RefKind::Players);
+            }
             Node::RevealTop { var, until, .. } => {
                 scope.insert(*var, kir::RefKind::RevealedLibrary);
                 if let Some(until) = until {
@@ -322,8 +330,13 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
     }
     for (var, kind) in scope {
         let valid = match task.bindings.get(&var) {
-            Some(Binding::Player(player_id)) => {
-                kind == kir::RefKind::Player && txn.state.rules.original_seating.contains(player_id)
+            Some(Binding::Players(players)) => {
+                (kind == kir::RefKind::Players
+                    || kind == kir::RefKind::Player && players.len() == 1)
+                    && players.iter().collect::<BTreeSet<_>>().len() == players.len()
+                    && players
+                        .iter()
+                        .all(|player| txn.state.rules.original_seating.contains(player))
             }
             Some(Binding::Objects(objects)) => {
                 (kind == kir::RefKind::Pool || kind == kir::RefKind::Object && objects.len() == 1)

@@ -143,9 +143,12 @@ pub(super) enum StepProgress {
         amount: Quantity,
     },
     /// CR 122.6: the step's one counter placement is being committed.
+    /// Existing counters (CR 701.34a) can also go to players.
     Counters {
         recipients: Vec<ObjectId>,
         amount: Quantity,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        players: Vec<PlayerId>,
     },
     /// CR 101.4: collect choices in APNAP order before a simultaneous move.
     /// Discard choices and their earlier picks stay private (CR 101.4a).
