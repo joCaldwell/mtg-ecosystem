@@ -93,14 +93,17 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
     }
     Ok(match clause {
         // CR 505.1: whose turn it is.
-        C::YourTurn(_) => Cond::ActivePlayer {
-            player: site.you.clone(),
+        C::YourTurn(_) => Cond::Among {
+            player: PlayerExpr::active(),
+            players: site.you.clone(),
         },
-        C::NotYourTurn(_) => not(Cond::ActivePlayer {
-            player: site.you.clone(),
+        C::NotYourTurn(_) => not(Cond::Among {
+            player: PlayerExpr::active(),
+            players: site.you.clone(),
         }),
-        C::TurnOf(turn) => Cond::ActivePlayer {
-            player: player(site, &format!("{path}/who"), &turn.who)?,
+        C::TurnOf(turn) => Cond::Among {
+            player: PlayerExpr::active(),
+            players: player(site, &format!("{path}/who"), &turn.who)?,
         },
         C::Not(negated) => not(lower(site, &format!("{path}/of"), &negated.of)?),
         C::Conditions(group) => {
@@ -183,8 +186,7 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
             let (cmp, n) = compared(site, &count.comparison)?;
             fixed_compare(
                 kir::Amount::CountPlayers {
-                    players: PlayerExpr::EachOpponent,
-                    such_that: None,
+                    players: PlayerExpr::opponents_of(site.you.clone()),
                 },
                 cmp,
                 n,
@@ -520,7 +522,7 @@ fn control_count(
         return Ok(if let Some(member) = member {
             Cond::AnyPlayer {
                 var: member.id(),
-                players: PlayerExpr::EachOpponent,
+                players: PlayerExpr::opponents_of(site.you.clone()),
                 condition: Box::new(more),
             }
         } else {
@@ -642,7 +644,7 @@ fn amount(site: &Site<'_>, value: &ast::Amount) -> Result<kir::Amount, Failure> 
 fn player(site: &Site<'_>, path: &str, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
     let lowered = match who {
         ast::PlayerRef::You(_) => site.you.clone(),
-        ast::PlayerRef::EachOpponent(_) => PlayerExpr::EachOpponent,
+        ast::PlayerRef::EachOpponent(_) => PlayerExpr::opponents_of(site.you.clone()),
         ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
         ast::PlayerRef::ThatPlayer(_) => {
             PlayerExpr::event(site.event_player.ok_or_else(|| (site.reject)("player"))?)
@@ -666,7 +668,7 @@ fn designation_players(
     who: &ast::PlayerRef,
 ) -> Result<PlayerExpr, Failure> {
     match who {
-        ast::PlayerRef::AnOpponent(_) => Ok(PlayerExpr::EachOpponent),
+        ast::PlayerRef::AnOpponent(_) => Ok(PlayerExpr::opponents_of(site.you.clone())),
         ast::PlayerRef::APlayer(_) => Ok(PlayerExpr::EachPlayer),
         ast::PlayerRef::EachOpponent(_) | ast::PlayerRef::EachPlayer(_) => {
             Err((site.reject)("designation:each"))

@@ -138,10 +138,7 @@ fn validate_sequence(
         let optional_group = parent.path.pop() == Some(0)
             && matches!(
                 txn.node_at(&parent)?.0,
-                Node::Optional {
-                    chooser: PlayerExpr::EachPlayer | PlayerExpr::EachOpponent,
-                    ..
-                }
+                Node::Optional { chooser, .. } if chooser.is_group()
             );
         if optional_group {
             let mut next = actual.next();

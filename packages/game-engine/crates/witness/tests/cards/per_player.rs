@@ -367,7 +367,7 @@ fn per_player_forms_stay_bounded() {
                 && let Node::Do(Verb::Continuous { changes, .. }) = &mut **body
                 && let [Change::Controller { player }] = changes.as_mut_slice()
             {
-                *player = PlayerExpr::EachOpponent;
+                *player = PlayerExpr::opponents(mtg_contracts::kir::Context::Spell);
             }
         })
         .is_err()

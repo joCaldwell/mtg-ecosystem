@@ -12,7 +12,7 @@ pub(super) fn capabilities(gain: bool, player: &PlayerExpr, out: &mut BTreeSet<C
     }
     // The each-opponent life executor shares the reviewed group surface
     // that sacrifice admission gates.
-    if *player == PlayerExpr::EachOpponent {
+    if player.is_opponents_of_you() {
         out.insert(Capability::SacrificeV1);
     }
 }

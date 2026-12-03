@@ -209,7 +209,9 @@ fn cda_set(filter: &ast::ObjectFilter) -> Result<SetExpr, Failure> {
         }) => {
             let of = match owner.as_deref() {
                 Some(Owner::Your) => PlayerExpr::static_controller(),
-                Some(Owner::AllOpponents | Owner::EachOpponent) => PlayerExpr::EachOpponent,
+                Some(Owner::AllOpponents | Owner::EachOpponent) => {
+                    PlayerExpr::opponents_of(PlayerExpr::static_controller())
+                }
                 Some(Owner::AllPlayers | Owner::EachPlayer | Owner::Any) => PlayerExpr::EachPlayer,
                 _ => return Err(gap("cda-pt:zone-owner")),
             };
@@ -816,7 +818,9 @@ fn static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
 fn player(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
     match who {
         ast::PlayerRef::You(_) => Ok(PlayerExpr::static_controller()),
-        ast::PlayerRef::EachOpponent(_) => Ok(PlayerExpr::EachOpponent),
+        ast::PlayerRef::EachOpponent(_) => {
+            Ok(PlayerExpr::opponents_of(PlayerExpr::static_controller()))
+        }
         ast::PlayerRef::EachPlayer(_) => Ok(PlayerExpr::EachPlayer),
         _ => Err(gap("player")),
     }
@@ -2239,7 +2243,7 @@ fn damage_recipients(to: &[ast::AmountCounterCountOn]) -> Result<kir::DamageReci
                 out.players = Some(match &**who {
                     ast::PlayerRef::You(_) => PlayerExpr::static_controller(),
                     ast::PlayerRef::AnOpponent(_) | ast::PlayerRef::EachOpponent(_) => {
-                        PlayerExpr::EachOpponent
+                        PlayerExpr::opponents_of(PlayerExpr::static_controller())
                     }
                     ast::PlayerRef::APlayer(_) | ast::PlayerRef::EachPlayer(_) => {
                         PlayerExpr::EachPlayer

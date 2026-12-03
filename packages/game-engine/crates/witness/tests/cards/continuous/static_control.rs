@@ -357,8 +357,9 @@ fn other_static_control_shapes_reject() {
     use mtg_contracts::kir::{Atom, Change, Cond, PlayerExpr, Pred, Scope, StaticEffect};
     let mind_control = lowered(MIND_CONTROL);
     // "As long as it's your turn".
-    let condition = Cond::ActivePlayer {
-        player: PlayerExpr::static_controller(),
+    let condition = Cond::Among {
+        player: PlayerExpr::active(),
+        players: PlayerExpr::static_controller(),
     };
     let edited = |edit: &dyn Fn(&mut StaticEffect)| {
         let mut d = mind_control.clone();

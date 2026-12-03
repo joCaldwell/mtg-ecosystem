@@ -265,7 +265,7 @@ fn library_owner(
     match owner {
         Some(Owner::Your) => Ok(PlayerExpr::you(cx.context)),
         Some(Owner::EachPlayer | Owner::AllPlayers) => Ok(PlayerExpr::EachPlayer),
-        Some(Owner::EachOpponent | Owner::AllOpponents) => Ok(PlayerExpr::EachOpponent),
+        Some(Owner::EachOpponent | Owner::AllOpponents) => Ok(PlayerExpr::opponents(cx.context)),
         Some(Owner::PlayerRef(player)) => pilot_player(cx, player),
         other => Err(operand(
             "exile_library_owner",

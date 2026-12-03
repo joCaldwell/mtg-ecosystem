@@ -741,7 +741,7 @@ fn each_opponent_reads_alike_for_every_player_action() {
             | Verb::Discard { player, .. } => player,
             verb => panic!("{text}: {verb:?}"),
         };
-        assert_eq!(*player, PlayerExpr::EachOpponent, "{text}");
+        assert_eq!(*player, PlayerExpr::opponents(Context::Spell), "{text}");
     }
 }
 
@@ -784,7 +784,7 @@ fn linked_counts_read_the_cards_discarded_this_way() {
     assert!(syphon.spell.as_ref().unwrap().targets.is_empty());
     let [discard, draw] = linked_verbs(&syphon);
     assert!(matches!(discard,
-        Verb::Discard { player: PlayerExpr::EachOpponent, amount: Some(amount), random: false }
+        Verb::Discard { player: PlayerExpr::Where { .. }, amount: Some(amount), random: false }
             if *amount == Amount::fixed(1)));
     assert!(
         matches!(draw, Verb::Draw { player, amount } if player.is_you() && *amount == result(vec![]))
@@ -1543,7 +1543,7 @@ fn timing_table_lowers_printed_sorcery_speed() {
         assert!(timing(Some(wrong)).is_err(), "{field}");
     }
     // The condition's player must bind to the activator.
-    let opponent = |_: &str| Ok(Some(PlayerExpr::EachOpponent));
+    let opponent = |_: &str| Ok(Some(PlayerExpr::opponents(Context::Activated)));
     assert!(read_activation_restriction(Some(lands), &opponent).is_err());
     for filter in [
         json!({"types":["artifact"]}),
@@ -3468,6 +3468,7 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
     .compare(kir::Cmp::AtLeast, 1.into());
     let source = "Pred([Is { object: Source }])";
     let controller = "Is { who: Controller { role: AbilityController } }";
+    let opponents = format!("{:?}", PlayerExpr::opponents(Context::Triggered));
     let cases = [
         // "this creature" and "this land" are the source itself (CR 700.7).
         (card_fixture!("002a9cea-8cf7-48ba-83eb-e1c87a7024e5"), plain(&format!("Enters {{ object: {source} }}"))),
@@ -3492,7 +3493,7 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
         (card_fixture!("2876e74f-a242-4995-9702-0b737a1ab67a"), plain(&format!("Draws {{ player: {controller} }}"))),
         (card_fixture!("95e94dea-5ac0-4d6f-adec-ca147aee861f"), plain(&format!("GainsLife {{ player: {controller} }}"))),
         // Targeting by an opponent's spell or ability, and by your spell.
-        (card_fixture!("2b761ce6-4fb1-4f22-b51c-d9f25f62b39a"), plain(&format!("BecomesTarget {{ object: {source}, by: EachOpponent, kind: SpellOrAbility }}"))),
+        (card_fixture!("2b761ce6-4fb1-4f22-b51c-d9f25f62b39a"), plain(&format!("BecomesTarget {{ object: {source}, by: {opponents}, kind: SpellOrAbility }}"))),
         (card_fixture!("a9530416-d5fb-4ddd-ae6f-0eefb9f276c5"), plain(&format!("BecomesTarget {{ object: {source}, by: {controller}, kind: Spell }}"))),
         // Intervening-if (CR 603.4): control, turn history, source status, negated cast count.
         (
@@ -3603,7 +3604,10 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
     assert_eq!(
         event(&ability(crawler, 1, |a| a["trigger"]["who"] =
             json!({"player": "an-opponent"}))),
-        plain("Draws { player: EachOpponent }")
+        plain(&format!(
+            "Draws {{ player: {:?} }}",
+            PlayerExpr::opponents(Context::Triggered)
+        ))
     );
     // Without its first-time limit the target trigger lowers.
     assert_eq!(
@@ -4483,7 +4487,7 @@ fn designation_reads_admit_one_holder_test_and_reject_each_and_unread_designatio
     ));
     assert_eq!(
         read(json!({"player": "an-opponent"})),
-        holder(kir::PlayerExpr::EachOpponent)
+        holder(kir::PlayerExpr::opponents(Context::Triggered))
     );
     assert_eq!(
         read(json!({"player": "a-player"})),

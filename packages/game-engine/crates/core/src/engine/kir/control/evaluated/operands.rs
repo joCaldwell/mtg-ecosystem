@@ -86,7 +86,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn denoted_players(
+    pub(in crate::engine) fn denoted_players(
         &self,
         task: &Task,
         player: &PlayerExpr,
@@ -112,15 +112,6 @@ impl RulesTxn {
         player: &PlayerExpr,
     ) -> Result<Resolved<PlayerId>, String> {
         measured_player(self, task, player)
-    }
-
-    #[inline]
-    pub(super) fn measured_object(
-        &self,
-        task: &Task,
-        object: &Ref,
-    ) -> Result<Option<ObjectBefore>, String> {
-        measured_object(self, task, object)
     }
 
     /// The object a reference names: the exact incarnation, never a new one
@@ -214,7 +205,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn evaluated_amount(
+    pub(in crate::engine::kir::control) fn evaluated_amount(
         &self,
         task: &Task,
         amount: &Amount,
@@ -426,13 +417,100 @@ fn denoted_players(
     task: &Task,
     player: &PlayerExpr,
 ) -> Result<Resolved<Vec<PlayerId>>, String> {
-    let frame = txn.kernel_root()?;
+    denoted_players_in_frame(txn, txn.kernel_root()?, Some(task), player)
+}
+
+pub(in crate::engine::kir) fn denoted_players_in_frame(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    task: Option<&Task>,
+    player: &PlayerExpr,
+) -> Result<Resolved<Vec<PlayerId>>, String> {
     let entry = txn.entry(frame.stack_id)?;
     let players = match player {
         PlayerExpr::Is {
+            who: Ref::Controller { .. },
+        } => vec![entry.controller],
+        PlayerExpr::Is {
+            who: Ref::BoundVar { id },
+        } => match task.and_then(|task| task.bindings.get(id)) {
+            Some(Binding::Player(player)) => vec![*player],
+            _ => return Err("missing kernel player binding".into()),
+        },
+        PlayerExpr::Is {
+            who: Ref::ActivePlayer,
+        } => txn.state.rules.active.into_iter().collect(),
+        PlayerExpr::EachPlayer => txn.apnap_players(),
+        PlayerExpr::OpponentsOf { player } => {
+            match denoted_players_in_frame(txn, frame, task, player)? {
+                Resolved::Present(players) => match players.as_slice() {
+                    [player] => txn
+                        .apnap_players()
+                        .into_iter()
+                        .filter(|other| other != player)
+                        .collect(),
+                    [] => Vec::new(),
+                    _ => return Err("opponents require one reference player".into()),
+                },
+                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+            }
+        }
+        PlayerExpr::Union { members } => {
+            let mut present = false;
+            let mut absent = None;
+            let mut union = Vec::new();
+            for member in members {
+                match denoted_players_in_frame(txn, frame, task, member)? {
+                    Resolved::Present(players) => {
+                        present = true;
+                        union.extend(players);
+                    }
+                    Resolved::Absent(reason) => {
+                        absent.get_or_insert(reason);
+                    }
+                }
+            }
+            if !present {
+                return Ok(Resolved::Absent(absent.ok_or("empty union of players")?));
+            }
+            txn.apnap_seats().filter(|p| union.contains(p)).collect()
+        }
+        PlayerExpr::Where {
+            players,
+            var,
+            condition,
+        } => {
+            let players = match denoted_players_in_frame(txn, frame, task, players)? {
+                Resolved::Present(players) => players,
+                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+            };
+            let task = task.ok_or("player filter requires a resolving task")?;
+            let mut selected = Vec::new();
+            for player in players {
+                if txn.evaluate_condition(
+                    &condition::CondCtx::Resolution {
+                        task: &task.with_player(*var, player)?,
+                    },
+                    condition,
+                )? {
+                    selected.push(player);
+                }
+            }
+            selected
+        }
+        PlayerExpr::Is {
             who: Ref::EventPlayer { role },
         } => {
-            let Some(player) = entry.kind.event_binding()?.role_player(*role) else {
+            // CR 603.2, 508.5: the attack on an enchanted player records
+            // the attacking player in the occurrence's binding.
+            let player = entry
+                .kind
+                .event_binding()?
+                .role_player(*role)
+                .filter(|player| {
+                    *role != kir::EventPlayerRole::AttackingOpponent || *player != entry.controller
+                });
+            let Some(player) = player else {
                 return Ok(Resolved::Absent(AbsentReason::NoEventMember));
             };
             vec![player]
@@ -462,10 +540,16 @@ fn denoted_players(
         PlayerExpr::Is {
             who: Ref::StepResult { step, .. },
         } => {
+            let task = task.ok_or("player step result requires a resolving task")?;
             let Some(result) = txn.read_step_result(task, *step)? else {
                 return Ok(Resolved::Absent(AbsentReason::NotPerformed));
             };
             result.players.clone()
+        }
+        PlayerExpr::ControllerOf {
+            object: Ref::EventStackObject,
+        } => {
+            vec![txn.event_stack_controller(frame.stack_id)?]
         }
         PlayerExpr::ControllerOf { object } | PlayerExpr::OwnerOf { object } => {
             let owner = matches!(player, PlayerExpr::OwnerOf { .. });
@@ -473,22 +557,20 @@ fn denoted_players(
                 if frame.legal_targets.get(*slot as usize) != Some(&true) {
                     return Ok(Resolved::Absent(AbsentReason::IllegalTarget));
                 }
+                let target = txn.kernel_target_facts(frame, *slot)?;
                 vec![if owner {
-                    let id = txn
-                        .bound_object_target(entry, *slot as usize)
-                        .ok_or("missing target object")?;
-                    txn.state.rules.cards[&id.card].owner
+                    target.object().ok_or("missing target object facts")?.owner
                 } else {
-                    txn.kernel_target_facts(frame, *slot)?.controller()
+                    target.controller()
                 }]
             } else {
-                let Some(facts) = txn.measured_object(task, object)? else {
+                let Some(facts) = measured_object(txn, frame, task, object)? else {
                     return Ok(Resolved::Absent(AbsentReason::NoEventMember));
                 };
                 vec![if owner { facts.owner } else { facts.controller }]
             }
         }
-        _ => txn.control_players(task, player)?,
+        _ => return Err("kernel player expression has no audited evaluation".into()),
     };
     Ok(Resolved::Present(players))
 }
@@ -517,22 +599,22 @@ fn measured_player(
     player: &PlayerExpr,
 ) -> Result<Resolved<PlayerId>, String> {
     match txn.denoted_players(task, player)? {
-        Resolved::Present(players) => {
-            let [player] = players.as_slice() else {
-                return Err("player measure requires one player".into());
-            };
-            Ok(Resolved::Present(*player))
-        }
+        Resolved::Present(players) => match players.as_slice() {
+            [player] => Ok(Resolved::Present(*player)),
+            [] => Ok(Resolved::Absent(AbsentReason::NoMatchingPlayer)),
+            _ => Err("player measure requires one player".into()),
+        },
         Resolved::Absent(reason) => Ok(Resolved::Absent(reason)),
     }
 }
 
 fn measured_object(
     txn: &RulesTxn,
-    task: &Task,
+    frame: &Resolving,
+    task: Option<&Task>,
     object: &Ref,
 ) -> Result<Option<ObjectBefore>, String> {
-    let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+    let entry = txn.entry(frame.stack_id)?;
     match object {
         Ref::Source => txn.source_facts(entry).map(Some),
         Ref::CostResult {
@@ -570,6 +652,7 @@ fn measured_object(
             step,
             role: StepRole::Objects,
         } => {
+            let task = task.ok_or("object step result requires a resolving task")?;
             let Some(result) = txn.read_step_result(task, *step)? else {
                 return Ok(None);
             };
@@ -589,7 +672,7 @@ fn measured_object(
                 .ok_or_else(|| "missing last-known step object".into())
         }
         Ref::BoundVar { id } => {
-            let Some(Binding::Objects(ids)) = task.bindings.get(id) else {
+            let Some(Binding::Objects(ids)) = task.and_then(|task| task.bindings.get(id)) else {
                 return Err("missing measured binding".into());
             };
             let [id] = ids.as_slice() else {
@@ -939,7 +1022,8 @@ fn evaluated_set(
         match atom {
             Atom::ControlledBy { player }
                 if !player.is_you()
-                    && !matches!(player, PlayerExpr::EachOpponent | PlayerExpr::EachPlayer) =>
+                    && !player.is_opponents_of_you()
+                    && *player != PlayerExpr::EachPlayer =>
             {
                 let players = match txn.denoted_players(task, player)? {
                     Resolved::Present(players) => players,
@@ -1096,7 +1180,7 @@ fn evaluated_amount(
                 .counter_balance(counter.as_ref())
         }
         Amount::CountersOn { object, counter } => {
-            let Some(facts) = txn.measured_object(task, object)? else {
+            let Some(facts) = measured_object(txn, frame, Some(task), object)? else {
                 return Ok(Resolved::Absent(AbsentReason::NoEventMember));
             };
             facts.counter_balance(counter.as_ref())
@@ -1177,7 +1261,7 @@ fn evaluated_amount(
             stat: Stat::ManaValue,
         } => txn.entry(frame.stack_id)?.kind.cast_mana_value()?,
         Amount::StatOf { object, stat } => {
-            let Some(facts) = txn.measured_object(task, object)? else {
+            let Some(facts) = measured_object(txn, frame, Some(task), object)? else {
                 return Ok(Resolved::Absent(AbsentReason::NoEventMember));
             };
             match stat {
@@ -1198,35 +1282,10 @@ fn evaluated_amount(
             Quantity::from(txn.control_objects(task, set)?.len() as i64)
         }
         // CR 102.2-102.3, 800.4a: the players of the set still in the game.
-        Amount::CountPlayers { players, such_that } => {
-            let players = match txn.denoted_players(task, players)? {
-                Resolved::Present(players) => players,
-                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
-            };
-            let value = match such_that {
-                Some(test) => match txn.evaluated_amount(task, &test.value)? {
-                    Resolved::Present(value) => Some(value),
-                    Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
-                },
-                None => None,
-            };
-            let live = players.into_iter().filter(|p| txn.is_live(*p)).collect();
-            // CR 608.2c: a measure's "of the chosen type" reads this
-            // task's binding before any player is measured.
-            let test = match such_that {
-                Some(test) => Some(match &test.measure {
-                    PlayerMeasure::Controls { filter } => PlayerTest {
-                        measure: PlayerMeasure::Controls {
-                            filter: super::bound_values(task, filter)?,
-                        },
-                        ..test.clone()
-                    },
-                    PlayerMeasure::HandSize => test.clone(),
-                }),
-                None => None,
-            };
-            txn.count_players(frame, live, test.as_ref(), value.as_ref())?
-        }
+        Amount::CountPlayers { players } => match txn.evaluated_players(task, players)? {
+            Resolved::Present(players) => Quantity::from(players.len() as i64),
+            Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+        },
         Amount::LifeOf { player } => {
             let player = match txn.measured_player(task, player)? {
                 Resolved::Present(player) => &txn.state.rules.players[player.0 as usize],
