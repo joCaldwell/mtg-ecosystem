@@ -145,6 +145,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::TransformSourceV1
         | C::FaceDownCastV1
         | C::GrantedManaAbilitiesV1
+        | C::GrantedActivatedAbilitiesV1
         | C::DamagePreventionV1
         | C::DamageBudgetPreventionV1
         | C::StaticDamageReplacementV1
@@ -309,7 +310,8 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                    source_zone: FunctioningZone,
                    event: Option<&TriggerCondition>,
                    announced_x: bool,
-                   single_cost_object: bool|
+                   single_cost_object: bool,
+                   granted: bool|
      -> Result<(), KirError> {
         let env = Env {
             context,
@@ -320,6 +322,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             // its own X.
             announced_x,
             single_cost_object,
+            granted,
         };
         for Instruction::Kernel { node, .. } in &p.instructions {
             tiers = tiers.meet(check(node, &env)?.tiers);
@@ -334,6 +337,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             None,
             d.x_mana_cost,
             spell_cost_object(p),
+            false,
         )?;
     }
     for a in &d.activated {
@@ -345,6 +349,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 None,
                 a.x_mana_cost,
                 activation_cost_object(a),
+                false,
             )?;
         }
     }
@@ -357,8 +362,28 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 Some(&a.condition),
                 d.entry_trigger_reads_x(a),
                 false,
+                false,
             )?;
         }
+    }
+    // CR 113.10a, 201.5a: a granted activated ability checks as its
+    // recipient's activation, where `Ref::Grantor` names the grantor.
+    let granted: Vec<_> = d.granted_activated().collect();
+    for a in &granted {
+        for p in a.programs() {
+            add(
+                p,
+                Context::Activated,
+                a.functioning_zone,
+                None,
+                a.x_mana_cost,
+                activation_cost_object(a),
+                true,
+            )?;
+        }
+    }
+    if !granted.is_empty() {
+        tiers = Tiers::EXECUTES;
     }
 
     for a in &d.mana_abilities {

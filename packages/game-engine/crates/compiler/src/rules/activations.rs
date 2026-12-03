@@ -125,7 +125,7 @@ pub(crate) fn lower_remove_counter_cost(
         return Err(unsupported("cost", "distributed source counter removal"));
     }
     let source = match &**from {
-        ast::ObjectRef::SelfObject(_) => true,
+        ast::ObjectRef::SelfObject(_) => !crate::references::in_quoted(),
         ast::ObjectRef::This(_) => crate::references::names_source(from),
         _ => false,
     };
@@ -370,7 +370,7 @@ fn rider(effect: &ast::Effect) -> Result<kir::Node, Failure> {
                 } = damage.as_ref()
                 && match source.as_ref() {
                     ast::ObjectRef::This(_) => crate::references::names_source(source),
-                    ast::ObjectRef::SelfObject(_) => true,
+                    ast::ObjectRef::SelfObject(_) => !crate::references::in_quoted(),
                     _ => false,
                 }
                 && matches!(to.as_ref(), ast::DamageTarget::Player(to) if matches!(to.r#ref.as_ref(), ast::PlayerRef::You(_)))

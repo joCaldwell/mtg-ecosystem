@@ -90,6 +90,39 @@ impl Table {
 thread_local! {
     static BLOCK: RefCell<Option<Table>> = const { RefCell::new(None) };
     static TABLES: Cell<u64> = const { Cell::new(0) };
+    /// A quoted ability of the block is lowering ([`quoted`]).
+    static QUOTED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// CR 113.10a, 201.5a: lower `body`, a quoted ability a static of the block
+/// grants. Inside it the source is the object that has the ability, the
+/// holder, whose Source rows the account scopes to the grant; the card's
+/// name, unscoped, names the grantor ([`grantor`]).
+pub(crate) fn quoted<R>(body: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            QUOTED.with(|quoted| quoted.set(self.0));
+        }
+    }
+    let _restore = Restore(QUOTED.with(|quoted| quoted.replace(true)));
+    body()
+}
+
+/// Whether a quoted ability of the block is lowering: a syntactic `self`
+/// there is never the ability's source.
+pub(crate) fn in_quoted() -> bool {
+    QUOTED.with(Cell::get)
+}
+
+/// CR 201.5a: inside a quoted ability, the account names this object node
+/// the grantor: the granting static's own source, unscoped.
+pub(crate) fn grantor(node: &ast::ObjectRef) -> bool {
+    in_quoted()
+        && object(node).is_some_and(|resolved| {
+            matches!(&resolved.entry, RefEntry::Ref(entry)
+                if entry.scope.is_none() && matches!(*entry.r#ref, ResolvedRef::Source(_)))
+        })
 }
 
 fn key<T>(node: &T) -> usize {
@@ -222,12 +255,15 @@ pub(crate) fn object(node: &ast::ObjectRef) -> Option<Resolved> {
 /// CR 201.5, 700.7: the account names this object node the ability's
 /// source, unscoped: "this <noun>" whose noun the account matched to the
 /// face (`compose/block_account.rs`, `source_nouns`), or the card's name.
-/// A quoted ability's "this" (its holder, CR 113.10), a node the table does
-/// not hold and any other referent are not.
+/// Inside a quoted ability ([`quoted`]) its source is the holder, scoped to
+/// the grant (CR 113.7, 113.10), and the unscoped card's name is the grantor
+/// instead. A node the table does not hold and any other referent are not.
 pub(crate) fn names_source(node: &ast::ObjectRef) -> bool {
+    let quoted = in_quoted();
     object(node).is_some_and(|resolved| {
         matches!(&resolved.entry, RefEntry::Ref(entry)
-            if entry.scope.is_none() && matches!(*entry.r#ref, ResolvedRef::Source(_)))
+            if entry.scope.is_some() == quoted
+                && matches!(*entry.r#ref, ResolvedRef::Source(_)))
     })
 }
 

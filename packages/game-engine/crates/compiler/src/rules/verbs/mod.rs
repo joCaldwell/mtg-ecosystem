@@ -292,6 +292,11 @@ pub(super) fn attached_host(
 /// not, so a host read rejects at `operand:object:variant29`.
 fn pilot_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
     match object {
+        // CR 201.5a: inside a quoted ability the card's name is the grantor.
+        ast::ObjectRef::SelfObject(_) if crate::references::grantor(object) => Ok(Ref::Grantor),
+        ast::ObjectRef::SelfObject(_) if crate::references::in_quoted() => {
+            Err(operand("object", "quoted:self"))
+        }
         ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_) => Ok(Ref::Source),
         ast::ObjectRef::Target(_) => Ok(Ref::Target {
             slot: bind_printed_target(cx.program, cx.slots, object, TargetRequirement::Permanent)?,

@@ -179,7 +179,7 @@ pub trait GameTestkit {
         player: PlayerId,
         decision_id: u64,
         object: ObjectId,
-        ability: ActivatedAbilityIdentity,
+        ability: ActivatedAbilityIdentity<ObjectId>,
     ) -> Result<(), String>;
     fn announce_priority_spell(&mut self, player: PlayerId, card: CardId) -> Result<(), String>;
 
@@ -273,6 +273,11 @@ pub trait GameTestkit {
         &self,
         object: ObjectId,
     ) -> Vec<(crate::GrantedAbilityId<ObjectId>, ManaAbility)>;
+    /// Each activated ability statics grant `object`, by its grant.
+    fn granted_activated_abilities(
+        &self,
+        object: ObjectId,
+    ) -> Vec<crate::GrantedAbilityId<ObjectId>>;
 
     fn damage_limit(&self) -> usize;
     fn pending_damage(&self) -> Result<&DamageGroup, String>;
@@ -485,7 +490,7 @@ pub trait GameTestkit {
         &self,
         player: PlayerId,
         object: ObjectId,
-        ability: ActivatedAbilityIdentity,
+        ability: ActivatedAbilityIdentity<ObjectId>,
     ) -> Result<(), String>;
     fn validate_attachment_state(&self) -> Result<(), String>;
     fn validate_cast_permission(&self, player: PlayerId) -> Result<(), String>;
@@ -566,7 +571,7 @@ impl GameTestkit for Game {
         player: PlayerId,
         decision_id: u64,
         object: ObjectId,
-        ability: ActivatedAbilityIdentity,
+        ability: ActivatedAbilityIdentity<ObjectId>,
     ) -> Result<(), String> {
         RulesTxn::announce_ability(self, player, decision_id, object, ability)
     }
@@ -818,6 +823,16 @@ impl GameTestkit for Game {
             .unwrap()
             .into_iter()
             .map(|(key, a)| (key, a.clone()))
+            .collect()
+    }
+    fn granted_activated_abilities(
+        &self,
+        object: ObjectId,
+    ) -> Vec<crate::GrantedAbilityId<ObjectId>> {
+        RulesTxn::granted_activated_abilities(self, object)
+            .unwrap()
+            .into_iter()
+            .map(|(key, _)| key)
             .collect()
     }
 
@@ -1223,7 +1238,7 @@ impl GameTestkit for Game {
         &self,
         player: PlayerId,
         object: ObjectId,
-        ability: ActivatedAbilityIdentity,
+        ability: ActivatedAbilityIdentity<ObjectId>,
     ) -> Result<(), String> {
         RulesTxn::validate_activation(self, player, object, ability)
     }

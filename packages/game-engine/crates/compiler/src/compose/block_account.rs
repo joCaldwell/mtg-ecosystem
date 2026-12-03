@@ -2116,8 +2116,9 @@ impl<'a> Walker<'a> {
     /// The references of a quoted ability at `path`, granted by the static
     /// at its parent: its controller, targets, relations, bound values and
     /// selections are scoped to the ability; "this" is the object the grant
-    /// gives it to, scoped to the grant; evaluated selections, event objects
-    /// and instruction results need no scope.
+    /// gives it to, scoped to the grant; the card's name is the granting
+    /// static's own source, unscoped (CR 201.5a); evaluated selections, event
+    /// objects and instruction results need no scope.
     fn quoted(&mut self, path: &str) -> Proof<()> {
         let grant = path.strip_suffix("/ability").unwrap_or(path);
         let typed = self
@@ -2134,21 +2135,54 @@ impl<'a> Walker<'a> {
                 (rest.is_empty() || rest.starts_with('/')).then(|| (rest.to_owned(), *start))
             })
             .collect();
-        for mut entry in refs(
-            &AbilityPaths::new(typed),
-            &tree,
-            &starts,
-            true,
-            false,
-            &[],
-            None,
-        )? {
+        let inner = AbilityPaths::new(typed);
+        let rows = refs(&inner, &tree, &starts, true, false, &[], None)?;
+        // CR 201.5a: inside the quotation the card's name is the object that
+        // grants the ability, and "this <noun>" the object that has it
+        // (CR 113.7). A pronoun for the source is bound to those mentions,
+        // which must all be one of the two.
+        let mentioned = |at: &str| match inner.node(at) {
+            Some(ast::AbilityNode::Object(ast::ObjectRef::SelfObject(_))) => Some(true),
+            Some(ast::AbilityNode::Object(ast::ObjectRef::This(_))) => Some(false),
+            _ => None,
+        };
+        // CR 107.5, 107.6: {T} and {Q} name the object that has the ability.
+        let cost_source = |at: &str| {
+            at.strip_suffix("/source")
+                .and_then(|cost| cost.strip_prefix("/costs/"))
+                .is_some_and(|index| index.bytes().all(|b| b.is_ascii_digit()))
+                .then_some(false)
+        };
+        let source_rows = || {
+            rows.iter().filter_map(|entry| match entry {
+                RefEntry::Ref(row) if matches!(&*row.r#ref, ResolvedRef::Source(_)) => {
+                    Some(row.path.as_str())
+                }
+                _ => None,
+            })
+        };
+        let mut mentions = source_rows().filter_map(mentioned);
+        // `Some(true)`: every mention names the grantor. With no mention, an
+        // implied source is the object that has the ability (CR 113.7);
+        // mixed mentions leave a pronoun unbound.
+        let pronoun = match mentions.next() {
+            None => Some(false),
+            Some(first) => mentions.all(|kind| kind == first).then_some(first),
+        };
+        for mut entry in rows {
             // Its references and scopes are paths in the granting block.
             let implicit_scope = match &mut entry {
                 RefEntry::Ref(row) => {
                     reroot(&mut row.r#ref, path);
                     match &*row.r#ref {
-                        ResolvedRef::Source(_) => Some(grant),
+                        ResolvedRef::Source(_) => match mentioned(&row.path)
+                            .or_else(|| cost_source(&row.path))
+                            .or(pronoun)
+                        {
+                            Some(true) => None,
+                            Some(false) => Some(grant),
+                            None => return Err(no("scope:quoted-antecedent")),
+                        },
                         ResolvedRef::Controller(_)
                         | ResolvedRef::Target(_)
                         | ResolvedRef::BoundVar(_) => Some(path),
@@ -2168,6 +2202,11 @@ impl<'a> Walker<'a> {
                     }
                 }
                 RefEntry::Derived(row) => {
+                    // A relation of the grantor has no scope to evaluate in.
+                    if matches!(&*row.derived.of, ResolvedRef::Source(_)) && pronoun != Some(false)
+                    {
+                        return Err(no("scope:quoted-antecedent"));
+                    }
                     reroot(&mut row.derived.of, path);
                     Some(path)
                 }

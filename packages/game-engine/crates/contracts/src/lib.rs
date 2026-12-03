@@ -499,6 +499,9 @@ pub enum Capability {
     RuleStaticsV1,
     /// CR 113.10, 613.1f: a battlefield static grants quoted mana abilities.
     GrantedManaAbilitiesV1,
+    /// CR 113.10a, 602.1, 201.5a: a battlefield static grants quoted
+    /// activated abilities that use the stack.
+    GrantedActivatedAbilitiesV1,
 
     TargetPlayerDrawV1,
     AttachmentsV1,
@@ -2037,6 +2040,24 @@ impl Definition {
             .chain(&self.alternative_spell)
     }
 
+    /// CR 113.10a: the activated abilities this face's statics grant in
+    /// quotes, in static and change order.
+    pub fn granted_activated(&self) -> impl Iterator<Item = &ActivatedAbility> {
+        self.static_abilities
+            .iter()
+            .filter_map(|s| match &s.effect {
+                kir::StaticEffect::Continuous { changes, .. } => Some(changes),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|change| match change {
+                kir::Change::GrantAbility {
+                    ability: kir::GrantedAbility::Activated(a),
+                } => Some(a),
+                _ => None,
+            })
+    }
+
     pub fn requirements(&self) -> BTreeSet<Capability> {
         let mut set = BTreeSet::from([Capability::NormalLayoutV1, Capability::ComposedAbilityV1]);
         if self.characteristics.is_attachment() {
@@ -2235,6 +2256,12 @@ impl Definition {
         }
         for ability in &self.static_abilities {
             set.insert(ability.effect.capability(self.characteristics.kind));
+        }
+        for ability in self.granted_activated() {
+            set.insert(Capability::ActivatedAbilityV1);
+            for program in ability.programs() {
+                add_program_requirements(&mut set, program);
+            }
         }
         if self.face_down.is_some() {
             set.insert(Capability::FaceDownCastV1);

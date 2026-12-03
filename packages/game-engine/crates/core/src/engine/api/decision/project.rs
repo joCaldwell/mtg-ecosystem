@@ -251,7 +251,7 @@ fn viewer_candidate(
                 },
                 Action::ActivateAbility { object, ability } => Action::ActivateAbility {
                     object: handle(object)?,
-                    ability,
+                    ability: ability.try_map_handles(handle)?,
                 },
             },
         },

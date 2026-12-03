@@ -262,6 +262,61 @@ impl Resolution {
         target_evidence::verify(block, ability, targets, reflexive)
     }
 
+    /// CR 113.10a, 601.2c: the target rows of the quoted ability at
+    /// `quoted` in block `index` name that ability's own announced targets,
+    /// not the granting block's. Its rows are read at its own paths.
+    pub(super) fn quoted_target_slots(
+        &self,
+        index: usize,
+        quoted: &str,
+        ability: &ast::Ability,
+        targets: &[TargetSpec],
+    ) -> Result<(), Failure> {
+        let block = self
+            .blocks()?
+            .get(index)
+            .ok_or_else(|| invalid("resolution", "missing block"))?;
+        let strip = |at: &mut String| match at.strip_prefix(quoted) {
+            Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+                *at = rest.to_owned();
+                true
+            }
+            _ => false,
+        };
+        let refs = block
+            .refs
+            .iter()
+            .filter_map(|entry| {
+                let mut entry = entry.clone();
+                let (path, scope, reference) = match &mut entry {
+                    RefEntry::Ref(row) => (&mut row.path, &mut row.scope, Some(&mut *row.r#ref)),
+                    RefEntry::Derived(row) => {
+                        (&mut row.path, &mut row.scope, Some(&mut *row.derived.of))
+                    }
+                    RefEntry::Evaluated(row) => (&mut row.path, &mut row.scope, None),
+                };
+                strip(path).then_some(())?;
+                if let Some(at) = scope.as_mut()
+                    && strip(at)
+                {
+                    *scope = Some(at.clone()).filter(|at| !at.is_empty());
+                }
+                match reference {
+                    Some(ResolvedRef::StepResult(result)) => _ = strip(&mut result.step),
+                    Some(ResolvedRef::LinkedResult(result)) => _ = strip(&mut result.step),
+                    Some(ResolvedRef::BoundVar(binding)) => _ = strip(&mut binding.id),
+                    _ => {}
+                }
+                Some(entry)
+            })
+            .collect();
+        let inner = BlockResolution {
+            refs,
+            ..block.clone()
+        };
+        target_evidence::verify(&inner, ability, targets, None)
+    }
+
     /// The resolution and the AST describe the same clauses: every
     /// reference addresses an AST operand (or an implicit operand of an
     /// existing object), and the printed steps are exactly the step entries,
@@ -331,7 +386,8 @@ impl Resolution {
     /// to this exact source becomes the lowerer's typed `this` with the
     /// face's noun, a damage source's included. A `self` inside a quoted
     /// ability names the grantor, not the holder its `this` names, so it
-    /// declines at its path, as does a carrier with no `this` form.
+    /// stays `self` for the quoted lowerer (CR 201.5a); a carrier with no
+    /// `this` form declines at its path.
     pub(super) fn canonical_blocks(
         &self,
         typed: &[ast::Ability],
@@ -350,6 +406,9 @@ impl Resolution {
                 });
                 if !source {
                     return Err(unsupported(path, "ref:self:unbound_source"));
+                }
+                if in_quoted(path) {
+                    return Ok(());
                 }
                 let noun = noun.to_owned();
                 match carrier {
@@ -870,6 +929,19 @@ impl<'a> Members<'a> {
                     _ => false,
                 })
     }
+}
+
+/// CR 113.10: whether `path` lies inside an ability a static grants in
+/// quotes.
+fn in_quoted(path: &str) -> bool {
+    path.match_indices("/abilities/").any(|(at, list)| {
+        let rest = &path[at + list.len()..];
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        digits > 0
+            && rest[digits..]
+                .strip_prefix("/ability")
+                .is_some_and(|tail| tail.is_empty() || tail.starts_with('/'))
+    })
 }
 
 #[cfg(test)]

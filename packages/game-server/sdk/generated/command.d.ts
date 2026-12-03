@@ -447,6 +447,9 @@ export type Ref =
     }
   | {
       ref: "event_stack_object";
+    }
+  | {
+      ref: "grantor";
     };
 /**
  * Whose "you" a controller reference means (CR 109.5). The role is fixed by

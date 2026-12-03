@@ -635,6 +635,7 @@ fn a_read_of_an_exiled_commander_sees_it_before_the_return_check() {
     kir::check(
         &node,
         &kir::Env {
+            granted: false,
             context: Context::Spell,
             source_zone: FunctioningZone::Stack,
             targets: &program.targets,
