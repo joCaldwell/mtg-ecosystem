@@ -618,6 +618,11 @@ export type Amount =
       object: Ref;
     }
   | {
+      amount: "player_counters";
+      counter?: PlayerCounterKind | null;
+      player: PlayerExpr;
+    }
+  | {
       amount: "blockers_of";
       beyond: number;
       object: Ref;
@@ -804,6 +809,13 @@ export type KeywordAbility =
   | "fear"
   | "skulk"
   | "flanking";
+/**
+ * Player counters for poison and energy (CR 107.14, 122.1f, 704.5c).
+ *
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "PlayerCounterKind".
+ */
+export type PlayerCounterKind = "poison" | "energy";
 /**
  * The characteristic an [`Amount::Distinct`] counts the values of.
  *

@@ -977,6 +977,11 @@ export type Amount =
       object: Ref;
     }
   | {
+      amount: "player_counters";
+      counter: PlayerCounterKind | null;
+      player: PlayerExpr;
+    }
+  | {
       amount: "blockers_of";
       beyond: number;
       object: Ref;
@@ -1163,6 +1168,13 @@ export type KeywordAbility =
   | "fear"
   | "skulk"
   | "flanking";
+/**
+ * Player counters for poison and energy (CR 107.14, 122.1f, 704.5c).
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "PlayerCounterKind".
+ */
+export type PlayerCounterKind = "poison" | "energy";
 /**
  * The characteristic an [`Amount::Distinct`] counts the values of.
  *
@@ -1858,12 +1870,6 @@ export type Node =
       };
     }
   | {
-      choose_subjects: {
-        action: SubjectChoiceAction;
-        from: ChoiceSubjects;
-      };
-    }
-  | {
       unless_pays: {
         node: Node;
         payer: PlayerExpr;
@@ -1979,6 +1985,12 @@ export type Verb =
       counter: CounterKind;
       on: SetExpr;
       verb: "put_counters";
+    }
+  | {
+      amount: Amount;
+      on: SetExpr;
+      players: PlayerExpr;
+      verb: "add_existing_counters";
     }
   | {
       amount: ExactQuantity;
@@ -2185,13 +2197,6 @@ export type Destination =
       haste: boolean;
       to: "battlefield_with_effects";
     };
-/**
- * Player counters for poison and energy (CR 107.14, 122.1f, 704.5c).
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "PlayerCounterKind".
- */
-export type PlayerCounterKind = "poison" | "energy";
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "TokenSpec".
@@ -2456,6 +2461,12 @@ export type ChoiceDomain =
       set: SetExpr;
     }
   | {
+      domain: "players";
+      maximum: Amount;
+      minimum: Amount;
+      players: PlayerExpr;
+    }
+  | {
       domain: "value";
       kind: ValueDomain;
     }
@@ -2477,27 +2488,6 @@ export type ValueDomain =
       among: CardTypeName[];
       value: "card_type";
     };
-/**
- * The instruction performed on the selected subjects. Proliferate's
- * remnant until CAP-10 slice 2d; no new producer.
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "SubjectChoiceAction".
- */
-export type SubjectChoiceAction = {
-  action: "add_existing_counters";
-  amount: number;
-};
-/**
- * A public domain for a resolution choice. Proliferate's remnant: CAP-10
- * slice 2d folds it into `Choose` and deletes it; no new producer.
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "ChoiceSubjects".
- */
-export type ChoiceSubjects = {
-  domain: "counter_holders";
-};
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "CostTerm2".
