@@ -9,7 +9,11 @@
       "ES2022"
     ],
     "noUnusedLocals": true,
-    "noUnusedParameters": true
+    "noUnusedParameters": true,
+    // tsc keys this cache on file contents and options, so an unchanged
+    // program skips type checking; the deletable cache rebuilds on demand.
+    "incremental": true,
+    "tsBuildInfoFile": "../../generated/typescript/oracle-parser.tsbuildinfo"
   },
   "include": [
     "src/**/*",
