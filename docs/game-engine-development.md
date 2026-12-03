@@ -226,7 +226,30 @@ archive=$(python3 scripts/inputs.py path "$CURRENT_ARCHIVE_NAME")
 python3 packages/game-engine/rl/poolb.py "$cache/mtgjson" RECORDS BLOCKERS OUT "$archive"
 ```
 
-`engine-cache.py status|list|check` reports and bounds the per-worktree Cargo
-cache. `engine-storage.py inventory` reports usage without following symlinks.
-Stop an inactive worktree's owner before removing its checkout and keep its
-branch. Preserve the input store, toolchains, unique evidence and user data.
+Every Cargo route, bare `cargo` included, builds in the worktree's
+`target/engine` ([.cargo/config.toml](../.cargo/config.toml)), which
+[engine-cache.py](../scripts/engine-cache.py) owns. `status|list|check` report
+and bound it; `engine:dev` runs `prune` after each Cargo command. Prune and idle
+eviction act only inside the selected target, under its lock and Cargo's build
+locks. A unit is one Cargo compilation: its fingerprint and outputs. Prune
+deletes incremental sessions older than the newest finalized one, incremental
+crates untouched for `ENGINE_CACHE_STALE_HOURS` (6), units unused for those hours
+whose package target and output kinds have a more recently used build, and units
+unused for `ENGINE_CACHE_UNUSED_DAYS` (7). A fingerprint's access time records
+use; on a `noatime` mount no unit is pruned. Prune also starts one detached
+reaper per target, which deletes `incremental/` once no rustc session has started
+for `ENGINE_CACHE_IDLE_MINUTES` (60; 0 disables). `idle --now` evicts at once;
+the next build recompiles edited crates without incremental state.
+
+Prune publishes external dependency units to a shared seed at
+`~/.cache/mtg-ecosystem/engine-seed/<key>/` (`ENGINE_CACHE_SEED_DIR` moves it,
+`ENGINE_CACHE_SEED=0` disables), keyed by `Cargo.lock`, the toolchain pin,
+workspace manifests, Cargo config and rustflags, wrapper and profile variables;
+`check` seeds a
+fresh target from it. `.rlib`, `.rmeta` and `.so` outputs are read-only hard
+links, which Cargo replaces by rename; fingerprints, dep-info and build-script
+output are copies. The newest `ENGINE_CACHE_SEED_KEEP` (3) generations survive;
+`seed` reports them, and deleting the seed costs only a rebuild.
+`engine-storage.py inventory` reports usage without following symlinks. Stop an
+inactive worktree's owner before removing its checkout and keep its branch.
+Preserve the input store, toolchains, unique evidence and user data.
