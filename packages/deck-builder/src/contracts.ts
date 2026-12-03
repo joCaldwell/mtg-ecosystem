@@ -7,7 +7,7 @@ export type { uiPreferences } from "./preferences.ts";
 export type { CardArt } from "./art.ts";
 export type { accountInfo, adminInfo } from "./accounts.ts";
 export type { AgentToken } from "./tokens.ts";
-export type { PlaytestView, PlaytestAction, PlaytestUiPatch, TableCard, TableObject, CardFace, Zone, Row, Mode, PlayerState, PlayerCounter, CounterKind } from "./playtest/service.ts";
+export type { PlaytestView, PlaytestAction, PlaytestUiPatch, TableCard, TableObject, CardFace, Zone, Row, Mode, PlayerState, PlayerCounter, CounterKind, DayNight, PlaytestLogEntry, PlaytestLogKind } from "./playtest/service.ts";
 export type { PowerProfile, PowerTargetInput, PowerAssessmentInput, BracketMapping } from "./deck/power.ts";
 export type { DeckState, PublicDeckState, PublicDecision, DeckToken, TokenProducer } from "./state.ts";
 export type { PublicProfile, Sharing } from "./sharing.ts";

@@ -34,6 +34,9 @@ export type {
   PlayerState,
   PlayerCounter,
   CounterKind,
+  DayNight,
+  PlaytestLogEntry,
+  PlaytestLogKind,
 } from "./model.ts";
 
 /** A card's table facts. Global card data, readable without an account (§18.6). */
@@ -189,12 +192,14 @@ export function startPlaytest(
     const deck = getDeck(db, actor, deckId),
       cards: Record<string, TableCard> = {};
     const frame: Frame = {
+      step: 0,
       objects: {},
       zones: Object.fromEntries(
         ZONES.map((z) => [z, [] as string[]]),
       ) as Frame["zones"],
       life: 40,
-      player: { counters: {}, monarch: false, initiative: false },
+      player: { counters: {}, monarch: false, initiative: false, top_revealed: false },
+      day_night: "neither",
       turn: 0,
       opening: {
         stage: "choosing",
@@ -236,6 +241,7 @@ export function startPlaytest(
       frame,
       past: [],
       future: [],
+      log: [],
       ui: {
         selected: [],
         pinned: null,

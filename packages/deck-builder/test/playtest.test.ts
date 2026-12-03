@@ -43,7 +43,7 @@ test("a session saved before engine-shaped fields parses with defaults and canon
     stored.frame.objects[id].counters = { "+1/+1": 2, "−1/−1": 1, Charge: 3, Doom: 1, constructor: 2 };
   });
   const read = getPlaytest(t.db, OWNER, t.deck)!.session;
-  assert.deepEqual(read.frame.player, { counters: {}, monarch: false, initiative: false });
+  assert.deepEqual(read.frame.player, { counters: {}, monarch: false, initiative: false, top_revealed: false });
   // Every frame gets its own player and counter map.
   const frames = [read.frame, ...read.past, ...read.future];
   assert.equal(new Set(frames.map((f) => f.player)).size, frames.length);
@@ -157,4 +157,174 @@ test("an unreadable session asks for a new test instead of being misread", () =>
   const t = table();
   t.db.prepare("UPDATE playtest_sessions SET payload_json = ? WHERE deck_id = ?").run(JSON.stringify({ format: 1, frame: {} }), t.deck);
   assert.throws(() => getPlaytest(t.db, OWNER, t.deck), /start a new session/);
+});
+
+const ids = (t: ReturnType<typeof table>) => t.view.session.frame.zones;
+/** The log of the current timeline after keeping, as the table shows it. */
+const shown = (t: ReturnType<typeof table>) => {
+  const s = t.view.session;
+  return s.log.filter((e) => e.step <= s.frame.step && e.kind !== "keep");
+};
+
+test("a session saved before the log, day/night and top-revealed parses, undoes and redoes", () => {
+  const t = table();
+  t.act({ type: "draw", count: 1 });
+  t.act({ type: "draw", count: 1 });
+  t.act({ type: "undo" }); // a populated past and future
+  store(t, (stored) => {
+    delete stored.log;
+    for (const f of [stored.frame, ...stored.past, ...stored.future]) {
+      delete f.step;
+      delete f.day_night;
+      delete f.player.top_revealed;
+    }
+  });
+  const read = getPlaytest(t.db, OWNER, t.deck)!.session;
+  const frames = [read.frame, ...read.past, ...read.future];
+  assert.ok(read.past.length > 0 && read.future.length === 1);
+  assert.deepEqual(read.log, []);
+  for (const f of frames) assert.deepEqual([f.step, f.day_night, f.player.top_revealed], [0, "neither", false]);
+  assert.equal(new Set(frames.map((f) => f.player)).size, frames.length);
+  // Redo and undo still swap the stored frames, and the log starts with the next action.
+  const hand = read.frame.zones.hand.length;
+  t.act({ type: "redo" });
+  assert.equal(ids(t).hand.length, hand + 1);
+  t.act({ type: "undo" });
+  t.act({ type: "mill", count: 2 });
+  assert.equal(t.view.session.frame.step, 1);
+  assert.deepEqual(shown(t).map((e) => [e.kind, e.count]), [["mill", 2]]);
+  t.act({ type: "undo" });
+  assert.deepEqual(shown(t), []);
+  assert.equal(t.view.session.log.length, 1, "the undone entry waits for redo");
+  t.act({ type: "redo" });
+  assert.equal(shown(t).length, 1);
+});
+
+test("a session with a log, past and future round-trips unchanged", () => {
+  const t = table();
+  const [land] = ids(t).hand.filter((id) => t.view.session.frame.objects[id].oracle_id === "id-forest");
+  t.act({ type: "move", ids: [land], zone: "battlefield" });
+  t.act({ type: "day-night", value: "day" });
+  t.act({ type: "top-revealed", value: true });
+  t.act({ type: "face-down", ids: [land], face_down: true });
+  t.act({ type: "undo" });
+  const before = JSON.parse(JSON.stringify(t.view.session));
+  assert.ok(before.past.length > 0 && before.future.length > 0 && before.log.length > 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(getPlaytest(t.db, OWNER, t.deck)!.session)), before);
+  t.act({ type: "redo" });
+  assert.equal(t.view.session.frame.objects[land].face_down, true);
+});
+
+test("library tools: draw from the bottom, mill, reveal and the revealed top card", () => {
+  const t = table();
+  const lib = [...ids(t).library];
+  t.act({ type: "draw", count: 2, bottom: true });
+  assert.deepEqual(ids(t).hand.slice(-2), [lib.at(-1), lib.at(-2)]);
+  assert.deepEqual(ids(t).library, lib.slice(0, -2));
+  t.act({ type: "mill", count: 3 });
+  assert.deepEqual(ids(t).graveyard, lib.slice(0, 3));
+  t.act({ type: "reveal" });
+  assert.deepEqual(ids(t).library, lib.slice(3, -2), "revealing does not move the card");
+  t.act({ type: "top-revealed", value: true });
+  assert.equal(t.view.session.frame.player.top_revealed, true);
+  const cards = (id: string) => t.view.session.frame.objects[id].oracle_id;
+  assert.deepEqual(shown(t).map((e) => [e.kind, e.count ?? null, e.private ?? false]), [
+    ["draw", 2, true], ["mill", 3, false], ["reveal", 1, false], ["top-revealed", null, false],
+  ]);
+  assert.deepEqual(shown(t)[2].cards, [cards(lib[3])]);
+  assert.equal(shown(t)[0].position, "bottom");
+  t.act({ type: "undo" });
+  assert.equal(t.view.session.frame.player.top_revealed, false);
+});
+
+test("looking at the top cards places each one in a single undo step", () => {
+  const t = table();
+  const lib = [...ids(t).library];
+  const [a, b, c, d, e] = lib;
+  const steps = t.view.session.past.length;
+  t.act({ type: "arrange-top", top: [c, a], bottom: [d], hand: [b], graveyard: [e], exile: [] });
+  const f = t.view.session.frame;
+  assert.deepEqual(f.zones.library, [c, a, ...lib.slice(5), d]);
+  assert.ok(f.zones.hand.at(-1) === b && f.zones.graveyard.at(-1) === e);
+  assert.equal(t.view.session.past.length, steps + 1);
+  assert.deepEqual(shown(t).map((x) => [x.kind, x.to ?? null, x.count, x.private ?? false]), [
+    ["look", null, 5, false], ["move", "library", 1, true], ["move", "hand", 1, true], ["move", "graveyard", 1, false],
+  ]);
+  t.act({ type: "undo" });
+  assert.deepEqual(ids(t).library, lib);
+  // Every looked-at card once, and only the actual top cards.
+  assert.throws(() => t.act({ type: "arrange-top", top: [a, a], bottom: [], hand: [], graveyard: [], exile: [] }), /once/);
+  assert.throws(() => t.act({ type: "arrange-top", top: [b], bottom: [], hand: [], graveyard: [], exile: [] }), /look again/);
+});
+
+test("face-down permanents: battlefield only, logged privately, revealed as they leave", () => {
+  const t = table();
+  const [a, b] = ids(t).hand;
+  assert.throws(() => t.act({ type: "face-down", ids: [a], face_down: true }), /battlefield/);
+  t.act({ type: "move", ids: [a, b], zone: "battlefield" });
+  t.act({ type: "face-down", ids: [a, b], face_down: true });
+  const f = t.view.session.frame;
+  assert.deepEqual([f.objects[a].face_down, f.objects[b].face_down], [true, true]);
+  t.act({ type: "counter", id: a, name: "+1/+1", delta: 1 });
+  t.act({ type: "face-down", ids: [b], face_down: false });
+  t.act({ type: "move", ids: [a], zone: "graveyard" });
+  assert.equal(t.view.session.frame.objects[a].face_down, false);
+  const log = shown(t).slice(-4);
+  assert.deepEqual(log.map((e) => [e.kind, e.private ?? false]), [["face-down", true], ["counter", true], ["face-up", false], ["move", false]]);
+  t.act({ type: "undo" });
+  assert.equal(t.view.session.frame.objects[a].face_down, true);
+});
+
+test("the log names lands played and spells cast, turn by turn, and undo keeps it consistent", () => {
+  const db = testDb(), deck = newDeck(db);
+  add(db, deck, "id-atraxa", { role: "commander" });
+  add(db, deck, "id-forest", { quantity: 20 });
+  add(db, deck, "id-solring", { quantity: 20 });
+  let view = startPlaytest(db, OWNER, deck, { mode: "commander" });
+  const act = (action: PlaytestAction) => {
+    view = changePlaytest(db, OWNER, deck, { session_id: view.session.id, expected_version: view.session.version, action });
+  };
+  const log = () => view.session.log.filter((e) => e.step <= view.session.frame.step);
+  act({ type: "mulligan" });
+  act({ type: "keep" });
+  const objects = () => view.session.frame.objects;
+  // Arrange a known hand: one Forest and one Sol Ring on top of the library.
+  const lib = view.session.frame.zones.library;
+  const forest = lib.find((id) => objects()[id].oracle_id === "id-forest")!;
+  const ring = lib.find((id) => objects()[id].oracle_id === "id-solring")!;
+  act({ type: "move", ids: [ring], zone: "library", index: 0 });
+  act({ type: "move", ids: [forest], zone: "library", index: 0 });
+  act({ type: "draw", count: 2 });
+  act({ type: "move", ids: [forest], zone: "battlefield" });
+  act({ type: "move", ids: [ring], zone: "battlefield" });
+  act({ type: "next-turn" });
+  const commander = view.session.frame.zones.command[0];
+  act({ type: "move", ids: [commander], zone: "stack", cast: true });
+  act({ type: "life", value: 37 });
+  assert.deepEqual(log().map((e) => [e.turn, e.kind]), [
+    [0, "mulligan"], [0, "keep"], [1, "move"], [1, "move"], [1, "draw"], [1, "land"], [1, "cast"], [2, "cast"], [2, "life"],
+  ]);
+  assert.deepEqual(log().find((e) => e.kind === "life"), { ...log().at(-1), value: 37, delta: -3 });
+  assert.equal(log().find((e) => e.kind === "mulligan")!.value, 1);
+  assert.equal(log().find((e) => e.kind === "keep")!.value, 7, "the first multiplayer mulligan is free");
+  // Undo two steps, act, and the undone entries are gone for good.
+  act({ type: "undo" });
+  act({ type: "undo" });
+  assert.deepEqual(log().at(-1)!.kind, "cast");
+  assert.equal(log().at(-1)!.turn, 1);
+  act({ type: "mill", count: 1 });
+  assert.deepEqual(view.session.log.slice(-2).map((e) => [e.turn, e.kind]), [[1, "cast"], [2, "mill"]]);
+  assert.deepEqual(view.session.future, []);
+});
+
+test("day/night is a designation with undo and redo", () => {
+  const t = table();
+  assert.equal(t.view.session.frame.day_night, "neither");
+  t.act({ type: "day-night", value: "day" });
+  t.act({ type: "day-night", value: "night" });
+  t.act({ type: "undo" });
+  assert.equal(t.view.session.frame.day_night, "day");
+  t.act({ type: "redo" });
+  assert.equal(t.view.session.frame.day_night, "night");
+  assert.deepEqual(shown(t).map((e) => e.state), ["day", "night"]);
 });

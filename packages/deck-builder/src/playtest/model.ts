@@ -77,7 +77,12 @@ export interface PlayerState {
   counters: Partial<Record<PlayerCounter, number>>;
   monarch: boolean;
   initiative: boolean;
+  /** Playing with the top card of the library revealed. */
+  top_revealed: boolean;
 }
+/** The game's day/night designation (CR 731.1). */
+export const DAY_NIGHT = ["neither", "day", "night"] as const;
+export type DayNight = (typeof DAY_NIGHT)[number];
 /** A counter's value, reading only the map's own keys, so names such as
  * "constructor" are ordinary counters. */
 export function counterValue(counters: Record<string, number>, key: string): number {
@@ -91,10 +96,13 @@ export function counterKey(name: string): string {
   return name.trim();
 }
 export interface Frame {
+  /** How many actions this timeline has applied; the log shows entries up to it. */
+  step: number;
   objects: Record<string, TableObject>;
   zones: Record<Zone, string[]>;
   life: number;
   player: PlayerState;
+  day_night: DayNight;
   turn: number;
   opening: {
     stage: "choosing" | "playing";
@@ -114,6 +122,42 @@ export interface PlaytestUi {
     deck_revision?: number;
   };
 }
+/** Zones whose cards every player sees. Library and hand are hidden. */
+const PUBLIC_ZONES: ReadonlySet<Zone> = new Set(["battlefield", "command", "companion", "graveyard", "exile", "stack"]);
+export const LOG_KINDS = [
+  "draw", "mill", "reveal", "look", "land", "cast", "move", "token", "shuffle", "face-down", "face-up",
+  "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
+] as const;
+export type PlaytestLogKind = (typeof LOG_KINDS)[number];
+/** One thing that happened, as data; the client words it. Cards are oracle
+ * ids. `private` means the named cards are known only to `seat`, such as a
+ * drawn card or a face-down permanent: a view for any other seat keeps the
+ * kind and `count` and drops `cards`. In a solo session every entry is the
+ * player's own. */
+export interface PlaytestLogEntry {
+  /** The frame step this entry produced. */
+  step: number;
+  turn: number;
+  seat: number;
+  kind: PlaytestLogKind;
+  cards?: string[];
+  count?: number;
+  from?: Zone;
+  to?: Zone;
+  /** A library destination: 1 is the top. */
+  position?: number | "bottom";
+  /** A counter kind or designation. */
+  name?: string;
+  delta?: number;
+  /** A life total or a hand size. */
+  value?: number;
+  on?: boolean;
+  state?: DayNight;
+  private?: boolean;
+}
+type LogDraft = Omit<PlaytestLogEntry, "step" | "turn" | "seat">;
+/** The longest log a session keeps; the oldest entries go first. */
+const LOG_LIMIT = 10000;
 export interface PlaytestSession {
   format: 1;
   id: string;
@@ -126,6 +170,9 @@ export interface PlaytestSession {
   frame: Frame;
   past: Frame[];
   future: Frame[];
+  /** Every logged step of this timeline, including undone steps that redo can
+   * restore; see `currentLog`. */
+  log: PlaytestLogEntry[];
   ui: PlaytestUi;
 }
 export interface PlaytestView {
@@ -159,6 +206,25 @@ const moveAction = z.object({
   cast: z.boolean().optional(),
 });
 const tapAction = z.object({ type: z.literal("tap"), ids, tapped: z.boolean() });
+/** Morph/manifest style: a battlefield permanent turned face down or up (CR 708). */
+const faceDownAction = z.object({ type: z.literal("face-down"), ids, face_down: z.boolean() });
+const lookIds = z.array(z.string().min(1)).max(1000);
+/** The result of looking at the top cards of the library: every looked-at
+ * card once, in the order it lands. `top` stays on top in that order; `bottom`
+ * goes under the rest, its last card lowest (CR 701.22a scry, 701.25a surveil). */
+const arrangeAction = z
+  .object({
+    type: z.literal("arrange-top"),
+    top: lookIds,
+    bottom: lookIds,
+    hand: lookIds,
+    graveyard: lookIds,
+    exile: lookIds,
+  })
+  .refine((a) => {
+    const all = [...a.top, ...a.bottom, ...a.hand, ...a.graveyard, ...a.exile];
+    return all.length > 0 && all.length <= 1000 && new Set(all).size === all.length;
+  }, "Place each looked-at card once");
 const counterAction = z
   .object({
     type: z.literal("counter"),
@@ -204,7 +270,17 @@ export const actionSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("draw"),
     count: z.number().int().min(1).max(1000),
+    /** Draw from the bottom of the library instead of the top. */
+    bottom: z.boolean().optional(),
   }),
+  // CR 701.17a: mill N puts the top N cards into the graveyard.
+  z.object({ type: z.literal("mill"), count: z.number().int().min(1).max(1000) }),
+  // CR 701.20a: reveal shows the top card without moving it.
+  z.object({ type: z.literal("reveal") }),
+  z.object({ type: z.literal("top-revealed"), value: z.boolean() }),
+  arrangeAction,
+  faceDownAction,
+  z.object({ type: z.literal("day-night"), value: z.enum(DAY_NIGHT) }),
   z.object({ type: z.literal("shuffle") }),
   z.object({ type: z.literal("next-turn") }),
   z.object({ type: z.literal("untap-all") }),
@@ -350,6 +426,8 @@ function move(
     if (cast && obj.role === "commander" && source === "command" && (zone === "stack" || zone === "battlefield"))
       obj.cast_count++;
     if (source === "battlefield" && zone !== "battlefield") {
+      // A face-down permanent leaving the battlefield is revealed (CR 708.9).
+      obj.face_down = false;
       obj.attached_to = null;
       for (const other of Object.values(frame.objects))
         if (other.attached_to === id) other.attached_to = null;
@@ -389,16 +467,87 @@ export function applyAction(
     return;
   }
   const before = structuredClone(session.frame);
+  const entries: LogDraft[] = [];
   if (action.type === "batch")
-    for (const one of action.actions) perform(session, one);
-  else perform(session, action, tokenCard);
+    for (const one of action.actions) perform(session, one, undefined, entries);
+  else perform(session, action, tokenCard, entries);
   session.past.push(before);
   if (session.past.length > 100) session.past.shift();
   session.future = [];
+  // The log is keyed to steps instead of stored in each frame or rebuilt from
+  // the history: frames are snapshots, not actions, and only the last 100
+  // stay, so a derived log would lose early turns, while a log inside every
+  // frame would be copied into each of those 100 snapshots. Undo and redo
+  // only swap frames; the current log is the entries up to the frame's step
+  // (currentLog). A new action after undo replaces the undone steps, so their
+  // entries go exactly as the redo frames do.
+  session.frame.step = before.step + 1;
+  session.log = session.log.filter((entry) => entry.step <= before.step);
+  for (const entry of entries)
+    session.log.push({ step: session.frame.step, turn: before.turn, seat: 0, ...entry });
+  if (session.log.length > LOG_LIMIT) session.log.splice(0, session.log.length - LOG_LIMIT);
+}
+/** The log of the timeline the table shows: undone steps are left out. */
+export function currentLog(session: PlaytestSession): PlaytestLogEntry[] {
+  return session.log.filter((entry) => entry.step <= session.frame.step);
+}
+function faceOf(session: PlaytestSession, obj: TableObject): CardFace {
+  const card = session.cards[obj.oracle_id];
+  return card.faces[obj.face] ?? card;
+}
+/** Whether a moving card's identity stays hidden from other players: it
+ * moves between hidden zones, or stays face down on the battlefield. A
+ * face-down permanent leaving the battlefield is revealed (CR 708.9). */
+function hiddenMove(obj: TableObject, from: Zone, to: Zone): boolean {
+  return (obj.face_down && to === "battlefield") || (!PUBLIC_ZONES.has(from) && !PUBLIC_ZONES.has(to));
+}
+/** Log entries for a move, before it happens. Reordering within the hand and
+ * changing battlefield lanes are not logged. Playing a land and casting a
+ * spell get their own kinds: a land from the hand onto the battlefield is
+ * played (CR 305.1); a nonland card from the hand onto the stack or the
+ * battlefield, or a commander cast from the command zone, is cast. */
+function moveEntries(
+  session: PlaytestSession,
+  ids: readonly string[],
+  zone: Zone,
+  index: number | undefined,
+  cast: boolean | undefined,
+): LogDraft[] {
+  const f = session.frame, out: LogDraft[] = [];
+  const position = zone === "library" ? (index === undefined ? "bottom" as const : index + 1) : undefined;
+  for (const id of ids) {
+    const obj = object(f, id), from = zoneOf(f, id);
+    if (from === zone && zone !== "library") continue;
+    const land = /\bLand\b/.test(faceOf(session, obj).type_line ?? "");
+    const kind: PlaytestLogKind =
+      from === "hand" && zone === "battlefield" && land && cast !== true
+        ? "land"
+        : (from === "hand" && cast !== false && (zone === "stack" || (zone === "battlefield" && !land))) ||
+            (from === "command" && (cast ?? zone === "stack") && (zone === "stack" || zone === "battlefield"))
+          ? "cast"
+          : "move";
+    const hidden = hiddenMove(obj, from, zone);
+    const last = out.at(-1);
+    // Consecutive cards with the same kind, route and visibility share an entry.
+    if (last && last.kind === kind && last.from === from && !!last.private === hidden) {
+      last.cards!.push(obj.oracle_id);
+      last.count = last.cards!.length;
+      continue;
+    }
+    out.push({
+      kind, cards: [obj.oracle_id], count: 1, from, to: zone,
+      ...(position !== undefined ? { position } : {}),
+      ...(hidden ? { private: true } : {}),
+    });
+  }
+  return out;
 }
 type SingleAction = Exclude<PlaytestAction, { type: "batch" | "undo" | "redo" }>;
-function perform(session: PlaytestSession, action: SingleAction, tokenCard?: TableCard): void {
+function perform(session: PlaytestSession, action: SingleAction, tokenCard: TableCard | undefined, log: LogDraft[]): void {
   const f = session.frame;
+  const named = (ids: readonly string[]) => ids.map((id) => object(f, id).oracle_id);
+  const secret = (ids: readonly string[]) =>
+    ids.some((id) => object(f, id).face_down || !PUBLIC_ZONES.has(zoneOf(f, id))) ? { private: true } : {};
   const openingActions = ["mode", "mulligan", "bottom", "keep"];
   const reorderingHand =
     action.type === "move" &&
@@ -421,11 +570,64 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard?: Tab
   if (f.opening.stage === "playing" && openingActions.includes(action.type))
     throw new ServiceError("Start a new opening test to change mulligan mode");
   switch (action.type) {
-    case "draw":
-      move(f, f.zones.library.slice(0, action.count), "hand");
+    case "draw": {
+      const lib = f.zones.library;
+      const ids = action.bottom ? lib.slice(Math.max(0, lib.length - action.count)).reverse() : lib.slice(0, action.count);
+      if (ids.length) log.push({ kind: "draw", cards: named(ids), count: ids.length, from: "library", to: "hand", private: true,
+        ...(action.bottom ? { position: "bottom" as const } : {}) });
+      move(f, ids, "hand");
+      break;
+    }
+    case "mill": {
+      const ids = f.zones.library.slice(0, action.count);
+      if (ids.length) log.push({ kind: "mill", cards: named(ids), count: ids.length, from: "library", to: "graveyard" });
+      move(f, ids, "graveyard");
+      break;
+    }
+    case "reveal": {
+      const top = f.zones.library[0];
+      if (top) log.push({ kind: "reveal", cards: named([top]), count: 1, from: "library" });
+      break;
+    }
+    case "top-revealed":
+      f.player.top_revealed = action.value;
+      log.push({ kind: "top-revealed", on: action.value });
+      break;
+    case "arrange-top": {
+      const placed = [...action.top, ...action.bottom, ...action.hand, ...action.graveyard, ...action.exile];
+      const looked = f.zones.library.slice(0, placed.length);
+      if (looked.length !== placed.length || placed.some((id) => !looked.includes(id)))
+        throw new ServiceError("The top of the library changed; look again");
+      log.push({ kind: "look", count: placed.length, from: "library" });
+      const rest = f.zones.library.slice(placed.length);
+      if (action.bottom.length)
+        log.push({ kind: "move", cards: named(action.bottom), count: action.bottom.length, from: "library", to: "library", position: "bottom", private: true });
+      for (const zone of ["hand", "graveyard", "exile"] as const)
+        if (action[zone].length)
+          log.push({ kind: "move", cards: named(action[zone]), count: action[zone].length, from: "library", to: zone,
+            ...(zone === "hand" ? { private: true } : {}) });
+      f.zones.library = [...action.top, ...rest, ...action.bottom];
+      for (const zone of ["hand", "graveyard", "exile"] as const) f.zones[zone].push(...action[zone]);
+      break;
+    }
+    case "face-down": {
+      for (const id of action.ids)
+        if (zoneOf(f, id) !== "battlefield")
+          throw new ServiceError("Only battlefield permanents turn face down");
+      const changed = action.ids.filter((id) => object(f, id).face_down !== action.face_down);
+      if (changed.length)
+        log.push({ kind: action.face_down ? "face-down" : "face-up", cards: named(changed), count: changed.length,
+          ...(action.face_down ? { private: true } : {}) });
+      for (const id of changed) object(f, id).face_down = action.face_down;
+      break;
+    }
+    case "day-night":
+      if (f.day_night !== action.value) log.push({ kind: "day-night", state: action.value });
+      f.day_night = action.value;
       break;
     case "shuffle":
       f.zones.library = shuffle(f.zones.library);
+      log.push({ kind: "shuffle" });
       break;
     case "next-turn":
       f.turn++;
@@ -435,9 +637,11 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard?: Tab
       for (const id of f.zones.battlefield) f.objects[id].tapped = false;
       break;
     case "life":
+      if (action.value !== f.life) log.push({ kind: "life", value: action.value, delta: action.value - f.life });
       f.life = action.value;
       break;
     case "move":
+      log.push(...moveEntries(session, action.ids, action.zone, action.index, action.cast));
       move(f, action.ids, action.zone, action.index, action.row, action.cast);
       break;
     case "tap":
@@ -448,11 +652,14 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard?: Tab
       }
       break;
     case "counter": {
-      const key = counterKey(action.name);
-      for (const id of action.ids ?? [action.id!]) {
-        const obj = object(f, id);
+      const key = counterKey(action.name), targets = action.ids ?? [action.id!];
+      const changed = targets.filter((id) => {
+        const obj = object(f, id), was = counterValue(obj.counters, key);
         addCounter(obj.counters, key, action.delta);
-      }
+        return counterValue(obj.counters, key) !== was;
+      });
+      if (changed.length)
+        log.push({ kind: "counter", name: key, delta: action.delta, cards: named(changed), count: changed.length, ...secret(changed) });
       break;
     }
     case "proliferate": {
@@ -468,12 +675,18 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard?: Tab
       if (action.player)
         for (const name of PLAYER_COUNTERS)
           if (counterValue(f.player.counters, name) > 0) addCounter(f.player.counters, name, 1);
+      log.push({ kind: "proliferate", cards: named(action.ids), count: action.ids.length, on: action.player, ...secret(action.ids) });
       break;
     }
-    case "player-counter":
+    case "player-counter": {
+      const was = counterValue(f.player.counters, action.name);
       addCounter(f.player.counters, action.name, action.delta);
+      const delta = counterValue(f.player.counters, action.name) - was;
+      if (delta) log.push({ kind: "player-counter", name: action.name, delta });
       break;
+    }
     case "designation":
+      if (f.player[action.name] !== action.value) log.push({ kind: "designation", name: action.name, on: action.value });
       f.player[action.name] = action.value;
       break;
     case "edit": {
@@ -528,6 +741,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard?: Tab
       }
       f.objects[obj.id] = obj;
       f.zones.battlefield.push(obj.id);
+      log.push({ kind: "token", cards: [obj.oracle_id], count: 1, to: "battlefield", ...(obj.face_down ? { private: true } : {}) });
       break;
     }
     case "remove-token": {
@@ -555,6 +769,8 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard?: Tab
         throw new ServiceError(
           "Choose all required bottom cards before keeping",
         );
+      log.push({ kind: "keep", value: f.zones.hand.length - f.opening.bottom.length,
+        ...(f.opening.bottom.length ? { cards: named(f.opening.bottom), count: f.opening.bottom.length, private: true } : {}) });
       move(f, f.opening.bottom, "library");
       f.opening.bottom = [];
       f.opening.stage = "playing";
@@ -572,6 +788,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard?: Tab
         action.type === "mode" ? 0 : f.opening.mulligans + 1;
       f.opening.bottom = [];
       move(f, f.zones.library.slice(0, 7), "hand");
+      if (action.type === "mulligan") log.push({ kind: "mulligan", value: f.opening.mulligans });
       break;
     }
   }
@@ -623,6 +840,8 @@ const objectSchema = z.object({
   cast_count: z.number().int().min(0),
 });
 const frameSchema = z.object({
+  // Frames saved before the log are step 0: the log starts after them.
+  step: z.number().int().min(0).default(0),
   objects: z.record(z.string(), objectSchema),
   zones: z.object({
     library: z.array(z.string()),
@@ -640,9 +859,11 @@ const frameSchema = z.object({
       counters: z.partialRecord(z.enum(PLAYER_COUNTERS), integer),
       monarch: z.boolean(),
       initiative: z.boolean(),
+      top_revealed: z.boolean().default(false),
     })
     // A factory: each frame gets its own player and counter map.
-    .default(() => ({ counters: {}, monarch: false, initiative: false })),
+    .default(() => ({ counters: {}, monarch: false, initiative: false, top_revealed: false })),
+  day_night: z.enum(DAY_NIGHT).default("neither"),
   turn: z.number().int().min(0),
   opening: z.object({
     stage: z.enum(["choosing", "playing"]),
@@ -650,6 +871,23 @@ const frameSchema = z.object({
     mulligans: z.number().int().min(0),
     bottom: z.array(z.string()).max(7),
   }),
+});
+const logSchema = z.object({
+  step: z.number().int().min(1),
+  turn: z.number().int().min(0),
+  seat: z.number().int().min(0),
+  kind: z.enum(LOG_KINDS),
+  cards: z.array(z.string()).max(1000).optional(),
+  count: z.number().int().min(0).optional(),
+  from: z.enum(ZONES).optional(),
+  to: z.enum(ZONES).optional(),
+  position: z.union([z.number().int().min(1), z.literal("bottom")]).optional(),
+  name: z.string().max(60).optional(),
+  delta: integer.optional(),
+  value: integer.optional(),
+  on: z.boolean().optional(),
+  state: z.enum(DAY_NIGHT).optional(),
+  private: z.boolean().optional(),
 });
 export const sessionSchema = z.object({
   format: z.literal(1),
@@ -673,5 +911,7 @@ export const sessionSchema = z.object({
   frame: frameSchema,
   past: z.array(frameSchema).max(100),
   future: z.array(frameSchema).max(100),
+  // A factory: sessions saved before the log get their own empty log.
+  log: z.array(logSchema).max(LOG_LIMIT).default(() => []),
   ui: uiSchema.required(),
 });
