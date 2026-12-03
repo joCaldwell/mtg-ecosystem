@@ -1462,8 +1462,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
     }
 }
 
-/// CR 608.2c: a lowerer that reads only `read` rejects a step that prints
-/// any other field, at that field.
 /// CR 608.2d: "tap or untap target permanent". The controller chooses one
 /// of the options it is possible to perform as the instruction resolves;
 /// each option is one evaluated verb, so the kernel judges what is possible
@@ -1494,6 +1492,8 @@ fn instruction_choice(cx: &mut StepCx<'_>, e: &ast::EffectChoice) -> Result<Inst
     Ok(Instruction::Kernel {
         source_block: cx.source_block,
         node: kir::Node::Choose {
+            // The choice binds nothing (its body is empty), so no later
+            // node can read this id and its guard is released at once.
             var: cx.vars.bind().id(),
             chooser: PlayerExpr::you(cx.context),
             domain: kir::ChoiceDomain::Instructions { options },
@@ -1502,6 +1502,8 @@ fn instruction_choice(cx: &mut StepCx<'_>, e: &ast::EffectChoice) -> Result<Inst
     })
 }
 
+/// CR 608.2c: a lowerer that reads only `read` rejects a step that prints
+/// any other field, at that field.
 pub(crate) fn reads_only(s: &ast::Effect, read: &[&str]) -> Result<(), Failure> {
     match s.first_unread_field(read) {
         Some(field) => Err(step(s.tag(), field)),
