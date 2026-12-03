@@ -9,6 +9,12 @@ const TRANSLUMINANT: &str = record!("f4d54a89-8409-4fbc-b01f-3b03f352820f");
 const CASEY_JONES: &str = record!("bc163b5a-0b1a-4257-8c07-5c7d5284015f");
 const SPARKTONGUE_DRAGON: &str = record!("1817acd5-5ed0-47b8-8e56-4715a488867e");
 const LUCIUS: &str = record!("fa726aac-f4ae-4e34-ac08-36c1f50215f3");
+const RUTHLESS_LAWBRINGER: &str = record!("82b6a283-9897-4ce1-8de3-e7579cc9b75b");
+const CORNERED_CROOK: &str = record!("4477eeab-a51a-4dc2-9c97-83f2551d8b54");
+const AMBULATORY_EDIFICE: &str = record!("b46351cf-73c7-493c-b8a7-5d7bedc8b205");
+const SAVAI_THUNDERMANE: &str = record!("620a2037-8bf5-48e0-af94-f4f7d3650c60");
+const BELOVED_BEGGAR: &str = record!("74c9cc13-c03f-4322-82af-b7bce1f2a0d8");
+const FLOURISHING_FOX: &str = record!("44add927-4e6b-408e-907f-6a665add8b16");
 
 fn deliveries(g: &Game) -> usize {
     g.trace()
@@ -178,4 +184,419 @@ fn resolution_created_reflexive_targets_after_the_payment() {
 #[test]
 fn resolution_created_departure_rejects_its_exile_zone_reference() {
     crate::account_rejects(LUCIUS, "account:ref:ambiguous");
+}
+
+/// Ruthless Lawbringer: "When this creature enters, you may sacrifice
+/// another creature. When you do, destroy target nonland permanent." Cards:
+/// 0 the Lawbringer in hand, 1-3 its lands and 4 an opponent's Sol Ring.
+/// With `soul`, Beloved Beggar (5) is first cast from the graveyard with
+/// disturb {4}{W}{W} (6-11), so Generous Soul is on the battlefield: "If
+/// Generous Soul would be put into a graveyard from anywhere, exile it
+/// instead."
+fn lawbringer(soul: bool, seats: u8) -> Game {
+    let mut setup = board(
+        &[RUTHLESS_LAWBRINGER, BELOVED_BEGGAR],
+        TurnStep::PrecombatMain,
+    )
+    .seats(seats)
+    .permanent_or_hand("Ruthless Lawbringer", 0, 0, true)
+    .permanent_or_hand("Plains", 0, 0, false)
+    .permanent_or_hand("Swamp", 0, 0, false)
+    .permanent_or_hand("Swamp", 0, 0, false)
+    .permanent_or_hand("Sol Ring", 1, 1, false);
+    if soul {
+        setup = setup.card(
+            "Beloved Beggar",
+            0,
+            0,
+            Zone::Graveyard { owner: PlayerId(0) },
+        );
+        for _ in 0..6 {
+            setup = setup.permanent_or_hand("Plains", 0, 0, false);
+        }
+    }
+    let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
+    if soul {
+        let card = Driver::object(&g, 5);
+        Driver::action(&mut g, Action::CastBackFace { card });
+        Driver::pay(&mut g, &[6, 7, 8, 9, 10, 11]);
+        settle(&mut g);
+        let soul = g.current(Driver::object(&g, 5)).unwrap();
+        assert_eq!(
+            (soul.zone, soul.id.face),
+            (Zone::Battlefield, CardFace::Back)
+        );
+    }
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[1, 2, 3]);
+    g
+}
+
+/// The Lawbringer's resolution payment (CR 118.12), offering only the
+/// Generous Soul: "another creature" never offers the Lawbringer itself.
+fn lawbringer_payment(seats: u8) -> (Game, Decision<Rules>) {
+    let mut g = lawbringer(true, seats);
+    let payment = vocabulary::until_reason(&mut g, Reason::OptionalEffect);
+    assert_eq!(payment.player, PlayerId(0));
+    assert_eq!(
+        payment.candidates,
+        vec![
+            Candidate::Flag {
+                flag: Flag::Decline
+            },
+            Candidate::Object {
+                object: Driver::object(&g, 5)
+            },
+        ]
+    );
+    checked(&g);
+    assert_recoverable((&g).into());
+    (g, payment)
+}
+
+/// Sacrifice the Generous Soul; its own replacement exiles it instead of
+/// putting it into the graveyard. It was still sacrificed (CR 701.21a), and
+/// the payment was made (CR 118.12), so the reflexive trigger is created and
+/// its target chosen as it is put on the stack (CR 603.12, 603.3d). Returns
+/// the game at that target choice.
+fn lawbringer_paid(seats: u8) -> (Game, Decision<Rules>) {
+    let (mut g, payment) = lawbringer_payment(seats);
+    let soul = Driver::object(&g, 5);
+    g.respond(payment.player, payment.id, payment.pick_object(soul))
+        .unwrap();
+    let target = Driver::request(&mut g, u64::MAX);
+    assert!(
+        matches!(target.reason, Reason::Targets { .. }),
+        "{target:?}"
+    );
+    let exiled = g.current(Driver::object(&g, 5)).unwrap();
+    assert_eq!(
+        (exiled.zone, exiled.id.face),
+        (Zone::Exile, CardFace::Front)
+    );
+    assert_eq!(deliveries(&g), 1);
+    checked(&g);
+    assert_recoverable((&g).into());
+    (g, target)
+}
+
+/// No payment, no trigger: the payment declined, or impossible because no
+/// other creature can be sacrificed, so nothing is asked (CR 118.3).
+fn no_reflexive_trigger(g: &mut Game) {
+    for _ in 0..64 {
+        let d = Driver::request(g, u64::MAX);
+        assert_ne!(d.reason, Reason::OptionalEffect);
+        if g.state.rules.stack.is_empty() && g.state.rules.pending_triggers.is_empty() {
+            break;
+        }
+        assert_eq!(d.reason, Reason::Priority);
+        Driver::pass(g);
+    }
+    assert_eq!(deliveries(g), 0);
+    assert!(g.state.rules.resolution_triggers.is_empty());
+    checked(g);
+    assert_recoverable((&*g).into());
+}
+
+#[test]
+fn when_you_do_follows_a_sacrifice_replaced_into_exile() {
+    let (mut g, target) = lawbringer_paid(2);
+    let lawbringer = g
+        .state
+        .rules
+        .objects
+        .values()
+        .find(|o| o.id.card == CardId(0))
+        .unwrap()
+        .id;
+    let sol_ring = Driver::object(&g, 4);
+    assert!(
+        target
+            .candidates
+            .contains(&Candidate::Object { object: sol_ring })
+    );
+    g.respond(
+        target.player,
+        target.id,
+        target.entity_targets(vec![TargetEntity::Object { object: sol_ring }]),
+    )
+    .unwrap();
+    // The trigger is its own stack object, and a player gets priority
+    // before it resolves (CR 603.3, 117.3b).
+    let priority = Driver::request(&mut g, u64::MAX);
+    assert_eq!(priority.reason, Reason::Priority);
+    let top = g.top().unwrap();
+    assert!(matches!(top.kind, StackKind::Triggered { .. }));
+    assert_eq!(top.source, Some(lawbringer));
+    assert_recoverable((&g).into());
+    settle(&mut g);
+    assert_eq!(
+        g.current(Driver::object(&g, 4)).unwrap().zone,
+        Zone::Graveyard { owner: PlayerId(1) }
+    );
+    assert_eq!(deliveries(&g), 1);
+    assert_recoverable((&g).into());
+}
+
+#[test]
+fn when_you_do_does_not_trigger_when_the_payment_is_declined_or_impossible() {
+    let (mut g, payment) = lawbringer_payment(2);
+    let answer = payment
+        .pick_one(&Candidate::Flag {
+            flag: Flag::Decline,
+        })
+        .unwrap();
+    g.respond(payment.player, payment.id, answer).unwrap();
+    no_reflexive_trigger(&mut g);
+    assert_eq!(
+        g.current(Driver::object(&g, 5)).unwrap().zone,
+        Zone::Battlefield
+    );
+    let mut g = lawbringer(false, 2);
+    no_reflexive_trigger(&mut g);
+    assert_eq!(
+        g.current(Driver::object(&g, 4)).unwrap().zone,
+        Zone::Battlefield
+    );
+}
+
+/// The controller leaves the game while the reflexive trigger waits for its
+/// target: the ability ceases to exist (CR 800.4a) and play goes on.
+#[test]
+fn when_you_do_ends_with_its_controller_leaving_the_game() {
+    let (mut g, _target) = lawbringer_paid(3);
+    g.concede(PlayerId(0)).unwrap();
+    settle(&mut g);
+    assert!(g.state.rules.stack.is_empty());
+    let snapshot: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+    assert!(
+        snapshot["state"]["resolution_triggers"]
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|row| row["retired"] == true)
+    );
+    assert_eq!(
+        g.current(Driver::object(&g, 4)).unwrap().zone,
+        Zone::Battlefield
+    );
+    assert_recoverable((&g).into());
+}
+
+/// The pending trigger's payment witness must be the `IfPays` payment
+/// committed in the batch before its first: a changed payment kind, action
+/// or amount, or another batch, is refused on restore.
+#[test]
+fn when_you_do_restore_refuses_a_forged_payment_witness() {
+    let (g, _target) = lawbringer_paid(2);
+    let valid = g.snapshot().unwrap();
+    let restores = |edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut forged: serde_json::Value = mtg_contracts::strict_read(&valid).unwrap();
+        let rows = forged["state"]["resolution_triggers"]
+            .as_object_mut()
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        edit(rows.values_mut().next().unwrap());
+        let mut forged: mtg_core::Snapshot =
+            mtg_contracts::strict_read(&serde_json::to_string(&forged).unwrap()).unwrap();
+        forged.state_sha256 = mtg_contracts::digest(&forged.state).unwrap();
+        Game::restore(
+            g.prepared.as_ref().clone(),
+            &serde_json::to_string(&forged).unwrap(),
+        )
+        .is_ok()
+    };
+    assert!(restores(&|_| {}));
+    let probe: serde_json::Value = mtg_contracts::strict_read(&valid).unwrap();
+    let row = probe["state"]["resolution_triggers"]
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap();
+    let paid = &row["firing"]["witness"]["payment"];
+    assert_eq!(
+        (&paid["paid"], &paid["action"], &paid["object"]["card"]),
+        (&"object".into(), &"sacrifice".into(), &5.into())
+    );
+    assert!(!restores(&|row| {
+        row["firing"]["witness"]["payment"]["action"] = "discard".into();
+    }));
+    assert!(!restores(&|row| {
+        row["firing"]["witness"]["payment"] = serde_json::json!({"paid": "life", "amount": "2"});
+    }));
+    assert!(!restores(&|row| {
+        let batch = row["firing"]["occurrence"]["batch"].as_u64().unwrap();
+        row["firing"]["occurrence"]["batch"] = (batch - 1).into();
+    }));
+    assert!(!restores(&|row| {
+        row["firing"]["witness"]["player"] = 1.into();
+    }));
+}
+
+/// Cornered Crook: "When this creature enters, you may sacrifice an
+/// artifact. When you do, this creature deals 3 damage to any target."
+/// The payment is type-blind: a noncreature artifact, Sol Ring, pays it.
+#[test]
+fn when_you_do_accepts_a_noncreature_sacrifice() {
+    let mut setup = board(&[CORNERED_CROOK], TurnStep::PrecombatMain)
+        .permanent_or_hand("Cornered Crook", 0, 0, true)
+        .permanent_or_hand("Sol Ring", 0, 0, false);
+    for _ in 0..5 {
+        setup = setup.permanent_or_hand("Mountain", 0, 0, false);
+    }
+    let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[2, 3, 4, 5, 6]);
+    let payment = vocabulary::until_reason(&mut g, Reason::OptionalEffect);
+    let sol_ring = Driver::object(&g, 1);
+    assert!(
+        payment
+            .candidates
+            .contains(&Candidate::Object { object: sol_ring })
+    );
+    assert_recoverable((&g).into());
+    g.respond(payment.player, payment.id, payment.pick_object(sol_ring))
+        .unwrap();
+    let target = Driver::request(&mut g, u64::MAX);
+    assert!(
+        matches!(target.reason, Reason::Targets { .. }),
+        "{target:?}"
+    );
+    assert_eq!(
+        g.current(Driver::object(&g, 1)).unwrap().zone,
+        Zone::Graveyard { owner: PlayerId(0) }
+    );
+    assert_recoverable((&g).into());
+    g.respond(
+        target.player,
+        target.id,
+        target.entity_targets(vec![TargetEntity::Player {
+            player: PlayerId(1),
+        }]),
+    )
+    .unwrap();
+    settle(&mut g);
+    assert_eq!(life(&g, 1), 37.into());
+    assert_eq!(deliveries(&g), 1);
+    assert_recoverable((&g).into());
+}
+
+/// Ambulatory Edifice: "When this creature enters, you may pay 2 life. When
+/// you do, target creature gets -1/-1 until end of turn." A player with
+/// less life than the payment cannot pay it (CR 119.4): nothing is asked
+/// and no trigger follows.
+#[test]
+fn when_you_do_follows_a_life_payment() {
+    for able in [true, false] {
+        let mut setup = board(&[AMBULATORY_EDIFICE], TurnStep::PrecombatMain)
+            .permanent_or_hand("Ambulatory Edifice", 0, 0, true)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false);
+        if !able {
+            setup = setup.life(PlayerId(0), 1.into());
+        }
+        let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
+        let before = life(&g, 0);
+        Driver::cast(&mut g, CardId(0));
+        Driver::pay(&mut g, &[1, 2, 3]);
+        if able {
+            let payment = vocabulary::until_reason(&mut g, Reason::OptionalEffect);
+            assert_recoverable((&g).into());
+            let answer = payment
+                .pick_one(&Candidate::Flag { flag: Flag::Accept })
+                .unwrap();
+            g.respond(payment.player, payment.id, answer).unwrap();
+            let target = Driver::request(&mut g, u64::MAX);
+            assert!(
+                matches!(target.reason, Reason::Targets { .. }),
+                "{target:?}"
+            );
+            assert_eq!(life(&g, 0), plus(&before, -2));
+            assert_recoverable((&g).into());
+            let bears = Driver::object(&g, 4);
+            g.respond(
+                target.player,
+                target.id,
+                target.entity_targets(vec![TargetEntity::Object { object: bears }]),
+            )
+            .unwrap();
+            settle(&mut g);
+        } else {
+            no_reflexive_trigger(&mut g);
+        }
+        let bears = g.characteristics(Driver::object(&g, 4)).unwrap();
+        assert_eq!(
+            (life(&g, 0), bears.power.unwrap(), deliveries(&g)),
+            if able {
+                (plus(&before, -2), 1.into(), 1)
+            } else {
+                (before, 2.into(), 0)
+            }
+        );
+        assert_recoverable((&g).into());
+    }
+}
+
+/// Savai Thundermane: "Whenever you cycle a card, you may pay {2}. When you
+/// do, this creature deals 2 damage to target creature and you gain 2
+/// life." Both instructions of the reflexive body run, and "this creature"
+/// is the trigger's source (CR 603.7e). Flourishing Fox ("Cycling {1}") is
+/// the cycled card.
+#[test]
+fn when_you_do_runs_a_two_step_body_from_its_source() {
+    let mut setup = board(
+        &[SAVAI_THUNDERMANE, FLOURISHING_FOX],
+        TurnStep::PrecombatMain,
+    )
+    .permanent_or_hand("Savai Thundermane", 0, 0, false)
+    .permanent_or_hand("Flourishing Fox", 0, 0, true)
+    .permanent_or_hand("Grizzly Bears", 1, 1, false);
+    for _ in 0..3 {
+        setup = setup.permanent_or_hand("Plains", 0, 0, false);
+    }
+    let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
+    let (savai, fox, bears) = (
+        Driver::object(&g, 0),
+        Driver::object(&g, 1),
+        Driver::object(&g, 2),
+    );
+    let before = life(&g, 0);
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object: fox,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    Driver::pay(&mut g, &[3]);
+    let payment = vocabulary::until_reason(&mut g, Reason::OptionalEffect);
+    let answer = payment
+        .pick_one(&Candidate::Flag { flag: Flag::Accept })
+        .unwrap();
+    g.respond(payment.player, payment.id, answer).unwrap();
+    Driver::pay(&mut g, &[4, 5]);
+    let target = Driver::request(&mut g, u64::MAX);
+    assert!(
+        target
+            .candidates
+            .contains(&Candidate::Object { object: bears })
+    );
+    assert_recoverable((&g).into());
+    g.respond(
+        target.player,
+        target.id,
+        target.entity_targets(vec![TargetEntity::Object { object: bears }]),
+    )
+    .unwrap();
+    assert_eq!(g.top().unwrap().source, Some(savai));
+    settle(&mut g);
+    assert_eq!(
+        g.current(Driver::object(&g, 2)).unwrap().zone,
+        Zone::Graveyard { owner: PlayerId(1) }
+    );
+    assert_eq!(life(&g, 0), plus(&before, 2));
+    assert_recoverable((&g).into());
 }
