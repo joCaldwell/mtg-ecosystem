@@ -3056,7 +3056,9 @@ impl RulesTxn {
             .entry_trigger_reads_x(&definition)
         {
             match evidence.0 {
-                TriggerEventWitness::ZoneChange { member, change } if change.successor == source => {
+                TriggerEventWitness::ZoneChange { member, change }
+                    if change.successor == source =>
+                {
                     self.state.rules.history.entry_x(member, change)?;
                 }
                 TriggerEventWitness::TokenEntered { object } if *object == source => {}

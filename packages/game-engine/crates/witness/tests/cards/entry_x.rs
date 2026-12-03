@@ -236,7 +236,13 @@ fn a_copy_of_gadwick_draws_the_copied_x() {
     };
     assert_ne!(*copy, original);
     assert_eq!(*x, 2.into());
-    assert!(game.state.rules.stack.iter().any(|entry| entry.id == original));
+    assert!(
+        game.state
+            .rules
+            .stack
+            .iter()
+            .any(|entry| entry.id == original)
+    );
     assert_recoverable((&game).into());
     Driver::pass(&mut game);
     pass_until(&mut game, |game| {
@@ -313,8 +319,11 @@ fn a_sampled_world_keeps_the_entry_x() {
             .filter(|object| object.zone == zone)
             .count()
     };
-    let library: [usize; 4] =
-        std::array::from_fn(|seat| count(Zone::Library { owner: PlayerId(seat as u8) }));
+    let library: [usize; 4] = std::array::from_fn(|seat| {
+        count(Zone::Library {
+            owner: PlayerId(seat as u8),
+        })
+    });
     assert_eq!(library[0], LIBRARY);
     assert_eq!(draws(&game), 3);
     let viewer = PlayerId(0);
@@ -333,7 +342,9 @@ fn a_sampled_world_keeps_the_entry_x() {
                 };
                 SeatHypothesis {
                     hidden_hand: vec![],
-                    ordered_library: (0..library[seat]).map(|index| card("library", index)).collect(),
+                    ordered_library: (0..library[seat])
+                        .map(|index| card("library", index))
+                        .collect(),
                 }
             }),
             future_seed: [27; 32],

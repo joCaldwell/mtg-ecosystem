@@ -213,7 +213,11 @@ impl HistoryLedger {
     /// CR 107.3m: the X an ability triggered by this exact battlefield
     /// entry reads. A spell's resolution supplies its own X, cast or copied
     /// (CR 608.3f, 707.10); any other entry supplies zero.
-    pub(super) fn entry_x(&self, member: &EventId, change: &MoveOutcome) -> Result<Quantity, String> {
+    pub(super) fn entry_x(
+        &self,
+        member: &EventId,
+        change: &MoveOutcome,
+    ) -> Result<Quantity, String> {
         let row = self
             .records
             .iter()
@@ -232,7 +236,9 @@ impl HistoryLedger {
                 _ => None,
             })
             .ok_or("missing witnessed entry history")?;
-        Ok(row.as_ref().map_or_else(Quantity::zero, |spell| spell.x.clone()))
+        Ok(row
+            .as_ref()
+            .map_or_else(Quantity::zero, |spell| spell.x.clone()))
     }
 
     pub(super) fn charge(&self) -> usize {
@@ -469,7 +475,8 @@ impl RulesTxn {
                             // entry names its completing spell, once, and a
                             // retained cast join names the same spell. A
                             // retained cast's mana value fixes its X (CR 202.3e).
-                            let resolved = *from == Some(Zone::Stack) && *to == Some(Zone::Battlefield);
+                            let resolved =
+                                *from == Some(Zone::Stack) && *to == Some(Zone::Battlefield);
                             let carrier = completing_spell.as_ref().is_some_and(|spell| {
                                 spell.stack_id.0 < rules.next_stack_id
                                     && !spell.x.is_negative()
@@ -485,7 +492,7 @@ impl RulesTxn {
                             });
                             if resolved != carrier || (completing_spell.is_some() && !resolved) {
                                 return Err(
-                                    "snapshot history completing spell movement invariant".into(),
+                                    "snapshot history completing spell movement invariant".into()
                                 );
                             }
                             0

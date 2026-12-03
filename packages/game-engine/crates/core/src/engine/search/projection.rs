@@ -2,7 +2,8 @@
 //! The projection has no authoritative object IDs or unpublished card facts.
 use super::*;
 use crate::engine::history_query::{
-    CompletedSpell, HistoryAppearance, HistoryCastFacts, HistoryFact, HistoryId, HistoryLedger, HistoryRecord,
+    CompletedSpell, HistoryAppearance, HistoryCastFacts, HistoryFact, HistoryId, HistoryLedger,
+    HistoryRecord,
 };
 use mtg_contracts::kir::HistoryCombatRole;
 use mtg_contracts::mana_spend::RestrictedMana;
