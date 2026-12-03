@@ -55,7 +55,8 @@ pub enum RefKind {
     Entity,
     StackObject,
     Number,
-    CreatureType,
+    /// CR 608.2d: a value (not an object) a resolution choice named.
+    ChosenValue,
     RevealedLibrary,
     Pool,
 }
@@ -763,6 +764,18 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => {
                     return unaudited("linked static choice in resolving set");
                 }
+                // CR 608.2c-d: a value chosen by an enclosing choice.
+                Atom::ChosenValue { var } => {
+                    if !self
+                        .bound
+                        .iter()
+                        .rev()
+                        .find(|(id, _)| id == var)
+                        .is_some_and(|(_, kind)| *kind == RefKind::ChosenValue)
+                    {
+                        return scope("chosen value outside its choice");
+                    }
+                }
                 Atom::AnyOf { alternatives } => {
                     if alternatives.is_empty() {
                         return kind("empty predicate alternatives");
@@ -922,18 +935,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                     && !filter.0.is_empty()
                 {
                     return Err(KirError::HiddenCount);
-                }
-                self.set(set)
-            }
-            Amount::CountChosenCreatureType { set, var } => {
-                if !self
-                    .bound
-                    .iter()
-                    .rev()
-                    .find(|(id, _)| id == var)
-                    .is_some_and(|(_, kind)| *kind == RefKind::CreatureType)
-                {
-                    return scope("chosen creature type outside its choice");
                 }
                 self.set(set)
             }
@@ -1774,16 +1775,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.bound.pop();
                 result
             }
-            Node::ChooseCreatureType { var, chooser, body } => {
-                self.control_player(chooser, true)?;
-                if !chooser.is_you() {
-                    return unaudited("creature type choice needs its controller");
-                }
-                self.bind(*var, RefKind::CreatureType)?;
-                let result = self.nested(body, true);
-                self.bound.pop();
-                result
-            }
             Node::RevealTop {
                 var,
                 player,
@@ -1824,9 +1815,39 @@ impl<'a, 'e> Walk<'a, 'e> {
             Node::Choose {
                 var,
                 chooser,
-                from,
-                minimum,
-                maximum,
+                domain: ChoiceDomain::Value { kind: value },
+                body,
+            } => {
+                self.control_player(chooser, true)?;
+                // CR 608.2d: the controller names the value; another
+                // chooser waits for its consumer (CAP-10 slice 5).
+                if !chooser.is_you() {
+                    return unaudited("value choice needs its controller");
+                }
+                if let ValueDomain::CardType { among } = value
+                    && (among.is_empty()
+                        || among
+                            .iter()
+                            .collect::<std::collections::BTreeSet<_>>()
+                            .len()
+                            != among.len())
+                {
+                    return kind("card type choice needs distinct types");
+                }
+                self.bind(*var, RefKind::ChosenValue)?;
+                let result = self.nested(body, true);
+                self.bound.pop();
+                result
+            }
+            Node::Choose {
+                var,
+                chooser,
+                domain:
+                    ChoiceDomain::Objects {
+                        set: from,
+                        minimum,
+                        maximum,
+                    },
                 body,
             } => {
                 self.control_player(chooser, true)?;
@@ -2533,6 +2554,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::NotBasic
                 | Atom::Color { .. }
                 | Atom::NotColor { .. }
+                // CR 205.2a, 205.3: the chosen type is a characteristic,
+                // read in any zone; `pred` proves its choice encloses it.
+                | Atom::ChosenValue { .. }
                 | Atom::Tapped
                 | Atom::Untapped
                 | Atom::Attacking
@@ -2822,10 +2846,9 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
         Node::Optional { node, .. } | Node::UnlessPays { node, .. } | Node::IfPays { node, .. } => {
             visit_verbs_in(node, enter_triggers, visit)
         }
-        Node::ForEach { body, .. }
-        | Node::Choose { body, .. }
-        | Node::ChooseCreatureType { body, .. }
-        | Node::RevealTop { body, .. } => visit_verbs_in(body, enter_triggers, visit),
+        Node::ForEach { body, .. } | Node::Choose { body, .. } | Node::RevealTop { body, .. } => {
+            visit_verbs_in(body, enter_triggers, visit)
+        }
         Node::Delayed { program, .. } | Node::Reflexive { program, .. } if enter_triggers => {
             for Instruction::Kernel { node, .. } in &program.instructions {
                 visit_verbs_in(node, enter_triggers, visit);

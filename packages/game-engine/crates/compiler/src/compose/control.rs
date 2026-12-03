@@ -174,6 +174,28 @@ pub(super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled<'_>, Failure> {
                 &mut wraps,
             )?;
         }
+        // CR 608.2c-d: "you may choose a <value>. If you do, [step]": the
+        // reader is the choice's own body, so it joins the choice's core
+        // sentence and the may encloses both. The reader runs only when the
+        // choice was made, and the choice lowers it inside its scope.
+        if optional_value_choice(sentence)
+            && let Some((next_index, next)) = printed.next_if(|(_, next)| choice_reader(next))
+        {
+            let may = wraps
+                .iter()
+                .rposition(|wrap| {
+                    wrap.sentence == core_index && matches!(wrap.kind, Kind::Optional { .. })
+                })
+                .ok_or_else(|| unsupported("compose.control", "value_choice_may"))?;
+            peel_step(
+                &next.steps[0],
+                &format!("/effects/{next_index}/steps/0"),
+                core_index,
+                &mut steps,
+                &mut wraps,
+            )?;
+            wraps[may].end = steps.len();
+        }
         // CR 608.2c: where the condition is printed does not change it.
         if let Some(kind) = payment.take() {
             wraps.push(Wrap {
@@ -239,6 +261,29 @@ pub(super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled<'_>, Failure> {
         );
     }
     Ok(Peeled { sentences, wraps })
+}
+
+/// A sentence that is only "you may choose a <value>", with no condition.
+fn optional_value_choice(sentence: &ast::Sentence) -> bool {
+    sentence.condition.is_none()
+        && match sentence.steps.as_slice() {
+            [ast::Effect::CardType(choice)] => choice.optional.is_some(),
+            [ast::Effect::CreatureType(choice)] => choice.optional.is_some(),
+            _ => false,
+        }
+}
+
+/// "If you do, [one step]" with nothing else the sentence binds or prints.
+fn choice_reader(sentence: &ast::Sentence) -> bool {
+    matches!(
+        sentence.condition.as_deref(),
+        Some(ast::Condition::YouDo(_))
+    ) && sentence.condition_kind == Some(ast::SentenceConditionKind::If)
+        && sentence.condition_position.is_none()
+        && sentence.otherwise.is_none()
+        && sentence.after_conditional.is_none()
+        && sentence.bindings.as_ref().is_none_or(Vec::is_empty)
+        && sentence.steps.len() == 1
 }
 
 /// CR 608.2d: the optional group after a private look is that look's
@@ -427,7 +472,9 @@ macro_rules! may_fields {
     ($step:expr, $effect:ident => $fields:expr, $other:expr) => {{
         use ast::Effect as E;
         match $step {
+            E::CardType($effect) => $fields,
             E::CreateToken($effect) => $fields,
+            E::CreatureType($effect) => $fields,
             E::Damage($effect) => $fields,
             E::DeclareTarget($effect) => $fields,
             E::Exile($effect) => $fields,

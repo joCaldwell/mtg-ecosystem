@@ -594,6 +594,7 @@ fn event_atom(atom: &Atom, depth: usize, commander: bool) -> Result<(), KirError
         | Atom::Counters { .. }
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
+        | Atom::ChosenValue { .. }
         | Atom::History { .. } => false,
     };
     if ok {

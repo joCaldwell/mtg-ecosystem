@@ -121,7 +121,7 @@ impl RulesTxn {
             Reason::EntryAttachment => Reason::EntryAttachment,
             Reason::ResolveObjectChoice => Reason::ResolveObjectChoice,
             Reason::ResolveEntityChoice => Reason::ResolveEntityChoice,
-            Reason::ChooseCreatureType => Reason::ChooseCreatureType,
+            Reason::ChooseValue { kind } => Reason::ChooseValue { kind },
         })
     }
 
@@ -160,6 +160,7 @@ impl RulesTxn {
                 },
             },
             Candidate::CreatureType { kind } => Candidate::CreatureType { kind },
+            Candidate::CardType { kind } => Candidate::CardType { kind },
             Candidate::Color { color } => Candidate::Color { color },
             Candidate::CostTerm { order } => Candidate::CostTerm { order },
             Candidate::ManaBundle { symbols } => Candidate::ManaBundle { symbols },

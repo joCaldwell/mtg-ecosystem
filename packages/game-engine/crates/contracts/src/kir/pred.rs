@@ -56,6 +56,11 @@ pub enum Atom {
     /// CR 607.2d: read the source's linked choice in a continuous scope.
     SourceChosenColor {},
     SourceChosenCreatureType {},
+    /// CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as
+    /// `var` ([`ChosenValue::atom`]).
+    ChosenValue {
+        var: u32,
+    },
     /// CR 109.5: controlled by one of the denoted players.
     ControlledBy {
         player: PlayerExpr,

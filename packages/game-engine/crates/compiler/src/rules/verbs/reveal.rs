@@ -222,13 +222,15 @@ fn lower(
             body: Box::new(Node::Choose {
                 var: chosen.id(),
                 chooser: kir::PlayerExpr::you(context),
-                from: SetExpr::Revealed {
-                    var: shown.id(),
-                    filter,
-                    except: None,
+                domain: kir::ChoiceDomain::Objects {
+                    set: SetExpr::Revealed {
+                        var: shown.id(),
+                        filter,
+                        except: None,
+                    },
+                    minimum: kir::Amount::fixed(0),
+                    maximum: kir::Amount::fixed(1),
                 },
-                minimum: kir::Amount::fixed(0),
-                maximum: kir::Amount::fixed(1),
                 body: Box::new(Node::Seq(vec![
                     Node::Do(Verb::Move {
                         what: SetExpr::Revealed {

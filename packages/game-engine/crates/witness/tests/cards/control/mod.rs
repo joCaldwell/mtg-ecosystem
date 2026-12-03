@@ -6,4 +6,5 @@ mod lane2_tests;
 mod modal_ability_tests;
 mod modal_tests;
 mod resolution_count_tests;
+mod value_choice_tests;
 mod w5_control_tests;

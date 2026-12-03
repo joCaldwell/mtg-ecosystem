@@ -924,6 +924,7 @@ impl RulesTxn {
     ) -> Result<Resolved<Vec<ObjectId>>, String> {
         let mut controllers: Option<Vec<PlayerId>> = None;
         let mut rest = Vec::new();
+        let filter = &super::bound_values(task, filter)?;
         for atom in &filter.0 {
             match atom {
                 Atom::ControlledBy { player }
@@ -1038,19 +1039,6 @@ impl RulesTxn {
                 Resolved::Present(objects) => Quantity::from(objects.len() as i64),
                 Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
             },
-            Amount::CountChosenCreatureType { set, var } => {
-                let Some(Binding::CreatureType(kind)) = task.bindings.get(var) else {
-                    return Err("missing chosen creature type".into());
-                };
-                let Resolved::Present(objects) = self.evaluated_objects(task, set)? else {
-                    return Ok(Resolved::Absent(AbsentReason::NotPerformed));
-                };
-                let mut count = 0i64;
-                for object in objects {
-                    count += i64::from(self.characteristics(object)?.has_subtype(kind.name()));
-                }
-                Quantity::from(count)
-            }
             Amount::Count {
                 set:
                     SetExpr::Matching {
@@ -1065,7 +1053,11 @@ impl RulesTxn {
                 let count = if matches!(zone, ZoneExpr::Hand { .. }) {
                     self.player_hand_count(owner)
                 } else {
-                    self.count_graveyard(owner, self.entry(frame.stack_id)?.controller, filter)
+                    self.count_graveyard(
+                        owner,
+                        self.entry(frame.stack_id)?.controller,
+                        &super::bound_values(task, filter)?,
+                    )
                 };
                 Quantity::from(i64::try_from(count).map_err(|_| "zone count exceeds object limit")?)
             }
@@ -1206,7 +1198,21 @@ impl RulesTxn {
                     None => None,
                 };
                 let live = players.into_iter().filter(|p| self.is_live(*p)).collect();
-                self.count_players(frame, live, such_that.as_ref(), value.as_ref())?
+                // CR 608.2c: a measure's "of the chosen type" reads this
+                // task's binding before any player is measured.
+                let test = match such_that {
+                    Some(test) => Some(match &test.measure {
+                        PlayerMeasure::Controls { filter } => PlayerTest {
+                            measure: PlayerMeasure::Controls {
+                                filter: super::bound_values(task, filter)?,
+                            },
+                            ..test.clone()
+                        },
+                        PlayerMeasure::HandSize => test.clone(),
+                    }),
+                    None => None,
+                };
+                self.count_players(frame, live, test.as_ref(), value.as_ref())?
             }
             Amount::LifeOf { player } => {
                 let player = match self.measured_player(task, player)? {
@@ -1931,7 +1937,18 @@ impl RulesTxn {
                     };
                     scope.insert(*var, kind);
                 }
-                Node::Choose { var, from, .. } => {
+                Node::Choose {
+                    var,
+                    domain: ChoiceDomain::Value { .. },
+                    ..
+                } => {
+                    scope.insert(*var, kir::RefKind::ChosenValue);
+                }
+                Node::Choose {
+                    var,
+                    domain: ChoiceDomain::Objects { set: from, .. },
+                    ..
+                } => {
                     let kind = if matches!(from, SetExpr::Revealed { .. }) {
                         kir::RefKind::RevealedLibrary
                     } else {
@@ -1944,9 +1961,6 @@ impl RulesTxn {
                     if let Some(until) = until {
                         scope.insert(until.found, kir::RefKind::RevealedLibrary);
                     }
-                }
-                Node::ChooseCreatureType { var, .. } => {
-                    scope.insert(*var, kir::RefKind::CreatureType);
                 }
                 _ => {}
             }
@@ -1970,7 +1984,7 @@ impl RulesTxn {
                     kind == kir::RefKind::RevealedLibrary
                         && objects.iter().collect::<BTreeSet<_>>().len() == objects.len()
                 }
-                Some(Binding::CreatureType(_)) => kind == kir::RefKind::CreatureType,
+                Some(Binding::Value(_)) => kind == kir::RefKind::ChosenValue,
                 None => false,
             };
             if !valid {

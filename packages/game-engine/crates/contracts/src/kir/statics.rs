@@ -697,6 +697,7 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         | Atom::NotKeyword { .. }
         | Atom::Is { .. }
         | Atom::SharesCreatureTypeWith { .. }
+        | Atom::ChosenValue { .. }
         | Atom::History { .. } => false,
     })
 }
@@ -786,6 +787,7 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         | Atom::Counters { .. }
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
+        | Atom::ChosenValue { .. }
         | Atom::CommanderOf { .. }
         | Atom::SharesCreatureTypeWith { .. }
         | Atom::History { .. } => false,
@@ -831,7 +833,6 @@ fn cda_amount(amount: &Amount) -> bool {
         }
         Amount::CountPlayers { .. }
         | Amount::History { .. }
-        | Amount::CountChosenCreatureType { .. }
         | Amount::Var { .. }
         | Amount::StatOf { .. }
         | Amount::CountersOn { .. }
@@ -965,6 +966,7 @@ fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::Counters { .. }
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
+        | Atom::ChosenValue { .. }
         | Atom::CommanderOf { .. }
         | Atom::SharesCreatureTypeWith { .. }
         | Atom::History { .. } => false,

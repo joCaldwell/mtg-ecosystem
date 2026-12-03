@@ -230,7 +230,12 @@ fn lane2_distant_melody_binds_the_type_at_resolution() {
     let choice = next_resolution_choice(&mut game);
     assert_eq!(
         (choice.player, &choice.reason),
-        (PlayerId(0), &Reason::ChooseCreatureType)
+        (
+            PlayerId(0),
+            &Reason::ChooseValue {
+                kind: mtg_contracts::kir::ValueKind::CreatureType
+            }
+        )
     );
     assert_recoverable((&game).into());
     let observation = observe(&game, choice.player);
@@ -349,7 +354,11 @@ fn lane2_seeded_sim_policy_resolves_distant_melody() {
         }
         let observation = observe(&game, boundary.player);
         let answer = policy.choose_with_game(&observation, &game).unwrap();
-        if boundary.reason == Reason::ChooseCreatureType {
+        if boundary.reason
+            == (Reason::ChooseValue {
+                kind: mtg_contracts::kir::ValueKind::CreatureType,
+            })
+        {
             seen_type = true;
         }
         let request = observation.decision.unwrap();
