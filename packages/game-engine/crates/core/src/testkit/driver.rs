@@ -323,26 +323,29 @@ fn assert_restores_and_forks(game: &Game) {
 /// Restore `snapshot` of `game` with every check of `Game::restore`: strict
 /// decode, identity and hash, state invariants, and an independent replay of
 /// its accepted inputs compared in state and trace. Per PR, successive
-/// snapshots of one run in a test share a `SnapshotVerifier`, so each proof
-/// replays only the inputs after the previous one; core's
+/// snapshots of one run in a test share that trace mode's `SnapshotVerifier`,
+/// so each proof replays only the inputs after the previous one; core's
 /// `sequence_verification_matches_standalone_restore` proves the two agree.
-/// A snapshot of another run (or any sequence error) restarts from a fresh
-/// verifier, whose verdict stands. `MTG_RECOVERY=full` always restores
+/// A snapshot of another run (or any sequence error) restarts its mode from a
+/// fresh verifier, whose verdict stands. `MTG_RECOVERY=full` always restores
 /// standalone.
 pub fn restore_snapshot(game: &Game, snapshot: &str) -> Game {
-    thread_local!(static VERIFIER: std::cell::RefCell<Option<SnapshotVerifier>> =
-        const { std::cell::RefCell::new(None) });
-    let fresh = || SnapshotVerifier::new(game.prepared.as_ref().clone(), game.trace.mode);
+    thread_local!(static VERIFIERS: std::cell::RefCell<Vec<(TraceMode, SnapshotVerifier)>> =
+        const { std::cell::RefCell::new(Vec::new()) });
+    let mode = game.trace.mode;
+    let fresh = || SnapshotVerifier::new(game.prepared.as_ref().clone(), mode);
     if full_recovery() {
         return fresh().verify(snapshot).unwrap();
     }
-    VERIFIER.with_borrow_mut(|slot| {
-        if let Some(restored) = slot.as_mut().and_then(|v| v.verify(snapshot).ok()) {
+    VERIFIERS.with_borrow_mut(|verifiers| {
+        let shared = verifiers.iter_mut().find(|(m, _)| *m == mode);
+        if let Some(restored) = shared.and_then(|(_, v)| v.verify(snapshot).ok()) {
             return restored;
         }
         let mut verifier = fresh();
         let restored = verifier.verify(snapshot).unwrap();
-        *slot = Some(verifier);
+        verifiers.retain(|(m, _)| *m != mode);
+        verifiers.push((mode, verifier));
         restored
     })
 }
