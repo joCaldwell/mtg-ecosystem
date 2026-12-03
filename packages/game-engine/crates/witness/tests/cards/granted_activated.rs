@@ -7,7 +7,7 @@
 //! is the recipient. No pinned ruling covers Hold for Ransom. Pinned CR
 //! 113.7a, 113.10a, 201.5a, 302.6, 602.1a, 608.2h, 613.1f, 701.21a:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{Change, StaticEffect};
+use mtg_contracts::kir::{Change, StaticEffect, Tiers, definition_tiers};
 use mtg_contracts::strict_read;
 use mtg_core::testkit::*;
 use mtg_core::{ActivatedAbilityIdentity, GrantedAbilityId};
@@ -213,6 +213,27 @@ fn ransomed(extra: &[(&str, u8, bool)]) -> (Game, ObjectId) {
     // CR 602.1a: the Aura's controller does not control the recipient.
     assert!(offered(&mut g).is_empty());
     (g, bears)
+}
+
+/// The whole-archive tier audit reads each grant's program: "Hold for
+/// Ransom's controller" is the grantor's controller, read from its
+/// recorded facts once it has left (CR 113.7a, 608.2h), so it executes.
+#[test]
+fn granted_activations_earn_the_executes_tier() {
+    for raw in [
+        HOLD_FOR_RANSOM,
+        SPAWNING_GROUNDS,
+        HERMETIC_STUDY,
+        COMPULSORY_REST,
+    ] {
+        let definition = lowered(raw);
+        assert_eq!(
+            definition_tiers(&definition).unwrap(),
+            Tiers::EXECUTES,
+            "{}",
+            definition.name
+        );
+    }
 }
 
 /// CR 201.5a, 701.21a: the activator pays {7} at sorcery speed (CR 602.5d);

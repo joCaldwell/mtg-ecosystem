@@ -314,6 +314,7 @@ impl Walk<'_, '_> {
             PlayerExpr::ControllerOf { object } | PlayerExpr::OwnerOf { object } => matches!(
                 object,
                 Ref::Source
+                    | Ref::Grantor
                     | Ref::EventObject { .. }
                     | Ref::BoundVar { .. }
                     | Ref::Target { .. }
@@ -341,6 +342,10 @@ impl Walk<'_, '_> {
                 | Ref::EventObject { .. }
                 | Ref::BoundVar { .. }
                 | Ref::CostResult { .. } => Ok(()),
+                // CR 113.7a, 608.2h: a granted ability's stack entry records
+                // the grantor's facts when it is put on the stack; the
+                // relation reads the grantor as it is now, or those facts.
+                Ref::Grantor if self.env.granted => Ok(()),
                 Ref::Target { slot }
                     if !matches!(self.domain(*slot)?, TargetDomain::Stack { .. }) =>
                 {
@@ -651,7 +656,10 @@ impl Walk<'_, '_> {
             if count != Some(&Quantity::from(1)) || greatest_power {
                 return unaudited("designated sacrifice count");
             }
-            if !matches!(object, Ref::Source | Ref::EventObject { .. }) {
+            // CR 113.7a, 400.7: a granted ability's grantor is the exact
+            // incarnation recorded on its stack entry; a new object is not it.
+            let grantor = self.env.granted && *object == Ref::Grantor;
+            if !grantor && !matches!(object, Ref::Source | Ref::EventObject { .. }) {
                 return unaudited("designated sacrifice object");
             }
             return Ok(Tiers::EXECUTES);
