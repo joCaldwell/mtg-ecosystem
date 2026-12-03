@@ -2129,7 +2129,11 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                             && completion.delayed
                                 == kir::Node::delayed_permanent_move(
                                     cost.source_block,
-                                    kir::DelayedEvent::NextEndStep,
+                                    kir::DelayedEvent::step(
+                                        crate::BeginningStep::End,
+                                        kir::PlayerExpr::EachPlayer,
+                                        false,
+                                    ),
                                     kir::Destination::OwnerHand,
                                 )
                     }) => {}
