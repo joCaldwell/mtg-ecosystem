@@ -757,16 +757,15 @@ fn that_player_skips_you_for_the_trigger_player() {
 
 /// CR 608.2c: a player named only through an object's filter is a mention.
 /// Massacre Wurm's "Whenever a creature an opponent controls dies, that
-/// player loses 2 life" is the dying creature's controller; Dalek Drone's
+/// player loses 2 life" names the controller matched by the trigger. Dalek Drone's
 /// "destroy target creature an opponent controls. That player loses 3
 /// life" is the target's controller.
 #[test]
-fn a_filter_derived_controller_is_that_player() {
+fn a_controller_filter_can_name_that_player() {
     let wurm = entries(MASSACRE_WURM, 1).unwrap();
     assert_eq!(
-        entry(&wurm, "/effects/0/steps/0/who")["derived"],
-        serde_json::json!({"relation": "controller",
-            "of": {"ref": "event-object", "role": "dies"}})
+        entry(&wurm, "/effects/0/steps/0/who")["ref"],
+        serde_json::json!({"ref": "event-player", "role": "controller-of-event-object"})
     );
     let dalek = entries(DALEK_DRONE, 1).unwrap();
     assert_eq!(
@@ -875,9 +874,9 @@ fn a_reference_inside_a_negation_still_resolves() {
         .iter()
         .map(|entry| serde_json::to_value(entry).unwrap())
         .collect();
-    let controller = serde_json::json!({"relation": "controller",
-        "of": {"ref": "event-object", "role": "dies"}});
+    let controller =
+        serde_json::json!({"ref": "event-player", "role": "controller-of-event-object"});
     for path in ["/effects/0/condition/of/who", "/effects/0/steps/0/who"] {
-        assert_eq!(entry(&refs, path)["derived"], controller, "{path}");
+        assert_eq!(entry(&refs, path)["ref"], controller, "{path}");
     }
 }
