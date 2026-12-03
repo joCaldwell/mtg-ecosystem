@@ -860,7 +860,15 @@ fn permanent_source_modifications_require_an_executable_context() {
     assert!(check(&pump, &spell(&[])).is_err());
     assert!(check(&pump, &activated).is_ok());
     assert!(check(&grant(KeywordAbility::Flying), &activated).is_ok());
-    assert!(check(&grant(KeywordAbility::Flying), &triggered).is_err());
+    // CR 400.7, 611.2c: a triggered ability's grant reaches its source's
+    // battlefield incarnation, as an activated ability's does; a source
+    // outside the battlefield has none.
+    assert!(check(&grant(KeywordAbility::Flying), &triggered).is_ok());
+    let graveyard = Env {
+        source_zone: crate::FunctioningZone::Graveyard,
+        ..triggered
+    };
+    assert!(check(&grant(KeywordAbility::Flying), &graveyard).is_err());
     assert!(check(&grant(KeywordAbility::Flying), &spell(&[])).is_err());
     assert!(check(&grant(KeywordAbility::Menace), &activated).is_ok());
     assert!(check(&grant(KeywordAbility::Shroud), &activated).is_ok());
