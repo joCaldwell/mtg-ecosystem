@@ -187,7 +187,21 @@ fn viewer_candidate(
         Candidate::Color { color } => Candidate::Color { color },
         Candidate::CostTerm { order } => Candidate::CostTerm { order },
         Candidate::ManaBundle { symbols } => Candidate::ManaBundle { symbols },
-        Candidate::ManaAbility { ability } => Candidate::ManaAbility { ability },
+        Candidate::ManaAbility { ability } => Candidate::ManaAbility {
+            ability: match ability {
+                ManaAbilityIdentity::Intrinsic { color } => {
+                    ManaAbilityIdentity::Intrinsic { color }
+                }
+                ManaAbilityIdentity::Printed { index } => ManaAbilityIdentity::Printed { index },
+                ManaAbilityIdentity::Granted { grant } => ManaAbilityIdentity::Granted {
+                    grant: mtg_view::GrantedAbilityId {
+                        grantor: handle(grant.grantor)?,
+                        static_ability: grant.static_ability,
+                        change: grant.change,
+                    },
+                },
+            },
+        },
         Candidate::AdditionalCost { id, mana } => {
             let entry = txn.stack_handle_for(viewer, txn.top()?.id)?;
             Candidate::AdditionalCost {

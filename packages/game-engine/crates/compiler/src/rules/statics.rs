@@ -2,8 +2,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use kir::{
-    Allowance, Change, CombatRequirement, Cond, HandSizeChange, Scope, SpellCostChange, StaticRule,
-    ZoneExpr,
+    Allowance, Change, CombatRequirement, Cond, GrantedAbility, HandSizeChange, Scope,
+    SpellCostChange, StaticRule, ZoneExpr,
 };
 
 fn gap(code: &str) -> Failure {
@@ -1886,9 +1886,10 @@ fn modify(
                         other => keywords.push(keyword(other)?),
                     }
                 }
-                if !mana.is_empty() {
-                    changes.push(Change::AddManaAbilities { abilities: mana });
-                }
+                // One change per quoted ability: each is a grant of its own.
+                changes.extend(mana.into_iter().map(|ability| Change::GrantAbility {
+                    ability: GrantedAbility::Mana(ability),
+                }));
                 if keywords.is_empty() {
                     continue;
                 }

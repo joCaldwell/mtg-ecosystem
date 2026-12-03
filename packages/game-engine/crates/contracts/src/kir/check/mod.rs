@@ -1581,7 +1581,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             // CR 613.1f: resolving keyword prohibition is not admitted.
             Change::ForbidKeywords { .. } => kind("resolving ability loss"),
             // CR 113.10: resolving ability grants are not admitted.
-            Change::AddManaAbilities { .. } => kind("resolving mana ability grant"),
+            Change::GrantAbility { .. } => kind("resolving ability grant"),
         }
     }
 

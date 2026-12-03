@@ -370,10 +370,11 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
     for s in &d.static_abilities {
         if let StaticEffect::Continuous { changes, .. } = &s.effect {
             for change in changes {
-                if let Change::AddManaAbilities { abilities } = change {
-                    for a in abilities {
-                        mana_ability_tiers(a)?;
-                    }
+                if let Change::GrantAbility {
+                    ability: GrantedAbility::Mana(a),
+                } = change
+                {
+                    mana_ability_tiers(a)?;
                     tiers = Tiers::EXECUTES;
                 }
             }
