@@ -934,14 +934,58 @@ fn lane1_counter_target_rechecks_after_annihilation() {
     );
 }
 
-/// Tectonic Hazard's "each creature they control": "they" is each opponent
-/// in turn, a member the block account can't bind yet (CR 608.2c).
+/// CR 120.3c, 608.2c: both spells damage opponents and their creatures.
+/// Only End the Festivities includes the planeswalker in the same event.
 #[test]
-fn lane1_relative_set_rejects_its_member_they() {
-    crate::account_rejects(
-        record!("9097243a-39fa-4e18-8316-c0e57699c783"),
-        "account:ref:evaluated",
-    );
+fn member_relative_damage_uses_the_printed_recipient_types() {
+    let mtg_compiler::CompileResult::Lowered { definition: jace } =
+        mtg_witness::compile_pinned(super::planeswalker::JACE)
+    else {
+        panic!("Jace Beleren must lower");
+    };
+    for (name, raw, loyalty) in [
+        (
+            "Tectonic Hazard",
+            record!("9097243a-39fa-4e18-8316-c0e57699c783"),
+            3,
+        ),
+        (
+            "End the Festivities",
+            record!("09618da4-6e2d-4047-96d7-0576c0754e7d"),
+            2,
+        ),
+    ] {
+        let prepared = board_with(&[raw], Some(&jace))
+            .seats(4)
+            .permanent_or_hand(name, 0, 0, true)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Jace Beleren", 1, 1, false)
+            .permanent_or_hand("Grizzly Bears", 0, 2, false)
+            .permanent_or_hand("Grizzly Bears", 3, 0, false)
+            .libraries("Forest", 4)
+            .prepare();
+        let mut game = Game::new(prepared);
+        Driver::cast(&mut game, CardId(0));
+        Driver::pay(&mut game, &[1]);
+        resolve(&mut game);
+        for (player, life) in game.state.rules.players.iter().zip([40, 39, 39, 39]) {
+            assert_eq!(player.life, life.into());
+        }
+        assert_eq!(
+            game.current(Driver::object(&game, 2))
+                .unwrap()
+                .loyalty_counters,
+            loyalty.into()
+        );
+        for (id, damage) in [(3, 1), (4, 0)] {
+            assert_eq!(
+                game.current(Driver::object(&game, id))
+                    .unwrap()
+                    .marked_damage,
+                damage.into()
+            );
+        }
+    }
 }
 
 #[test]
@@ -1020,16 +1064,6 @@ fn lane1_defender_set_drives_life_loss_and_damage() {
         );
         assert_eq!(game.state.rules.players[seat].life, life);
     }
-}
-
-/// End the Festivities' "each creature and planeswalker they control" has
-/// the same member "they" and rejects at the block account.
-#[test]
-fn lane1_rejects_the_same_operand_at_its_member_they() {
-    crate::account_rejects(
-        record!("09618da4-6e2d-4047-96d7-0576c0754e7d"),
-        "account:ref:evaluated",
-    );
 }
 
 #[test]

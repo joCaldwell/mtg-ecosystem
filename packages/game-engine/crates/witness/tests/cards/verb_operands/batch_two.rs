@@ -435,8 +435,8 @@ fn unproved_result_and_player_shapes_are_located() {
     for (card, path, reason) in [
         (
             frozen!("90e46d04-9d53-4a24-aff0-f8c61e1db97d"),
-            "account",
-            "account:ref:evaluated",
+            "operand",
+            "operand:filter:per_player_controller",
         ),
         (
             frozen!("b17ea905-0696-4e58-b564-557e87236e27"),

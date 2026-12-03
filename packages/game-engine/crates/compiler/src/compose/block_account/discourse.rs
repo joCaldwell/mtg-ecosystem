@@ -194,6 +194,9 @@ impl Walker<'_> {
         let (option, _) = mode_split(path);
         let mut candidates: Vec<&Result<Candidate, &'static str>> = vec![];
         let mut unplaced = false;
+        let mut members: Vec<&Result<Candidate, &'static str>> = vec![];
+        let mut member_depth = 0;
+        let mut unplaced_member = None;
         for row in &self.player_rows {
             let at = row.at.as_str();
             // CR 700.2: another mode's players are not this mode's; a
@@ -204,17 +207,38 @@ impl Walker<'_> {
             }
             // CR 608.2c: a group's member exists only within the
             // instruction that names the group, outside the group's phrase.
-            if row.member && !instruction(at).is_some_and(|step| within(step, path)) {
-                continue;
-            }
+            let member = if row.member {
+                let Some(step) = instruction(at).filter(|step| within(step, path)) else {
+                    continue;
+                };
+                Some(step.len())
+            } else {
+                None
+            };
             match self.before(at, path) {
                 Some(true) => {}
                 Some(false) => continue,
                 None => {
-                    unplaced = true;
+                    if let Some(depth) = member {
+                        unplaced_member = unplaced_member.max(Some(depth));
+                    } else {
+                        unplaced = true;
+                    }
                     continue;
                 }
             }
+            let candidates = if let Some(depth) = member {
+                if depth < member_depth {
+                    continue;
+                }
+                if depth > member_depth {
+                    members.clear();
+                    member_depth = depth;
+                }
+                &mut members
+            } else {
+                &mut candidates
+            };
             if !candidates.iter().any(|c| match (c, &row.named) {
                 (Ok(a), Ok(b)) => a == b,
                 _ => false,
@@ -222,7 +246,12 @@ impl Walker<'_> {
                 candidates.push(&row.named);
             }
         }
-        if unplaced {
+        if unplaced_member.is_some_and(|depth| depth >= member_depth) {
+            return Err(no("ref:unplaced"));
+        }
+        if !members.is_empty() {
+            candidates = members;
+        } else if unplaced {
             return Err(no("ref:unplaced"));
         }
         match candidates.as_slice() {
@@ -675,6 +704,22 @@ impl Walker<'_> {
     /// keeps its own account). The set's own filter and the static's
     /// condition are not changes, so they keep `ref:evaluated`.
     fn member_of(&self, at: &str, path: &str) -> bool {
+        // CR 601.2f: the multiplier of a cost rule can name the spell
+        // whose casting cost is being determined.
+        if at == "/effect/scope/spells" && path.starts_with("/effect/multiplier/") {
+            return self.kind == "static"
+                && self.tree.nodes("/effect").any(|node| {
+                    matches!(
+                        node,
+                        ast::AbilityNode::StaticEffect(ast::StaticEffect::CostModification(_))
+                    )
+                })
+                && matches!(
+                    self.paths.object(at),
+                    Some(ast::ObjectRef::Each(each))
+                        if each.filter.cls == Some(ast::ObjectFilterCls::Spell)
+                );
+        }
         let Some(effect) = at.strip_suffix("/what") else {
             return false;
         };

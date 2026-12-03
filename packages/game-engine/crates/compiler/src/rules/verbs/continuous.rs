@@ -132,7 +132,7 @@ pub(super) fn control(
         ast::PlayerRef::TargetPlayer(_) => {
             lower_player_ref(cx.program, cx.slots, who.clone(), cx.context)?
         }
-        ast::PlayerRef::EachPlayer(_) => return owners_regain(cx, what, until),
+        ast::PlayerRef::EachPlayer(_) => return owners_regain(cx, who, what, until),
         other => {
             return Err(step(
                 "gain-control",
@@ -156,24 +156,31 @@ pub(super) fn control(
 /// control change (a set the players don't partition) rejects.
 fn owners_regain(
     cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
     what: &ast::ObjectRef,
     until: Until,
 ) -> Result<Instruction, Failure> {
     let ast::ObjectRef::All(set) = what else {
         return Err(step("gain-control", "controller:each_player"));
     };
-    let mut filter = set.filter.clone();
-    if !matches!(
-        filter.owned_by.take().as_deref(),
-        Some(ast::PlayerRef::They(_))
-    ) || until != Until::Indefinite
-    {
+    let Some(owned_by) = set.filter.owned_by.as_deref() else {
+        return Err(step("gain-control", "controller:each_player"));
+    };
+    if until != Until::Indefinite {
         return Err(step("gain-control", "controller:each_player"));
     }
-    let member = cx.vars.bind();
+    let path = crate::references::player_path(who)
+        .ok_or_else(|| operand("gain-control", "member_unplaced"))?;
+    let players = pilot_player(cx, who)?;
+    let member = cx.vars.bind_named(&path);
     let var = member.id();
-    let owner = PlayerExpr::Is {
-        who: Ref::BoundVar { id: var },
+    let owner = pilot_player(cx, owned_by)?;
+    if owner != pilot_player(cx, who)? {
+        return Err(step("gain-control", "owner_partition"));
+    }
+    let filter = ast::ObjectFilter {
+        owned_by: None,
+        ..(*set.filter).clone()
     };
     let mut pred = board_filter(&filter, cx.context, true)?;
     pred.0.push(Atom::OwnedBy {
@@ -182,9 +189,7 @@ fn owners_regain(
     Ok(Instruction::Kernel {
         node: kir::Node::ForEach {
             var,
-            over: kir::Domain::Players {
-                players: PlayerExpr::EachPlayer,
-            },
+            over: kir::Domain::Players { players },
             body: Box::new(kir::Node::Do(effect(
                 SetExpr::battlefield(pred),
                 vec![Change::Controller { player: owner }],
