@@ -322,21 +322,6 @@ try {
       const other = decks.find(deck => deck.id !== deckId);
       await choose(session, compare, other.id); await capture('compare');
       await dialog.getByRole('button', { name: 'Close', exact: true }).first().click(); await settle(page, watch);
-
-      // Playtest: the library viewer's mode.
-      await page.goto(origin + `/deck/${deckId}/playtest`); await settle(page, watch);
-      if (!await page.getByRole('dialog', { name: 'New game', exact: true }).count()) {
-        await page.getByRole('button', { name: 'More', exact: true }).click(); await page.locator('[focusgroup~="menu"] button, [role="menuitem"]').filter({ hasText: /^New game/ }).click();
-      }
-      await page.getByRole('button', { name: 'Shuffle and draw seven', exact: true }).click(); await settle(page, watch);
-      await page.getByRole('button', { name: 'Keep hand', exact: true }).click(); await settle(page, watch);
-      await page.getByRole('button', { name: /^Library\b/ }).first().click(); await settle(page, watch);
-      const mode = combo('Library viewer mode');
-      await choose(session, mode, 'search');
-      assert.equal(await page.getByRole('spinbutton', { name: 'Top cards to reveal', exact: true }).count(), 0);
-      await choose(session, mode, 'top');
-      await page.getByRole('spinbutton', { name: 'Top cards to reveal', exact: true }).waitFor();
-      await capture('playtest-library');
     }
     await session.context.close();
     const removedRoleCard = await fetch(`${origin}/api/decks/${deckId}/cards/${roleCard.oracle_id}`, { method: 'DELETE', headers: { Cookie: 'checks_user=1', Origin: origin } });

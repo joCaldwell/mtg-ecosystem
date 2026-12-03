@@ -1,0 +1,21 @@
+/* Where dragged cards will land: a gap opens between the cards, with a caret
+   the height of a card. */
+.gap {
+  position: relative;
+  flex: none;
+  align-self: stretch;
+  inline-size: .75rem;
+  pointer-events: none;
+}
+.gap::before {
+  content: '';
+  position: absolute;
+  inset-block-end: var(--game-marker-bottom, 0);
+  inset-inline-start: 50%;
+  inline-size: 3px;
+  block-size: calc(var(--game-marker-w, var(--game-card-w, 8rem)) * 1.396);
+  translate: -50% 0;
+  border-radius: 999px;
+  background: var(--game-accent);
+  box-shadow: 0 0 .75rem rgb(106 163 255 / .7);
+}

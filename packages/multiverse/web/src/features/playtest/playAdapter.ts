@@ -1,0 +1,294 @@
+import type { PlayAdapter, PlayMenuItem, PlayPlace } from "@multiverse/game-ui";
+import type { PlaytestAction, PlaytestView, TableRow, Zone } from "../../api/client.ts";
+import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
+import { COUNTER_LABELS, counterBadge, counterLabel, hasCompanion, isPlaneswalker, type CounterKind, type PlayerCounterKey } from "./playModel.ts";
+
+/** Counter rows every card's panel offers; other known kinds are suggested by name. */
+const COMMON_COUNTERS: readonly string[] = ["p1p1", "m1m1", "loyalty"];
+
+export type Destination = Zone | "library-bottom";
+
+const DESTINATIONS: { to: Destination; label: string; hint?: string }[] = [
+  { to: "hand", label: "Hand", hint: "H" },
+  { to: "battlefield", label: "Battlefield", hint: "B" },
+  { to: "graveyard", label: "Graveyard", hint: "G" },
+  { to: "exile", label: "Exile", hint: "E" },
+  { to: "library", label: "Library top", hint: "L" },
+  { to: "library-bottom", label: "Library bottom", hint: "Shift+L" },
+  { to: "command", label: "Command zone", hint: "C" },
+  { to: "companion", label: "Companion" },
+  { to: "stack", label: "Stack" },
+];
+
+/** The manual table's meaning for each gesture: every result is an existing
+ * playtest action, and the server stays the judge of what is allowed. */
+type Frame = PlaytestView["session"]["frame"];
+/** An edit computed from the table it lands on: edits queue behind saves in
+ * flight, so toggles and absolute values read the latest frame. */
+export type LateAction = (latest: PlaytestView) => PlaytestAction | null;
+
+export function playtestActions(view: PlaytestView, act: (action: PlaytestAction | LateAction) => void, openViewer: (zone: Zone) => void) {
+  const s = view.session, f = s.frame;
+  const later = (build: (frame: Frame, latest: PlaytestView) => PlaytestAction | null) => act((latest) => build(latest.session.frame, latest));
+  const playing = f.opening.stage === "playing";
+  const required = view.computed.bottom_required;
+  const zoneOf = (id: string) => TABLE_ZONES.find((zone) => f.zones[zone].includes(id));
+  const exists = (id: string) => !!f.objects[id];
+  const name = (id: string) => faceOf(s.cards[f.objects[id].oracle_id], f.objects[id].face).name;
+  const order = TABLE_ZONES.flatMap((zone) => f.zones[zone]);
+  const inTableOrder = (ids: readonly string[]) => ids.filter(exists).sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  const companion = hasCompanion(view);
+  const reachable = (to: Destination) => to !== "companion" || companion;
+
+  function moveTo(ids: readonly string[], to: Destination, row?: TableRow, index?: number, cast?: boolean) {
+    const live = inTableOrder(ids);
+    if (!live.length || !playing || !reachable(to)) return;
+    if (to === "library-bottom") act({ type: "move", ids: live, zone: "library" });
+    else act({ type: "move", ids: live, zone: to, row, index: to === "library" && index === undefined ? 0 : index, cast });
+  }
+  /** One undo step for any number of per-object edits. */
+  function batch(actions: Extract<PlaytestAction, { type: "batch" }>["actions"]) {
+    if (actions.length === 1) act(actions[0]);
+    else if (actions.length) act({ type: "batch", actions });
+  }
+  function toggleTap(ids: readonly string[]) {
+    if (!playing) return;
+    later((lf) => {
+      const field = ids.filter((id) => lf.zones.battlefield.includes(id));
+      return field.length ? { type: "tap", ids: field, tapped: !field.every((id) => lf.objects[id].tapped) } : null;
+    });
+  }
+  /** Turns every multi-face target to its next face, as one step. */
+  function flip(ids: readonly string[]) {
+    later((lf, latest) => {
+      const edits = ids.filter((id) => lf.objects[id]).flatMap((id) => {
+        const obj = lf.objects[id], faces = latest.session.cards[obj.oracle_id].faces.length;
+        return faces > 1 ? [{ type: "edit" as const, id, face: (obj.face + 1) % faces }] : [];
+      });
+      return edits.length > 1 ? { type: "batch", actions: edits } : edits[0] ?? null;
+    });
+  }
+  function toggleBottom(id: string) {
+    later((lf, latest) => {
+      const bottom = lf.opening.bottom;
+      if (bottom.includes(id)) return { type: "bottom", ids: bottom.filter((x) => x !== id) };
+      return bottom.length < latest.computed.bottom_required ? { type: "bottom", ids: [...bottom, id] } : null;
+    });
+  }
+  const primaryCounter = (id: string): CounterKind => {
+    const obj = f.objects[id];
+    return isPlaneswalker(s.cards[obj.oracle_id], obj.face) ? "loyalty" : "p1p1";
+  };
+  /** +/- on cards: loyalty on each planeswalker, otherwise +1/+1, as one
+   * step. Removing skips cards without that counter. */
+  function stepCounter(ids: readonly string[], delta: number) {
+    const field = ids.filter((id) => exists(id) && f.zones.battlefield.includes(id));
+    if (!playing) return;
+    const byKind = new Map<CounterKind, string[]>();
+    for (const id of field) {
+      const kind = primaryCounter(id);
+      if (delta < 0 && !Object.hasOwn(f.objects[id].counters, kind)) continue;
+      byKind.set(kind, [...(byKind.get(kind) ?? []), id]);
+    }
+    batch([...byKind].map(([name, group]) => ({ type: "counter" as const, ids: group, name, delta })));
+  }
+  function taxStep(id: string, delta: number) {
+    later((lf) => {
+      const obj = lf.objects[id];
+      return obj && obj.cast_count + delta >= 0 ? { type: "edit", id, cast_count: obj.cast_count + delta } : null;
+    });
+  }
+  function tokenCopy(ids: readonly string[]) {
+    if (playing) batch(ids.filter((id) => exists(id) && f.zones.battlefield.includes(id)).map((id) => ({ type: "token" as const, copy_id: id })));
+  }
+  /** The position before `before` once the moving cards are lifted out. */
+  function indexBefore(zone: Zone, before: string | null | undefined, moving: readonly string[]): number | undefined | "same" {
+    if (!before) return undefined;
+    if (moving.includes(before)) return "same";
+    const index = f.zones[zone].filter((id) => !moving.includes(id)).indexOf(before);
+    return index < 0 ? undefined : index;
+  }
+
+  /** The cards a drop moves. A drag onto the hand that holds hand cards is a
+   * reorder of those cards; other selected cards stay where they are. */
+  function dropping(ids: readonly string[], place: PlayPlace): string[] {
+    const moving = inTableOrder(ids);
+    if (place.zone !== "hand") return moving;
+    const inHand = moving.filter((id) => f.zones.hand.includes(id));
+    return inHand.length ? inHand : moving;
+  }
+
+  function actionsFor(ids: string[], zone: Zone | undefined): PlayMenuItem[] {
+    const objs = ids.map((id) => f.objects[id]);
+    const single = ids.length === 1 ? objs[0] : null;
+    const card = single ? s.cards[single.oracle_id] : null;
+    const items: PlayMenuItem[] = [];
+    const flipItem = (): PlayMenuItem | null => single && card && card.faces.length > 1
+      ? { id: "flip", label: `Turn to ${faceOf(card, (single.face + 1) % card.faces.length).name}`, hint: "F", onSelect: () => flip([single.id]) }
+      : null;
+    if (!playing) {
+      if (single && zone === "hand" && required > 0) {
+        const chosen = f.opening.bottom.includes(single.id);
+        items.push({ id: "bottom", label: chosen ? "Keep in hand" : "Put on the bottom", disabled: !chosen && f.opening.bottom.length >= required,
+          onSelect: () => toggleBottom(single.id) });
+      }
+      const flipping = flipItem();
+      if (flipping) items.push(flipping);
+      return items;
+    }
+    const zones = new Set(ids.map(zoneOf));
+    const onField = zones.size === 1 && zones.has("battlefield");
+    if (onField) {
+      const tapped = objs.every((o) => o.tapped);
+      items.push({ id: "tap", label: tapped ? "Untap" : "Tap", hint: "T", onSelect: () => toggleTap(ids) });
+    }
+    if (zone === "hand") items.push(
+      { id: "play", label: "Play to battlefield", hint: "B", onSelect: () => moveTo(ids, "battlefield") },
+      { id: "cast", label: "Cast to stack", onSelect: () => moveTo(ids, "stack") },
+    );
+    // Only a cast counts toward commander tax (CR 903.8).
+    if (zone === "command") items.push(
+      { id: "cast", label: "Cast to stack", onSelect: () => moveTo(ids, "stack", undefined, undefined, true) },
+      { id: "play", label: "Put onto battlefield", hint: "B", onSelect: () => moveTo(ids, "battlefield", undefined, undefined, false) },
+    );
+    if (zone === "stack") items.push({ id: "resolve", label: "Resolve to battlefield", hint: "B", onSelect: () => moveTo(ids, "battlefield") });
+    if (onField) {
+      // One home for counter editing: the table's stepper panel.
+      items.push({ id: "counters", label: "Counters…", opens: "counters" });
+      if (objs.some((o) => Object.keys(o.counters).length)) items.push({ id: "proliferate", label: "Proliferate",
+        onSelect: () => act({ type: "proliferate", ids: ids.filter((id) => Object.keys(f.objects[id].counters).length), player: false }) });
+      if (single) {
+        const manual = single.power != null || single.toughness != null;
+        items.push({ id: "pt", label: "Set power/toughness", input: {
+          placeholder: "Power/toughness, such as 4/5", initial: manual ? `${single.power ?? ""}/${single.toughness ?? ""}` : "", submitLabel: "Set",
+          onSubmit: (value) => {
+            const [power = "", toughness = ""] = value.split("/").map((x) => x.trim());
+            act({ type: "edit", id: single.id, power: power || null, toughness: toughness || null });
+          },
+        } });
+        if (manual) items.push({ id: "pt-clear", label: "Clear power/toughness", onSelect: () => act({ type: "edit", id: single.id, power: null, toughness: null }) });
+      }
+    }
+    const flipping = flipItem();
+    if (flipping) items.push(flipping);
+    if (onField && single) {
+      const hosts = f.zones.battlefield.filter((id) => id !== single.id && f.objects[id].attached_to !== single.id);
+      const seen = new Map<string, number>();
+      items.push({ id: "attach", label: "Attach to", disabled: !hosts.length, items: hosts.map((id) => {
+        const n = (seen.get(name(id)) ?? 0) + 1;
+        seen.set(name(id), n);
+        return { id: `host-${id}`, label: n > 1 ? `${name(id)} (${n})` : name(id), detail: single.attached_to === id ? "Attached" : undefined,
+          disabled: single.attached_to === id, onSelect: () => act({ type: "attach", id: single.id, host: id }) };
+      }) });
+      if (single.attached_to) items.push({ id: "detach", label: "Detach", onSelect: () => act({ type: "attach", id: single.id, host: null }) });
+    }
+    if (single?.role === "commander") items.push({ id: "tax", label: "Commander tax", detail: `+${single.cast_count * 2}`, items: [
+      { id: "tax-add", label: "Add a cast", keepOpen: true, onSelect: () => taxStep(single.id, 1) },
+      { id: "tax-remove", label: "Remove a cast", keepOpen: true, disabled: single.cast_count === 0, onSelect: () => taxStep(single.id, -1) },
+    ] });
+    items.push({ id: "move", label: "Move to", separated: true, items: DESTINATIONS
+      .filter(({ to }) => reachable(to) && (to === "library" || to === "library-bottom" || zones.size !== 1 || !zones.has(to)))
+      .map(({ to, label, hint }) => ({ id: `move-${to}`, label, hint, onSelect: () => moveTo(ids, to) })) });
+    if (onField) {
+      const rows = new Set(objs.map((o) => o.row));
+      items.push({ id: "lane", label: "Lane", items: (Object.keys(ROW_LABELS) as TableRow[])
+        .filter((row) => rows.size !== 1 || !rows.has(row))
+        .map((row) => ({ id: `lane-${row}`, label: ROW_LABELS[row], onSelect: () => moveTo(ids, "battlefield", row) })) });
+    }
+    if (single && onField) items.push({ id: "copy", label: "Create token copy", hint: "X", separated: true, onSelect: () => tokenCopy([single.id]) });
+    if (objs.every((o) => o.token)) items.push({ id: "remove-token", label: "Remove token", tone: "cut", separated: !(single && onField),
+      onSelect: () => act({ type: "remove-token", ids }) });
+    return items;
+  }
+
+  const adapter: PlayAdapter = {
+    activate(id, zone, gesture, primary) {
+      if (!exists(id)) return true;
+      // The single/double setting is the battlefield's tap gesture only.
+      if (zone === "battlefield") {
+        if (primary) { toggleTap([id]); return true; }
+        return gesture === "double";
+      }
+      if (zone === "hand") {
+        if (!playing) {
+          // Choosing bottom cards is always a single click.
+          if (gesture === "click" && required > 0 && (f.opening.bottom.includes(id) || f.opening.bottom.length < required)) {
+            toggleBottom(id);
+            return true;
+          }
+          return gesture === "double";
+        }
+        if (gesture === "double") { moveTo([id], "battlefield"); return true; }
+        return false;
+      }
+      if (gesture !== "double" || !playing) return false;
+      moveTo([id], zone === "command" || zone === "companion" || zone === "stack" ? "battlefield" : "hand");
+      return true;
+    },
+    menu(target) {
+      const ids = target.ids.filter(exists);
+      if (!ids.length) return [];
+      const zone = zoneOf(target.id);
+      const items = actionsFor(ids, zone);
+      const group = target.group.filter(exists);
+      if (ids.length === 1 && group.length > 1) items.push({ id: "all", label: `All ${group.length}`, separated: true, items: actionsFor(group, zone) });
+      return items;
+    },
+    canDrag(id, zone) {
+      return playing || (zone === "hand" && f.zones.hand.includes(id));
+    },
+    canDrop(ids, place) {
+      const moving = dropping(ids, place);
+      if (!moving.length) return false;
+      if (!playing) return place.zone === "hand" && moving.every((id) => f.zones.hand.includes(id));
+      return TABLE_ZONES.includes(place.zone as Zone) && reachable(place.zone as Zone);
+    },
+    move(ids, place: PlayPlace) {
+      if (!adapter.canDrop!(ids, place)) return;
+      const moving = dropping(ids, place);
+      if (!playing) {
+        const index = indexBefore("hand", place.before, moving);
+        if (index !== "same") act({ type: "move", ids: moving, zone: "hand", index });
+        return;
+      }
+      const zone = place.zone as Zone;
+      const index = indexBefore(zone, place.before, moving);
+      if (index === "same") return;
+      const row = zone === "battlefield" && place.lane ? place.lane as TableRow : undefined;
+      moveTo(moving, zone, row, zone === "library" ? 0 : index);
+    },
+    openPile(id) {
+      openViewer(id as Zone);
+    },
+    // Before keep the server accepts only opening choices, so the counter,
+    // life and designation controls are offered only while playing.
+    ...(playing ? {
+      // The card's own counters first, then the common kinds; the rest are
+      // suggested under "Other counter".
+      counterKinds(id: string) {
+        const counters = f.objects[id]?.counters ?? {};
+        const own = Object.keys(counters).filter((key) => counters[key] !== 0);
+        const keys = [...own, ...COMMON_COUNTERS.filter((key) => !own.includes(key))];
+        return keys.map((key) => ({ ...counterBadge(key, counters[key] ?? 0, true), short: counterLabel(key) }));
+      },
+      otherCounters: (Object.keys(COUNTER_LABELS) as CounterKind[]).filter((key) => !COMMON_COUNTERS.includes(key))
+        .map((key) => ({ key, label: COUNTER_LABELS[key] })),
+      adjustCounter(ids: readonly string[], key: string, delta: number) {
+        const live = ids.filter((id) => exists(id) && (delta > 0 || Object.hasOwn(f.objects[id].counters, key)));
+        if (live.length) act({ type: "counter", ids: live, name: key, delta });
+      },
+      adjustPlayer(key: string, delta: number) {
+        act({ type: "player-counter", name: key as PlayerCounterKey, delta });
+      },
+      toggleDesignation(key: string) {
+        if (key === "monarch" || key === "initiative") later((lf) => ({ type: "designation", name: key, value: !lf.player?.[key] }));
+      },
+      // The panel asks for an absolute total; repeated steps add up.
+      setLife(value: number) {
+        const delta = value - f.life;
+        later((lf) => ({ type: "life", value: lf.life + delta }));
+      },
+    } : {}),
+  };
+  return { adapter, moveTo, toggleTap, flip, stepCounter, tokenCopy, exists, zoneOf };
+}
