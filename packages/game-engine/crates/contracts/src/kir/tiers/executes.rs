@@ -1244,7 +1244,10 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
                 && kir::HistoryQuery::event_prefix(pattern, query.player).as_ref() == Some(query)
         });
         if !ordinal && kir::check_trigger_gate(pattern, condition).is_err() {
-            return cell("trigger", "event_history_match");
+            return match kir::HistoryQuery::compared(condition) {
+                Some(_) => cell("trigger", "event_history_match"),
+                None => cell("trigger", "match_if:gate"),
+            };
         }
         if a.condition.intervening_if().is_some() {
             return cell("trigger", "match_if:intervening_if");

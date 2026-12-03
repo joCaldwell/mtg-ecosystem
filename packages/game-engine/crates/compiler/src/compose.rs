@@ -383,22 +383,16 @@ fn trigger_event(
     block: usize,
     vars: &VarIds,
 ) -> Result<TriggeredAbility, Failure> {
-    // CR 603.2: a printed "while" is part of the event ([`events::gated`]).
-    // The rules core keeps one condition read at the event, so a gate never
-    // stands beside an intervening "if".
-    let (pattern, match_if) = match trigger {
-        ast::Trigger::EventGated(gated) => {
-            if condition.is_some() {
-                return Err(unsupported(
-                    "compose.block",
-                    "trigger:event_gated:intervening_if",
-                ));
-            }
-            let (pattern, gate) = events::gated(card, gated)?;
-            (pattern, Some(gate))
-        }
-        _ => (events::pattern(card, trigger)?, None),
-    };
+    // CR 603.2: a printed "while" is part of the event, read as it occurs
+    // ([`events::pattern`]). The rules core keeps one condition read at the
+    // event, so a gate never stands beside an intervening "if".
+    let (pattern, match_if) = events::pattern(card, trigger)?;
+    if match_if.is_some() && condition.is_some() {
+        return Err(unsupported(
+            "compose.block",
+            "trigger:event_gated:intervening_if",
+        ));
+    }
     // CR 603.4: the clause is read against the event; a clause no row reads
     // rejects after the effects, so an effect rejection names the effect.
     let intervening = condition

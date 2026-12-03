@@ -251,8 +251,8 @@ fn frozen_temporal_operands_carry_their_exact_window_and_fields() {
 }
 
 /// CR 603.2: a "while" gate on a player designation (CR 724.1) or on a cast
-/// event (CR 601.2) is not read on the event row; each rejects by name before
-/// its event is lowered. The archive's gates of both classes reject earlier
+/// event (CR 601.2) is not read on the event row; each rejects by name, classed
+/// by the lowered event or its condition. The archive's gates of both classes reject earlier
 /// (Emberwilde Captain; Tamiyo, Upriser Crowned; Regal Behemoth and Fire Lord
 /// Azula at the account; Social Snub and Ancestral Communion at the block
 /// kind), so each class is shown here on a fragment.
@@ -266,10 +266,7 @@ fn event_gates_reject_designations_and_casts_by_name() {
     };
     let read = |raw: serde_json::Value| {
         sourced_trigger(raw, json!([]), |trigger, _| {
-            let ast::Trigger::EventGated(gated) = trigger else {
-                panic!("an event-gated trigger");
-            };
-            events::gated(&creature, gated)
+            events::pattern(&creature, trigger)
         })
     };
     let monarch = json!({"condition":"designation","who":{"player":"you"},"designation":"monarch"});
@@ -280,11 +277,10 @@ fn event_gates_reject_designations_and_casts_by_name() {
     let dinosaur = json!({"condition":"control","who":{"player":"you"},
         "what":{"ref":"filter","filter":{"subtypes":["Dinosaur"]},
             "count":{"amount":"fixed","value":1}}});
-    let (pattern, _) = read(gate(dinosaur.clone())).unwrap();
-    assert!(matches!(pattern, EventPattern::Attacks { .. }));
+    let (pattern, gate) = read(gate(dinosaur.clone())).unwrap();
+    assert!(matches!(pattern, EventPattern::Attacks { .. }) && gate.is_some());
     let cast = json!({"trigger":"event-gated",
-        "event":{"trigger":"cast","who":{"player":"you"},
-            "what":{"ref":"filter","filter":{"cls":"spell"},"count":{"amount":"fixed","value":1}}},
+        "event":{"trigger":"cast","who":{"player":"an-opponent"},"what":{"cls":"spell"}},
         "gate":{"gate":"condition","condition":dinosaur}});
     assert_eq!(read(cast).unwrap_err().reason, "trigger:event_gated:cast");
 }
@@ -298,7 +294,7 @@ fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operan
     let pair = |a, b| json!({"trigger":"any-of","events":[a,b]});
     let event = |raw: &serde_json::Value| {
         sourced_trigger(raw.clone(), json!([]), |trigger, _| {
-            events::pattern(&creature, trigger)
+            events::pattern(&creature, trigger).map(|(event, _)| event)
         })
     };
     let mixed = event(&pair(enters.clone(), dies.clone())).unwrap();
@@ -622,7 +618,7 @@ fn chosen_object_cost_requires_a_recorded_complete_term() {
 fn self_events_name_the_source_by_its_own_type() {
     let event = |kind, raw: serde_json::Value| {
         sourced_trigger(raw, json!([]), |trigger, _| {
-            events::pattern(&card(kind), trigger)
+            events::pattern(&card(kind), trigger).map(|(event, _)| event)
         })
     };
     let enters = |noun: &str| json!({"trigger":"enters","what":{"ref":"this","noun":noun}});

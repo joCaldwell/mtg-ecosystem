@@ -1618,10 +1618,6 @@ fn one_decider(player: &ast::PlayerRef) -> bool {
     }
 }
 
-/// CR 603.2: the one player of the triggering event a later "that player"
-/// names, by the trigger's kernel role (CR 500.1: a step's player is the
-/// active player; CR 601.2, 602.2: the caster or activator) or else its
-/// discriminant.
 /// Whether `path` is a mention in the trigger event. CR 603.2: the objects
 /// and players a "while" gate names are what its condition checks, as an
 /// intervening "if"'s are (CR 603.4), not objects of the event.
@@ -1629,6 +1625,10 @@ fn event_mention(path: &str) -> bool {
     path.starts_with("/trigger") && !path.starts_with("/trigger/gate/")
 }
 
+/// CR 603.2: the one player of the triggering event a later "that player"
+/// names, by the trigger's kernel role (CR 500.1: a step's player is the
+/// active player; CR 601.2, 602.2: the caster or activator) or else its
+/// discriminant.
 fn event_player(trigger: &ast::Trigger) -> Option<(&'static str, Candidate)> {
     use ast::{PlayerRef, Trigger, TriggerDealsDamageTo, TriggerVariant37Whose, TurnOwner};
     let named = |who: &PlayerRef| matches!(who, PlayerRef::APlayer(_) | PlayerRef::AnOpponent(_));

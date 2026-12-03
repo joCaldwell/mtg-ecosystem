@@ -207,7 +207,6 @@ struct Counts {
     would: usize,
 }
 
-/// The printed words of `text` (already [`rules_text`]).
 /// CR 603.2: each "while" printed in a trigger event's certified span.
 fn event_whiles(text: &str) -> usize {
     text.split(|c: char| !c.is_alphabetic())
@@ -215,6 +214,7 @@ fn event_whiles(text: &str) -> usize {
         .count()
 }
 
+/// The printed words of `text` (already [`rules_text`]).
 fn printed(text: &str, statics: bool) -> Counts {
     // Phrases inside one clause: "rounded up, to you" is not "up to".
     let phrases = |phrase: &[&str]| -> usize {
