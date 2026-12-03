@@ -377,3 +377,91 @@ fn a_sampled_world_keeps_the_entry_x() {
         }
     }
 }
+
+/// "When this enchantment enters, create X 1/1 colorless Shapeshifter
+/// creature tokens with changeling."
+const SPRINGLEAF_PARADE: &str = record!("b1305916-53cc-4021-897e-bbefc65dce78");
+/// "When Hugs enters, exile the top X cards of your library. Until the end of
+/// your next turn, you may play those cards."
+const HUGS: &str = record!("3c5c227a-335b-4995-9821-d4269a0a233a");
+/// "When this enchantment enters, it deals X damage to each creature."
+const SPITEFUL_BANDITRY: &str = record!("fde2653f-5270-4b8f-9642-0835dbb076c2");
+
+/// Cast card 0 (`name`) for `x`, paying with every land, then resolve
+/// everything. The other X-reading entry operations admitted with Gadwick.
+fn cast_and_settle(
+    raw: &str,
+    name: &str,
+    x: i64,
+    lands: &[(&str, usize)],
+    extra: impl FnOnce(Board) -> Board,
+) -> Game {
+    let total: usize = lands.iter().map(|(_, count)| count).sum();
+    let mut game = game(catalog(&[raw]), |board| {
+        let mut board = board.permanent_or_hand(name, 0, 0, true);
+        for (land, count) in lands {
+            board = self::lands(board, land, *count);
+        }
+        extra(board)
+    });
+    Driver::cast(&mut game, CardId(0));
+    choose_x(&mut game, x);
+    let paid: Vec<u32> = (1..=u32::try_from(total).unwrap()).collect();
+    Driver::pay(&mut game, &paid);
+    pass_until(&mut game, entry_trigger_on_top);
+    assert_recoverable((&game).into());
+    pass_until(&mut game, stack_empty);
+    game
+}
+
+fn count(game: &Game, zone: Zone) -> usize {
+    game.state
+        .rules
+        .objects
+        .values()
+        .filter(|object| object.zone == zone)
+        .count()
+}
+
+#[test]
+fn springleaf_parade_creates_x_tokens() {
+    let game = cast_and_settle(
+        SPRINGLEAF_PARADE,
+        "Springleaf Parade",
+        3,
+        &[("Forest", 5)],
+        |b| b,
+    );
+    // The enchantment, five Forests and three tokens.
+    assert_eq!(count(&game, Zone::Battlefield), 9);
+}
+
+#[test]
+fn hugs_exiles_the_top_x_cards() {
+    let game = cast_and_settle(
+        HUGS,
+        "Hugs, Grisly Guardian",
+        2,
+        &[("Mountain", 2), ("Forest", 4)],
+        |b| b,
+    );
+    assert_eq!(count(&game, Zone::Exile), 2);
+    let library = Zone::Library { owner: PlayerId(0) };
+    assert_eq!(count(&game, library), LIBRARY - 2);
+}
+
+#[test]
+fn spiteful_banditry_deals_x_to_each_creature() {
+    let game = cast_and_settle(
+        SPITEFUL_BANDITRY,
+        "Spiteful Banditry",
+        2,
+        &[("Mountain", 4)],
+        |b| {
+            b.permanent_or_hand("Grizzly Bears", 0, 0, false)
+                .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        },
+    );
+    assert_eq!(count(&game, Zone::Graveyard { owner: PlayerId(0) }), 1);
+    assert_eq!(count(&game, Zone::Graveyard { owner: PlayerId(1) }), 1);
+}
