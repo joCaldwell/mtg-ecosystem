@@ -39,6 +39,7 @@ mod noncreature_counters;
 mod per_player;
 mod permanents_mana;
 mod planeswalker;
+mod player_condition_bindings;
 mod player_counts;
 mod r7_event_cut;
 mod r7_grammar_batch_two;

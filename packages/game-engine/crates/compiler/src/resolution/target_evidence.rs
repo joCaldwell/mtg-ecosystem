@@ -108,6 +108,18 @@ impl<'a> Paths<'a> {
         )
     }
 
+    /// A counted hand or graveyard's possessive names one accounted player.
+    fn count_owner(&self, path: &str) -> bool {
+        let Some(amount) = path.strip_suffix("/of/zone/owner") else {
+            return false;
+        };
+        use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+        matches!(self.node(amount), Some(ast::AbilityNode::Amount(ast::Amount::Count(count)))
+            if matches!(count.of.zone.as_deref(), Some(zone)
+                if matches!(zone.zone, ast::Zone::Hand | ast::Zone::Graveyard)
+                    && matches!(zone.owner.as_deref(), Some(Owner::Their | Owner::ThatPlayer))))
+    }
+
     pub(crate) fn object(&self, path: &str) -> Option<&'a ast::ObjectRef> {
         match self.0.get(path)? {
             ast::AbilityNode::Object(object) => Some(object),
@@ -448,24 +460,34 @@ pub(super) fn verify(
         // CR 608.2c: an anaphor the account resolved to its slot `k` names
         // the occurrence the account announced as `k` in the same scope;
         // that occurrence's selection must be announced at `k`.
+        let count_owner = paths.count_owner(path);
         let occurrence = || {
-            paths.indirect_object(path).then_some(())?;
+            (paths.indirect_object(path) || count_owner).then_some(())?;
             block.refs.iter().find_map(|entry| match entry {
                 RefEntry::Ref(occurrence)
                     if occurrence.scope == reference.scope
                         && *occurrence.r#ref == *reference.r#ref =>
                 {
                     let selection = paths.selection_id(&occurrence.path)?;
-                    targets.iter().find(|t| t.selection_id == selection)
+                    targets.iter().find(|t| {
+                        t.selection_id == selection
+                            && (!count_owner
+                                || matches!(
+                                    t.domain,
+                                    kir::TargetDomain::AnyPlayer
+                                        | kir::TargetDomain::OpponentPlayer
+                                ))
+                    })
                 }
                 _ => None,
             })
         };
-        if paths
-            .announced(path, targets)
-            .or_else(occurrence)
-            .is_none_or(|slot| i64::from(slot.slot) != target.slot)
-        {
+        let announced = if count_owner {
+            occurrence()
+        } else {
+            paths.announced(path, targets).or_else(occurrence)
+        };
+        if announced.is_none_or(|slot| i64::from(slot.slot) != target.slot) {
             return Err(unsupported(
                 "resolution",
                 format!("target reference {path} disagrees with the announced slots"),

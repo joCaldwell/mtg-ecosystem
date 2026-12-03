@@ -1161,10 +1161,12 @@ impl<'a, 'e> Walk<'a, 'e> {
         if self.scan {
             return Ok(());
         }
-        self.audit_control_amount(amount)
+        self.audit_control_amount(amount, &[])
     }
 
-    fn audit_control_amount(&self, amount: &Amount) -> Result<(), KirError> {
+    fn audit_control_amount(&self, amount: &Amount, members: &[u32]) -> Result<(), KirError> {
+        let member = |id| self.bound_player(id) || members.contains(&id);
+        let scoped = self.player_filter || !members.is_empty();
         match amount {
             Amount::Fixed { .. } | Amount::History { .. } => Ok(()),
             Amount::Var {
@@ -1175,20 +1177,20 @@ impl<'a, 'e> Walk<'a, 'e> {
             } => Ok(()),
             Amount::Count {
                 set: SetExpr::Matching { zone: ZoneExpr::Hand { of }, filter },
-            } if self.player_filter && filter.is_empty()
-                && (of.is_you() || matches!(of, PlayerExpr::Is { who: Ref::BoundVar { id } } if self.bound_player(*id))) => Ok(()),
+            } if scoped && filter.is_empty()
+                && (of.is_you() || matches!(of, PlayerExpr::Is { who: Ref::BoundVar { id } } if member(*id))) => Ok(()),
             Amount::Count {
                 set: SetExpr::Matching { zone: ZoneExpr::Battlefield, filter },
-            } if self.player_filter && filter.0.iter().any(|atom| matches!(atom, Atom::ControlledBy { player: PlayerExpr::Is { who: Ref::BoundVar { id } } } if self.bound_player(*id))) => {
+            } if scoped && filter.0.iter().any(|atom| matches!(atom, Atom::ControlledBy { player: PlayerExpr::Is { who: Ref::BoundVar { id } } } if member(*id))) => {
                 self.audited_relative_filter(filter)
             }
             Amount::Count { set } => self.audit_control_set(set),
-            Amount::Sum { terms } if self.player_filter && terms.len() >= 2 => {
-                terms.iter().try_for_each(|term| self.audit_control_amount(term))
+            Amount::Sum { terms } if scoped && terms.len() >= 2 => {
+                terms.iter().try_for_each(|term| self.audit_control_amount(term, members))
             }
-            Amount::Difference { minuend, subtrahend } if self.player_filter => {
-                self.audit_control_amount(minuend)?;
-                self.audit_control_amount(subtrahend)
+            Amount::Difference { minuend, subtrahend } if scoped => {
+                self.audit_control_amount(minuend, members)?;
+                self.audit_control_amount(subtrahend, members)
             }
             // A life subject may be absent or have departed (CR 800.4i).
             // Cast-history amounts require a paid spell, including when a
@@ -1279,12 +1281,23 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
-            // No resolving reader: a scan stops here, as the check rejects.
-            Cond::Among { player, players } if *player != PlayerExpr::active() => {
+            Cond::Among { player, players } => {
                 self.single_player(player)?;
                 self.player(players)
             }
-            Cond::Among { .. } | Cond::AnyPlayer { .. } | Cond::Measured { .. } => {
+            Cond::AnyPlayer {
+                var,
+                players,
+                condition,
+            } => {
+                self.player(players)?;
+                self.bind(*var, RefKind::Player)?;
+                let checked = self.condition_operands(condition);
+                self.bound.pop();
+                checked
+            }
+            // No resolving reader: a scan stops here, as the check rejects.
+            Cond::Measured { .. } => {
                 if self.scan {
                     unaudited("condition leaf without a resolution reader")
                 } else {
@@ -2673,8 +2686,8 @@ impl<'a, 'e> Walk<'a, 'e> {
 /// CR 608.2c, 608.2h: the resolving frame's operand audits for
 /// [`super::check_cond`].
 impl ResolutionScope for Walk<'_, '_> {
-    fn amount(&self, amount: &Amount) -> Result<(), KirError> {
-        self.audit_control_amount(amount)
+    fn amount(&self, amount: &Amount, members: &[u32]) -> Result<(), KirError> {
+        self.audit_control_amount(amount, members)
     }
 
     fn membership(
@@ -2693,14 +2706,22 @@ impl ResolutionScope for Walk<'_, '_> {
                 PlayerExpr::Where { players, .. } => !singleton && always_present(players, false),
                 PlayerExpr::Union { members } => members
                     .iter()
-                    .any(|member| always_present(member, singleton)),
+                    .all(|member| always_present(member, singleton)),
                 _ => false,
             }
         }
-        if negated && (!always_present(player, true) || !always_present(players, false)) {
+        // CR 800.4j: a turn can continue without an active player. The
+        // active-player set is then known and empty, so "not your turn"
+        // is decidable. An absent target is a different read (CR 608.2b).
+        let active = *player == PlayerExpr::active();
+        if negated
+            && ((!active && !always_present(player, true)) || !always_present(players, false))
+        {
             return unaudited("condition:negated_absent");
         }
-        self.audit_evaluated_player(player)?;
+        if !active {
+            self.audit_evaluated_player(player)?;
+        }
         self.audit_evaluated_player(players)
     }
 

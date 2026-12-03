@@ -2533,7 +2533,7 @@ fn designation_reads_admit_their_players_per_site() {
         fn membership(&self, _: &PlayerExpr, _: &PlayerExpr, _: bool) -> Result<(), KirError> {
             Err(KirError::Unaudited("membership".into()))
         }
-        fn amount(&self, _: &Amount) -> Result<(), KirError> {
+        fn amount(&self, _: &Amount, _: &[u32]) -> Result<(), KirError> {
             Ok(())
         }
         fn set(&self, _: &SetExpr) -> Result<(), KirError> {
@@ -2603,7 +2603,7 @@ fn resolution_site_admits_through_its_scope() {
         fn membership(&self, _: &PlayerExpr, _: &PlayerExpr, _: bool) -> Result<(), KirError> {
             Err(KirError::Unaudited("membership".into()))
         }
-        fn amount(&self, _: &Amount) -> Result<(), KirError> {
+        fn amount(&self, _: &Amount, _: &[u32]) -> Result<(), KirError> {
             Ok(())
         }
         fn set(&self, _: &SetExpr) -> Result<(), KirError> {
