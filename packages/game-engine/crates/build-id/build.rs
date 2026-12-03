@@ -1,6 +1,6 @@
-// Engine build identity computed once in a tiny leaf crate so edits to
-// unrelated crates never invalidate downstream `.rmeta` or force full
-// recompilation of mtg-server / mtg-sim. See crates/build_identity.rs.
+// Engine build identity, hashed once here for every executable (mtg-sim,
+// mtg-server) instead of in each of their build scripts. See
+// crates/build_identity.rs.
 #[path = "../build_identity.rs"]
 mod build_identity;
 

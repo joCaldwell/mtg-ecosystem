@@ -174,7 +174,7 @@ test("launcher rejects a mismatched Node pin without executing the command", t =
   assert.equal(result.stdout, "");
 });
 
-test("launcher pins CARGO_TARGET_DIR to target/engine and sets RUST_MIN_STACK by default", () => {
+test("launcher pins CARGO_TARGET_DIR to target/engine and leaves the test stack at its default", () => {
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.CARGO_TARGET_DIR;
   delete env.RUST_MIN_STACK;
@@ -183,7 +183,8 @@ test("launcher pins CARGO_TARGET_DIR to target/engine and sets RUST_MIN_STACK by
   assert.equal(result.status, 0, result.stderr);
   const actual = JSON.parse(result.stdout);
   assert.equal(actual.target, path.join(root, "target/engine"));
-  assert.equal(actual.stack, "8388608");
+  assert.equal(actual.stack, undefined);
+  // An ad hoc caller's own choice still passes through; the check driver drops it.
   const override = spawnSync("sh", [path.join(root, "scripts/engine-env.sh"), "node", "-e",
     'console.log(process.env.RUST_MIN_STACK)'], { encoding: "utf8", env: { ...env, RUST_MIN_STACK: "16777216" } });
   assert.equal(override.status, 0, override.stderr);
@@ -205,7 +206,7 @@ test("unavailable rustup toolchain does not block source-only commands", t => {
   const actual = JSON.parse(result.stdout);
   assert.equal(actual.ok, "source-only works");
   assert.equal(actual.target, path.join(directory, "target/engine"));
-  assert.equal(actual.stack, "8388608");
+  assert.equal(actual.stack, undefined);
   assert.equal(fs.existsSync(path.join(directory, "target")), false);
 });
 

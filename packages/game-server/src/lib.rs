@@ -20,8 +20,9 @@ mod file_lock;
 mod recovery_hashes;
 mod resume_reader;
 
-/// Engine build identity of this executable, computed by build.rs from the
-/// production engine source closure (`crates/build_identity.rs`). `main`
+/// Engine build identity of this executable, computed by the `mtg-build-id`
+/// build script from the production engine source closure
+/// (`crates/build_identity.rs`). `main`
 /// installs it into mtg-core before any engine use; host metadata, admission
 /// and recovery bind this value. Tests leave core at `BuildIdentity::TEST` and
 /// never compare a core-stamped identity with this one.

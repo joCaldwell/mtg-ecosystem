@@ -2,9 +2,9 @@ use mtg_contracts::{canonical, strict_read};
 use mtg_core::PlayerId;
 use mtg_sim::{play, policy::Policy};
 use std::{fs, path::Path, time::Instant};
-/// This executable's engine build identity: build.rs hashes the production
-/// engine source closure (`crates/build_identity.rs`). `main` installs it into
-/// mtg-core before any engine use. Unit tests leave core at
+/// This executable's engine build identity: the `mtg-build-id` build script
+/// hashes the production engine source closure (`crates/build_identity.rs`).
+/// `main` installs it into mtg-core before any engine use. Unit tests leave core at
 /// `BuildIdentity::TEST`, and nothing here compares that test identity with
 /// this compiled one.
 pub(crate) static BUILD: std::sync::LazyLock<mtg_core::BuildIdentity> =

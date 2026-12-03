@@ -27,6 +27,12 @@ export function sourceIdentity(root: string) {
   const rawStatus = git("--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all");
   const stagedDiff = git("--no-optional-locks", "diff", "--cached", "--raw", "-z");
   const dirty: string[] = [];
+  // Status never reports assume-unchanged (lowercase tag) or skip-worktree (S)
+  // entries, so their contents are always hashed.
+  for (const entry of git("--no-optional-locks", "ls-files", "-v", "-z").split("\0")) {
+    const tag = entry.slice(0, 1);
+    if (entry && (tag === "S" || tag !== tag.toUpperCase())) dirty.push(entry.slice(2));
+  }
   const entries = rawStatus.split("\0");
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
@@ -73,9 +79,22 @@ function executableIdentity(command: string, options: { cwd: string; env?: NodeJ
   throw new Error(`Executable not found: ${command}`);
 }
 
-export const RUST_MIN_STACK = "8388608";
 export const ordinaryHarnesses = ["cards", "host", "mtg_compiler", "mtg_contracts", "mtg_core", "mtg_env", "mtg_observe", "mtg_view", "mtg_server", "mtg_sim", "recovery", "rules"] as const;
-export const expectedTestBinaries = [...ordinaryHarnesses, "field_inventory", "mtg-sim", "printed_decoder"] as const;
+// Every test target `cargo test --tests` builds, keyed by package: a target
+// name alone could be satisfied by another package's target of that name.
+export const expectedTestTargets = [
+  ["mtg-compiler", "mtg_compiler"], ["mtg-compiler", "printed_decoder"],
+  ["mtg-contracts", "mtg_contracts"],
+  ["mtg-core", "mtg_core"], ["mtg-core", "recovery"], ["mtg-core", "rules"],
+  ["mtg-env", "mtg_env"],
+  ["mtg-observe", "mtg_observe"],
+  ["mtg-oracle-ast", "field_inventory"],
+  ["mtg-server", "host"], ["mtg-server", "mtg_server"],
+  ["mtg-sim", "mtg-sim"], ["mtg-sim", "mtg_sim"],
+  ["mtg-view", "mtg_view"],
+  ["mtg-witness", "cards"],
+] as const;
+export const expectedTestBinaries = expectedTestTargets.map(([, target]) => target);
 export const authorityExamples = ["engine::api::decision::model::Rules", "engine::player_session::PlayerSession"] as const;
 
 const cancelSignals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -182,6 +201,8 @@ export interface MeasurementOptions {
   record: (value: any) => void;
   /** The held target-lock descriptor; passed as fd 3 only to `lock` phases. */
   lockFd?: number;
+  /** Recorded as `driver_command_concurrency`; 1 means the driver ran nothing alongside. */
+  concurrency?: number | string;
 }
 
 export interface CheckPhase {
@@ -224,11 +245,15 @@ export const cachePreflight: CheckPhase = { label: "cache-preflight", command: "
 // Each worktree selects its own target (explicit CARGO_TARGET_DIR wins). Cargo
 // profiles own incrementality: dev/test/quick are incremental and release is
 // not, so CARGO_INCREMENTAL stays unset unless the caller chose a value.
-// RUST_MIN_STACK defaults to 8 MiB because [profile.dev] sets lto = "off".
+// Test threads keep libtest's default 2 MiB stack, the size production threads
+// get, so an inherited RUST_MIN_STACK never hides a deeper test.
+// https://doc.rust-lang.org/std/thread/index.html#stack-size
 export function nativeEnvironment(root: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const selected = spawnSync("python3", ["-B", "scripts/engine-cache.py", "path"], { cwd: root, env: base, encoding: "utf8" });
   if (selected.status !== 0) throw new Error("Cannot select Cargo target; run engine:doctor.");
-  return { ...base, CARGO_TARGET_DIR: selected.stdout.trim(), RUST_MIN_STACK: base.RUST_MIN_STACK || RUST_MIN_STACK };
+  const env = { ...base, CARGO_TARGET_DIR: selected.stdout.trim() };
+  delete env.RUST_MIN_STACK;
+  return env;
 }
 
 // The advisory lock of the selected target. Worktrees with distinct targets never
@@ -273,24 +298,22 @@ export const engineCheckPlans = {
     phases: [cachePreflight, ...liveGuards, parserTypecheck, archiveAgreement, format,
       { label: "clippy", command: "cargo", args: ["clippy", ...SHAPE, "--all-targets", "--", "-D", "warnings"] },
       productionCheck,
-      { label: "workspace-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads], env: { RUST_MIN_STACK } },
-      { label: "doc-tests", command: "cargo", args: ["test", ...SHAPE, "--doc", "--", testThreads], env: { RUST_MIN_STACK } },
+      { label: "workspace-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads] },
+      { label: "doc-tests", command: "cargo", args: ["test", ...SHAPE, "--doc", "--", testThreads] },
       ...harnessSelfTests],
     coverage: "Everything in check:engine plus the parser typecheck and archive agreement, Clippy with warnings denied, every workspace unit, doc and integration test, and all verifier harness self-tests.",
     omitted: "Opt-in host witnesses that need external services; whole-archive coverage; release builds; deck benches (engine:decks).",
   },
   // On demand only (Josh, 2026-12-02: no nightly run): the
-  // `#[ignore = "slow tier"]` simulator games, every workspace test with the
-  // full recovery matrix, and unconditional full `cargo test --doc`. Other
-  // crates' ignored tests need external inputs.
+  // `#[ignore = "slow tier"]` simulator games, and every workspace test with
+  // the full recovery matrix. Other crates' ignored tests need external inputs.
   slow: {
     needsCargo: true,
     phases: [cachePreflight, ...liveGuards,
-      { label: "slow-sim-tests", command: "cargo", args: ["test", "--locked", "-p", "mtg-sim", "--features", "testkit,mtg-core/testkit", "--lib", "--bins", "--", "--ignored", testThreads], env: { RUST_MIN_STACK } },
-      { label: "full-recovery-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads], env: { MTG_RECOVERY: "full", RUST_MIN_STACK } },
-      { label: "doc-tests", command: "cargo", args: ["test", ...SHAPE, "--doc", "--", testThreads], env: { RUST_MIN_STACK } }],
-    coverage: "Live guards and cache admission, the slow-tier full-game simulator witnesses (the Krenko capacity mirror, paired arms, staged pod replay, live seat facts, Foundations stream delivery, search schedule equivalence), every workspace unit and integration test with MTG_RECOVERY=full (every trace mode at both quanta at every recovery checkpoint), and full workspace doc tests.",
-    omitted: "Clippy, parser checks and harness self-tests (run check:engine:gate); other crates' ignored qualification tests that need external inputs.",
+      { label: "slow-sim-tests", command: "cargo", args: ["test", "--locked", "-p", "mtg-sim", "--features", "testkit,mtg-core/testkit", "--lib", "--bins", "--", "--ignored", testThreads] },
+      { label: "full-recovery-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads], env: { MTG_RECOVERY: "full" } }],
+    coverage: "Live guards and cache admission, the slow-tier full-game simulator witnesses (the Krenko capacity mirror, paired arms, staged pod replay, live seat facts, Foundations stream delivery, search schedule equivalence), then every workspace unit and integration test with MTG_RECOVERY=full (every trace mode at both quanta at every recovery checkpoint).",
+    omitted: "Clippy, doc tests, parser checks and harness self-tests (run check:engine:gate); other crates' ignored qualification tests that need external inputs.",
   },
   tooling: {
     needsCargo: false,
@@ -359,7 +382,7 @@ export async function measuredCommand(label: string, command: string, args: stri
   } catch (error) { failure = error; throw error; }
   finally {
     try {
-      options.record({ kind: "command", label, command: identity.path, args, executable: identity, measurement_drivers: drivers, python, cwd: options.cwd, started_at: new Date(Date.now() - (performance.now() - started)).toISOString(), dispatch_wall_seconds: (performance.now() - started) / 1000, host, driver_command_concurrency: 1, internal_concurrency: "command_default", other_host_concurrency: "not_measured", ...result, error: failure instanceof Error ? failure.message : undefined, usage: fs.existsSync(output) ? JSON.parse(fs.readFileSync(output, "utf8")) : null });
+      options.record({ kind: "command", label, command: identity.path, args, executable: identity, measurement_drivers: drivers, python, cwd: options.cwd, started_at: new Date(Date.now() - (performance.now() - started)).toISOString(), dispatch_wall_seconds: (performance.now() - started) / 1000, host, driver_command_concurrency: options.concurrency ?? 1, internal_concurrency: "command_default", other_host_concurrency: "not_measured", ...result, error: failure instanceof Error ? failure.message : undefined, usage: fs.existsSync(output) ? JSON.parse(fs.readFileSync(output, "utf8")) : null });
     } finally { fs.rmSync(directory, { recursive: true, force: true }); }
   }
 }

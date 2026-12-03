@@ -1,25 +1,40 @@
-// Two-stage overlapped engine verification gate.
+// Two-stage overlapped engine verification gate: the phases of
+// `engineCheckPlans.gate`, scheduled for wall time instead of in sequence.
 //
-// Stage 0 (parallel, after cache-preflight under held lock fd 3):
-//   - Lane 0A: `cargo test --no-run --message-format=json-render-diagnostics`
-//     builds all test binaries and releases `.cargo-lock` on exit.
-//   - Lane 0B: runs live `structure-guard` and `format`, plus all stale/cold
-//     non-Cargo guards, parser checks and harness self-tests in a 6-way pool.
-//     Stampable checks skip only when an exact closed-input + tool-version
-//     SHA-256 stamp in `<CARGO_TARGET_DIR>/gate-stamps/` matches; stamps are
-//     written atomically only after exit code 0. Any doubt about inputs runs
-//     the check.
+// Stage 0 (after cache-preflight under the held lock fd 3), in parallel:
+//   - `cargo test --tests --no-run --message-format=json-render-diagnostics`
+//     builds every test binary and releases Cargo's build-dir lock on exit.
+//   - The non-Cargo phases, in a 6-way pool. `structure-guard`, `format` and
+//     `documentation-guard` always run. Any other phase skips only when its
+//     stamp in `<CARGO_TARGET_DIR>/gate-stamps/` matches a key over: the phase
+//     command and env; the contents of its listed repo paths; the version,
+//     resolved realpath and size/mtime of each tool it uses; npm's installed
+//     package inventory (`node_modules/.package-lock.json`) for Node phases;
+//     allowlisted ambient variables (STAMP_ENV); and this worktree's realpath.
+//     A phase that cannot be keyed runs. Not keyed: in-place edits to
+//     installed npm packages that leave that inventory unchanged, and files
+//     outside the listed paths (no stamped phase reads any).
+//   - Nothing is stamped during the run. `check-engine.ts` commits a passing
+//     phase's stamp only after the end-of-run source identity equals the
+//     start, and only if the phase's key, recomputed then, equals the key
+//     taken before it ran (`commitGateStamps`).
 //
-// Stage 1 (parallel, starts once Stage 0 passes and `.cargo-lock` is released):
-//   - Lane 1A: executes all built test binaries directly (multi-binary parallel
-//     pool, longest-first, `RUST_MIN_STACK=8388608`, zero `.cargo-lock`),
-//     enforcing the expected harness inventory and >0 passed tests per binary.
-//   - Lane 1B: verifies both `mtg_core` authority `compile_fail` doctests
-//     directly with `rustc --emit=metadata` against the freshly built
-//     `libmtg_core.rmeta` (asserting exact error codes E0599/E0308), then runs
-//     `clippy -D warnings`, `production-check`, and conditional full
-//     `cargo test --doc` whenever doc comments containing code blocks exist
-//     outside the two authority blocks or have changed since the last pass.
+// Stage 1 (after Stage 0 passes), in parallel:
+//   - Every built test binary runs directly, without Cargo or its lock: `cards`
+//     at full width beside a small pool of the rest, longest first, at libtest's
+//     default 2 MiB thread stack. The built (package, target) inventory must
+//     equal `expectedTestTargets`, and every binary must pass at least one
+//     test. Each binary gets the runtime environment `cargo test` gives it
+//     (`cargoRuntimeEnv`) except the manifest metadata text variables
+//     (CARGO_PKG_DESCRIPTION, _AUTHORS, ...), which no test reads.
+//   - Clippy, the production check and the full `cargo test --doc`, in
+//     sequence under Cargo's lock. Doc tests always run: only rustdoc knows
+//     which doctests exist (`#![doc = include_str!(..)]`, `cfg_attr` docs,
+//     indented blocks), and `cargo test --doc -- --list` costs as much as the
+//     run (6.8 s vs 6.3 s warm) while holding the same lock.
+//
+// The one scheduling difference from the sequential gate: test binaries run
+// concurrently. The slow tier still runs them one at a time through Cargo.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -29,43 +44,57 @@ import { createInterface } from "node:readline";
 import { stripVTControlCharacters } from "node:util";
 import {
   cachePreflight,
+  digest,
   engineCheckPlans,
-  expectedTestBinaries,
+  expectedTestTargets,
   measuredCommand,
   onCancelSignal,
   ordinaryHarnesses,
-  RUST_MIN_STACK,
   type CheckPhase,
   type MeasurementOptions,
 } from "./check-engine-driver.ts";
 
-const STAMP_SCHEMA_VERSION = 1;
-const DOC_STAMP_SCHEMA_VERSION = 1;
+const STAMP_SCHEMA_VERSION = 2;
 
-export type ToolKey = "node" | "python3" | "git" | "flock" | "rustc" | "typescript" | "@types/node";
+/** Executables, plus npm's installed inventory, that a stamped phase depends on. */
+export type ToolKey = "node" | "node_modules" | "python3" | "git" | "flock";
 export type ToolVersions = Record<ToolKey, string | null>;
 
 export interface ClosedInputSpec {
   /** Repository-relative pathspecs covering the exact closed inputs. */
   paths: readonly string[];
-  /** Tool versions that can change the check's outcome. */
+  /** Tools that can change the check's outcome. */
   tools: readonly ToolKey[];
-  /** Restrict content hashing to Markdown docs and `scripts/check-docs.py`. */
-  filter?: "docs";
-  /** Include the sorted set of existing non-ignored repo paths (for link checks). */
-  includeRepoPathSet?: boolean;
 }
 
+/** The ambient part of every stamp key in one run. */
+export interface StampContext {
+  /** Realpath of the worktree: a stamp never crosses worktrees. */
+  root: string;
+  tools: ToolVersions;
+  /** Allowlisted ambient variables, sorted by name. */
+  env: [string, string][];
+}
+
+/** A passing phase's stamp, written only by `commitGateStamps`. */
+export interface PendingStamp {
+  label: string;
+  file: string;
+  /** The key computed before the phase ran. */
+  digest: string;
+}
+
+// Ambient variables that change how Node, Python, Git or the repo's scripts
+// behave. PATH is covered by each tool's resolved realpath instead.
+const STAMP_ENV = /^(NODE_OPTIONS|NODE_PATH|PYTHON\w+|LANG|LANGUAGE|LC_\w+|TZ|GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|CONFIG\w*)|MTG_\w+)$/;
+// Driver plumbing that varies between runs without changing any phase.
+const STAMP_ENV_IGNORED = new Set(["MTG_ENGINE_TIMING_FILE", "MTG_ENGINE_LOCK_FD", "MTG_ENGINE_GATE_LEGACY", "MTG_ENGINE_GATE_NO_CACHE"]);
+
 // Exact closed input closures for stampable non-Cargo gate phases.
-// `structure-guard` (inspects the Git index) and `format` (all Rust sources)
+// `structure-guard` (inspects the Git index), `format` (all Rust sources) and
+// `documentation-guard` (its links may point anywhere, ignored paths included)
 // always run live in Stage 0. Any phase absent from this map also runs live.
 export const CLOSED_INPUTS: Readonly<Record<string, ClosedInputSpec>> = {
-  "documentation-guard": {
-    paths: ["."],
-    filter: "docs",
-    includeRepoPathSet: true,
-    tools: ["python3", "git"],
-  },
   "generated-ast-guard": {
     paths: [
       "scripts/generate-rust-ast.ts",
@@ -77,7 +106,7 @@ export const CLOSED_INPUTS: Readonly<Record<string, ClosedInputSpec>> = {
       "package.json",
       "package-lock.json",
     ],
-    tools: ["node", "typescript"],
+    tools: ["node", "node_modules"],
   },
   "generated-step-visitor-guard": {
     paths: [
@@ -96,6 +125,7 @@ export const CLOSED_INPUTS: Readonly<Record<string, ClosedInputSpec>> = {
     tools: ["node"],
   },
   "parser-typecheck": {
+    // tsc also loads every installed `@types/*` package: node_modules is keyed.
     paths: [
       "tsconfig.base.json",
       "packages/oracle-parser",
@@ -103,7 +133,7 @@ export const CLOSED_INPUTS: Readonly<Record<string, ClosedInputSpec>> = {
       "package.json",
       "package-lock.json",
     ],
-    tools: ["node", "typescript", "@types/node"],
+    tools: ["node", "node_modules"],
   },
   "archive-parser": {
     paths: [
@@ -112,7 +142,7 @@ export const CLOSED_INPUTS: Readonly<Record<string, ClosedInputSpec>> = {
       "package.json",
       "package-lock.json",
     ],
-    tools: ["node"],
+    tools: ["node", "node_modules"],
   },
   "tooling-tests": {
     paths: [
@@ -123,7 +153,7 @@ export const CLOSED_INPUTS: Readonly<Record<string, ClosedInputSpec>> = {
       ".node-version",
       "packages/oracle-parser/package.json",
     ],
-    tools: ["node", "python3", "git", "flock"],
+    tools: ["node", "node_modules", "python3", "git", "flock"],
   },
   "storage-safety": {
     paths: ["scripts"],
@@ -176,25 +206,6 @@ export const CLOSED_INPUTS: Readonly<Record<string, ClosedInputSpec>> = {
   },
 };
 
-export interface AuthorityDoctestSpec {
-  readonly name: string;
-  readonly relPath: string;
-  readonly expectedError: string;
-}
-
-export const AUTHORITY_DOCTESTS: readonly AuthorityDoctestSpec[] = [
-  {
-    name: "engine::player_session::PlayerSession",
-    relPath: "packages/game-engine/crates/core/src/engine/player_session.rs",
-    expectedError: "E0599",
-  },
-  {
-    name: "engine::api::decision::model::Rules",
-    relPath: "packages/game-engine/crates/core/src/engine/api/decision/model.rs",
-    expectedError: "E0308",
-  },
-];
-
 // Longest-first priority for parallel multi-binary test scheduling.
 const HARNESS_PRIORITY: Record<string, number> = {
   cards: 100,
@@ -210,15 +221,18 @@ const HARNESS_PRIORITY: Record<string, number> = {
 };
 
 export interface BuiltArtifact {
+  /** Cargo target name. */
   name: string;
   kind: string[];
   pkgName: string;
+  pkgVersion: string;
   executable: string;
-  manifestDir: string;
+  manifestPath: string;
 }
 
 export interface TestBinaryResult {
   name: string;
+  pkgName: string;
   kind: string[];
   code: number;
   signal: NodeJS.Signals | null;
@@ -226,19 +240,7 @@ export interface TestBinaryResult {
   wallSeconds: number;
 }
 
-export interface DocCodeBlock {
-  path: string;
-  kind: "fenced" | "indented" | "block-doc" | "doc-attr";
-  info: string;
-  content: string;
-}
-
-export interface WorkspaceDocInventory {
-  digest: string | null;
-  blocks: DocCodeBlock[];
-  otherDocBlocks: DocCodeBlock[];
-  unknown: boolean;
-}
+const targetId = (bin: { pkgName: string; name: string }) => `${bin.pkgName}/${bin.name}`;
 
 function hostSnapshot() {
   return {
@@ -248,32 +250,45 @@ function hostSnapshot() {
   };
 }
 
-function probeCommandVersion(command: string, args: string[], env: NodeJS.ProcessEnv): string | null {
-  const result = spawnSync(command, args, { env, encoding: "utf8" });
-  if (result.status !== 0) return null;
-  const text = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
-  return text ? text.split("\n")[0].trim() : null;
-}
-
-function readPackageVersion(root: string, pkgName: string): string | null {
-  try {
-    const raw = fs.readFileSync(path.join(root, "node_modules", pkgName, "package.json"), "utf8");
-    const parsed = JSON.parse(raw);
-    return typeof parsed.version === "string" && parsed.version ? parsed.version : null;
-  } catch {
-    return null;
+function resolveOnPath(root: string, command: string, env: NodeJS.ProcessEnv): string | null {
+  for (const directory of (env.PATH ?? "").split(path.delimiter)) {
+    try {
+      const candidate = path.resolve(root, directory, command);
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return fs.realpathSync(candidate);
+    } catch { /* Try the next PATH entry. */ }
   }
+  return null;
 }
 
-export function probeToolVersions(root: string, env: NodeJS.ProcessEnv = process.env): ToolVersions {
+// What the phases actually execute: the PATH-resolved tool (as they spawn it),
+// its version output, its realpath and its size/mtime.
+function toolIdentity(root: string, command: string, args: string[], env: NodeJS.ProcessEnv): string | null {
+  const resolved = resolveOnPath(root, command, env);
+  if (!resolved) return null;
+  const result = spawnSync(command, args, { cwd: root, env, encoding: "utf8" });
+  const text = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
+  if (result.status !== 0 || !text) return null;
+  const stat = fs.statSync(resolved);
+  return `${text}\n${resolved}\n${stat.size}:${stat.mtimeMs}`;
+}
+
+export function probeStampContext(root: string, env: NodeJS.ProcessEnv = process.env): StampContext {
+  let installed: string | null = null;
+  try { installed = digest(fs.readFileSync(path.join(root, "node_modules/.package-lock.json"))); } catch { /* Unkeyable: Node phases run. */ }
   return {
-    node: process.version,
-    python3: probeCommandVersion("python3", ["--version"], env),
-    git: probeCommandVersion("git", ["--version"], env),
-    flock: probeCommandVersion("flock", ["--version"], env),
-    rustc: probeCommandVersion("rustc", ["--version"], env),
-    typescript: readPackageVersion(root, "typescript"),
-    "@types/node": readPackageVersion(root, "@types/node"),
+    root: fs.realpathSync(root),
+    tools: {
+      node: toolIdentity(root, "node", ["--version"], env),
+      node_modules: installed,
+      // sys.prefix tells a venv apart from the interpreter it shares.
+      python3: toolIdentity(root, "python3", ["-c", "import sys; print(sys.version); print(sys.prefix)"], env),
+      git: toolIdentity(root, "git", ["--version"], env),
+      flock: toolIdentity(root, "flock", ["--version"], env),
+    },
+    env: Object.entries(env)
+      .filter((entry): entry is [string, string] => entry[1] !== undefined && STAMP_ENV.test(entry[0]) && !STAMP_ENV_IGNORED.has(entry[0]))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   };
 }
 
@@ -319,57 +334,36 @@ function hashFileEntry(root: string, rel: string, cache: Map<string, string>): s
 }
 
 /**
- * Compute an exact closed-input SHA-256 stamp for a non-Cargo phase, or `null`
- * if the phase has no closed specification or any input/tool cannot be verified.
- * Returning `null` forces the check to execute.
+ * Compute an exact closed-input SHA-256 stamp key for a non-Cargo phase, or
+ * `null` if the phase has no closed specification or any input or tool cannot
+ * be keyed. Returning `null` forces the check to execute.
  */
 export function computePhaseStamp(
-  root: string,
+  context: StampContext,
   phase: CheckPhase,
-  tools: ToolVersions,
   fileCache = new Map<string, string>(),
 ): string | null {
   const spec = CLOSED_INPUTS[phase.label];
   if (!spec) return null;
-  for (const tool of spec.tools) {
-    if (!tools[tool]) return null;
-  }
-  const listed = gitLsFiles(root, ["--cached", "--others", "--exclude-standard", "--", ...spec.paths]);
-  if (!listed) return null;
-
-  let files = listed;
-  let existingRepoPaths: string[] | null = null;
-  if (spec.includeRepoPathSet) {
-    const deleted = gitLsFiles(root, ["--deleted"]);
-    if (!deleted) return null;
-    const deletedSet = new Set(deleted);
-    existingRepoPaths = listed.filter(name => !deletedSet.has(name));
-  }
-  if (spec.filter === "docs") {
-    files = listed.filter(name => name === "scripts/check-docs.py" || /\.(md|markdown|mdx)$/i.test(name));
-  }
-
+  if (spec.tools.some(tool => !context.tools[tool])) return null;
+  const files = gitLsFiles(context.root, ["--cached", "--others", "--exclude-standard", "--", ...spec.paths]);
+  if (!files) return null;
   const h = createHash("sha256");
   h.update(`stamp-v${STAMP_SCHEMA_VERSION}\0`);
   h.update(JSON.stringify({
+    root: context.root,
     label: phase.label,
     command: phase.command,
     args: phase.args,
     env: phase.env ?? null,
+    ambient: context.env,
     paths: spec.paths,
-    tools: spec.tools.map(tool => [tool, tools[tool]]),
+    tools: spec.tools.map(tool => [tool, context.tools[tool]]),
   }));
   h.update("\0");
   for (const rel of files) {
-    h.update(hashFileEntry(root, rel, fileCache));
+    h.update(hashFileEntry(context.root, rel, fileCache));
     h.update("\0");
-  }
-  if (existingRepoPaths) {
-    h.update("repo-paths\0");
-    for (const rel of existingRepoPaths) {
-      h.update(rel);
-      h.update("\0");
-    }
   }
   return h.digest("hex");
 }
@@ -394,187 +388,82 @@ function writeStampAtomic(stampFile: string, payload: Record<string, unknown>) {
 }
 
 /**
- * Scan one Rust source file for doc comments containing code blocks or
- * non-standard doc carriers (`/**`, `/*!`, `#[doc`).
+ * Write the stamps of phases that passed, once the caller has confirmed the
+ * end-of-run source identity equals the start. Each key is recomputed now, with
+ * fresh tool probes and file hashes; a phase whose inputs moved during the run
+ * stays unstamped and runs next time.
  */
-export function scanRustDocCodeBlocks(relPath: string, text: string): DocCodeBlock[] {
-  const blocks: DocCodeBlock[] = [];
-  const lines = text.split("\n");
-  if (/\/\*(?:\*(?!\/)|!)/.test(text)) {
-    blocks.push({ path: relPath, kind: "block-doc", info: "", content: text });
-    return blocks;
-  }
-  for (let i = 0; i < lines.length; i++) {
-    if (/#\s*\[\s*doc\b/.test(lines[i])) {
-      blocks.push({ path: relPath, kind: "doc-attr", info: `line:${i + 1}`, content: lines[i] });
-    }
-  }
-
-  let fenceChar = "";
-  let fenceLen = 0;
-  let fenceInfo = "";
-  let fenceLines: string[] = [];
-  let prevBlankOrStart = true;
-
-  for (let i = 0; i < lines.length; i++) {
-    const match = /^\s*(\/\/\/|\/\/!)(.*)$/.exec(lines[i]);
-    if (!match) {
-      if (fenceChar) {
-        // Unclosed fence inside a doc block: record conservatively.
-        blocks.push({ path: relPath, kind: "fenced", info: `unclosed:${fenceInfo}`, content: fenceLines.join("\n") });
-        fenceChar = "";
-        fenceLen = 0;
-        fenceInfo = "";
-        fenceLines = [];
-      }
-      prevBlankOrStart = true;
+export function commitGateStamps(root: string, pending: readonly PendingStamp[], env: NodeJS.ProcessEnv = process.env) {
+  const context = probeStampContext(root, env);
+  const fileCache = new Map<string, string>();
+  const written: string[] = [];
+  const stale: string[] = [];
+  for (const stamp of pending) {
+    const phase = engineCheckPlans.gate.phases.find(p => p.label === stamp.label);
+    if (!phase || computePhaseStamp(context, phase, fileCache) !== stamp.digest) {
+      stale.push(stamp.label);
       continue;
     }
-    const rawBody = match[2];
-    const trimmed = rawBody.trim();
-    if (!fenceChar) {
-      const open = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
-      if (open) {
-        fenceChar = open[1][0];
-        fenceLen = open[1].length;
-        fenceInfo = open[2].trim();
-        fenceLines = [];
-        prevBlankOrStart = false;
-        continue;
-      }
-      // CommonMark indented code block inside a doc comment (4+ spaces after the
-      // conventional single leading space, or a tab).
-      if (prevBlankOrStart && (rawBody.startsWith("     ") || rawBody.startsWith("\t") || rawBody.startsWith(" \t"))) {
-        blocks.push({ path: relPath, kind: "indented", info: `line:${i + 1}`, content: rawBody });
-      }
-      prevBlankOrStart = trimmed === "";
-    } else {
-      const close = /^(`{3,}|~{3,})\s*$/.exec(trimmed);
-      if (close && close[1][0] === fenceChar && close[1].length >= fenceLen) {
-        blocks.push({ path: relPath, kind: "fenced", info: fenceInfo, content: fenceLines.join("\n") });
-        fenceChar = "";
-        fenceLen = 0;
-        fenceInfo = "";
-        fenceLines = [];
-        prevBlankOrStart = false;
-      } else {
-        fenceLines.push(rawBody.startsWith(" ") ? rawBody.slice(1) : rawBody);
-      }
-    }
+    writeStampAtomic(stamp.file, {
+      schema_version: STAMP_SCHEMA_VERSION,
+      label: stamp.label,
+      input_sha256: stamp.digest,
+      passed: true,
+    });
+    written.push(stamp.label);
   }
-  if (fenceChar) {
-    blocks.push({ path: relPath, kind: "fenced", info: `unclosed:${fenceInfo}`, content: fenceLines.join("\n") });
-  }
-  return blocks;
-}
-
-function parseWorkspaceMembers(cargoToml: string): string[] | null {
-  const section = /\[workspace\][\s\S]*?^members\s*=\s*\[([\s\S]*?)\]/m.exec(cargoToml);
-  if (!section) return null;
-  const members = [...section[1].matchAll(/"([^"]+)"/g)].map(m => m[1]);
-  return members.length ? members : null;
-}
-
-function collectRustSources(root: string, dir: string, out: string[]) {
-  let entries: fs.Dirent[];
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  for (const entry of entries) {
-    if (["target", "generated", "tests", "examples", "benches", "node_modules", ".git"].includes(entry.name)) {
-      continue;
-    }
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      collectRustSources(root, full, out);
-    } else if (entry.isFile() && entry.name.endsWith(".rs") && entry.name !== "build.rs") {
-      out.push(path.relative(root, full).split(path.sep).join("/"));
-    }
-  }
+  return { written, stale };
 }
 
 /**
- * Inspect all workspace library Rust sources for doc comments containing code
- * blocks and compute a deterministic digest covering doc-code-block content,
- * workspace/member manifests, and rustc version.
+ * Package name and version from a Cargo package id: the spec form
+ * (`path+file:///…/core#mtg-core@0.1.0`, or `…/mtg-core#0.1.0` when the
+ * directory names the package) or the older `mtg-core 0.1.0 (path+file://…)`.
+ * https://doc.rust-lang.org/cargo/reference/pkgid-spec.html
  */
-export function workspaceDocCodeInventory(root: string, rustcVersion: string | null): WorkspaceDocInventory {
-  if (!rustcVersion) return { digest: null, blocks: [], otherDocBlocks: [], unknown: true };
-  let rootManifest: string;
-  let toolchain: string;
-  try {
-    rootManifest = fs.readFileSync(path.join(root, "Cargo.toml"), "utf8");
-    toolchain = fs.readFileSync(path.join(root, "rust-toolchain.toml"), "utf8");
-  } catch {
-    return { digest: null, blocks: [], otherDocBlocks: [], unknown: true };
-  }
-  const members = parseWorkspaceMembers(rootManifest);
-  if (!members) return { digest: null, blocks: [], otherDocBlocks: [], unknown: true };
-
-  const h = createHash("sha256");
-  h.update(`doc-stamp-v${DOC_STAMP_SCHEMA_VERSION}\0${rustcVersion}\0`);
-  h.update(rootManifest);
-  h.update("\0");
-  h.update(toolchain);
-  h.update("\0");
-
-  const rustFiles: string[] = [];
-  for (const member of [...members].sort()) {
-    const memberDir = path.join(root, member);
-    try {
-      h.update(member);
-      h.update("\0");
-      h.update(fs.readFileSync(path.join(memberDir, "Cargo.toml")));
-      h.update("\0");
-    } catch {
-      return { digest: null, blocks: [], otherDocBlocks: [], unknown: true };
-    }
-    collectRustSources(root, memberDir, rustFiles);
-  }
-  rustFiles.sort();
-
-  const authorityPaths = new Set(AUTHORITY_DOCTESTS.map(spec => spec.relPath));
-  const authorityCounts = new Map<string, number>();
-  const blocks: DocCodeBlock[] = [];
-  const otherDocBlocks: DocCodeBlock[] = [];
-
-  for (const rel of rustFiles) {
-    const text = fs.readFileSync(path.join(root, rel), "utf8");
-    const found = scanRustDocCodeBlocks(rel, text);
-    for (const block of found) {
-      blocks.push(block);
-      h.update(JSON.stringify(block));
-      h.update("\0");
-      const isExpectedAuthority = authorityPaths.has(rel) && block.kind === "fenced" && block.info === "compile_fail";
-      if (isExpectedAuthority) {
-        const count = (authorityCounts.get(rel) ?? 0) + 1;
-        authorityCounts.set(rel, count);
-        if (count > 1) otherDocBlocks.push(block);
-      } else {
-        otherDocBlocks.push(block);
-      }
-    }
-  }
-  // If either authority block disappeared, force full doc-tests (and direct check will also fail).
-  const missingAuthority = AUTHORITY_DOCTESTS.some(spec => authorityCounts.get(spec.relPath) !== 1);
-  return {
-    digest: h.digest("hex"),
-    blocks,
-    otherDocBlocks,
-    unknown: missingAuthority,
-  };
+export function parsePackageId(id: string): { name: string; version: string } | null {
+  const spec = /^[a-z+]+:\/\/[^#]*?([^/#]+)#(?:([^@#/]+)@)?([^@#/\s]+)$/.exec(id);
+  if (spec) return { name: spec[2] ?? spec[1], version: spec[3] };
+  const legacy = /^(\S+) (\S+) \(.+\)$/.exec(id);
+  return legacy ? { name: legacy[1], version: legacy[2] } : null;
 }
 
-export function extractCompileFailBlock(filename: string): string {
-  const text = fs.readFileSync(filename, "utf8");
-  const blocks = scanRustDocCodeBlocks(filename, text).filter(b => b.kind === "fenced" && b.info === "compile_fail");
-  if (blocks.length !== 1) {
-    throw new Error(`Expected exactly 1 compile_fail doc example in ${filename}, found ${blocks.length}`);
-  }
-  return `${blocks[0].content}\n`;
+export interface RustRuntime {
+  /** Cargo's own executable, as `cargo test` exports it in CARGO. */
+  cargo: string | null;
+  /** Host standard-library directory Cargo adds to the dynamic library path. */
+  hostLib: string | null;
+}
+
+export function probeRustRuntime(env: NodeJS.ProcessEnv): RustRuntime {
+  const printed = spawnSync("rustc", ["--print", "sysroot", "--print", "host-tuple"], { env, encoding: "utf8" });
+  const [sysroot, host] = printed.status === 0 ? printed.stdout.trim().split("\n") : [];
+  if (!sysroot || !host) return { cargo: null, hostLib: null };
+  const cargo = path.join(sysroot, "bin", "cargo");
+  return { cargo: fs.existsSync(cargo) ? cargo : null, hostLib: path.join(sysroot, "lib", "rustlib", host, "lib") };
+}
+
+/**
+ * The runtime variables `cargo test` gives a test process, apart from the
+ * manifest metadata text (CARGO_PKG_DESCRIPTION, _AUTHORS, _LICENSE, ...).
+ * https://doc.rust-lang.org/cargo/reference/environment-variables.html#environment-variables-cargo-sets-for-crates
+ * https://doc.rust-lang.org/cargo/reference/environment-variables.html#dynamic-library-paths
+ */
+export function cargoRuntimeEnv(bin: BuiltArtifact, runtime: RustRuntime, inherited: NodeJS.ProcessEnv): Record<string, string> {
+  const semver = /^(\d+)\.(\d+)\.(\d+)(?:-([^+]*))?/.exec(bin.pkgVersion);
+  const libraryPath = [path.dirname(path.dirname(bin.executable)), runtime.hostLib, inherited.LD_LIBRARY_PATH].filter(Boolean).join(path.delimiter);
+  return {
+    ...(runtime.cargo ? { CARGO: runtime.cargo } : {}),
+    CARGO_MANIFEST_DIR: path.dirname(bin.manifestPath),
+    CARGO_MANIFEST_PATH: bin.manifestPath,
+    CARGO_PKG_NAME: bin.pkgName,
+    CARGO_PKG_VERSION: bin.pkgVersion,
+    CARGO_PKG_VERSION_MAJOR: semver?.[1] ?? "",
+    CARGO_PKG_VERSION_MINOR: semver?.[2] ?? "",
+    CARGO_PKG_VERSION_PATCH: semver?.[3] ?? "",
+    CARGO_PKG_VERSION_PRE: semver?.[4] ?? "",
+    LD_LIBRARY_PATH: libraryPath,
+  };
 }
 
 /**
@@ -588,12 +477,11 @@ function spawnManaged(
     cwd: string;
     env?: NodeJS.ProcessEnv;
     stdio: ["ignore" | "inherit" | "pipe", "inherit" | "pipe", "inherit" | "pipe"];
-    stdinData?: string;
     onStdoutLine?: (line: string) => void;
     onStdout?: (chunk: string) => void;
     onStderr?: (chunk: string) => void;
   },
-): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
+): Promise<{ code: number | null; signal: NodeJS.Signals | null; cancelled: boolean }> {
   const proc = spawn(command, args, {
     cwd: options.cwd,
     env: options.env ?? process.env,
@@ -609,9 +497,6 @@ function spawnManaged(
   if (proc.stderr && options.onStderr) {
     proc.stderr.on("data", chunk => options.onStderr!(String(chunk)));
   }
-  if (proc.stdin && options.stdinData !== undefined) {
-    proc.stdin.end(options.stdinData);
-  }
   let cancelledSignal: NodeJS.Signals | undefined;
   let escalation: NodeJS.Timeout | undefined;
   const killGroup = (signal: NodeJS.Signals) => {
@@ -624,7 +509,7 @@ function spawnManaged(
     killGroup(signal);
     escalation ??= setTimeout(() => killGroup("SIGKILL"), 5000);
   });
-  return new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+  return new Promise((resolve, reject) => {
     proc.once("error", error => {
       clearTimeout(escalation);
       detach();
@@ -637,6 +522,7 @@ function spawnManaged(
       resolve({
         code: cancelledSignal ? 128 + os.constants.signals[cancelledSignal] : code,
         signal: cancelledSignal ?? signal,
+        cancelled: cancelledSignal !== undefined,
       });
     });
   });
@@ -660,16 +546,17 @@ async function runPool<T, R>(
   return results.filter((r): r is R => r !== undefined);
 }
 
-export function missingExpectedBinaries(binaries: readonly Pick<BuiltArtifact, "name">[]): string[] {
-  const present = new Set(binaries.map(b => b.name));
-  return expectedTestBinaries.filter(name => !present.has(name));
+/** Expected `package/target` test binaries absent from the build. */
+export function missingExpectedTargets(binaries: readonly Pick<BuiltArtifact, "name" | "pkgName">[]): string[] {
+  const present = new Set(binaries.map(targetId));
+  return expectedTestTargets.map(([pkgName, name]) => targetId({ pkgName, name })).filter(id => !present.has(id));
 }
 
 export function validateHarnessResults(
-  binaries: readonly Pick<BuiltArtifact, "name" | "kind">[],
+  binaries: readonly Pick<BuiltArtifact, "name" | "pkgName">[],
   results: readonly TestBinaryResult[],
 ): { ok: boolean; failed: string | null; reason: string | null } {
-  const missingBuilt = missingExpectedBinaries(binaries);
+  const missingBuilt = missingExpectedTargets(binaries);
   if (missingBuilt.length) {
     return {
       ok: false,
@@ -685,7 +572,7 @@ export function validateHarnessResults(
       reason: null,
     };
   }
-  const zeroPassed = results.filter(r => r.passed <= 0).map(r => r.name);
+  const zeroPassed = results.filter(r => r.passed <= 0).map(targetId);
   const passedNames = new Set(results.filter(r => r.passed > 0).map(r => r.name));
   const missingOrdinary = ordinaryHarnesses.filter(name => !passedNames.has(name));
   const missingAll = [...new Set([...missingOrdinary, ...zeroPassed])];
@@ -709,138 +596,76 @@ export function parsePassedCount(stdout: string): number {
   return passed;
 }
 
-async function buildTestBinaries(options: MeasurementOptions): Promise<{
+async function buildTestBinaries(testPhase: CheckPhase, options: MeasurementOptions): Promise<{
   code: number;
-  signal: NodeJS.Signals | null;
   binaries: BuiltArtifact[];
-  coreRmeta: string | null;
-  wallSeconds: number;
 }> {
   const started = performance.now();
   const host = hostSnapshot();
-  const env = { ...(options.env ?? process.env), RUST_MIN_STACK: options.env?.RUST_MIN_STACK || RUST_MIN_STACK };
-  const args = [
-    "test", "--locked", "--workspace", "--features", "mtg-core/testkit",
-    "--tests", "--no-run", "--message-format=json-render-diagnostics",
-  ];
+  // The gate's own `cargo test` selection, built without running.
+  const separator = testPhase.args.indexOf("--");
+  const args = [...(separator < 0 ? testPhase.args : testPhase.args.slice(0, separator)), "--no-run", "--message-format=json-render-diagnostics"];
   const binaries: BuiltArtifact[] = [];
-  let coreRmeta: string | null = null;
+  const unparsed: string[] = [];
   const result = await spawnManaged("cargo", args, {
     cwd: options.cwd,
-    env,
+    env: options.env,
     stdio: ["inherit", "pipe", "inherit"],
     onStdoutLine: line => {
       if (!line.startsWith("{")) return;
-      try {
-        const msg = JSON.parse(line);
-        if (msg.reason !== "compiler-artifact") return;
-        const kind: string[] = Array.isArray(msg.target?.kind) ? msg.target.kind : [];
-        if (typeof msg.executable === "string" && msg.profile?.test) {
-          const pkgId = typeof msg.package_id === "string" ? msg.package_id : "";
-          const pkgMatch = /\/([^/#@]+)[#@]/.exec(pkgId) ?? /^([^\s]+)/.exec(pkgId);
-          binaries.push({
-            name: msg.target.name,
-            kind,
-            pkgName: pkgMatch ? pkgMatch[1] : msg.target.name,
-            executable: msg.executable,
-            manifestDir: typeof msg.manifest_path === "string" ? path.dirname(msg.manifest_path) : options.cwd,
-          });
-        }
-        if (msg.target?.name === "mtg_core" && kind.includes("lib")) {
-          const files = (msg.filenames as string[] | undefined) ?? [];
-          const meta = files.find(f => f.endsWith(".rmeta")) ?? files.find(f => f.endsWith(".rlib"));
-          if (meta) coreRmeta = meta;
-        }
-      } catch {
-        // Ignore non-JSON diagnostic fragments.
+      let msg: any;
+      try { msg = JSON.parse(line); } catch { return; }
+      if (msg.reason !== "compiler-artifact" || typeof msg.executable !== "string" || !msg.profile?.test) return;
+      const pkg = typeof msg.package_id === "string" ? parsePackageId(msg.package_id) : null;
+      if (!pkg || typeof msg.manifest_path !== "string") {
+        unparsed.push(String(msg.package_id));
+        return;
       }
+      binaries.push({
+        name: msg.target.name,
+        kind: Array.isArray(msg.target?.kind) ? msg.target.kind : [],
+        pkgName: pkg.name,
+        pkgVersion: pkg.version,
+        executable: msg.executable,
+        manifestPath: msg.manifest_path,
+      });
     },
   });
   const wallSeconds = (performance.now() - started) / 1000;
-  const code = result.code ?? 1;
+  let code = result.code ?? 1;
+  if (code === 0 && unparsed.length) {
+    console.error(`workspace-tests-build: unrecognized Cargo package ids: ${unparsed.join(", ")}`);
+    code = 1;
+  }
   options.record({
     kind: "command",
     label: "workspace-tests-build",
     stage: 0,
+    args,
     code,
     signal: result.signal,
     dispatch_wall_seconds: wallSeconds,
+    driver_command_concurrency: options.concurrency,
     host,
-    binaries: binaries.length,
+    binaries: binaries.map(targetId),
   });
-  return { code, signal: result.signal, binaries, coreRmeta, wallSeconds };
-}
-
-export async function runDirectAuthorityDoctests(
-  coreRmeta: string,
-  options: MeasurementOptions,
-): Promise<{ code: number; signal: NodeJS.Signals | null; wallSeconds: number }> {
-  const started = performance.now();
-  const host = hostSnapshot();
-  const depsDir = path.dirname(coreRmeta);
-  const env = options.env ?? process.env;
-  let signal: NodeJS.Signals | null = null;
-  const results = await Promise.all(AUTHORITY_DOCTESTS.map(async spec => {
-    let snippet: string;
-    try {
-      snippet = extractCompileFailBlock(path.join(options.cwd, spec.relPath));
-    } catch (error) {
-      console.error(`doc-tests (${spec.name}): ${error instanceof Error ? error.message : String(error)}`);
-      return false;
-    }
-    let stderr = "";
-    const res = await spawnManaged("rustc", [
-      "--edition=2024", "--crate-type=lib", "--emit=metadata", "-o", "/dev/null",
-      "--extern", `mtg_core=${coreRmeta}`, "-L", `dependency=${depsDir}`, "-",
-    ], {
-      cwd: options.cwd,
-      env,
-      stdio: ["pipe", "pipe", "pipe"],
-      stdinData: snippet,
-      onStderr: chunk => { stderr += chunk; },
-    });
-    if (res.signal) {
-      signal ??= res.signal;
-      return false;
-    }
-    const ok = res.code !== 0 && stderr.includes(`error[${spec.expectedError}]`);
-    if (!ok) {
-      console.error(`doc-tests (${spec.name}): expected compile_fail ${spec.expectedError}, got code=${res.code}\n${stderr}`);
-    }
-    return ok;
-  }));
-  const wallSeconds = (performance.now() - started) / 1000;
-  const code = signal ? 128 + os.constants.signals[signal] : results.every(Boolean) ? 0 : 1;
-  options.record({
-    kind: "command",
-    label: "doc-tests-direct",
-    stage: 1,
-    code,
-    signal,
-    dispatch_wall_seconds: wallSeconds,
-    host,
-    verified: AUTHORITY_DOCTESTS.map(s => ({ name: s.name, expected_error: s.expectedError })),
-  });
-  return { code, signal, wallSeconds };
+  return { code, binaries };
 }
 
 async function runOneTestBinary(
   bin: BuiltArtifact,
   threads: number,
+  runtime: RustRuntime,
   options: MeasurementOptions,
 ): Promise<TestBinaryResult> {
   const started = performance.now();
   const host = hostSnapshot();
-  const env: NodeJS.ProcessEnv = {
-    ...(options.env ?? process.env),
-    RUST_MIN_STACK: options.env?.RUST_MIN_STACK || RUST_MIN_STACK,
-    CARGO_MANIFEST_DIR: bin.manifestDir,
-    CARGO_PKG_NAME: bin.pkgName,
-  };
+  const inherited = options.env ?? process.env;
+  const env: NodeJS.ProcessEnv = { ...inherited, ...cargoRuntimeEnv(bin, runtime, inherited) };
   let stdout = "";
   let output = "";
   const res = await spawnManaged(bin.executable, [`--test-threads=${threads}`, "-q"], {
-    cwd: bin.manifestDir,
+    cwd: path.dirname(bin.manifestPath),
     env,
     stdio: ["ignore", "pipe", "pipe"],
     onStdout: chunk => {
@@ -852,14 +677,16 @@ async function runOneTestBinary(
     },
   });
   const wallSeconds = (performance.now() - started) / 1000;
-  const code = res.code ?? 1;
+  const code = res.code ?? (res.signal ? 128 + os.constants.signals[res.signal] : 1);
   const passed = parsePassedCount(stdout);
-  if (code !== 0 && !res.signal) {
-    process.stderr.write(`--- FAILED harness ${bin.name} ---\n${output}\n`);
+  // A crash (stack overflow, abort) is a failure to explain; a cancelled gate is not.
+  if (code !== 0 && !res.cancelled) {
+    process.stderr.write(`--- FAILED harness ${targetId(bin)} (${res.signal ?? `exit ${code}`}) ---\n${output}\n`);
   }
   options.record({
     kind: "command",
     label: `test:${bin.name}`,
+    package: bin.pkgName,
     stage: 1,
     target_kind: bin.kind,
     code,
@@ -867,9 +694,10 @@ async function runOneTestBinary(
     passed,
     threads,
     dispatch_wall_seconds: wallSeconds,
+    driver_command_concurrency: options.concurrency,
     host,
   });
-  return { name: bin.name, kind: bin.kind, code, signal: res.signal, passed, wallSeconds };
+  return { name: bin.name, pkgName: bin.pkgName, kind: bin.kind, code, signal: res.signal, passed, wallSeconds };
 }
 
 async function runTestBinariesParallel(
@@ -878,12 +706,13 @@ async function runTestBinariesParallel(
   isCancelled: () => boolean,
 ): Promise<{ code: number; wallSeconds: number; failed: string | null }> {
   const started = performance.now();
-  const preMissing = missingExpectedBinaries(binaries);
+  const preMissing = missingExpectedTargets(binaries);
   if (preMissing.length) {
     console.error(`workspace-tests: missing expected test binaries: ${preMissing.join(", ")}`);
     return { code: 1, wallSeconds: 0, failed: `missing:${preMissing.join(",")}` };
   }
 
+  const runtime = probeRustRuntime(options.env ?? process.env);
   const sorted = [...binaries].sort((a, b) => (HARNESS_PRIORITY[b.name] ?? 10) - (HARNESS_PRIORITY[a.name] ?? 10));
   const cards = sorted.filter(b => b.name === "cards");
   const rest = sorted.filter(b => b.name !== "cards");
@@ -894,7 +723,7 @@ async function runTestBinariesParallel(
 
   let anyFailed = false;
   const runOne = async (bin: BuiltArtifact, threads: number) => {
-    const res = await runOneTestBinary(bin, threads, options);
+    const res = await runOneTestBinary(bin, threads, runtime, options);
     if (res.code !== 0) anyFailed = true;
     return res;
   };
@@ -915,18 +744,19 @@ async function runTestBinariesParallel(
 
 export async function runFastGate(
   options: MeasurementOptions,
-): Promise<{ code: number; completed: string[]; failed: string | null }> {
+): Promise<{ code: number; completed: string[]; failed: string | null; pendingStamps: PendingStamp[] }> {
   const completed: string[] = [];
-  const baseEnv = options.env ?? process.env;
-  const env: NodeJS.ProcessEnv = { ...baseEnv, RUST_MIN_STACK: baseEnv.RUST_MIN_STACK || RUST_MIN_STACK };
-  const targetDir = env.CARGO_TARGET_DIR ?? path.join(options.cwd, "target/engine");
-  const stampDir = path.join(targetDir, "gate-stamps");
+  const pendingStamps: PendingStamp[] = [];
+  const env = options.env ?? process.env;
+  const stampDir = path.join(env.CARGO_TARGET_DIR ?? path.join(options.cwd, "target/engine"), "gate-stamps");
   fs.mkdirSync(stampDir, { recursive: true });
   const noCache = env.MTG_ENGINE_GATE_NO_CACHE === "1";
 
   let cancelledSignal: NodeJS.Signals | null = null;
   const detachCancel = onCancelSignal(signal => { cancelledSignal = signal; });
   const isCancelled = () => cancelledSignal !== null;
+  const cancelledCode = () => 128 + os.constants.signals[cancelledSignal!];
+  const finish = (code: number, failed: string | null) => ({ code, completed, failed, pendingStamps });
 
   try {
     // 1. Cache preflight (must run under held lock fd 3 before Cargo).
@@ -935,147 +765,82 @@ export async function runFastGate(
       lockFd: options.lockFd,
       env: options.lockFd !== undefined ? { ...env, MTG_ENGINE_LOCK_FD: "3" } : env,
     });
-    if (preflight.code !== 0) return { code: preflight.code ?? 1, completed, failed: cachePreflight.label };
+    if (preflight.code !== 0) return finish(preflight.code ?? 1, cachePreflight.label);
     completed.push(cachePreflight.label);
 
     const gatePhases = engineCheckPlans.gate.phases;
-    const rustLabels = new Set(["cache-preflight", "clippy", "production-check", "workspace-tests", "doc-tests"]);
+    const phase = (label: string) => gatePhases.find(p => p.label === label)!;
+    const rustLane = ["clippy", "production-check", "doc-tests"].map(phase);
+    const rustLabels = new Set([cachePreflight.label, "workspace-tests", ...rustLane.map(p => p.label)]);
     const nonCargoPhases = gatePhases.filter(p => !rustLabels.has(p.label));
-    const clippyPhase = gatePhases.find(p => p.label === "clippy")!;
-    const prodPhase = gatePhases.find(p => p.label === "production-check")!;
-    const docPhase = gatePhases.find(p => p.label === "doc-tests")!;
+    const phaseEnv = (p: CheckPhase) => (p.env ? { ...env, ...p.env } : env);
 
-    const tools = probeToolVersions(options.cwd, env);
+    const context = probeStampContext(options.cwd, env);
     const fileCache = new Map<string, string>();
-    const stageOptions = { ...options, env, lockFd: undefined };
+    const stage0 = { ...options, env, lockFd: undefined, concurrency: "overlapped:stage0" };
+    const stage1 = { ...options, env, lockFd: undefined, concurrency: "overlapped:stage1" };
 
-    // Stage 0: Cargo test build IN PARALLEL with content-stamped non-Cargo lane.
-    const runNonCargoLane = async (): Promise<{ code: number; failed: string | null; cacheHits: number; ran: number }> => {
-      const toRun: { phase: CheckPhase; stampFile: string | null; digest: string | null }[] = [];
-      let cacheHits = 0;
-      for (const phase of nonCargoPhases) {
-        const inputHash = computePhaseStamp(options.cwd, phase, tools, fileCache);
-        const stampFile = inputHash ? path.join(stampDir, `${phase.label}.json`) : null;
-        if (!noCache && inputHash && stampFile && readMatchingStamp(stampFile, inputHash)) {
-          options.record({
-            kind: "command",
-            label: phase.label,
-            stage: 0,
-            cache_hit: true,
-            input_sha256: inputHash,
-            code: 0,
-            dispatch_wall_seconds: 0,
-          });
-          completed.push(phase.label);
-          cacheHits++;
+    // Stage 0: Cargo test build IN PARALLEL with the content-stamped non-Cargo lane.
+    const runNonCargoLane = async (): Promise<{ code: number; failed: string | null }> => {
+      const toRun: { phase: CheckPhase; file: string; key: string | null }[] = [];
+      for (const p of nonCargoPhases) {
+        const key = computePhaseStamp(context, p, fileCache);
+        const file = path.join(stampDir, `${p.label}.json`);
+        if (!noCache && key && readMatchingStamp(file, key)) {
+          options.record({ kind: "command", label: p.label, stage: 0, cache_hit: true, input_sha256: key, code: 0, dispatch_wall_seconds: 0 });
+          completed.push(p.label);
           continue;
         }
-        toRun.push({ phase, stampFile, digest: inputHash });
+        toRun.push({ phase: p, file, key });
       }
-
       let anyFailed = false;
-      const results = await runPool(toRun, 6, async ({ phase, stampFile, digest: inputHash }) => {
-        const phaseEnv = phase.env ? { ...env, ...phase.env } : env;
-        const res = await measuredCommand(phase.label, phase.command, [...phase.args], { ...stageOptions, env: phaseEnv });
+      const results = await runPool(toRun, 6, async ({ phase: p, file, key }) => {
+        const res = await measuredCommand(p.label, p.command, [...p.args], { ...stage0, env: phaseEnv(p) });
         const code = res.code ?? 1;
         if (code === 0) {
-          if (stampFile && inputHash) {
-            writeStampAtomic(stampFile, {
-              schema_version: STAMP_SCHEMA_VERSION,
-              label: phase.label,
-              input_sha256: inputHash,
-              passed: true,
-            });
-          }
-          completed.push(phase.label);
+          // check-engine.ts commits this once the source is known unchanged.
+          if (key) pendingStamps.push({ label: p.label, file, digest: key });
+          completed.push(p.label);
         } else {
           anyFailed = true;
         }
-        return { label: phase.label, code };
+        return { label: p.label, code };
       }, () => anyFailed || isCancelled());
       const failed = results.find(r => r.code !== 0);
-      return { code: failed?.code ?? 0, failed: failed?.label ?? null, cacheHits, ran: toRun.length };
+      return { code: failed?.code ?? 0, failed: failed?.label ?? null };
     };
 
     const [buildResult, nonCargoResult] = await Promise.all([
-      buildTestBinaries(stageOptions),
+      buildTestBinaries(phase("workspace-tests"), stage0),
       runNonCargoLane(),
     ]);
-    if (isCancelled()) return { code: 128 + os.constants.signals[cancelledSignal!], completed, failed: "cancelled" };
-    if (buildResult.code !== 0) return { code: buildResult.code, completed, failed: "workspace-tests-build" };
-    if (nonCargoResult.code !== 0) return { code: nonCargoResult.code, completed, failed: nonCargoResult.failed };
-    if (!buildResult.coreRmeta) {
-      console.error("workspace-tests-build: missing mtg_core .rmeta/.rlib artifact");
-      return { code: 1, completed, failed: "missing-core-rmeta" };
-    }
+    if (isCancelled()) return finish(cancelledCode(), "cancelled");
+    if (buildResult.code !== 0) return finish(buildResult.code, "workspace-tests-build");
+    if (nonCargoResult.code !== 0) return finish(nonCargoResult.code, nonCargoResult.failed);
     completed.push("workspace-tests-build");
 
-    // Stage 1: Execute compiled test binaries IN PARALLEL with direct authority
-    // doctests, clippy, production-check, and conditional full `cargo test --doc`.
-    const docInventory = workspaceDocCodeInventory(options.cwd, tools.rustc);
-    const docStampFile = path.join(stampDir, "doc-tests-full.json");
-
+    // Stage 1: compiled test binaries IN PARALLEL with Clippy, the production
+    // check and the full doc tests, which share Cargo's lock in sequence.
     const runRustCheckLane = async (): Promise<{ code: number; failed: string | null }> => {
-      const docRes = await runDirectAuthorityDoctests(buildResult.coreRmeta!, stageOptions);
-      if (docRes.code !== 0) return { code: docRes.code, failed: "doc-tests" };
-      if (isCancelled()) return { code: 128 + os.constants.signals[cancelledSignal!], failed: "cancelled" };
-
-      const clippyRes = await measuredCommand(clippyPhase.label, clippyPhase.command, [...clippyPhase.args], stageOptions);
-      if (clippyRes.code !== 0) return { code: clippyRes.code ?? 1, failed: clippyPhase.label };
-      completed.push(clippyPhase.label);
-      if (isCancelled()) return { code: 128 + os.constants.signals[cancelledSignal!], failed: "cancelled" };
-
-      const prodRes = await measuredCommand(prodPhase.label, prodPhase.command, [...prodPhase.args], stageOptions);
-      if (prodRes.code !== 0) return { code: prodRes.code ?? 1, failed: prodPhase.label };
-      completed.push(prodPhase.label);
-      if (isCancelled()) return { code: 128 + os.constants.signals[cancelledSignal!], failed: "cancelled" };
-
-      const canSkipFullDocs = !noCache
-        && !docInventory.unknown
-        && docInventory.otherDocBlocks.length === 0
-        && docInventory.digest !== null
-        && readMatchingStamp(docStampFile, docInventory.digest);
-
-      if (canSkipFullDocs) {
-        options.record({
-          kind: "command",
-          label: "doc-tests",
-          stage: 1,
-          mode: "direct-authority",
-          cache_hit: true,
-          input_sha256: docInventory.digest,
-          code: 0,
-          dispatch_wall_seconds: docRes.wallSeconds,
-        });
-        completed.push("doc-tests");
-        return { code: 0, failed: null };
+      for (const p of rustLane) {
+        if (isCancelled()) return { code: cancelledCode(), failed: "cancelled" };
+        // `doc-tests` keeps the sequential gate's check that both authority examples ran.
+        const res = await measuredCommand(p.label, p.command, [...p.args], { ...stage1, env: phaseEnv(p) });
+        if (res.code !== 0) return { code: res.code ?? 1, failed: p.label };
+        completed.push(p.label);
       }
-
-      const fullDocEnv = docPhase.env ? { ...env, ...docPhase.env } : env;
-      const fullDocRes = await measuredCommand(docPhase.label, docPhase.command, [...docPhase.args], { ...stageOptions, env: fullDocEnv });
-      if (fullDocRes.code !== 0) return { code: fullDocRes.code ?? 1, failed: docPhase.label };
-      if (!docInventory.unknown && docInventory.otherDocBlocks.length === 0 && docInventory.digest !== null) {
-        writeStampAtomic(docStampFile, {
-          schema_version: STAMP_SCHEMA_VERSION,
-          doc_schema_version: DOC_STAMP_SCHEMA_VERSION,
-          label: "doc-tests-full",
-          input_sha256: docInventory.digest,
-          passed: true,
-        });
-      }
-      completed.push("doc-tests");
       return { code: 0, failed: null };
     };
 
     const [testResult, checkResult] = await Promise.all([
-      runTestBinariesParallel(buildResult.binaries, stageOptions, isCancelled),
+      runTestBinariesParallel(buildResult.binaries, stage1, isCancelled),
       runRustCheckLane(),
     ]);
-    if (isCancelled()) return { code: 128 + os.constants.signals[cancelledSignal!], completed, failed: "cancelled" };
-    if (testResult.code !== 0) return { code: testResult.code, completed, failed: testResult.failed };
+    if (isCancelled()) return finish(cancelledCode(), "cancelled");
+    if (testResult.code !== 0) return finish(testResult.code, testResult.failed);
     completed.push("workspace-tests");
-    if (checkResult.code !== 0) return { code: checkResult.code, completed, failed: checkResult.failed };
-    return { code: 0, completed, failed: null };
+    if (checkResult.code !== 0) return finish(checkResult.code, checkResult.failed);
+    return finish(0, null);
   } finally {
     detachCancel();
   }

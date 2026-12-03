@@ -35,11 +35,6 @@ elif [ -z "${CARGO_TARGET_DIR:-}" ]; then
     CARGO_TARGET_DIR="$engine_root/target/engine"
     export CARGO_TARGET_DIR
 fi
-# [profile.dev] sets lto = "off", which deepens debug-test frames; match Linux's
-# 8 MiB main-thread stack on test worker threads for every native route.
-# https://doc.rust-lang.org/std/thread/index.html#stack-size
-RUST_MIN_STACK=${RUST_MIN_STACK:-8388608}
-export RUST_MIN_STACK
 # CARGO_INCREMENTAL stays unset unless chosen: Cargo profiles make dev/test/quick
 # incremental and keep release (retained binaries) non-incremental.
 # https://doc.rust-lang.org/cargo/reference/profiles.html#incremental

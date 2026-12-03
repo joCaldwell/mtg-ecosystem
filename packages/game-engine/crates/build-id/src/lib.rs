@@ -1,9 +1,11 @@
 //! Leaf carrier for the compiled engine build identity.
 //!
-//! Returning the fields through a `#[inline(never)]` function keeps the build
-//! hash out of this crate's `.rmeta`, so changing engine source never forces
-//! downstream crates (e.g. `mtg-server` after a `mtg-compiler` edit) to
-//! recompile or re-run Clippy.
+//! The source-closure hash is computed once, by this crate's build script,
+//! rather than by each executable's. The fields are returned from an
+//! `#[inline(never)]` function, so their bytes stay out of this crate's
+//! `.rmeta` and are compiled into no dependent. An engine edit still rebuilds
+//! this crate, and Cargo still reruns rustc for crates that depend on it or on
+//! the edited crate (`mtg-server` after an `mtg-compiler` edit, for example).
 
 #[inline(never)]
 pub fn fields() -> (
