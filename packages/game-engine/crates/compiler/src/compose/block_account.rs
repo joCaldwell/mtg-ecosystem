@@ -2407,11 +2407,6 @@ impl<'a> Walker<'a> {
         Ok(())
     }
 
-    /// CR 603.2, 608.2c, 608.2h–i: a settled quantity in the same
-    /// sequence takes precedence over a recorded trigger amount. A step
-    /// that consumes "that many" carries its antecedent forward. The step's
-    /// own actual could differ (for example, when a replacement doubles
-    /// the counters placed).
     /// CR 608.2c, 609.3: the named players come from the preceding action
     /// on the same group. Only a mandatory single discard or sacrifice
     /// proves that a live player who didn't act couldn't act.
@@ -2467,6 +2462,11 @@ impl<'a> Walker<'a> {
         Ok(prior)
     }
 
+    /// CR 603.2, 608.2c, 608.2h–i: a settled quantity in the same
+    /// sequence takes precedence over a recorded trigger amount. A step
+    /// that consumes "that many" carries its antecedent forward. The step's
+    /// own actual could differ (for example, when a replacement doubles
+    /// the counters placed).
     fn quantity_antecedent(&self, path: &str) -> Proof<String> {
         let event = self.kind == "triggered" && self.trigger.is_some_and(measured) && !self.grouped;
         if event && step_of(path).is_some_and(first_instruction) {
