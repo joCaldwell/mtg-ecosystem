@@ -492,6 +492,9 @@ fn validate_mana_condition_receipt(
                             && txn.definition(source.card).is_ok_and(|d| {
                                 d.mana_abilities.iter().any(|a| {
                                     a.costs.chosen().is_some_and(|cost| {
+                                        // CR 701.21a: admission takes only
+                                        // "Sacrifice a creature" here
+                                        // (`tiers/executes.rs`, chosen mana cost).
                                         cost.action == ChosenCostAction::Sacrifice
                                             && appearance
                                                 .characteristics

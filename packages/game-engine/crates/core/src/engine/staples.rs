@@ -160,6 +160,7 @@ fn object_target_legal_by(
         TargetDomain::PlayerOrPlaneswalker => {
             txn.is_battlefield_planeswalker(object) && txn.targetable_by(object, controller)?
         }
+        // CR 109.2: "creature you control" means a creature permanent on the battlefield.
         TargetDomain::ControlledBattlefieldCreature => {
             txn.is_battlefield_creature(object)?
                 && txn
@@ -180,6 +181,7 @@ fn object_target_legal_by(
         TargetDomain::BlockingBattlefieldCreature => {
             txn.is_blocking_creature(object)? && txn.targetable_by(object, controller)?
         }
+        // CR 109.2: "target creature" means a creature permanent on the battlefield.
         _ => txn.is_battlefield_creature(object)? && txn.targetable_by(object, controller)?,
     })
 }

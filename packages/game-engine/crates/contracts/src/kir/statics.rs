@@ -1281,23 +1281,10 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
 fn creature_scope(scope: &Scope, kind: CardKind) -> bool {
     match scope {
         Scope::Source => kind == CardKind::Creature,
-        Scope::Matching { filter, .. } | Scope::Attachment { filter, .. } => only_creatures(filter),
-    }
-}
-
-/// Whether every object `filter` admits is a creature: it names the
-/// creature type or a creature subtype, or each alternative of a printed
-/// union does ("Skeletons you control and other Zombies you control").
-fn only_creatures(filter: &Pred) -> bool {
-    filter.0.iter().any(|atom| match atom {
-        Atom::Type { kind } => *kind == CardKind::Creature,
-        // CR 205.3d,m: admitted definitions have no kindred card type.
-        Atom::Subtype { subtype } => is_creature_subtype(subtype),
-        Atom::AnyOf { alternatives } => {
-            !alternatives.is_empty() && alternatives.iter().all(only_creatures)
+        Scope::Matching { filter, .. } | Scope::Attachment { filter, .. } => {
+            filter.only_creatures()
         }
-        _ => false,
-    })
+    }
 }
 
 /// CR 113.10a, 605.1a, 613.1f: the admitted quoted mana abilities. A

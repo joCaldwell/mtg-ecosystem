@@ -114,13 +114,17 @@ impl RulesTxn {
         targetable_by(self, object, controller)
     }
 
+    /// CR 115.1, 601.2c: each target slot is legal by its own domain, so
+    /// "target player or planeswalker" beside "any target" restricts only
+    /// its own slot.
     #[inline]
     pub(super) fn entity_target_legal(
         &self,
         target: TargetEntity,
         entry: &StackInstance,
+        slot: usize,
     ) -> Result<bool, String> {
-        entity_target_legal(self, target, entry)
+        entity_target_legal(self, target, entry, slot)
     }
 
     #[inline]
@@ -222,6 +226,8 @@ fn attachment_target_type_valid(
 ) -> Result<bool, String> {
     let definition = txn.copiable_definition(source)?;
     let target_characteristics = txn.structural_characteristics(target)?;
+    // CR 301.5, 301.5c: Equipment attaches only to a creature, and an Equipment
+    // that's also a creature can't equip.
     if definition.characteristics.subtypes == ["Equipment"] {
         return Ok(!txn
             .structural_characteristics(source)?
@@ -443,6 +449,7 @@ fn entity_target_legal(
     txn: &RulesTxn,
     target: TargetEntity,
     entry: &StackInstance,
+    slot: usize,
 ) -> Result<bool, String> {
     txn.damage_target_legal(
         target,
@@ -450,7 +457,7 @@ fn entity_target_legal(
         !txn.program_for(entry).is_ok_and(|program| {
             program
                 .targets
-                .first()
+                .get(slot)
                 .is_none_or(|spec| spec.domain != TargetDomain::PlayerOrPlaneswalker)
         }),
         || txn.targeting_characteristics(entry),

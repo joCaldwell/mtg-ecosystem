@@ -592,10 +592,10 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
     } else {
         &program.targets
     };
-    for spec in specs {
+    for (slot, spec) in specs.iter().enumerate() {
         let allowed = match spec.domain {
             TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => txn
-                .eligible_entities()?
+                .eligible_entities(slot)?
                 .into_iter()
                 .map(|entity| {
                     let target = match entity {

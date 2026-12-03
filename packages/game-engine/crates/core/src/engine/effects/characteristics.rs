@@ -437,9 +437,16 @@ fn derived_characteristics_with_sources(
             t.subtract(&minus);
         }
     }
-    for (_, source, change, member) in
+    // CR 208.3, 613.4c: a static P/T modification applies to an object
+    // only while it is a creature. A creature that stops being one but
+    // keeps its abilities (a type change without CR 305.7's ability loss)
+    // still generates the change, which then applies to nothing.
+    let modifications = if c.has_type(CardKind::Creature) {
         txn.static_changes_by_source(object, Layer::PowerToughnessModify, sources)?
-    {
+    } else {
+        Vec::new()
+    };
+    for (_, source, change, member) in modifications {
         if let Change::PowerToughness { power, toughness } = change {
             // CR 608.2h, 611.3a, 613.4c: a counted modification ("+1/+1
             // for each ...") is recounted whenever the stat is read. Its

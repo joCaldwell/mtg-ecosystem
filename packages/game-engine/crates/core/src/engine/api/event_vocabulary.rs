@@ -267,7 +267,6 @@ pub enum InstructionOutcome {
     },
     SetMoved {
         movements: Vec<MoveOutcome>,
-        destroyed_creatures: usize,
     },
     Effect {
         actual: Option<EventFacts>,
