@@ -1227,10 +1227,7 @@ impl Strategy<'_> {
                     .map(|d| {
                         d.mana_abilities
                             .iter()
-                            .chain(
-                                super::mana_policy::granted_mana(self.catalog, v, o)
-                                    .map(|(_, a)| a),
-                            )
+                            .chain(super::mana_policy::granted_mana(o).map(|(_, a)| a))
                             .map(|a| {
                                 match super::mana_policy::active_production(
                                     v,

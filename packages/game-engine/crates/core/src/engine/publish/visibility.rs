@@ -196,7 +196,7 @@ type ObjectCores = std::cell::RefCell<Arc<BTreeMap<ObjectId, Arc<ObjectCore>>>>;
 struct ObjectCore {
     faces: Option<VisibleFaces>,
     keywords: Vec<KeywordAbility>,
-    granted_mana: Vec<ability_layers::GrantKey>,
+    granted_mana: Vec<(ability_layers::GrantKey, ManaAbility)>,
     restrictions: Vec<CreatureRestriction>,
     token: Option<VisibleToken>,
     mana_ability_used: Option<bool>,
@@ -1048,14 +1048,14 @@ where
         keywords,
         granted_abilities: granted_mana
             .into_iter()
-            .map(|id| {
+            .map(|(id, ability)| {
                 Ok(mtg_view::VisibleGrantedAbility {
                     id: mtg_view::GrantedAbilityId {
                         grantor: handle(id.grantor)?,
                         static_ability: id.static_ability,
                         change: id.change,
                     },
-                    kind: mtg_view::GrantedAbilityKind::Mana,
+                    ability: mtg_contracts::kir::GrantedAbility::Mana(ability),
                 })
             })
             .collect::<Result<_, String>>()?,
@@ -1151,7 +1151,7 @@ fn object_core(
         granted_mana: txn
             .granted_mana_with_sources(object.id, static_sources)?
             .into_iter()
-            .map(|(grant, _)| grant)
+            .map(|(grant, ability)| (grant, ability.clone()))
             .collect(),
         mana_ability_used: txn
             .copiable_definition(object.id)?

@@ -384,14 +384,32 @@ fn candidate_label(
         Candidate::ManaAbility { ability } => match ability {
             ManaAbilityIdentity::Intrinsic { color } => format!("Add {{{color:?}}}"),
             ManaAbilityIdentity::Printed { index } => format!("Mana ability {}", index + 1),
-            ManaAbilityIdentity::Granted { grant } => txn
-                .resolve_handle(viewer, &grant.grantor)
-                .ok()
-                .and_then(|grantor| txn.copiable_definition(grantor).ok())
-                .map_or_else(
-                    || "Granted mana ability".into(),
-                    |d| format!("Mana ability granted by {}", d.name),
-                ),
+            ManaAbilityIdentity::Granted { grant } => {
+                // Grants from two same-named grantors differ by their
+                // source: the grantor's handle and its granting line.
+                let key = txn
+                    .resolve_handle(viewer, &grant.grantor)
+                    .ok()
+                    .map(|grantor| ability_layers::GrantKey {
+                        grantor,
+                        static_ability: grant.static_ability,
+                        change: grant.change,
+                    });
+                source = key.and_then(|key| {
+                    Some(DecisionSource {
+                        kind: DecisionSourceKind::ManaAbility,
+                        oracle_id: txn.visible_ability_oracle_id(key.grantor).ok()?.into(),
+                        object: Some(grant.grantor.clone()),
+                        ability: None,
+                        text: txn.granted_mana_line(key)?,
+                    })
+                });
+                key.and_then(|key| txn.copiable_definition(key.grantor).ok())
+                    .map_or_else(
+                        || "Granted mana ability".into(),
+                        |d| format!("Mana ability granted by {}", d.name),
+                    )
+            }
         },
         Candidate::AdditionalCost { id, .. } => id.clone(),
         Candidate::Modes { labels, .. } => labels.join(" / "),

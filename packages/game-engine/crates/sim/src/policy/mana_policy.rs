@@ -9,30 +9,15 @@ use mtg_contracts::{
 use mtg_core::{ManaAbilityIdentity, PermittedView, query};
 use std::collections::BTreeSet;
 
-/// CR 113.10a, 613.1f: each mana ability statics grant `o`, read from its
-/// grantor's printed static: the view names each grant, not its text. A
-/// grant whose grantor this catalog cannot read is not planned.
-pub(super) fn granted_mana<'a>(
-    catalog: &'a Catalog,
-    view: &'a PermittedView,
-    o: &'a mtg_core::VisibleObject,
-) -> impl Iterator<Item = (&'a mtg_core::GrantedAbilityId, &'a ManaAbility)> + 'a {
-    o.granted_abilities.iter().filter_map(move |granted| {
-        let id = &granted.id;
-        let grantor = view.objects.iter().find(|x| x.handle == id.grantor)?;
-        let d = definition(catalog, &grantor.oracle_id).ok()?;
-        let mtg_contracts::StaticEffect::Continuous { changes, .. } =
-            &d.static_abilities.get(id.static_ability as usize)?.effect
-        else {
-            return None;
-        };
-        match changes.get(id.change as usize)? {
-            mtg_contracts::kir::Change::GrantAbility {
-                ability: mtg_contracts::kir::GrantedAbility::Mana(ability),
-            } => Some((id, ability)),
-            _ => None,
-        }
-    })
+/// CR 113.10a, 613.1f: each mana ability statics grant `o`, with its grant.
+pub(super) fn granted_mana(
+    o: &mtg_core::VisibleObject,
+) -> impl Iterator<Item = (&mtg_core::GrantedAbilityId, &ManaAbility)> {
+    o.granted_abilities
+        .iter()
+        .map(|granted| match &granted.ability {
+            mtg_contracts::kir::GrantedAbility::Mana(ability) => (&granted.id, ability),
+        })
 }
 
 #[derive(Clone)]
@@ -648,7 +633,7 @@ fn could_produce_table(
             .filter_map(|s| basic_land_color(s))
             .collect();
         // CR 106.7, 113.10a: granted abilities are abilities the land has.
-        let granted = granted_mana(catalog, view, o).map(|(_, a)| a);
+        let granted = granted_mana(o).map(|(_, a)| a);
         for ability in d.mana_abilities.iter().chain(granted) {
             match &ability.production {
                 ManaProduction::LandsCouldProduce {
@@ -803,8 +788,8 @@ pub(super) fn plan_with_reservations(
                     a,
                 )
             });
-        let granted = granted_mana(catalog, view, o)
-            .map(|(id, a)| (ManaAbilityIdentity::Granted { grant: id.clone() }, a));
+        let granted =
+            granted_mana(o).map(|(id, a)| (ManaAbilityIdentity::Granted { grant: id.clone() }, a));
         for (identity, ability) in printed.chain(granted) {
             if ability
                 .spend_restriction
@@ -1021,7 +1006,7 @@ mod tests {
 
     /// Cryptolith Rite (CR 113.10a, 613.1f): its catalog definition and the
     /// grant id of the mana ability its first static gives.
-    fn cryptolith_rite(c: &mut Catalog) -> (u32, u32) {
+    fn cryptolith_rite(c: &mut Catalog) -> (u32, u32, mtg_contracts::kir::GrantedAbility) {
         let mtg_compiler::CompileResult::Lowered { definition } = compile_fixture(
             mtg_compiler::fixtures::CURRENT_HEADER,
             include_str!(
@@ -1037,10 +1022,13 @@ mod tests {
             .find_map(|(s, a)| match &a.effect {
                 mtg_contracts::StaticEffect::Continuous { changes, .. } => changes
                     .iter()
-                    .position(|change| {
-                        matches!(change, mtg_contracts::kir::Change::GrantAbility { .. })
-                    })
-                    .map(|change| (s as u32, change as u32)),
+                    .enumerate()
+                    .find_map(|(i, change)| match change {
+                        mtg_contracts::kir::Change::GrantAbility { ability } => {
+                            Some((s as u32, i as u32, ability.clone()))
+                        }
+                        _ => None,
+                    }),
                 _ => None,
             })
             .expect("Cryptolith Rite grants a mana ability");
@@ -1050,12 +1038,12 @@ mod tests {
 
     /// CR 113.10a, 106.7: a Forest that has a granted any-color ability is
     /// planned through that ability for blue, and its controller's other
-    /// "could produce" reads see blue too. The view names the grant; its text
-    /// is read from the grantor's printed static.
+    /// "could produce" reads see blue too. The view names the grant and
+    /// carries the granted ability.
     #[test]
     fn granted_any_color_land_is_planned_by_its_granted_identity() {
         let mut c = mtg_compiler::catalog::embedded_catalog("match").unwrap();
-        let (static_ability, change) = cryptolith_rite(&mut c);
+        let (static_ability, change, ability) = cryptolith_rite(&mut c);
         let mut v = view();
         let rite = land(&c, "Cryptolith Rite", 3);
         let grant = mtg_core::GrantedAbilityId {
@@ -1066,7 +1054,7 @@ mod tests {
         let mut forest = land(&c, "Forest", 3);
         forest.granted_abilities = vec![mtg_core::VisibleGrantedAbility {
             id: grant.clone(),
-            kind: mtg_core::GrantedAbilityKind::Mana,
+            ability,
         }];
         v.objects.push(forest);
         v.objects.push(rite);
@@ -1088,11 +1076,15 @@ mod tests {
         v.objects[0].granted_abilities.clear();
         assert!(plan_for(&c, &v, &cost, None).is_none());
 
-        // A grant whose grantor is not in view is not planned.
+        // A grantor with no catalog Oracle ID (a token copy, CR 707.2)
+        // still grants: the view carries the ability.
         v.objects[0].granted_abilities = granted.clone();
-        let rite = v.objects.pop().unwrap();
-        assert!(plan_for(&c, &v, &cost, None).is_none());
-        v.objects.push(rite);
+        v.objects[1].oracle_id.clear();
+        v.objects[1].token = Some(mtg_core::VisibleToken {
+            name: "Cryptolith Rite".into(),
+            keywords: vec![],
+        });
+        assert!(plan_for(&c, &v, &cost, None).is_some());
         v.objects[0].granted_abilities.clear();
 
         // A token with no catalog definition (a creature token under

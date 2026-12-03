@@ -250,7 +250,7 @@ pub struct VisibleObject<H = ObjectHandle> {
     pub keywords: Vec<KeywordAbility>,
     /// CR 113.10a, 613.1f: abilities battlefield statics grant this
     /// permanent now, in timestamp order; public like its keywords. Each
-    /// names its grant; its text is the grantor's printed static.
+    /// names its grant and carries the granted ability.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub granted_abilities: Vec<VisibleGrantedAbility<H>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -806,28 +806,23 @@ impl<O> GrantedAbilityId<O> {
     }
 }
 
-/// The kind of a granted ability.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum GrantedAbilityKind {
-    /// CR 113.10a, 605.1a.
-    Mana,
-}
-
-/// One ability a battlefield static grants an object (CR 113.10a, 613.1f).
+/// One ability a battlefield static grants an object (CR 113.10a, 613.1f):
+/// its grant and the ability itself. The ability is published because a
+/// grantor need not have a catalog Oracle ID: a token copy (CR 111.1,
+/// 707.2) publishes none.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[serde(bound(deserialize = "O: Deserialize<'de>"))]
 #[schemars(rename = "VisibleGrantedAbility")]
 pub struct VisibleGrantedAbility<O = ObjectHandle> {
     pub id: GrantedAbilityId<O>,
-    pub kind: GrantedAbilityKind,
+    pub ability: mtg_contracts::kir::GrantedAbility,
 }
 impl<O> VisibleGrantedAbility<O> {
     pub fn map_handles<T>(self, convert: impl FnOnce(O) -> T) -> VisibleGrantedAbility<T> {
         VisibleGrantedAbility {
             id: self.id.map_handles(convert),
-            kind: self.kind,
+            ability: self.ability,
         }
     }
 }
