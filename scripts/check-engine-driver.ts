@@ -243,10 +243,16 @@ const liveGuards: CheckPhase[] = [
 ];
 // Runs under the target lock this driver holds, so it may evict an over-budget target.
 export const cachePreflight: CheckPhase = { label: "cache-preflight", command: "python3", args: ["-B", "scripts/engine-cache.py", "check"], lock: true };
+// check-engine.ts runs this after the phases, pass or fail, under the same lock:
+// it drops superseded incremental sessions and units, publishes external units
+// to the shared seed and starts the idle reaper (docs/game-engine-development.md#storage-and-cleanup).
+export const cachePrune: CheckPhase = { label: "cache-prune", command: "python3", args: ["-B", "scripts/engine-cache.py", "prune"], lock: true };
 
 // Each worktree selects its own target (explicit CARGO_TARGET_DIR wins). Cargo
 // profiles own incrementality: dev/test/quick are incremental and release is
-// not, so CARGO_INCREMENTAL stays unset unless the caller chose a value.
+// not, so CARGO_INCREMENTAL stays unset unless the caller chose a value: it
+// changes Cargo's unit hashes, so only matching settings let the gate reuse what
+// check:engine built.
 // Test threads keep libtest's default 2 MiB stack, the size production threads
 // get, so an inherited RUST_MIN_STACK never hides a deeper test.
 // https://doc.rust-lang.org/std/thread/index.html#stack-size

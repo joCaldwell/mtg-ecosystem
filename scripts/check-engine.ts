@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { digest, engineCheckPlans, nativeEnvironment, nativeLock, parseCheckArguments, pinnedRust, runCheckPhases, sourceIdentity, withAdvisoryLock } from "./check-engine-driver.ts";
+import { cachePrune, digest, engineCheckPlans, measuredCommand, nativeEnvironment, nativeLock, parseCheckArguments, pinnedRust, runCheckPhases, sourceIdentity, withAdvisoryLock } from "./check-engine-driver.ts";
 import { commitGateStamps, runFastGate, type PendingStamp } from "./check-engine-fast-gate.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -44,6 +44,10 @@ try {
       pendingStamps = result.pendingStamps;
       record({ kind: "phases-complete", mode, code: result.code, completed: result.completed, failed: result.failed });
       process.exitCode = result.code;
+      // Pass or fail, prune under the held lock; it never changes the exit status.
+      if (lockFd !== undefined) {
+        await measuredCommand(cachePrune.label, cachePrune.command, [...cachePrune.args], { ...options, lockFd, env: { ...env, MTG_ENGINE_LOCK_FD: "3" } }).catch(() => undefined);
+      }
     } finally {
       const finalSource = sourceIdentity(root);
       const unchanged = JSON.stringify(finalSource) === JSON.stringify(source);

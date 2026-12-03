@@ -87,3 +87,10 @@ opt-level = 1
 
 [profile.dev.package.mtg-contracts]
 opt-level = 1
+
+# The generated archive AST (scripts/generate-rust-ast.ts) is regenerated, never
+# edited, so nothing reuses its incremental state (0.57 GiB of test and lib
+# sessions); core and compiler edits never rebuild it.
+# https://doc.rust-lang.org/cargo/reference/profiles.html#incremental
+[profile.dev.package.mtg-oracle-ast]
+incremental = false
