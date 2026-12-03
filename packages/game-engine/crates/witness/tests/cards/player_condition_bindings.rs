@@ -72,6 +72,19 @@ fn priority(g: &mut Game, seat: PlayerId) {
     panic!("{seat:?} did not receive priority");
 }
 
+fn advance_from_end_step(g: &mut Game, next: PlayerId) {
+    for _ in 0..5 {
+        let d = Driver::request(g, 1);
+        assert_eq!(d.reason, Reason::Priority);
+        if g.state.rules.active == Some(next) {
+            return;
+        }
+        g.respond(d.player, d.id, mtg_witness::temporary::pass(&d))
+            .unwrap();
+    }
+    panic!("{next:?} did not start their turn");
+}
+
 fn pick_player(g: &mut Game, player: PlayerId) {
     let d = Driver::request(g, 1);
     assert!(matches!(d.reason, Reason::Targets { .. }));
@@ -124,22 +137,35 @@ fn gift_compares_one_live_opponents_lands_to_yours() {
 fn entry_and_static_life_reads_use_the_eligible_live_players() {
     // CR 119.1, 611.3a, 614.12, 800.4a: the entrant's controller is
     // eligible for "a player" and is not an opponent of their Cullblade.
-    for (low, life, departs, tapped, power) in [
-        (0, 10, false, false, 2),
-        (2, 10, false, false, 4),
-        (2, 13, false, false, 2),
-        (2, 14, false, true, 2),
-        (2, 10, true, true, 2),
+    for (low, life, damage, departs, tapped, power) in [
+        (0, 10, false, false, false, 2),
+        (2, 10, false, false, false, 4),
+        (2, 13, false, false, false, 2),
+        (2, 13, true, false, false, 4),
+        (2, 14, false, false, true, 2),
+        (2, 10, false, true, true, 2),
     ] {
         let mut g = Game::new(
             board([lowered(CAMPGROUND), lowered(CULLBLADE)])
                 .permanent_or_hand("Abandoned Campground", 0, 0, true)
                 .permanent_or_hand("Ruthless Cullblade", 0, 0, false)
+                .permanent_or_hand("Lightning Bolt", 0, 0, true)
+                .permanent_or_hand("Mountain", 0, 0, false)
                 .life(PlayerId(low), life.into())
                 .prepare(),
         );
         if departs {
             g.concede(PlayerId(low)).unwrap();
+        }
+        if damage {
+            assert_eq!(
+                g.characteristics(Driver::object(&g, 1)).unwrap().power,
+                Some(2.into())
+            );
+            Driver::cast(&mut g, CardId(2));
+            pick_player(&mut g, PlayerId(low));
+            Driver::pay(&mut g, &[3]);
+            resolve(&mut g, no_choice);
         }
         let object = Driver::object(&g, 0);
         Driver::action(&mut g, Action::PlayLand { object });
@@ -168,6 +194,7 @@ fn fated_intervention_checks_the_resolving_spells_controller() {
         Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
         if departs {
             g.concede(PlayerId(0)).unwrap();
+            Driver::request(&mut g, 1);
             assert_eq!(g.state.rules.active, None);
         }
         let mut scry = false;
@@ -184,6 +211,54 @@ fn fated_intervention_checks_the_resolving_spells_controller() {
             _ => no_choice(d),
         });
         assert_eq!(scry, caster == 0);
+    }
+}
+
+#[test]
+fn resolution_compares_the_active_player_with_the_announced_player() {
+    let mut spell = lowered(IMPACT);
+    spell.spell.as_mut().unwrap().instructions = vec![Instruction::Kernel {
+        node: kir::Node::If {
+            condition: Cond::Among {
+                player: PlayerExpr::active(),
+                players: PlayerExpr::target(0),
+            },
+            then: Box::new(kir::Node::Do(Verb::GainLife {
+                player: PlayerExpr::you(Context::Spell),
+                amount: Amount::fixed(1),
+            })),
+            otherwise: None,
+        },
+        source_block: 0,
+    }];
+    spell.capabilities = spell.requirements();
+    for (target, departs, life) in [
+        (0, false, 20),
+        (1, false, 21),
+        (2, false, 20),
+        (1, true, 20),
+    ] {
+        let mut g = Game::new(
+            board([spell.clone()])
+                .step(TurnStep::End)
+                .permanent_or_hand("Sudden Impact", 0, 0, true)
+                .permanent_or_hand("Mountain", 0, 0, false)
+                .permanent_or_hand("Mountain", 0, 0, false)
+                .permanent_or_hand("Mountain", 0, 0, false)
+                .permanent_or_hand("Mountain", 0, 0, false)
+                .life(PlayerId(0), 20.into())
+                .prepare(),
+        );
+        advance_from_end_step(&mut g, PlayerId(1));
+        priority(&mut g, PlayerId(0));
+        Driver::cast(&mut g, CardId(0));
+        pick_player(&mut g, PlayerId(target));
+        Driver::pay(&mut g, &[1, 2, 3, 4]);
+        if departs {
+            g.concede(PlayerId(1)).unwrap();
+        }
+        resolve(&mut g, no_choice);
+        assert_eq!(g.state.rules.players[0].life, life.into());
     }
 }
 
@@ -248,17 +323,19 @@ fn sudden_impact_reads_the_announced_players_current_hand() {
 fn dreamborn_muse_reads_the_upkeep_players_hand() {
     let mut g = Game::new(
         board([lowered(MUSE)])
-            .step(TurnStep::Upkeep)
+            .step(TurnStep::End)
             .permanent_or_hand("Dreamborn Muse", 3, 3, false)
             .permanent_or_hand("Island", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, true)
+            .permanent_or_hand("Island", 1, 1, true)
             .permanent_or_hand("Forest", 1, 1, true)
             .permanent_or_hand("Forest", 3, 3, true)
             .libraries("Plains", 4)
             .prepare(),
     );
+    advance_from_end_step(&mut g, PlayerId(1));
     resolve(&mut g, no_choice);
-    assert_eq!(zone_size(&g, Zone::Graveyard { owner: PlayerId(0) }), 2);
+    assert_eq!(zone_size(&g, Zone::Graveyard { owner: PlayerId(1) }), 2);
+    assert_eq!(zone_size(&g, Zone::Graveyard { owner: PlayerId(0) }), 0);
     assert_eq!(zone_size(&g, Zone::Graveyard { owner: PlayerId(3) }), 0);
 }
 
@@ -298,6 +375,7 @@ fn a_named_graveyard_counts_the_cards_after_the_mill() {
             0,
         ),
     ];
+    spell.capabilities = spell.requirements();
     assert!(kir::definition_tiers(&spell).is_ok());
     let mut g = Game::new(
         board([spell])
@@ -356,6 +434,7 @@ fn nested_player_filters_read_both_lexical_members() {
         },
         0,
     )];
+    spell.capabilities = spell.requirements();
     assert!(kir::definition_tiers(&spell).is_ok());
     let mut g = Game::new(
         board([spell])

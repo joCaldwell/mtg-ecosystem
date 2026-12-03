@@ -659,22 +659,22 @@ fn pilot_x_binding(
         && let Some(zone) = &count.of.zone
         && matches!(zone.zone, ast::Zone::Graveyard | ast::Zone::Hand)
     {
-        // Allocate an announced target the count reads before the step
-        // lowers. The count's account independently identifies the slot.
-        for step in &sentence.steps {
-            let who = match step {
-                ast::Effect::Draw(draw) => &draw.who,
-                ast::Effect::Mill(mill) => &mill.who,
-                ast::Effect::Variant99(life) => &life.who,
-                _ => continue,
-            };
-            if matches!(
+        // Allocate a target on the first step before lowering the count,
+        // preserving announcement order. The account identifies its slot.
+        let who = match sentence.steps.first() {
+            Some(ast::Effect::Draw(draw)) => Some(&draw.who),
+            Some(ast::Effect::Mill(mill)) => Some(&mill.who),
+            Some(ast::Effect::Variant99(life)) => Some(&life.who),
+            _ => None,
+        };
+        if let Some(who) = who
+            && matches!(
                 who.as_ref(),
                 ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_)
-            ) && referent::zone_owner_names(&count.of, who)
-            {
-                pilot_player(cx, who)?;
-            }
+            )
+            && referent::zone_owner_names(&count.of, who)
+        {
+            pilot_player(cx, who)?;
         }
         let value = pilot_count(cx, &count.of, None)?;
         if cx.result_from.is_some() {

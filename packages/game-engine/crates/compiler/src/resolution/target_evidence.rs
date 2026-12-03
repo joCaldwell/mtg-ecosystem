@@ -110,12 +110,15 @@ impl<'a> Paths<'a> {
 
     /// A counted hand or graveyard's possessive names one accounted player.
     fn count_owner(&self, path: &str) -> bool {
-        let Some(amount) = path.strip_suffix("/of/zone/owner") else {
+        let Some(filter) = path
+            .strip_suffix("/zone/owner")
+            .filter(|p| p.ends_with("/of"))
+        else {
             return false;
         };
         use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-        matches!(self.node(amount), Some(ast::AbilityNode::Amount(ast::Amount::Count(count)))
-            if matches!(count.of.zone.as_deref(), Some(zone)
+        matches!(self.node(filter), Some(ast::AbilityNode::Filter(filter))
+            if matches!(filter.zone.as_deref(), Some(zone)
                 if matches!(zone.zone, ast::Zone::Hand | ast::Zone::Graveyard)
                     && matches!(zone.owner.as_deref(), Some(Owner::Their | Owner::ThatPlayer))))
     }
@@ -474,8 +477,8 @@ pub(super) fn verify(
                             && (!count_owner
                                 || matches!(
                                     t.domain,
-                                    kir::TargetDomain::AnyPlayer
-                                        | kir::TargetDomain::OpponentPlayer
+                                    mtg_contracts::TargetDomain::AnyPlayer
+                                        | mtg_contracts::TargetDomain::OpponentPlayer
                                 ))
                     })
                 }

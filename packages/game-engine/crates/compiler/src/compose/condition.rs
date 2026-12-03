@@ -690,12 +690,13 @@ fn turn_player(site: &Site<'_>, path: &str, who: &ast::PlayerRef) -> Result<Play
     }
     if matches!(who, ast::PlayerRef::They(_) | ast::PlayerRef::ThatPlayer(_))
         && site.event_player == Some(kir::EventPlayerRole::Caster)
-        && crate::references::player(who).is_some_and(|answer| {
+    {
+        let is_caster = crate::references::player(who).is_some_and(|answer| {
             use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
             matches!(answer.entry, RefEntry::Ref(entry) if entry.scope.is_none()
                 && matches!(entry.r#ref.as_ref(), ResolvedRef::EventPlayer(player) if player.role == "caster"))
-        })
-    {
+        });
+        require(site, is_caster, "player")?;
         return Ok(PlayerExpr::event(kir::EventPlayerRole::Caster));
     }
     player(site, path, who)
