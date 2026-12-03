@@ -1114,17 +1114,27 @@ fn attack_declaration_holds<'a>(
     }
 }
 
-fn step_matches(step: BeginningStep, turn: &TurnState) -> bool {
-    matches!(
-        (step, turn.step),
-        (BeginningStep::Upkeep, TurnStep::Upkeep)
-            | (BeginningStep::Draw, TurnStep::Draw)
-            | (BeginningStep::PrecombatMain, TurnStep::PrecombatMain)
-            | (BeginningStep::End, TurnStep::End)
-            | (BeginningStep::BeginningOfCombat, TurnStep::BeginningCombat)
-            | (BeginningStep::EndOfCombat, TurnStep::EndCombat)
-            | (BeginningStep::PostcombatMain, TurnStep::PostcombatMain)
-    )
+pub(super) fn beginning_step(step: BeginningStep) -> TurnStep {
+    match step {
+        BeginningStep::Upkeep => TurnStep::Upkeep,
+        BeginningStep::Draw => TurnStep::Draw,
+        BeginningStep::PrecombatMain => TurnStep::PrecombatMain,
+        BeginningStep::End => TurnStep::End,
+        BeginningStep::BeginningOfCombat => TurnStep::BeginningCombat,
+        BeginningStep::EndOfCombat => TurnStep::EndCombat,
+        BeginningStep::PostcombatMain => TurnStep::PostcombatMain,
+    }
+}
+
+pub(super) fn step_pattern_holds(
+    pattern: &EventPattern,
+    witness: &TriggerEventWitness,
+    controller: PlayerId,
+) -> bool {
+    matches!((pattern, witness), (
+        EventPattern::StepBegins { step, active: player },
+        TriggerEventWitness::StepBegan { turn, active, .. },
+    ) if beginning_step(*step) == turn.step && player_in(player, *active, controller))
 }
 
 // CR 109.5/603.3a/603.10: an ordinary trigger observes its source's

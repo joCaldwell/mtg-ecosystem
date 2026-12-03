@@ -30,11 +30,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "cc0e78e944116685d4e15984f1992de78e7662cacf842d41884cf79e0bfe502a",
+    "9e2b72ef7c6c91401ad6f27ae47129b2bc40428f98b5af6134bf48f03204ced6",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "b7037898b69d112c7b584d7311b83198e4efa13cdc1dc40a9e5ed1598a138821",
+    "5b9cd8971e5d738ae9de8062e30a14865f1750e5fa922e1c585cc8dadb2108d9",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1933,7 +1933,11 @@ fn registered_permanent_completion() -> Game {
             grant_haste: true,
             delayed: mtg_contracts::kir::Node::delayed_permanent_move(
                 0,
-                mtg_contracts::kir::DelayedEvent::NextEndStep,
+                mtg_contracts::kir::DelayedEvent::step(
+                    mtg_contracts::BeginningStep::End,
+                    mtg_contracts::kir::PlayerExpr::EachPlayer,
+                    false,
+                ),
                 mtg_contracts::kir::Destination::OwnerHand,
             ),
         }),
@@ -2072,7 +2076,11 @@ fn registered_exile_capture() -> Game {
     program.instructions.push(Instruction::Kernel {
         source_block: block,
         node: Node::Delayed {
-            event: DelayedEvent::NextEndStep,
+            event: DelayedEvent::step(
+                mtg_contracts::BeginningStep::End,
+                mtg_contracts::kir::PlayerExpr::EachPlayer,
+                false,
+            ),
             capture_from: Some(0),
             program: Box::new(delayed),
         },
