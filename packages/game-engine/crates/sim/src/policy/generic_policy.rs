@@ -1060,7 +1060,10 @@ impl Strategy<'_> {
                 kernel!(Sacrifice {
                     player: kir::PlayerExpr::EachPlayer,
                     count,
-                    filter,
+                    what: kir::SetExpr::Matching {
+                        zone: kir::ZoneExpr::Battlefield,
+                        filter
+                    },
                     ..
                 }) => {
                     found = true;

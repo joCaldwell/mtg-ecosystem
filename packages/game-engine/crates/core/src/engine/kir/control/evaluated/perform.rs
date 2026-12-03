@@ -901,7 +901,7 @@ fn kernel_sacrifice_candidates(
         task
     };
     let Evaluated::Sacrifice {
-        filter,
+        what,
         greatest_power,
         ..
     } = *operands
@@ -911,14 +911,7 @@ fn kernel_sacrifice_candidates(
     if !txn.is_live(player) {
         return Ok(vec![]);
     }
-    if let Some(object) = operands.designated() {
-        return Ok(match txn.evaluated_object(task, object)? {
-            Resolved::Present(object) if txn.sacrificeable(player, object) => vec![object],
-            _ => vec![],
-        });
-    }
-    let Resolved::Present(objects) = txn.evaluated_set(task, &ZoneExpr::Battlefield, filter)?
-    else {
+    let Resolved::Present(objects) = txn.evaluated_objects(task, what)? else {
         return Ok(vec![]);
     };
     let options: Vec<ObjectId> = objects

@@ -600,7 +600,7 @@ fn measured_step_and_cost_objects_need_exactly_one_object() {
         Node::Do(Verb::Sacrifice {
             player,
             count,
-            filter: Pred::creatures(),
+            what: SetExpr::battlefield(Pred::creatures()),
             greatest_power: false,
         })
     };

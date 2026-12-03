@@ -829,6 +829,7 @@ fn evaluated_objects(
         SetExpr::Pool { .. } => txn.control_objects(task, set)?,
         // CR 608.2b: an unchosen or illegal member is simply not acted on.
         SetExpr::Targets { slots } => txn.legal_kernel_object_targets(txn.kernel_root()?, slots)?,
+        SetExpr::Captured {} => txn.resolution_capture_members(txn.kernel_root()?)?,
         SetExpr::LiveResult { step, zone, filter } => {
             return txn.live_result(task, *step, *zone, filter);
         }

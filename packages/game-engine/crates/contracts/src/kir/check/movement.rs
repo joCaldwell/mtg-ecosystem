@@ -17,14 +17,14 @@ pub(super) fn names(verb: &Verb, named: Ref) -> bool {
         Verb::Sacrifice {
             player,
             count,
-            filter,
+            what,
             ..
         } => {
             player_names(player, named)
                 || count
                     .as_ref()
                     .is_some_and(|count| amount_names(count, named))
-                || pred_names(filter, named)
+                || set_names(what, named)
         }
         _ => false,
     }
@@ -73,7 +73,7 @@ fn set_names(set: &SetExpr, named: Ref) -> bool {
                     .is_some_and(|zone| zone_names(zone, named))
         }
         // The compact indices carry no explicit Ref operand.
-        SetExpr::Targets { .. } | SetExpr::LiveResult { .. } => false,
+        SetExpr::Targets { .. } | SetExpr::LiveResult { .. } | SetExpr::Captured {} => false,
     }
 }
 

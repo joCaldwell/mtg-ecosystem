@@ -297,6 +297,7 @@ mod tests {
                 x: None,
                 x_consumed: false,
                 result_from: None,
+                captured_result: None,
                 vars: &crate::compose::vars::VarIds::default(),
             };
             let movement: ast::EffectMoveZone = serde_json::from_value(json!({
