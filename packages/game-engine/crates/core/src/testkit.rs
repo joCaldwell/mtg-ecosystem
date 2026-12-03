@@ -483,7 +483,7 @@ pub trait GameTestkit {
         &self,
         source: ObjectId,
         ability: EffectiveTriggerAbility,
-    ) -> Option<&str>;
+    ) -> Option<std::borrow::Cow<'_, str>>;
     fn update_library_position_memory(&mut self, event: &ProposedEvent, actual: &EventFacts);
     fn validate_actions_state(&self) -> Result<(), String>;
     fn validate_activation(
@@ -1225,7 +1225,7 @@ impl GameTestkit for Game {
         &self,
         source: ObjectId,
         ability: EffectiveTriggerAbility,
-    ) -> Option<&str> {
+    ) -> Option<std::borrow::Cow<'_, str>> {
         RulesTxn::trigger_source_label(self, source, source.face, ability)
     }
     fn update_library_position_memory(&mut self, event: &ProposedEvent, actual: &EventFacts) {

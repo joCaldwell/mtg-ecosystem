@@ -215,8 +215,12 @@ fn quoted_trigger(
     ability: &ast::Ability,
     site: &QuotedSite<'_>,
 ) -> Result<TriggeredAbility, Failure> {
-    let reject =
-        |what: &str| unsupported("static", format!("static:modifier:grant:quoted:trigger:{what}"));
+    let reject = |what: &str| {
+        unsupported(
+            "static",
+            format!("static:modifier:grant:quoted:trigger:{what}"),
+        )
+    };
     let ast::AbilityTriggered {
         ability_word,
         condition,
@@ -288,7 +292,9 @@ fn quoted_trigger(
     }
     if pattern.alternatives().any(|event| {
         matches!(event, EventPattern::AttachedPlayerAttacked)
-            || event.object().is_some_and(|pred| pred.is_ref(Ref::AttachedTo))
+            || event
+                .object()
+                .is_some_and(|pred| pred.is_ref(Ref::AttachedTo))
     }) {
         return Err(reject("attachment"));
     }

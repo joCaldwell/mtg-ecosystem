@@ -10,7 +10,7 @@ impl RulesTxn {
         source: ObjectId,
         face: CardFace,
         ability: EffectiveTriggerAbility,
-    ) -> Option<&str> {
+    ) -> Option<std::borrow::Cow<'_, str>> {
         trigger_source_label(self, source, face, ability)
     }
 
@@ -79,10 +79,16 @@ fn trigger_source_label(
     source: ObjectId,
     face: CardFace,
     ability: EffectiveTriggerAbility,
-) -> Option<&str> {
+) -> Option<std::borrow::Cow<'_, str>> {
+    use std::borrow::Cow;
     let (source, index, is_static) = match ability {
-        EffectiveTriggerAbility::Rule { ability } => return Some(ability.label()),
+        EffectiveTriggerAbility::Rule { ability } => return Some(Cow::Borrowed(ability.label())),
         EffectiveTriggerAbility::Intrinsic { index } => (source, index, false),
+        // CR 113.7a: a granted trigger is labelled by its granting line,
+        // read from the grantor face its identity names.
+        EffectiveTriggerAbility::Granted { grant, face } => {
+            return txn.granted_line(grant, Some(face)).map(Cow::Owned);
+        }
         EffectiveTriggerAbility::Followup { creator } => {
             let block = txn
                 .resolution_trigger_program(creator)
@@ -97,7 +103,7 @@ fn trigger_source_label(
                 .as_ref()?
                 .blocks
                 .get(block as usize)
-                .map(String::as_str);
+                .map(|line| Cow::Borrowed(line.as_str()));
         }
     };
     let labels = txn
@@ -113,7 +119,7 @@ fn trigger_source_label(
     labels
         .blocks
         .get(*blocks.get(index as usize)? as usize)
-        .map(String::as_str)
+        .map(|line| Cow::Borrowed(line.as_str()))
 }
 fn described_source(
     txn: &RulesTxn,
@@ -254,6 +260,20 @@ fn stack_description(
             ability: EffectiveTriggerAbility::Intrinsic { index },
             ..
         } => (DecisionSourceKind::Triggered, Some(index)),
+        // CR 113.7a: as a granted activation, a granted trigger is
+        // described by its grantor and granting line.
+        StackKind::Triggered {
+            ability: EffectiveTriggerAbility::Granted { grant, face },
+            ..
+        } => {
+            return Some(DecisionSource {
+                kind: DecisionSourceKind::Triggered,
+                oracle_id: txn.visible_ability_oracle_id(grant.grantor).ok()?.into(),
+                object: txn.handle_for(viewer, grant.grantor).ok(),
+                ability: None,
+                text: txn.granted_line(grant, Some(face))?,
+            });
+        }
         StackKind::Triggered { ability, .. } => {
             return Some(DecisionSource {
                 kind: DecisionSourceKind::Triggered,

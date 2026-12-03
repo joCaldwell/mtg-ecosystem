@@ -1364,9 +1364,12 @@ pub fn granted_triggered_supported(condition: Option<&Cond>, a: &crate::Triggere
 /// CR 603.7, 603.12: whether a program creates a delayed or reflexive
 /// trigger.
 pub fn granted_program_creates_trigger(program: &crate::SpellProgram) -> bool {
-    program.instructions.iter().any(|crate::Instruction::Kernel { node, .. }| {
-        node.any_node(&mut |node| matches!(node, Node::Delayed { .. } | Node::Reflexive { .. }))
-    })
+    program
+        .instructions
+        .iter()
+        .any(|crate::Instruction::Kernel { node, .. }| {
+            node.any_node(&mut |node| matches!(node, Node::Delayed { .. } | Node::Reflexive { .. }))
+        })
 }
 
 /// Whether a recipient filter reads tapped status.

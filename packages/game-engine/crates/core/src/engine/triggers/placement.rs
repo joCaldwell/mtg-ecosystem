@@ -497,7 +497,8 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     .checked_add(1)
                     .ok_or("stack ID resource limit")?;
                 let targeted = match trigger.ability {
-                    EffectiveTriggerAbility::Intrinsic { .. } => {
+                    EffectiveTriggerAbility::Intrinsic { .. }
+                    | EffectiveTriggerAbility::Granted { .. } => {
                         let ability = txn.effective_trigger(
                             trigger.source_id()?,
                             trigger.source_face,

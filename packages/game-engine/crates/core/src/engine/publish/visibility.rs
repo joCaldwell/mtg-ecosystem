@@ -710,13 +710,13 @@ fn visible_pending_trigger(
         })
         .transpose()?;
     let label = match trigger.ability {
-        EffectiveTriggerAbility::Rule { ability } => Some(ability.label()),
+        EffectiveTriggerAbility::Rule { ability } => Some(ability.label().into()),
         _ => trigger.source.and_then(|source| {
             txn.trigger_source_label(source, trigger.source_face, trigger.ability)
         }),
     };
     Ok(VisiblePendingTrigger {
-        label: label.map(str::to_owned),
+        label: label.map(std::borrow::Cow::into_owned),
         handle: txn
             .state
             .knowledge

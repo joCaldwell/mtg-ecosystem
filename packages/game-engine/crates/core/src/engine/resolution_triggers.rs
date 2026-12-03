@@ -935,7 +935,9 @@ impl RulesTxn {
 fn resolution_triggers_in_flight(txn: &RulesTxn) -> BTreeSet<StackId> {
     let creator = |ability| match ability {
         EffectiveTriggerAbility::Followup { creator } => Some(creator),
-        EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Rule { .. } => None,
+        EffectiveTriggerAbility::Intrinsic { .. }
+        | EffectiveTriggerAbility::Granted { .. }
+        | EffectiveTriggerAbility::Rule { .. } => None,
     };
     let rules = &txn.state.rules;
     rules

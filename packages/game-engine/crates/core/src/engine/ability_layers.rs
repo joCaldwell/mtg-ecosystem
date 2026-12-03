@@ -489,7 +489,12 @@ fn object_triggered_abilities(
 ) -> Result<Vec<(EffectiveTriggerAbility, &mtg_contracts::TriggeredAbility)>, String> {
     let mut abilities = vec![];
     if !txn.printed_abilities_lost(object)? {
-        for (index, ability) in txn.copiable_definition(object)?.triggered.iter().enumerate() {
+        for (index, ability) in txn
+            .copiable_definition(object)?
+            .triggered
+            .iter()
+            .enumerate()
+        {
             let index = u32::try_from(index).map_err(|_| "trigger ability index limit")?;
             abilities.push((EffectiveTriggerAbility::Intrinsic { index }, ability));
         }
