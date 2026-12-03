@@ -1153,10 +1153,9 @@ fn a_suspended_set_move_restores_when_its_set_would_now_differ() {
     assert_eq!(zone(5), Zone::Hand { owner: PlayerId(1) });
 }
 
-/// CR 608.2d, 800.4a: an optional life change for a player who has left
-/// the game, or of zero life, cannot be performed.
+/// CR 608.2d: an optional life change of zero life cannot be performed.
 #[test]
-fn an_optional_life_change_needs_a_live_player_and_an_amount() {
+fn an_optional_life_change_needs_a_nonzero_amount() {
     let cast = |amount| {
         let node = Node::Optional {
             chooser: controller(),
@@ -1164,16 +1163,9 @@ fn an_optional_life_change_needs_a_live_player_and_an_amount() {
         };
         super::formats_tests::cast_edict(edict_with_kernel(node, TargetDomain::OpponentPlayer))
     };
-    let player = PlayerId(1);
     let mut game = cast(1);
     let mut expected = game.state.rules.players[1].life.clone();
     assert_eq!(next_reason(&mut game), Reason::OptionalEffect);
-
-    let mut departed = game.fork();
-    departed.concede(player).unwrap();
-    assert_eq!(next_reason(&mut departed), Reason::Priority);
-    assert_eq!(departed.state.rules.players[1].life, expected);
-    departed.validate_state().unwrap();
 
     let request = game.next_test_decision();
     let accept = request
@@ -1349,11 +1341,18 @@ fn an_empty_hand_cannot_pay_a_resolution_discard_cost() {
 
 /// CR 608.2d, 800.4a: a pending optional choice is withdrawn when it
 /// becomes impossible while it waits. Player 1 concedes while the offer to
-/// gain them life is pending; only players 2 and 3 are then offered.
+/// gain them life is pending; the next offer concerns the other opponents.
 #[test]
 fn a_pending_optional_choice_is_withdrawn_once_it_is_impossible() {
+    let optional_gain = |player, amount| Node::Optional {
+        chooser: controller(),
+        node: Box::new(gain(player, Amount::fixed(amount))),
+    };
     let mut game = super::formats_tests::cast_edict(edict_with_kernel(
-        each_opponent_gains(1),
+        Node::Seq(vec![
+            optional_gain(PlayerExpr::target(0), 2),
+            optional_gain(PlayerExpr::opponents(Context::Spell), 1),
+        ]),
         TargetDomain::OpponentPlayer,
     ));
     let before: Vec<_> = game
@@ -1381,7 +1380,7 @@ fn a_pending_optional_choice_is_withdrawn_once_it_is_impossible() {
         game.respond(request.player, request.id, accept).unwrap();
         game.validate_state().unwrap();
     }
-    assert_eq!(offered, 2);
+    assert_eq!(offered, 1);
     assert_eq!(game.state.rules.players[1].life, before[1]);
     for seat in [2usize, 3] {
         let mut expected = before[seat].clone();
