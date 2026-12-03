@@ -13,7 +13,10 @@ use super::{ast, contains_path, rules_text};
 use crate::{
     compose::block_account::clauses,
     resolution::{BlockResolutionSpans, SpanSegment},
-    rules::each_other_player,
+    rules::{
+        card_result::{PlayerResultRead, player_result_read},
+        each_other_player,
+    },
 };
 use std::collections::BTreeMap;
 
@@ -224,6 +227,13 @@ fn explicit_recipient(who: &ast::PlayerRef, head: &[&str]) -> bool {
         DefendingPlayer(_) => &["defending", "player"],
         Controller(player) => return related_recipient(head, "controller", &player.of),
         Owner(player) => return related_recipient(head, "owner", &player.of),
+        // CR 608.2c, 609.3: this subject qualifies its printed group by
+        // inability. The account separately proves the producing action.
+        Filtered(filtered) if player_result_read(filtered) == Some(PlayerResultRead::Unable) => {
+            return head
+                .strip_suffix(&["who", "can't"])
+                .is_some_and(|group| explicit_recipient(&filtered.base, group));
+        }
         _ if each_other_player(who) => &["each", "other", "player"],
         _ => return false,
     };

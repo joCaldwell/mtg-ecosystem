@@ -2418,7 +2418,7 @@ mod tests {
         let sacrifice = Node::Do(Verb::Sacrifice {
             player: you.clone(),
             count: Some(kir::Amount::fixed(1)),
-            filter: kir::Pred(vec![]),
+            what: kir::SetExpr::battlefield(kir::Pred(vec![])),
             greatest_power: false,
         });
         assert!(!kir::optional_feasible(&sacrifice));

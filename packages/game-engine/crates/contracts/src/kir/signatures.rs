@@ -115,7 +115,9 @@ impl OperandClass {
             SetExpr::Matching { .. } => Some(Self::Measure),
             SetExpr::Pool { pool } => Self::reference(pool),
             SetExpr::Targets { .. } => Some(Self::Target),
-            SetExpr::Result { .. } | SetExpr::LiveResult { .. } => Some(Self::StepResult),
+            SetExpr::Result { .. } | SetExpr::LiveResult { .. } | SetExpr::Captured {} => {
+                Some(Self::StepResult)
+            }
             SetExpr::Revealed { .. } => Some(Self::Bound),
         }
     }
@@ -342,12 +344,13 @@ const SACRIFICE_SLOTS: &[OperandSlot] = &[
     },
     quantity(QuantityDomain::Positive),
     OperandSlot {
-        field: "filter",
+        field: "what",
         accepts: &[
             OperandClass::Source,
             OperandClass::Grantor,
             OperandClass::EventObject,
             OperandClass::Measure,
+            OperandClass::StepResult,
         ],
         quantity: None,
         absent: Absent::SkipMember,
@@ -621,7 +624,7 @@ pub enum Evaluated<'a> {
         player: &'a PlayerExpr,
         /// `None`: every qualifying permanent, without a choice.
         count: Option<&'a Amount>,
-        filter: &'a Pred,
+        what: &'a SetExpr,
         greatest_power: bool,
     },
     Tokens {
@@ -706,10 +709,10 @@ impl<'a> Evaluated<'a> {
     /// choice among the player's permanents.
     pub fn designated(&self) -> Option<&'a Ref> {
         match *self {
-            Self::Sacrifice { filter, .. } => match filter.0.as_slice() {
-                [Atom::Is { object }] => Some(object),
-                _ => None,
-            },
+            Self::Sacrifice {
+                what: SetExpr::One { object },
+                ..
+            } => Some(object),
             _ => None,
         }
     }
@@ -775,16 +778,15 @@ impl<'a> Evaluated<'a> {
                 }
                 out
             }
-            Self::Sacrifice { player, count, .. } => [
+            Self::Sacrifice {
+                player,
+                count,
+                what,
+                ..
+            } => [
                 Some((slot(0), OperandClass::player(player))),
                 count.map(|count| (slot(1), OperandClass::amount(count))),
-                Some((
-                    slot(2),
-                    match self.designated() {
-                        Some(object) => OperandClass::reference(object),
-                        None => Some(OperandClass::Measure),
-                    },
-                )),
+                Some((slot(2), OperandClass::set(what))),
             ]
             .into_iter()
             .flatten()
@@ -943,14 +945,14 @@ impl Verb {
             Self::Sacrifice {
                 player,
                 count,
-                filter,
+                what,
                 greatest_power,
             } => Some((
                 &SACRIFICE,
                 Evaluated::Sacrifice {
                     player,
                     count: count.as_ref(),
-                    filter,
+                    what,
                     greatest_power: *greatest_power,
                 },
             )),
@@ -982,6 +984,33 @@ impl Verb {
 pub fn step_producer(node: &Node) -> Option<(&'static VerbSignature, Option<u32>)> {
     let (verb, child) = step_producer_verb(node)?;
     Some((producer_signature(verb)?, child))
+}
+
+/// CR 609.3, 701.9, 701.21: these group actions settle a player
+/// projection even when nobody can act. An admitted destination redirect
+/// preserves the discard or sacrifice action (CR 614.6).
+pub fn group_movement_player(verb: &Verb) -> Option<&PlayerExpr> {
+    let (player, amount) = match verb {
+        Verb::Discard {
+            player,
+            amount,
+            random: false,
+        } => (player, amount),
+        Verb::Sacrifice {
+            player,
+            count,
+            what:
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    ..
+                },
+            greatest_power: false,
+        } => (player, count),
+        _ => return None,
+    };
+    (amount.as_ref().and_then(Amount::as_fixed) == Some(&Quantity::from(1))
+        && (*player == PlayerExpr::EachPlayer || player.is_opponents_of_you()))
+    .then_some(player)
 }
 
 /// CR 608.2e–f: the straight-line player bodies the executor can perform

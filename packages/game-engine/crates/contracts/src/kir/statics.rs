@@ -730,6 +730,7 @@ pub(super) fn condition_set(set: &SetExpr) -> bool {
         | SetExpr::Targets { .. }
         | SetExpr::Result { .. }
         | SetExpr::LiveResult { .. }
+        | SetExpr::Captured {}
         | SetExpr::Revealed { .. } => false,
     }
 }

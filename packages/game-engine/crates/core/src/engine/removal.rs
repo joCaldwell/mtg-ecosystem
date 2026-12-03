@@ -206,15 +206,6 @@ fn target_information_frame(txn: &mut RulesTxn) -> Option<&mut Resolving> {
         Frame::Resolve { frame } | Frame::ResolutionChoice { frame, .. } => Some(frame),
         Frame::SettleBatch { batch } => batch.completion.frame_mut(),
         Frame::CounterPlacement { transaction } => Some(&mut transaction.frame),
-        Frame::CommanderReturn { continuation, .. } => match continuation {
-            CommanderContinuation::BoardReturn { frame, .. } => Some(frame),
-            CommanderContinuation::StateBased { .. }
-            | CommanderContinuation::StateBasedBatch { .. } => None,
-
-            CommanderContinuation::Draw { .. } | CommanderContinuation::ResolutionDraw { .. } => {
-                None
-            }
-        },
         _ => None,
     }
 }

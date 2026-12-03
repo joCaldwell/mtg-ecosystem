@@ -144,43 +144,70 @@ impl<'a> Paths<'a> {
         &self,
         path: &str,
     ) -> Result<Option<(String, &'a ast::Effect)>, &'static str> {
-        const UNPROVED: &str = "amount:quantity:unproved";
+        self.prior_step(path, "amount:quantity:unproved", true)
+    }
+
+    /// A reported player group reads the immediately preceding mandatory
+    /// action in the same mode (CR 608.2c, 700.2).
+    pub(crate) fn prior_player_step(
+        &self,
+        path: &str,
+    ) -> Result<Option<(String, &'a ast::Effect)>, &'static str> {
+        self.prior_step(path, "player_result:unproved", false)
+    }
+
+    fn prior_step(
+        &self,
+        path: &str,
+        unproved: &'static str,
+        quantity: bool,
+    ) -> Result<Option<(String, &'a ast::Effect)>, &'static str> {
         let (mode, rest) = mode_split(path);
         let (sentence, rest) = rest
             .strip_prefix("/effects/")
             .and_then(split_index)
-            .ok_or(UNPROVED)?;
+            .ok_or(unproved)?;
         let (step, rest) = rest
             .strip_prefix("/steps/")
             .and_then(split_index)
-            .ok_or(UNPROVED)?;
-        if rest.starts_with("/steps/") || rest.starts_with("/effects/") {
-            return Err(UNPROVED);
+            .ok_or(unproved)?;
+        if rest.starts_with("/steps/")
+            || rest.starts_with("/effects/")
+            || (!quantity && (rest.contains("/steps/") || rest.contains("/effects/")))
+        {
+            return Err(unproved);
         }
         let own = format!("{mode}/effects/{sentence}");
+        if !quantity {
+            let own = self.sentence(&own).ok_or(unproved)?;
+            if own.condition.is_some() || own.otherwise.is_some() || own.after_conditional.is_some()
+            {
+                return Err(unproved);
+            }
+        }
         let previous = if step > 0 {
             format!("{own}/steps/{}", step - 1)
         } else if sentence == 0 {
             return Ok(None);
         } else {
-            let own = self.sentence(&own).ok_or(UNPROVED)?;
+            let own = self.sentence(&own).ok_or(unproved)?;
             if !own.condition.as_deref().is_none_or(|condition| {
                 crate::compose::control::decision_read(condition)
                     == Some((None, ast::PlayerFilterPrecedingAction::Performed))
             }) {
-                return Err(UNPROVED);
+                return Err(unproved);
             }
             let prior = format!("{mode}/effects/{}", sentence - 1);
-            let before = self.sentence(&prior).ok_or(UNPROVED)?;
+            let before = self.sentence(&prior).ok_or(unproved)?;
             if before.condition.is_some() || before.otherwise.is_some() {
-                return Err(UNPROVED);
+                return Err(unproved);
             }
             format!(
                 "{prior}/steps/{}",
-                before.steps.len().checked_sub(1).ok_or(UNPROVED)?
+                before.steps.len().checked_sub(1).ok_or(unproved)?
             )
         };
-        let effect = self.effect(&previous).ok_or(UNPROVED)?;
+        let effect = self.effect(&previous).ok_or(unproved)?;
         Ok(Some((previous, effect)))
     }
 

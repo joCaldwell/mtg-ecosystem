@@ -544,14 +544,6 @@ pub enum DelayedEvent {
     },
 }
 
-/// CR 400.3: a permanent going to a hand goes to its owner's hand.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum CapturedPermanentDestination {
-    Exile,
-    OwnersHand,
-}
-
 /// One game action. A verb acts on every member of its operands as one
 /// A replacement effect installed by a resolving instruction.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -717,7 +709,7 @@ pub enum Verb {
         player: PlayerExpr,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         count: Option<Amount>,
-        filter: Pred,
+        what: SetExpr,
         /// CR 608.2h: only the highest-power members of each chooser's
         /// controlled set are eligible, including every tied member.
         #[serde(default, skip_serializing_if = "is_false")]
@@ -767,10 +759,6 @@ pub enum Verb {
     InstallReplacement {
         rule: ReplacementRule,
         until: Until,
-    },
-    /// CR 603.7c: move the captured battlefield incarnation if it is still present.
-    MoveCapturedPermanent {
-        to: CapturedPermanentDestination,
     },
     /// CR 701.27.
     ChangeFace {

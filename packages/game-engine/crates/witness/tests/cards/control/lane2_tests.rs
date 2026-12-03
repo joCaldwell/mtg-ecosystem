@@ -283,12 +283,13 @@ fn lane2_distant_melody_binds_the_type_at_resolution() {
 }
 
 /// Kwain's "each player who drew a card this way gains 1 life" is a
-/// filtered player set the block account declines.
+/// read of actual drawers from an optional group draw, which the block
+/// account declines.
 #[test]
 fn lane2_kwain_rejects_its_unproved_filtered_players() {
     crate::account_rejects(
         frozen!("ce6a85b5-e249-4582-a6be-ce200da5fd53"),
-        "account:player:filtered",
+        "account:player_result:unsupported_producer",
     );
 }
 
@@ -299,7 +300,7 @@ fn lane2_kwain_rejects_its_unproved_filtered_players() {
 fn lane2_seeded_sim_policy_resolves_distant_melody() {
     crate::account_rejects(
         frozen!("ce6a85b5-e249-4582-a6be-ce200da5fd53"),
-        "account:player:filtered",
+        "account:player_result:unsupported_producer",
     );
     let catalog = catalog(&[frozen!("ac6c5852-71c7-4f19-8c87-ccb345052862")]);
     let mut game = Game::with_trace(
