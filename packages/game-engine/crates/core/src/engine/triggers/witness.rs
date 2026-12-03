@@ -115,12 +115,7 @@ fn collect_trigger_witness_staged(
                 TriggerEventWitness::Tapped { .. } | TriggerEventWitness::TurnedFaceUp { .. }
             ) || Some(o.id) == subject
         })
-    // CR 113.10, 603.10: an object without its abilities, read when
-    // the observers are, has no triggered ability to trigger.
     {
-        if observers.printed_abilities_lost(object.id)? {
-            continue;
-        }
         let you = object.controller;
         let attached_player = match object.attached_to {
             Some(AttachmentHost::Player { player }) => Some(player),
@@ -131,12 +126,9 @@ fn collect_trigger_witness_staged(
             Ref::AttachedTo => object.attached_to.and_then(AttachmentHost::object),
             _ => None,
         };
-        for (ability, definition) in observers
-            .copiable_definition(object.id)?
-            .triggered
-            .iter()
-            .enumerate()
-        {
+        // CR 113.10, 603.10: the abilities the object has when the
+        // observers read it, printed and granted.
+        for (ability, definition) in observers.object_triggered_abilities(object.id)? {
             for pattern in definition.condition.pattern().alternatives() {
                 let mut entry_witness = None;
                 if pattern.casts_source() != (object.zone == Zone::Stack) {
@@ -408,11 +400,20 @@ fn collect_trigger_witness_staged(
                 };
                 // "Triggers only once each turn": this incarnation's use, read
                 // from the live ledger so simultaneous occurrences see it.
-                let use_key = definition.condition.once_each_turn().then(|| TriggerUse {
-                    source: object.id,
-                    face: object.face(),
-                    ability: ability as u32,
-                });
+                // Use rows are keyed by printed index; a granted trigger
+                // with a limit is rejected before it is granted.
+                let use_key = definition
+                    .condition
+                    .once_each_turn()
+                    .then(|| match ability {
+                        EffectiveTriggerAbility::Intrinsic { index } => Ok(TriggerUse {
+                            source: object.id,
+                            face: object.face(),
+                            ability: index,
+                        }),
+                        _ => Err("trigger limit outside a printed ability"),
+                    })
+                    .transpose()?;
                 if matches
                     && use_key.is_none_or(|key| !txn.state.rules.trigger_uses.contains(&key))
                     // CR 102.1, 500.1: "during your turn".
@@ -542,9 +543,6 @@ fn collect_trigger_witness_staged(
                         });
                     }
                     let source_facts = observers.object_before(object.id)?;
-                    let ability = EffectiveTriggerAbility::Intrinsic {
-                        index: u32::try_from(ability).map_err(|_| "trigger ability index limit")?,
-                    };
                     let member_key = before.as_ref().and_then(|context| {
                         context
                             .member
@@ -638,10 +636,16 @@ fn collect_trigger_witness_staged(
                         binding.object_handles =
                             txn.capture_trigger_source_handles(facts.object)?;
                     }
+                    // CR 113.7a: the grantor as the observers read it.
+                    let grantor = ability
+                        .granted()
+                        .map(|grant| observers.object_before(grant.grantor))
+                        .transpose()?;
                     txn.enqueue_trigger(
                         ability,
                         source_facts.controller,
                         Some(source_facts),
+                        grantor,
                         death_controller,
                         match_condition,
                         (event.clone(), matched_witness, binding),

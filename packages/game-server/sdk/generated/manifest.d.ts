@@ -1529,12 +1529,243 @@ export type GrantedAbility =
   | {
       ability: ActivatedAbility;
       kind: "activated";
+    }
+  | {
+      ability: TriggeredAbility;
+      kind: "triggered";
     };
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "ManaActivationRestriction".
  */
 export type ManaActivationRestriction = "once_each_turn";
+/**
+ * CR 603.2: an ordinary triggered ability's event, and the intervening
+ * "if" it checks when the event occurs and again as it resolves (CR 603.4).
+ * [`kir::check_event`] admits the pattern and [`kir::check_cond`] at the
+ * trigger site the condition.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "TriggerCondition".
+ */
+export type TriggerCondition = {
+  event: {
+    intervening_if?: Cond | null;
+    /**
+     * CR 603.2: a condition of the triggering occurrence itself, read
+     * once as the event occurs: a turn ordinal, or a printed "while"
+     * ([`kir::check_trigger_gate`]). Never beside `intervening_if`.
+     */
+    match_if?: Cond | null;
+    /**
+     * "This ability triggers only once each turn": each incarnation of
+     * the source triggers this ability at most once per turn (CR 400.7).
+     */
+    once_each_turn?: boolean;
+    pattern: EventPattern;
+    /**
+     * "[Event] during your turn": the event occurs while the ability's
+     * controller is the active player (CR 102.1, 500.1).
+     */
+    your_turn?: boolean;
+  };
+};
+/**
+ * One event an ordinary triggered ability triggers on (CR 603.2).
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "EventPattern".
+ */
+export type EventPattern =
+  | {
+      counter: CounterKind;
+      event: "counter_threshold";
+      increasing: boolean;
+      object: Pred;
+      threshold: number;
+    }
+  | {
+      event: "enters";
+      object: Pred;
+    }
+  | {
+      event: "dies";
+      object: Pred;
+    }
+  | {
+      event: "becomes_tapped";
+      object: Pred;
+    }
+  | {
+      event: "turned_face_up";
+      object: Pred;
+    }
+  | {
+      attacker: Pred;
+      defender?: AttackDefenderTest | null;
+      event: "attacks";
+    }
+  | {
+      attackers: Pred;
+      cmp: Cmp;
+      count: number;
+      defender?: AttackDefenderTest | null;
+      event: "attack_declaration";
+      per_defender?: boolean;
+      player: PlayerExpr;
+    }
+  | {
+      attacker: Pred;
+      event: "attacks_alone";
+    }
+  | {
+      attacker: Pred;
+      event: "attacks_with_greater_power";
+    }
+  | {
+      attacker: Pred;
+      event: "attacks_unblocked";
+    }
+  | {
+      caster: PlayerExpr;
+      event: "cast";
+      spell: Pred;
+      /**
+       * CR 115.1, 601.2c: "a spell that targets a [filtered permanent]":
+       * some permanent the spell targets as it becomes cast matches.
+       */
+      target?: Pred;
+      /**
+       * CR 115.1, 601.2c: "a spell that targets this [permanent]": the
+       * source is among the permanents the spell targets as it becomes
+       * cast.
+       */
+      targets_source?: boolean;
+    }
+  | {
+      event: "mana_spent";
+      spell: Pred;
+    }
+  | {
+      by: PlayerExpr;
+      event: "becomes_target";
+      kind: TargetingKind;
+      object: Pred;
+    }
+  | {
+      event: "draws";
+      player: PlayerExpr;
+    }
+  | {
+      event: "gains_life";
+      player: PlayerExpr;
+    }
+  | {
+      event: "sacrifices";
+      object: Pred;
+      player: PlayerExpr;
+    }
+  | {
+      card?: Pred;
+      cycled?: boolean;
+      event: "discards";
+      player: PlayerExpr;
+    }
+  | {
+      event: "leaves_battlefield";
+      object: Pred;
+      /**
+       * "Leaves the battlefield without dying": not put into a graveyard
+       * from the battlefield (CR 700.4).
+       */
+      without_dying?: boolean;
+    }
+  | {
+      blocker: Pred;
+      event: "blocks";
+    }
+  | {
+      attacker: Pred;
+      event: "becomes_blocked";
+    }
+  | {
+      attacker: Pred;
+      blocker: Pred;
+      event: "blocking_pair";
+      subject: BlockingSubject;
+    }
+  | {
+      combat: boolean;
+      event: "is_dealt_damage";
+      object: Pred;
+    }
+  | {
+      active: PlayerExpr;
+      event: "step_begins";
+      step: BeginningStep;
+    }
+  | {
+      combat: boolean;
+      event: "deals_damage";
+      recipient?: PlayerExpr | null;
+      source: Pred;
+    }
+  | {
+      by: EventGroupBy;
+      event: "grouped";
+      pattern: EventPattern;
+    }
+  | {
+      event: "any_of";
+      first: EventPattern;
+      second: EventPattern;
+    };
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "AttackPlayerTest".
+ */
+export type AttackPlayerTest =
+  | {
+      test: "player";
+      who: PlayerExpr;
+    }
+  | {
+      test: "attached_player";
+    }
+  | {
+      test: "most_life";
+    };
+/**
+ * CR 115.1: the kind of stack object that announced a target.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "TargetingKind".
+ */
+export type TargetingKind = "spell" | "ability" | "spell_or_ability";
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "BlockingSubject".
+ */
+export type BlockingSubject = "attacker" | "blocker";
+/**
+ * Exact step predicates; delayed and conditional boundaries are excluded.
+ * CR 503-507, 511-513: the beginning of the upkeep, draw, beginning of
+ * combat, end of combat and end steps, and of the precombat and postcombat
+ * main phases. A turn has one combat phase, so its postcombat main phase is
+ * its second main phase (CR 505.1a).
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "BeginningStep".
+ */
+export type BeginningStep =
+  "precombat_main" | "upkeep" | "draw" | "end" | "beginning_of_combat" | "end_of_combat" | "postcombat_main";
+/**
+ * CR 603.2c, 700.1: which matching members make one occurrence.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "EventGroupBy".
+ */
+export type EventGroupBy = "event" | "recipient" | "source";
 /**
  * The card type a subtype correlates with (CR 205.3d, 205.3i).
  *
@@ -1799,233 +2030,6 @@ export type DelayedEvent =
       event: TriggerCondition;
       until: Until;
     };
-/**
- * CR 603.2: an ordinary triggered ability's event, and the intervening
- * "if" it checks when the event occurs and again as it resolves (CR 603.4).
- * [`kir::check_event`] admits the pattern and [`kir::check_cond`] at the
- * trigger site the condition.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "TriggerCondition".
- */
-export type TriggerCondition = {
-  event: {
-    intervening_if?: Cond | null;
-    /**
-     * CR 603.2: a condition of the triggering occurrence itself, read
-     * once as the event occurs: a turn ordinal, or a printed "while"
-     * ([`kir::check_trigger_gate`]). Never beside `intervening_if`.
-     */
-    match_if?: Cond | null;
-    /**
-     * "This ability triggers only once each turn": each incarnation of
-     * the source triggers this ability at most once per turn (CR 400.7).
-     */
-    once_each_turn?: boolean;
-    pattern: EventPattern;
-    /**
-     * "[Event] during your turn": the event occurs while the ability's
-     * controller is the active player (CR 102.1, 500.1).
-     */
-    your_turn?: boolean;
-  };
-};
-/**
- * One event an ordinary triggered ability triggers on (CR 603.2).
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "EventPattern".
- */
-export type EventPattern =
-  | {
-      counter: CounterKind;
-      event: "counter_threshold";
-      increasing: boolean;
-      object: Pred;
-      threshold: number;
-    }
-  | {
-      event: "enters";
-      object: Pred;
-    }
-  | {
-      event: "dies";
-      object: Pred;
-    }
-  | {
-      event: "becomes_tapped";
-      object: Pred;
-    }
-  | {
-      event: "turned_face_up";
-      object: Pred;
-    }
-  | {
-      attacker: Pred;
-      defender?: AttackDefenderTest | null;
-      event: "attacks";
-    }
-  | {
-      attackers: Pred;
-      cmp: Cmp;
-      count: number;
-      defender?: AttackDefenderTest | null;
-      event: "attack_declaration";
-      per_defender?: boolean;
-      player: PlayerExpr;
-    }
-  | {
-      attacker: Pred;
-      event: "attacks_alone";
-    }
-  | {
-      attacker: Pred;
-      event: "attacks_with_greater_power";
-    }
-  | {
-      attacker: Pred;
-      event: "attacks_unblocked";
-    }
-  | {
-      caster: PlayerExpr;
-      event: "cast";
-      spell: Pred;
-      /**
-       * CR 115.1, 601.2c: "a spell that targets a [filtered permanent]":
-       * some permanent the spell targets as it becomes cast matches.
-       */
-      target?: Pred;
-      /**
-       * CR 115.1, 601.2c: "a spell that targets this [permanent]": the
-       * source is among the permanents the spell targets as it becomes
-       * cast.
-       */
-      targets_source?: boolean;
-    }
-  | {
-      event: "mana_spent";
-      spell: Pred;
-    }
-  | {
-      by: PlayerExpr;
-      event: "becomes_target";
-      kind: TargetingKind;
-      object: Pred;
-    }
-  | {
-      event: "draws";
-      player: PlayerExpr;
-    }
-  | {
-      event: "gains_life";
-      player: PlayerExpr;
-    }
-  | {
-      event: "sacrifices";
-      object: Pred;
-      player: PlayerExpr;
-    }
-  | {
-      card?: Pred;
-      cycled?: boolean;
-      event: "discards";
-      player: PlayerExpr;
-    }
-  | {
-      event: "leaves_battlefield";
-      object: Pred;
-      /**
-       * "Leaves the battlefield without dying": not put into a graveyard
-       * from the battlefield (CR 700.4).
-       */
-      without_dying?: boolean;
-    }
-  | {
-      blocker: Pred;
-      event: "blocks";
-    }
-  | {
-      attacker: Pred;
-      event: "becomes_blocked";
-    }
-  | {
-      attacker: Pred;
-      blocker: Pred;
-      event: "blocking_pair";
-      subject: BlockingSubject;
-    }
-  | {
-      combat: boolean;
-      event: "is_dealt_damage";
-      object: Pred;
-    }
-  | {
-      active: PlayerExpr;
-      event: "step_begins";
-      step: BeginningStep;
-    }
-  | {
-      combat: boolean;
-      event: "deals_damage";
-      recipient?: PlayerExpr | null;
-      source: Pred;
-    }
-  | {
-      by: EventGroupBy;
-      event: "grouped";
-      pattern: EventPattern;
-    }
-  | {
-      event: "any_of";
-      first: EventPattern;
-      second: EventPattern;
-    };
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "AttackPlayerTest".
- */
-export type AttackPlayerTest =
-  | {
-      test: "player";
-      who: PlayerExpr;
-    }
-  | {
-      test: "attached_player";
-    }
-  | {
-      test: "most_life";
-    };
-/**
- * CR 115.1: the kind of stack object that announced a target.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "TargetingKind".
- */
-export type TargetingKind = "spell" | "ability" | "spell_or_ability";
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "BlockingSubject".
- */
-export type BlockingSubject = "attacker" | "blocker";
-/**
- * Exact step predicates; delayed and conditional boundaries are excluded.
- * CR 503-507, 511-513: the beginning of the upkeep, draw, beginning of
- * combat, end of combat and end steps, and of the precombat and postcombat
- * main phases. A turn has one combat phase, so its postcombat main phase is
- * its second main phase (CR 505.1a).
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "BeginningStep".
- */
-export type BeginningStep =
-  "precombat_main" | "upkeep" | "draw" | "end" | "beginning_of_combat" | "end_of_combat" | "postcombat_main";
-/**
- * CR 603.2c, 700.1: which matching members make one occurrence.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "EventGroupBy".
- */
-export type EventGroupBy = "event" | "recipient" | "source";
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "ReflexiveWhen".
@@ -3022,6 +3026,40 @@ export interface ManaAbility {
   spend_restriction?: ManaUnitRule | null;
 }
 /**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "TriggeredAbility".
+ */
+export interface TriggeredAbility {
+  /**
+   * CR 714.2d, 714.4: the printed chapter of this ability.
+   */
+  chapter?: number | null;
+  condition: TriggerCondition;
+  functioning_zone: FunctioningZone;
+  /**
+   * CR 603.3c, 700.2: a modal trigger's modes are chosen as it is put on
+   * the stack; `program` then carries timing only.
+   */
+  modal?: ModalSpell | null;
+  /**
+   * This mandatory stack program is placed by the rules, never cast or
+   * activated. Its existing Instant shape carries no timing permission.
+   */
+  program: SpellProgram;
+}
+/**
+ * CR 508.1b, 508.3a–e: the player or planeswalker that was actually
+ * attacked. The two branches are alternatives, each specific to its kind
+ * of destination. The planeswalker's controller is read at the event.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "AttackDefenderTest".
+ */
+export interface AttackDefenderTest {
+  planeswalker_controller?: PlayerExpr | null;
+  player?: AttackPlayerTest | null;
+}
+/**
  * CR 615.1, 615.7, 611.2a: a prevention effect a resolving spell or
  * ability creates. `to` names an announced recipient and `by` the damage
  * source; absent parts match every recipient or source. `Next` is the
@@ -3071,18 +3109,6 @@ export interface ManaRequirement {
   colored: Color[];
   generic: Amount;
   hybrid_mana?: ColorHybridSymbol[];
-}
-/**
- * CR 508.1b, 508.3a–e: the player or planeswalker that was actually
- * attacked. The two branches are alternatives, each specific to its kind
- * of destination. The planeswalker's controller is read at the event.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "AttackDefenderTest".
- */
-export interface AttackDefenderTest {
-  planeswalker_controller?: PlayerExpr | null;
-  player?: AttackPlayerTest | null;
 }
 /**
  * CR 702.33a/e: one source-bound optional fixed mana declaration. The
@@ -3333,28 +3359,6 @@ export interface DamageEvent {
 export interface DamageRecipients {
   permanents?: Scope | null;
   players?: PlayerExpr | null;
-}
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "TriggeredAbility".
- */
-export interface TriggeredAbility {
-  /**
-   * CR 714.2d, 714.4: the printed chapter of this ability.
-   */
-  chapter?: number | null;
-  condition: TriggerCondition;
-  functioning_zone: FunctioningZone;
-  /**
-   * CR 603.3c, 700.2: a modal trigger's modes are chosen as it is put on
-   * the stack; `program` then carries timing only.
-   */
-  modal?: ModalSpell | null;
-  /**
-   * This mandatory stack program is placed by the rules, never cast or
-   * activated. Its existing Instant shape carries no timing permission.
-   */
-  program: SpellProgram;
 }
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema

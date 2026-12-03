@@ -231,6 +231,14 @@ fn program_for<'a>(
                     .ok_or_else(|| "missing triggered program".to_string())?;
                 selected(&ability.program, ability.modal.as_ref(), stack.mode_mask)
             }
+            // CR 113.7a: read from the grantor face the identity names.
+            EffectiveTriggerAbility::Granted { grant, face } => {
+                let ability = ability_layers::granted_triggered(
+                    txn.face_definition(grant.grantor.card, face)?,
+                    grant,
+                )?;
+                selected(&ability.program, ability.modal.as_ref(), stack.mode_mask)
+            }
             EffectiveTriggerAbility::Rule { ability } => Ok(ability.program()),
         },
         StackKind::Activated { .. } => {

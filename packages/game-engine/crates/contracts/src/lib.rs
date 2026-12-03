@@ -2079,6 +2079,24 @@ impl Definition {
             })
     }
 
+    /// CR 113.10a: the triggered abilities this face's statics grant in
+    /// quotes, in static and change order.
+    pub fn granted_triggered(&self) -> impl Iterator<Item = &TriggeredAbility> {
+        self.static_abilities
+            .iter()
+            .filter_map(|s| match &s.effect {
+                kir::StaticEffect::Continuous { changes, .. } => Some(changes),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|change| match change {
+                kir::Change::GrantAbility {
+                    ability: kir::GrantedAbility::Triggered(a),
+                } => Some(a),
+                _ => None,
+            })
+    }
+
     pub fn requirements(&self) -> BTreeSet<Capability> {
         let mut set = BTreeSet::from([Capability::NormalLayoutV1, Capability::ComposedAbilityV1]);
         if self.characteristics.is_attachment() {
@@ -2280,6 +2298,13 @@ impl Definition {
         }
         for ability in self.granted_activated() {
             set.insert(Capability::ActivatedAbilityV1);
+            for program in ability.programs() {
+                add_program_requirements(&mut set, program);
+            }
+        }
+        for ability in self.granted_triggered() {
+            set.insert(Capability::TriggeredAbilityV1);
+            set.extend(trigger_capabilities(ability));
             for program in ability.programs() {
                 add_program_requirements(&mut set, program);
             }

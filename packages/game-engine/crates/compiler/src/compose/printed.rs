@@ -297,6 +297,9 @@ fn own_turn_cast_limit(ability: &ast::Ability) -> bool {
 
 struct Carriers {
     clauses: Vec<(String, PrintedClause)>,
+    /// CR 113.10a: the outermost quoted abilities. Each is printed between
+    /// its own quotation marks, so a field outside one never counts it.
+    quoted: Vec<String>,
     unbounded: BTreeSet<String>,
     /// Untargeted counts with no maximum.
     unbounded_choices: BTreeSet<String>,
@@ -352,26 +355,46 @@ impl Carriers {
                 _ => {}
             }
         }
+        let mut quoted: Vec<String> = Vec::new();
+        for (path, node) in paths.nodes() {
+            if matches!(node, ast::AbilityNode::Ability(_))
+                && !path.is_empty()
+                && !quoted.iter().any(|outer| contains_path(outer, path))
+            {
+                quoted.push(path.to_owned());
+            }
+        }
         Self {
             clauses,
+            quoted,
             unbounded,
             unbounded_choices,
         }
+    }
+
+    /// Whether `path` is printed in `field`'s text: inside it, and not
+    /// inside a quoted ability that `field` lies outside.
+    fn counts(&self, field: &str, path: &str) -> bool {
+        contains_path(field, path)
+            && !self
+                .quoted
+                .iter()
+                .any(|quote| contains_path(quote, path) && !contains_path(quote, field))
     }
 
     fn add(&self, field: &str, separate_rider: Option<&str>, found: &mut Counts) {
         found.unbounded_targets += self
             .unbounded
             .iter()
-            .filter(|p| contains_path(field, p))
+            .filter(|p| self.counts(field, p))
             .count();
         found.unbounded_choices += self
             .unbounded_choices
             .iter()
-            .filter(|p| contains_path(field, p))
+            .filter(|p| self.counts(field, p))
             .count();
         for (path, clause) in &self.clauses {
-            if !contains_path(field, path) || separate_rider == Some(path) {
+            if !self.counts(field, path) || separate_rider == Some(path) {
                 continue;
             }
             match clause {
@@ -394,6 +417,55 @@ impl Carriers {
             }
         }
     }
+}
+
+/// CR 113.10a: a quoted ability prints exactly the choices, limits and
+/// conditions its subtree carries, in its own text between its quotation
+/// marks, plus the "while" of its own trigger event's certified spans.
+fn quotes_printed(
+    line: &str,
+    paths: &AbilityPaths<'_>,
+    carriers: &Carriers,
+    segments: &[(Vec<String>, usize, usize)],
+    starts: &BTreeMap<String, Option<usize>>,
+) -> Result<(), Failure> {
+    for quote in &carriers.quoted {
+        let mut found = Counts::default();
+        carriers.add(quote, None, &mut found);
+        let Some(text) = starts
+            .get(quote)
+            .copied()
+            .flatten()
+            .and_then(|start| line.get(start..))
+            .map(|rest| rest.strip_prefix('"').unwrap_or(rest))
+            .and_then(|rest| rest.find('"').map(|end| &rest[..end]))
+        else {
+            // An unlocated quote may carry nothing to print.
+            if found == Counts::default() {
+                continue;
+            }
+            return Err(disagrees());
+        };
+        let statics = matches!(paths.ability(quote), Some(ast::Ability::Static(_)));
+        let mut expected = printed(&rules_text(text), statics);
+        let trigger = format!("{quote}/trigger");
+        let mut seen = Vec::new();
+        for (fields, start, end) in segments {
+            if fields.iter().any(|field| contains_path(&trigger, field))
+                && !seen.contains(&(start, end))
+            {
+                seen.push((start, end));
+                let piece = line
+                    .get(*start..*end)
+                    .ok_or_else(|| invalid("resolution.spans", "segment outside the block"))?;
+                expected.condition += event_whiles(&rules_text(piece));
+            }
+        }
+        if expected != found {
+            return Err(disagrees());
+        }
+    }
+    Ok(())
 }
 
 /// CR 118.12: an "if [player] does / doesn't / can't" sentence prints the
@@ -452,10 +524,12 @@ pub(super) fn choices_printed(
     line: &str,
     ability: &ast::Ability,
     segments: &[(Vec<String>, usize, usize)],
+    starts: &BTreeMap<String, Option<usize>>,
 ) -> Result<(), Failure> {
     let statics = matches!(ability, ast::Ability::Static(_));
     let paths = AbilityPaths::new(ability);
     let carriers = Carriers::new(ability, &paths);
+    quotes_printed(line, &paths, &carriers, segments, starts)?;
     let mut found = Counts::default();
     carriers.add("", None, &mut found);
     let text = rules_text(line);
@@ -697,12 +771,12 @@ mod tests {
         let during =
             "During your turn, if a source would deal damage to you, prevent 1 of that damage.";
         let dropped = "During your turn, prevent 1 of the damage a source would deal to you.";
-        assert!(choices_printed(plain, &unguarded, &whole(plain)).is_ok());
-        assert!(choices_printed(during, &guarded, &whole(during)).is_ok());
+        assert!(choices_printed(plain, &unguarded, &whole(plain), &BTreeMap::new()).is_ok());
+        assert!(choices_printed(during, &guarded, &whole(during), &BTreeMap::new()).is_ok());
         // The turn condition is printed but missing from the AST.
-        assert!(choices_printed(during, &unguarded, &whole(during)).is_err());
+        assert!(choices_printed(during, &unguarded, &whole(during), &BTreeMap::new()).is_err());
         // No "if ... would" clause carries the per-event scope.
-        assert!(choices_printed(dropped, &unguarded, &whole(dropped)).is_err());
+        assert!(choices_printed(dropped, &unguarded, &whole(dropped), &BTreeMap::new()).is_err());
     }
 
     #[test]
@@ -722,7 +796,10 @@ mod tests {
         ] {
             let line = format!("{prefix}{end}");
             let spans = [(vec![String::new()], 0, line.len())];
-            assert_eq!(choices_printed(&line, &ability, &spans).is_ok(), valid);
+            assert_eq!(
+                choices_printed(&line, &ability, &spans, &BTreeMap::new()).is_ok(),
+                valid
+            );
         }
     }
 
@@ -779,9 +856,15 @@ mod tests {
         let line = "Flying if you control an artifact";
         let ability = ability(json!({"kind": "keywords", "keywords": [{"keyword": "flying"}]}));
         let segments = [(vec!["/keywords".to_owned()], 0, line.len())];
-        assert!(choices_printed(line, &ability, &segments).is_err());
+        assert!(choices_printed(line, &ability, &segments, &BTreeMap::new()).is_err());
         assert!(
-            choices_printed("Flying", &ability, &[(vec!["/keywords".to_owned()], 0, 6)]).is_ok()
+            choices_printed(
+                "Flying",
+                &ability,
+                &[(vec!["/keywords".to_owned()], 0, 6)],
+                &BTreeMap::new()
+            )
+            .is_ok()
         );
     }
 
@@ -802,7 +885,7 @@ mod tests {
             "condition": {"condition": "your-turn"}, "effects": [{"steps": []}]});
         let block = ability(source.clone());
         assert!(intervening_if(line, &block, &segments).is_ok());
-        assert!(choices_printed(line, &block, &segments).is_ok());
+        assert!(choices_printed(line, &block, &segments, &BTreeMap::new()).is_ok());
         source.as_object_mut().unwrap().remove("condition");
         assert!(intervening_if(line, &ability(source), &segments).is_err());
     }
@@ -851,9 +934,9 @@ mod tests {
             effects[at]["conditionKind"] = json!("if");
             ability(json!({"kind": "spell", "effects": effects}))
         };
-        assert!(choices_printed(line, &block(1), &segments).is_ok());
+        assert!(choices_printed(line, &block(1), &segments, &BTreeMap::new()).is_ok());
         // The same block totals, but the condition moved to the sentence
         // that does not print it.
-        assert!(choices_printed(line, &block(0), &segments).is_err());
+        assert!(choices_printed(line, &block(0), &segments, &BTreeMap::new()).is_err());
     }
 }

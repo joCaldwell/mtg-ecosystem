@@ -223,13 +223,17 @@ export function usePlaytest(deckId: number) {
         }
       }
     });
-  /** Resolves to the table the action produced, or null if it failed. */
-  const act = async (action: PlaytestAction) => {
+  /** Resolves to the table the action produced, or null if it failed or the
+   * builder found nothing to do. A builder runs when the action's turn in the
+   * queue comes, against the latest table. */
+  const act = async (action: PlaytestAction | ((latest: PlaytestView) => PlaytestAction | null)) => {
     let applied: PlaytestView | null = null;
     const ok = await enqueue(async () => {
-      const s = current.current?.session;
-      if (!s) return;
-      applied = (await api.playtestAction(deckId, s.id, s.version, action)).playtest;
+      const latest = current.current, s = latest?.session;
+      if (!latest || !s) return;
+      const resolved = typeof action === "function" ? action(latest) : action;
+      if (!resolved) return;
+      applied = (await api.playtestAction(deckId, s.id, s.version, resolved)).playtest;
       apply(applied);
       const next = {
         ...uiRef.current,

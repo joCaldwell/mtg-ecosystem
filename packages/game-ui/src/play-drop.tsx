@@ -1,0 +1,61 @@
+import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { carriesPlay, readDrag, usePlay } from './play-context.ts';
+import type { PlayPlace } from './play-model.ts';
+import styles from './play-drop.module.css';
+
+/** A drop target. During a drag every target the host accepts shows an
+ * outline and the one under the pointer fills; ordered targets (lanes, the
+ * hand) open a gap with a caret where the cards will land: render `gap`
+ * before the slot whose first handle is `before`, or last when it is null.
+ * Card slots are ordered targets' direct children. */
+export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean) {
+  const { adapter, dragging, over, setOver } = usePlay();
+  const key = `${place.zone}\u0000${place.lane ?? ''}`;
+  const ref = useRef<HTMLDivElement>(null);
+  const [caret, setCaret] = useState<{ before: string | null } | null>(null);
+  useEffect(() => { if (!dragging) setCaret(null); }, [dragging]);
+  const allowed = (ids: readonly string[]) => adapter.canDrop?.(ids, { ...place, before: null }) ?? true;
+  const eligible = dragging !== null && allowed(dragging);
+  function locate(e: DragEvent<HTMLElement>) {
+    for (const slot of ref.current!.querySelectorAll<HTMLElement>(':scope > [data-play-slot]')) {
+      const box = slot.getBoundingClientRect();
+      if (e.clientX < box.left + box.width / 2) return { before: slot.dataset.playFirst ?? null };
+    }
+    return { before: null };
+  }
+  const handlers = {
+    onDragOver(e: DragEvent<HTMLElement>) {
+      if (!carriesPlay(e.dataTransfer) || (dragging && !allowed(dragging))) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = 'move';
+      if (over !== key) setOver(key);
+      if (!ordered) return;
+      const next = locate(e);
+      setCaret((prev) => prev && prev.before === next.before ? prev : next);
+    },
+    onDragLeave(e: DragEvent<HTMLElement>) {
+      if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+      setCaret(null);
+      if (over === key) setOver(null);
+    },
+    onDrop(e: DragEvent<HTMLElement>) {
+      const at = caret;
+      setCaret(null);
+      setOver(null);
+      const ids = readDrag(e.dataTransfer);
+      if (!ids.length || !allowed(ids)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      adapter.move(ids, { ...place, before: ordered ? at?.before ?? null : null });
+    },
+  };
+  const target = eligible && over === key;
+  const before = target && caret && ordered ? caret.before : undefined;
+  return {
+    ref, handlers, before,
+    gap: <span className={styles.gap} aria-hidden="true" />,
+    /** Spread on the target element. */
+    state: { 'data-eligible': eligible || undefined, 'data-target': target || undefined },
+  };
+}
