@@ -132,6 +132,7 @@ impl RulesTxn {
         announced_target_legality(self, entry)
     }
 
+    #[cfg(feature = "testkit")]
     #[inline]
     pub(crate) fn controlled_creatures(&self, player: PlayerId) -> Result<Vec<ObjectId>, String> {
         controlled_creatures(self, player)
@@ -425,6 +426,7 @@ fn announced_target_legality(txn: &RulesTxn, entry: &StackInstance) -> Result<Ve
             .collect()
     }
 }
+#[cfg(feature = "testkit")]
 fn controlled_creatures(txn: &RulesTxn, player: PlayerId) -> Result<Vec<ObjectId>, String> {
     txn.state
         .rules

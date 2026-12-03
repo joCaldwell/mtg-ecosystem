@@ -151,7 +151,7 @@ pub use triggers::EffectiveTriggerAbility;
 mod resolution_triggers;
 pub mod triggers;
 pub use triggers::{
-    CastOccurrence, CastOccurrenceId, TriggerEventWitness, TriggerId, TriggerOccurrenceId,
+    CastOccurrence, CastOccurrenceId, PaidResolutionCost, TriggerEventWitness, TriggerId, TriggerOccurrenceId,
 };
 pub use triggers::{PendingTrigger, TriggerPlacement};
 pub mod history;

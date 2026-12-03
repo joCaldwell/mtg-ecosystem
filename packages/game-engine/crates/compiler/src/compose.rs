@@ -88,11 +88,10 @@ fn check_block_fields(fields: &[(&str, bool)]) -> Result<(), Failure> {
     }
 }
 
-/// A trigger executes its printed effects or creates an independent
-/// reflexive ability after a shared payment.
+/// A trigger executes its printed effects, or exiles its object and creates
+/// an independent reflexive ability from that move.
 enum TriggerBody<'a> {
     Effects(&'a [ast::Sentence]),
-    Reflexive(ManaCost, &'a ast::Sentence),
     ReflexiveAfterOptionalMove(&'a ast::Sentence),
     ReturnFromLinkedExile,
 }
@@ -515,16 +514,6 @@ fn trigger_event(
                 node: kir::Node::Do(kir::Verb::ReturnFromLinkedExile),
                 source_block: source_block(block)?,
             });
-        }
-        TriggerBody::Reflexive(payment, sentence) => {
-            program
-                .instructions
-                .push(resolution_triggers::lower_reflexive(
-                    payment,
-                    sentence,
-                    &condition,
-                    source_block(block)?,
-                )?);
         }
         TriggerBody::ReflexiveAfterOptionalMove(sentence) => {
             program
@@ -1911,7 +1900,7 @@ fn compose_face(
                             &vars,
                         )?
                     } else if let Some(body) =
-                        resolution_triggers::reflexive(effects, &site, &result.lines[block].text)?
+                        resolution_triggers::reflexive_after_exile(effects, &site, &result.lines[block].text)?
                     {
                         trigger(
                             &card,

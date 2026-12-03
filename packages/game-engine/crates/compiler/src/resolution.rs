@@ -399,9 +399,19 @@ impl Resolution {
             let block = blocks.get(index).ok_or_else(|| {
                 unsupported("resolution", "resolution does not cover the AST blocks")
             })?;
+            // CR 603.7d-e, 603.12: a reflexive ability has its creator's
+            // source, so a source row scoped to one names this source.
+            let printed = serde_json::to_value(&*ability)
+                .map_err(|_| unsupported("resolution", "ability does not serialize"))?;
+            let reflexive = |scope: &str| {
+                printed
+                    .pointer(scope)
+                    .is_some_and(|step| step["effect"] == "create-reflexive-trigger")
+            };
             ability.rewrite_self_references(|path, carrier| {
                 let source = block.refs.iter().any(|entry| {
-                    matches!(entry, RefEntry::Ref(r) if r.path == path && r.scope.is_none()
+                    matches!(entry, RefEntry::Ref(r) if r.path == path
+                        && r.scope.as_deref().is_none_or(reflexive)
                         && matches!(&*r.r#ref, ResolvedRef::Source(_)))
                 });
                 if !source {

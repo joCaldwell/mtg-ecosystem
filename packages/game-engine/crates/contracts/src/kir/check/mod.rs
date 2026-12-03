@@ -351,6 +351,25 @@ fn resolution_trigger_body(program: &SpellProgram) -> Result<&Node, KirError> {
     let [Instruction::Kernel { node, .. }] = program.instructions.as_slice() else {
         return unaudited("resolution trigger instruction count");
     };
+    resolution_trigger_shell(program)?;
+    Ok(node)
+}
+
+/// CR 603.12: a paid reflexive trigger is its own ability, whose
+/// instructions each pass the ordinary audit.
+fn resolution_trigger_instructions(program: &SpellProgram) -> Result<Vec<&Node>, KirError> {
+    if program.instructions.is_empty() {
+        return unaudited("resolution trigger instruction count");
+    }
+    resolution_trigger_shell(program)?;
+    Ok(program
+        .instructions
+        .iter()
+        .map(|Instruction::Kernel { node, .. }| node)
+        .collect())
+}
+
+fn resolution_trigger_shell(program: &SpellProgram) -> Result<(), KirError> {
     if program.resolution != SpellResolution::Instructions
         || program.timing != SpellTiming::Instant
         || program.functioning_zone != FunctioningZone::Stack
@@ -360,7 +379,7 @@ fn resolution_trigger_body(program: &SpellProgram) -> Result<&Node, KirError> {
     {
         return unaudited("resolution trigger program shell");
     }
-    Ok(node)
+    Ok(())
 }
 
 struct Walk<'a, 'e> {
@@ -1747,13 +1766,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                 let result = nodes.iter().enumerate().try_for_each(|(index, node)| {
                     let final_followup = !in_control
                         && index + 1 == nodes.len()
-                        && matches!(
+                        && (matches!(
                             node,
                             Node::Reflexive {
                                 when: ReflexiveWhen::Moved { .. },
                                 ..
                             }
-                        );
+                        ) || matches!(node, Node::IfPays { .. })
+                            && node.reflexive_payment().is_some());
                     // CR 111.1, 608.2c: a direct sequence's first member
                     // may be its one fixed token recipe, the instruction's
                     // durable token provenance; later members act on the
@@ -2182,6 +2202,46 @@ impl<'a, 'e> Walk<'a, 'e> {
                 ..
             } => {
                 self.control_player(payer, true)?;
+                // CR 603.12: "When you do" after this payment is its
+                // reflexive trigger, created by the decision to pay.
+                let reflexive = match node {
+                    Node::IfPays {
+                        node: child,
+                        required,
+                        ..
+                    } if node.reflexive_payment().is_some() => {
+                        if in_control {
+                            return unaudited("reflexive trigger control scope");
+                        }
+                        // CR 603.7d: a spell's reflexive trigger has the
+                        // spell as its source; core does not yet prove one.
+                        if !matches!(self.env.context, Context::Triggered | Context::Activated) {
+                            return unaudited("reflexive:spell_source");
+                        }
+                        if *required || !payer.is_you() {
+                            return unaudited("reflexive trigger payer");
+                        }
+                        // CR 118.3a: a payment of nothing is no event.
+                        let nonzero = match payment {
+                            ResolutionCost::Mana { cost } => {
+                                cost.hybrid_mana.is_empty()
+                                    && cost.generic.as_fixed().is_some_and(|generic| {
+                                        !cost.colored.is_empty() || *generic > Quantity::zero()
+                                    })
+                            }
+                            ResolutionCost::PayLife { amount } => amount
+                                .as_fixed()
+                                .is_some_and(|amount| *amount > Quantity::zero()),
+                            ResolutionCost::Object { .. } => true,
+                            _ => false,
+                        };
+                        if !nonzero {
+                            return unaudited("reflexive trigger payment");
+                        }
+                        Some(child.as_ref())
+                    }
+                    _ => None,
+                };
                 if matches!(node, Node::IfPays { required: true, .. })
                     && !matches!(
                         payment,
@@ -2223,14 +2283,18 @@ impl<'a, 'e> Walk<'a, 'e> {
                                 filter,
                                 count: 1,
                                 minimum_power: None,
-                                another: false,
+                                another,
                             }),
                     } => match action {
-                        // CR 701.21a: the payer sacrifices a creature they
-                        // control; core offers only those.
-                        ChosenCostAction::Sacrifice if *filter == Pred::creatures() => {
+                        // CR 701.21a: the payer sacrifices a permanent they
+                        // control of any type the cost names, "another"
+                        // excluding the source, as an activation cost does.
+                        ChosenCostAction::Sacrifice
+                            if cost_characteristic_predicate(filter, true) =>
+                        {
                             self.decider(payer)?
                         }
+                        _ if *another => return unaudited("unsupported resolution object payment"),
                         // A hidden hand's eligible cards are offered privately
                         // only to "you" (CR 402.3).
                         ChosenCostAction::Discard
@@ -2245,7 +2309,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                     },
                     _ => return unaudited("unsupported resolution payment"),
                 }
-                self.control_body(body, true)
+                match reflexive {
+                    Some(Node::Reflexive { program, .. }) if !self.scan => {
+                        let children = resolution_trigger_instructions(program)?;
+                        self.resolution_trigger_children(program, &children, false)?;
+                        self.resolution_trigger();
+                        Ok(())
+                    }
+                    _ => self.control_body(body, true),
+                }
             }
             Node::Delayed {
                 event,
@@ -2338,14 +2410,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                     return unaudited("reflexive trigger control scope");
                 }
                 match when {
-                    ReflexiveWhen::PaidMana { payment }
-                        if payment.generic.is_negative()
-                            || payment.generic.to_u32().is_none_or(|n| n > 32)
-                            || payment.colored.len() > 32
-                            || (payment.generic == Quantity::zero()
-                                && payment.colored.is_empty()) =>
-                    {
-                        return unaudited("reflexive trigger payment");
+                    // Admitted only as its payment's body (`IfPays`).
+                    ReflexiveWhen::Paid => {
+                        return unaudited("reflexive trigger outside its payment");
                     }
                     ReflexiveWhen::Moved { step, to } => {
                         self.set(&SetExpr::LiveResult {
@@ -2362,7 +2429,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                             return unaudited("reflexive movement requires one moved object");
                         }
                     }
-                    _ => {}
                 }
                 let child = resolution_trigger_body(program)?;
                 self.resolution_trigger_child(program, child, false)?;
@@ -2385,30 +2451,35 @@ impl<'a, 'e> Walk<'a, 'e> {
         child: &Node,
         capture: bool,
     ) -> Result<(), KirError> {
+        self.resolution_trigger_children(program, &[child], capture)
+    }
+
+    fn resolution_trigger_children(
+        &mut self,
+        program: &SpellProgram,
+        children: &[&Node],
+        capture: bool,
+    ) -> Result<(), KirError> {
         super::tiers::validate_resolution_targets(program).map_err(KirError::Unaudited)?;
-        let admitted = check_with_capture(
-            child,
-            &Env {
-                granted: false,
-                context: Context::Triggered,
-                source_zone: self.env.source_zone,
-                targets: &program.targets,
-                event: None,
-                announced_x: false,
-                single_cost_object: false,
-            },
-            capture,
-        )?;
-        if admitted
-            .target_slots
-            .iter()
-            .copied()
-            .ne(0..program.targets.len() as u32)
-        {
+        let env = Env {
+            granted: false,
+            context: Context::Triggered,
+            source_zone: self.env.source_zone,
+            targets: &program.targets,
+            event: None,
+            announced_x: false,
+            single_cost_object: false,
+        };
+        let mut used = BTreeSet::new();
+        for child in children {
+            let admitted = check_with_capture(child, &env, capture)?;
+            used.extend(admitted.target_slots);
+            self.out.tiers = self.out.tiers.meet(admitted.tiers);
+            self.out.capabilities.extend(admitted.capabilities);
+        }
+        if used.into_iter().ne(0..program.targets.len() as u32) {
             return unaudited("resolution trigger target use");
         }
-        self.out.tiers = self.out.tiers.meet(admitted.tiers);
-        self.out.capabilities.extend(admitted.capabilities);
         Ok(())
     }
 

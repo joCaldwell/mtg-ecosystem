@@ -286,10 +286,10 @@ impl RulesTxn {
     #[inline]
     pub(super) fn collect_reflexive_payment(
         &mut self,
-        cost: &ManaCost,
+        payment: &mtg_contracts::kir::ResolutionCost,
         batch: &CommittedBatch,
     ) -> Result<(), String> {
-        collect_reflexive_payment(self, cost, batch)
+        collect_reflexive_payment(self, payment, batch)
     }
 
     /// CR 603.12: an actual move allows its independent trigger to fire.
@@ -633,9 +633,12 @@ fn execute_delayed_trigger(
     }
     txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
 }
+/// CR 603.12: the controller's payment `batch` of `payment` creates the
+/// final reflexive trigger, whatever replacement changed the paid action's
+/// result (CR 118.12).
 fn collect_reflexive_payment(
     txn: &mut RulesTxn,
-    cost: &ManaCost,
+    payment: &mtg_contracts::kir::ResolutionCost,
     batch: &CommittedBatch,
 ) -> Result<(), String> {
     let frame = txn.kernel_root()?.clone();
@@ -643,15 +646,13 @@ fn collect_reflexive_payment(
     let [occurrence] = batch.occurrences.as_slice() else {
         return Err("reflexive payment must have one occurrence".into());
     };
-    if !matches!(&occurrence.actual, EventFacts { player: Some(player), mana: Some(ManaChange { cost: Some(actual), .. }), .. }
-            if *player == controller && actual == cost)
-    {
-        return Err("reflexive trigger requires actual payment".into());
-    }
+    let paid = PaidResolutionCost::of(controller, occurrence)
+        .filter(|paid| paid.pays(payment))
+        .ok_or("reflexive trigger requires actual payment")?;
     txn.register_resolution_trigger(&frame, None)?;
     let witness = TriggerEventWitness::ResolutionPaid {
         player: controller,
-        cost: cost.clone(),
+        payment: paid,
     };
     let binding = txn.followup_event_binding(&witness)?;
     txn.fire_resolution_trigger(
@@ -1177,14 +1178,18 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 }
             }
             Node::Reflexive {
-                when: mtg_contracts::kir::ReflexiveWhen::PaidMana { payment },
+                when: mtg_contracts::kir::ReflexiveWhen::Paid,
                 ..
             } => {
+                let (_, payment, _) = txn
+                    .resolution_trigger_root(row)?
+                    .reflexive_payment()
+                    .ok_or("reflexive trigger without its payment")?;
                 if row.capture.is_some()
                     || !matches!(&row.firing,
-                        Some(Firing { occurrence: TriggerOccurrenceId::Batch(event), witness: TriggerEventWitness::ResolutionPaid { player, cost }, .. })
+                        Some(Firing { occurrence: TriggerOccurrenceId::Batch(event), witness: TriggerEventWitness::ResolutionPaid { player, payment: paid }, .. })
                         if event.path.is_empty() && event.batch.checked_add(1) == Some(row.first_batch)
-                            && *player == row.controller && cost == payment)
+                            && *player == row.controller && paid.pays(payment))
                 {
                     return Err("reflexive trigger payment evidence invariant".into());
                 }
