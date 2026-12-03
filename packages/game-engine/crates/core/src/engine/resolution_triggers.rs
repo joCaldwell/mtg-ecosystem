@@ -336,21 +336,12 @@ impl RulesTxn {
         resolution_capture(self, frame)
     }
 
-    /// CR 400.7, 712.18, 702.26b: changing zones makes a new object.
-    /// Transforming keeps the incarnation. Act on the current face if present.
+    #[inline]
     pub(super) fn resolution_capture_members(
         &self,
         frame: &Resolving,
     ) -> Result<Vec<ObjectId>, String> {
-        Ok(self
-            .resolution_capture(frame)?
-            .iter()
-            .filter_map(|member| {
-                let current = self.state.rules.objects.get(&member.card)?;
-                (current.id.incarnation == member.incarnation && current.present_on_battlefield())
-                    .then_some(current.id)
-            })
-            .collect())
+        resolution_capture_members(self, frame)
     }
 }
 
@@ -823,6 +814,19 @@ fn resolution_capture<'a>(txn: &'a RulesTxn, frame: &Resolving) -> Result<&'a [O
         Capture::Moved { actual, .. } => std::slice::from_ref(&actual.successor),
         Capture::Created { created } => created.as_slice(),
     })
+}
+
+/// CR 400.7, 712.18, 702.26b: changing zones makes a new object.
+/// Transforming keeps the incarnation. Act on the current face if present.
+fn resolution_capture_members(txn: &RulesTxn, frame: &Resolving) -> Result<Vec<ObjectId>, String> {
+    Ok(resolution_capture(txn, frame)?
+        .iter()
+        .filter_map(|member| {
+            let current = txn.state.rules.objects.get(&member.card)?;
+            (current.id.incarnation == member.incarnation && current.present_on_battlefield())
+                .then_some(current.id)
+        })
+        .collect())
 }
 
 /// CR 111.1, 603.7c, 607.3: read the exact ordered result of the producing
