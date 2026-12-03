@@ -219,7 +219,9 @@ fn stack_description(
 ) -> Option<DecisionSource> {
     let (kind, ability) = match entry.kind {
         StackKind::Spell => (DecisionSourceKind::Spell, None),
-        StackKind::Activated { ability, .. } => (DecisionSourceKind::Activated, Some(ability)),
+        StackKind::Activated { ability, .. } => {
+            (DecisionSourceKind::Activated, ability.printed_index())
+        }
         StackKind::Triggered {
             ability: EffectiveTriggerAbility::Intrinsic { index },
             ..
@@ -303,7 +305,11 @@ fn candidate_label(
                 )
             }
             Action::ActivateAbility { object, ability } => {
-                source = describe(object, DecisionSourceKind::Activated, Some(*ability));
+                source = describe(
+                    object,
+                    DecisionSourceKind::Activated,
+                    ability.printed_index(),
+                );
                 "Activate ability".into()
             }
             // CR 708.5: the controller may look at the card it casts or

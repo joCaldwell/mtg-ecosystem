@@ -26,7 +26,7 @@ fn begin(g: &mut Game) -> ObjectId {
         g,
         Action::ActivateAbility {
             object: source,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     source

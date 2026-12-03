@@ -534,7 +534,7 @@ fn apply_effect_event(
                 _ => return Err("effect outside resolving instruction".into()),
             };
             let entry = txn.entry(frame.stack_id)?;
-            if entry.kind.activated_index() != effect.origin.activated_ability
+            if entry.kind.activated() != effect.origin.activated_ability
                 || entry.source_id()? != effect.origin.source
                 || entry.program_face() != effect.origin.source_face
                 || frame.stack_id != effect.origin.stack_id

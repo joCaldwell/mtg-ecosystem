@@ -938,7 +938,7 @@ mod activated_permanent_tap_policy_tests {
             s.priority(&observation(v.clone())).unwrap(),
             Action::ActivateAbility {
                 object: ObjectHandle("own-icy".into()),
-                ability: 0
+                ability: ActivatedAbilityIdentity::Printed { index: 0 }
             }
         );
         assert_eq!(s.memory.mana_plan.len(), 1);
@@ -979,7 +979,7 @@ mod activated_permanent_tap_policy_tests {
             spell: None,
             ability: Some(mtg_core::VisibleAbility {
                 oracle_id: d.oracle_id.clone(),
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
                 handle: StackHandle("icy-activation".into()),
                 source: mtg_core::VisibleTarget {
                     announced: ObjectHandle("own-icy".into()),
@@ -1054,7 +1054,7 @@ mod activated_headless_policy_tests {
             spell: None,
             ability: Some(mtg_core::VisibleAbility {
                 oracle_id: d.oracle_id.clone(),
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
                 handle: StackHandle("policy-activation".into()),
                 source: mtg_core::VisibleTarget {
                     announced: ObjectHandle(source.into()),
@@ -1100,7 +1100,7 @@ mod activated_headless_policy_tests {
             s.priority(&observation(v.clone())).unwrap(),
             Action::ActivateAbility {
                 object: ObjectHandle("royal-source".into()),
-                ability: 0
+                ability: ActivatedAbilityIdentity::Printed { index: 0 }
             }
         );
         assert!(
@@ -1252,7 +1252,7 @@ mod temporal_adept_policy_tests {
                 s.priority(&observation(v.clone())).unwrap(),
                 Action::ActivateAbility {
                     object: ObjectHandle("return-source".into()),
-                    ability: 0
+                    ability: ActivatedAbilityIdentity::Printed { index: 0 }
                 }
             );
             let mut plan = s
@@ -1300,7 +1300,7 @@ mod temporal_adept_policy_tests {
                 spell: None,
                 ability: Some(mtg_core::VisibleAbility {
                     oracle_id: d.oracle_id.clone(),
-                    ability: 0,
+                    ability: ActivatedAbilityIdentity::Printed { index: 0 },
                     handle: StackHandle("temporal-activation".into()),
                     source: mtg_core::VisibleTarget {
                         announced: ObjectHandle("return-source".into()),
@@ -1451,7 +1451,7 @@ mod untap_activation_policy_tests {
             strategy(&c).priority(&observation(v.clone())).unwrap(),
             Action::ActivateAbility {
                 object: v.objects[0].handle.clone(),
-                ability: 0
+                ability: ActivatedAbilityIdentity::Printed { index: 0 }
             }
         );
         assert_eq!(
@@ -1567,7 +1567,7 @@ mod untap_activation_policy_tests {
             strategy(&c).priority(&observation(v.clone())).unwrap(),
             Action::ActivateAbility {
                 object: v.objects[0].handle.clone(),
-                ability: 0
+                ability: ActivatedAbilityIdentity::Printed { index: 0 }
             }
         );
     }
@@ -1800,7 +1800,7 @@ fn life_payment_activation_respects_affordability_and_offered_candidates() {
     v.objects = vec![board::card(&c, "Greed", v.viewer.0, Zone::Battlefield)];
     let activate = Action::ActivateAbility {
         object: ObjectHandle("Greed".into()),
-        ability: 0,
+        ability: ActivatedAbilityIdentity::Printed { index: 0 },
     };
     let offered = |v: &PermittedView, actions: Vec<Action<Viewer>>| {
         let mut o = observation(v.clone());

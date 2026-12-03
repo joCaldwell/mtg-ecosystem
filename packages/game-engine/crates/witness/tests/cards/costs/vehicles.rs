@@ -71,7 +71,7 @@ fn crew_checks_total_power_and_uses_the_stack() {
             assert_eq!((uncrewed.power, uncrewed.toughness), (None, None));
             let activation = Action::ActivateAbility {
                 object: vehicle,
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             };
             let offered = actions(&mut g);
             if crew == ["Llanowar Elves"] {

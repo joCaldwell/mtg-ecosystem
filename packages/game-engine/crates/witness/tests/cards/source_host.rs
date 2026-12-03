@@ -183,7 +183,7 @@ fn activate(g: &mut Game, card: u32, ability: u32, targets: Vec<TargetEntity>) {
         g,
         Action::ActivateAbility {
             object: Driver::object(g, card),
-            ability,
+            ability: ActivatedAbilityIdentity::Printed { index: ability },
         },
     );
     mtg_witness::equipped::pay_to_priority(g, u64::MAX, targets);
@@ -552,7 +552,7 @@ fn an_unattached_equipment_pump_captures_nothing() {
         &mut g,
         Action::ActivateAbility {
             object: gear,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     let r = Driver::request(&mut g, u64::MAX);
@@ -634,7 +634,13 @@ fn this_equipment_sacrifices_the_activated_equipment() {
         let bears = Driver::object(&g, 2);
         let ability = sacrifice_ability(&g, 1);
         let object = Driver::object(&g, 1);
-        Driver::action(&mut g, Action::ActivateAbility { object, ability });
+        Driver::action(
+            &mut g,
+            Action::ActivateAbility {
+                object,
+                ability: ActivatedAbilityIdentity::Printed { index: ability },
+            },
+        );
         mtg_witness::equipped::pay_to_priority(
             &mut g,
             quantum,
@@ -675,7 +681,13 @@ fn this_aura_sacrifices_the_activated_aura() {
         assert_eq!(pt(&g, bears), (4.into(), 4.into()));
         let ability = sacrifice_ability(&g, 0);
         let object = Driver::object(&g, 0);
-        Driver::action(&mut g, Action::ActivateAbility { object, ability });
+        Driver::action(
+            &mut g,
+            Action::ActivateAbility {
+                object,
+                ability: ActivatedAbilityIdentity::Printed { index: ability },
+            },
+        );
         mtg_witness::equipped::pay_to_priority(&mut g, quantum, vec![]);
         checked(&g);
         mtg_witness::equipped::pay_and_resolve(&mut g, quantum, vec![]);

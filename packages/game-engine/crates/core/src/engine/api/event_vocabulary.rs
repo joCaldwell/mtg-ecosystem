@@ -389,7 +389,7 @@ pub enum Event {
         stack_id: StackId,
         source: ObjectId,
         player: PlayerId,
-        ability: u32,
+        ability: ActivatedAbilityIdentity,
     },
     AbilityCompleted {
         stack_id: StackId,

@@ -296,7 +296,7 @@ fn ghoulcaller_gisa_reads_the_sacrificed_creatures_power() {
         &mut g,
         Action::ActivateAbility {
             object: gisa,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut g, &[2]);
@@ -420,7 +420,7 @@ fn endless_ranks_rounds_down_and_glimmer_bairn_sacrifices_a_token() {
         &mut g,
         Action::ActivateAbility {
             object: bairn,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     let d = Driver::request(&mut g, u64::MAX);
@@ -483,7 +483,7 @@ fn sacrifice_costs_filter_by_color_and_token_status() {
         &mut g,
         Action::ActivateAbility {
             object: ayara,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     let d = Driver::request(&mut g, u64::MAX);

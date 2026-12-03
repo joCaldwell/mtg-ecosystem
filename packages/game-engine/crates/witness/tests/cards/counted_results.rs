@@ -341,7 +341,7 @@ fn shocker_counts_the_damaged_players_discard_instead_of_damage() {
         Driver::prepare_damage_activation(
             &mut g,
             source,
-            0,
+            mtg_core::ActivatedAbilityIdentity::Printed { index: 0 },
             DamageRecipient::Player { player: P1 },
         );
         let first = Driver::request(&mut g, 1);

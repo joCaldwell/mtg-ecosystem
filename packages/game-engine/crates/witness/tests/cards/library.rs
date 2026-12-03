@@ -405,7 +405,7 @@ fn fetch_lands_find_their_lands_after_sacrificing_themselves() {
             &mut g,
             Action::ActivateAbility {
                 object: fetch,
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         );
         let island = Driver::object(&g, 2);
@@ -1056,7 +1056,7 @@ fn troop_of_ponies_splits_its_found_lands_after_sacrificing_itself() {
         &mut g,
         Action::ActivateAbility {
             object: troop,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut g, &[1, 2]);
@@ -1475,7 +1475,7 @@ fn sphere(found: &[u32]) -> Game {
         &mut g,
         Action::ActivateAbility {
             object: sphere,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut g, &[1, 2]);
@@ -1590,7 +1590,7 @@ fn looks_at_an_empty_library_are_still_events() {
             &mut g,
             Action::ActivateAbility {
                 object: source,
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         );
         if mana {
@@ -1827,7 +1827,7 @@ fn departed_scry_two_rejects_two_incarnations_of_one_card() {
         &mut g,
         Action::ActivateAbility {
             object: ball,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut g, &[2]);
@@ -1895,7 +1895,7 @@ fn two_forest_sphere() -> Game {
         &mut g,
         Action::ActivateAbility {
             object: sphere,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut g, &[1, 2]);
@@ -2274,7 +2274,7 @@ fn flooded_strand_finding_a_shockland_offers_its_life_payment() {
             &mut g,
             Action::ActivateAbility {
                 object: strand,
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         );
         let fountain = Driver::object(&g, 1);

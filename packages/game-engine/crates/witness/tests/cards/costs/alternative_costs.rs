@@ -444,7 +444,7 @@ fn dregscape_zombie_unearths_with_haste_and_is_exiled() {
         );
         let unearth = |g: &Game, card| Action::ActivateAbility {
             object: Driver::object(g, card),
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         };
         let (from_graveyard, from_hand) = (unearth(&g, 0), unearth(&g, 2));
         let offered = actions(&mut g);
@@ -526,7 +526,7 @@ fn vithian_stinger_can_tap_immediately_after_its_graveyard_move() {
         &mut g,
         Action::ActivateAbility {
             object: previous,
-            ability: 1,
+            ability: ActivatedAbilityIdentity::Printed { index: 1 },
         },
     );
     Driver::pay(&mut g, &[1, 2]);
@@ -539,7 +539,7 @@ fn vithian_stinger_can_tap_immediately_after_its_graveyard_move() {
         &mut g,
         Action::ActivateAbility {
             object: stinger,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     let decision = Driver::request(&mut g, u64::MAX);
@@ -585,7 +585,7 @@ fn unearthed_creature_put_on_top_of_its_library_is_exiled_instead() {
     );
     let unearth = Action::ActivateAbility {
         object: Driver::object(&g, 0),
-        ability: 0,
+        ability: ActivatedAbilityIdentity::Printed { index: 0 },
     };
     Driver::action(&mut g, unearth);
     Driver::pay(&mut g, &[1]);
@@ -669,7 +669,7 @@ fn regeneration_replaces_destruction_before_unearth_redirects_the_move() {
             &mut g,
             Action::ActivateAbility {
                 object: grave,
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         );
         Driver::pay(&mut g, &[1]);

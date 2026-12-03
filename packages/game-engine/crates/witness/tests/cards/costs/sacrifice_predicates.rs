@@ -52,7 +52,7 @@ fn magmaw_sacrifices_a_nonland_permanent() {
         &mut g,
         Action::ActivateAbility {
             object: source,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     target_opponent(&mut g);
@@ -220,7 +220,7 @@ fn ooze_garden_clause_only_excludes_oozes_from_the_cost() {
         &mut g,
         Action::ActivateAbility {
             object: source,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     target_opponent(&mut g);

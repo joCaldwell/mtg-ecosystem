@@ -8,6 +8,7 @@ use mtg_contracts::{
     kir::{self, SetExpr},
     source_object, target_object, target_player,
 };
+use mtg_core::ActivatedAbilityIdentity;
 use mtg_core::query::{self, Tri};
 use std::collections::BTreeSet;
 
@@ -336,7 +337,8 @@ impl Strategy<'_> {
             (d, &d.triggered.get(*index as usize)?.program)
         } else if let Some(a) = &s.ability {
             let d = definition(self.catalog, &a.oracle_id).ok()?;
-            (d, &d.activated.get(a.ability as usize)?.program)
+            let ActivatedAbilityIdentity::Printed { index } = a.ability;
+            (d, &d.activated.get(index as usize)?.program)
         } else {
             let o = v
                 .objects
@@ -1964,7 +1966,9 @@ impl Strategy<'_> {
         };
         let offered = Action::ActivateAbility {
             object: o.handle.clone(),
-            ability: ability as u32,
+            ability: ActivatedAbilityIdentity::Printed {
+                index: ability as u32,
+            },
         };
         if !in_zone
             || self
@@ -2103,7 +2107,9 @@ impl Strategy<'_> {
         self.memory.payment.action = Some(PaymentAction::Activate(o.handle.clone(), ability));
         Some(Action::ActivateAbility {
             object: o.handle.clone(),
-            ability: ability as u32,
+            ability: ActivatedAbilityIdentity::Printed {
+                index: ability as u32,
+            },
         })
     }
     #[cfg(test)]
@@ -2146,7 +2152,11 @@ impl Strategy<'_> {
             && v.stack.is_empty()
             && let Some(offered) = &self.memory.offered_activations
             && let Some(action) = offered.iter().find(|action| {
-                let Action::ActivateAbility { object, ability } = action else {
+                let Action::ActivateAbility {
+                    object,
+                    ability: ActivatedAbilityIdentity::Printed { index: ability },
+                } = action
+                else {
                     return false;
                 };
                 let Some(vehicle) = v.objects.iter().find(|o| o.handle == *object) else {

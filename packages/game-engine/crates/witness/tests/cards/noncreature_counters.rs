@@ -148,7 +148,7 @@ fn okiba_salvage_returns_a_vehicle_with_counters() {
         &mut g,
         Action::ActivateAbility {
             object: copter,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     loop {
@@ -223,7 +223,7 @@ fn dreadmobile_puts_its_counter_on_this_vehicle() {
         &mut g,
         Action::ActivateAbility {
             object: vehicle,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     loop {
@@ -384,7 +384,7 @@ fn a_departed_recipient_is_not_offered_its_counter() {
         &mut g,
         Action::ActivateAbility {
             object: codex,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut g, &[1, 2, 3, 4]);

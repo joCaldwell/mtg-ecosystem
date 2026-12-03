@@ -357,7 +357,7 @@ fn origin_programs<'a>(
 ) -> Result<Vec<&'a SpellProgram>, String> {
     // CR 113.7a: the program of the face that created the effect.
     let d = txn.face_definition(origin.source.card, origin.source_face)?;
-    if let Some(index) = origin.activated_ability {
+    if let Some(ActivatedAbilityIdentity::Printed { index }) = origin.activated_ability {
         return Ok(d
             .activated
             .get(index as usize)

@@ -84,7 +84,7 @@ fn activate(g: &mut Game, lands: &[u32]) {
         g,
         Action::ActivateAbility {
             object: Driver::object(g, 0),
-            ability: GOBLIN,
+            ability: ActivatedAbilityIdentity::Printed { index: GOBLIN },
         },
     );
     Driver::pay(g, lands);

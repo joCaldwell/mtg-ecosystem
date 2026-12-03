@@ -179,7 +179,7 @@ fn stack_static_prohibits_spells_and_nonmana_abilities_beneath_a_trigger() {
     };
     let activate = Action::ActivateAbility {
         object: Driver::object(&game, 3),
-        ability: 0,
+        ability: ActivatedAbilityIdentity::Printed { index: 0 },
     };
     let mana = Action::ActivateMana {
         object: Driver::object(&game, 6),
@@ -222,7 +222,10 @@ fn outlast_uses_sorcery_timing_and_pays_its_tap_and_mana_before_resolution() {
             .permanent_or_hand("Mountain", 0, 0, false);
         let mut game = game(lands(board, land, 2));
         let object = Driver::object(&game, 0);
-        let action = Action::ActivateAbility { object, ability: 0 };
+        let action = Action::ActivateAbility {
+            object,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        };
         assert!(actions(&mut game).contains(&action));
         Driver::cast(&mut game, CardId(1));
         let decision = Driver::request(&mut game, 1);
@@ -269,7 +272,13 @@ fn outlast_counter_changes_the_active_keyword_grant() {
             .current_keywords(object)
             .contains(&KeywordAbility::Flying)
     );
-    Driver::action(&mut game, Action::ActivateAbility { object, ability: 0 });
+    Driver::action(
+        &mut game,
+        Action::ActivateAbility {
+            object,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
     Driver::pay(&mut game, &[2, 3]);
     settle(&mut game);
     assert!(

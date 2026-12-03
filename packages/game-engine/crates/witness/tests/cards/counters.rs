@@ -230,7 +230,7 @@ fn contagion_clasp_proliferates_minus_one_counters() {
         &mut g,
         Action::ActivateAbility {
             object: clasp,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut g, &[4, 5, 6, 7]);
@@ -291,7 +291,7 @@ fn scar_annihilates_with_plus_one_counters_and_bounds_their_removal_cost() {
     assert_eq!(toughness(&g, 0), Quantity::from(1));
     let gain = Action::ActivateAbility {
         object: feeder,
-        ability: 1,
+        ability: ActivatedAbilityIdentity::Printed { index: 1 },
     };
     let d = Driver::request(&mut g, u64::MAX);
     if d.player != PlayerId(0) {
@@ -357,7 +357,7 @@ fn counter_threshold_matches_entry_and_last_counter_removal() {
             &mut game,
             Action::ActivateAbility {
                 object: feeder,
-                ability: 1,
+                ability: ActivatedAbilityIdentity::Printed { index: 1 },
             },
         );
         settle(&mut game);
@@ -467,7 +467,7 @@ fn daring_fiendbonder_indestructible_counter_survives_destruction() {
     let fiendbonder = Driver::object(&g, 0);
     let activate = Action::ActivateAbility {
         object: fiendbonder,
-        ability: 0,
+        ability: ActivatedAbilityIdentity::Printed { index: 0 },
     };
     let d = Driver::request(&mut g, u64::MAX);
     assert!(
@@ -529,7 +529,7 @@ fn tranquilize_stun_counters_replace_each_untap() {
         &mut g,
         Action::ActivateAbility {
             object: seeker,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     let d = targets(&mut g, 0);
@@ -675,7 +675,7 @@ fn barrins_codex_reads_its_last_known_page_counters() {
         &mut g,
         Action::ActivateAbility {
             object: codex,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut g, &[1, 2, 3, 4]);
@@ -869,7 +869,7 @@ fn retained_source_counter_facts_are_admitted() {
         &mut g,
         Action::ActivateAbility {
             object: codex,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut g, &[1, 2, 3, 4]);

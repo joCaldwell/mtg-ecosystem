@@ -304,7 +304,7 @@ fn thrull_champion_keeps_a_thrull_that_stops_being_one() {
         &mut g,
         Action::ActivateAbility {
             object: champion,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     settle(&mut g, &[target(thrull)]);
@@ -393,7 +393,7 @@ fn a_pending_duration_starts_when_its_bound_holds_later_in_the_resolution() {
         &mut g,
         Action::ActivateAbility {
             object: warden,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     respond_to_trigger(&mut g, &[target(thrull)]);
