@@ -266,7 +266,7 @@ export type Action =
       object: string;
     }
   | {
-      ability: number;
+      ability: ActivatedAbilityIdentity;
       action: "activate_ability";
       object: string;
     };
@@ -279,6 +279,17 @@ export type Action =
  * via the `definition` "CardFace".
  */
 export type CardFace = "front" | "back";
+/**
+ * CR 602.1, 602.2: the activated ability an action activates or a stack
+ * item came from: an index into its source's printed activated abilities.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "ActivatedAbilityIdentity".
+ */
+export type ActivatedAbilityIdentity = {
+  ability: "printed";
+  index: number;
+};
 /**
  * Display facts. Bounds and joint constraints are carried by the shape.
  *
@@ -1904,8 +1915,9 @@ export type Node =
   | {
       delayed: {
         /**
-         * Index of a preceding instruction whose actual move supplies the
-         * captured incarnation (CR 400.7, 603.7c).
+         * Index of the preceding instruction whose actual result supplies
+         * the captured incarnations: the source its entry move returned, or
+         * each token its creation made (CR 111.1, 400.7, 603.7c).
          */
         capture_from?: number | null;
         event: DelayedEvent;
@@ -3749,7 +3761,7 @@ export interface VisibleStackEntry {
  * via the `definition` "VisibleAbility".
  */
 export interface VisibleAbility {
-  ability: number;
+  ability: ActivatedAbilityIdentity;
   handle: string;
   oracle_id: string;
   source: VisibleTarget;
