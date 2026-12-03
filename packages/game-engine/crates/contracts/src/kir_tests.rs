@@ -2900,7 +2900,9 @@ fn object_choices_admit_token_copies_and_live_result_attachments() {
             Atom::Type {
                 kind: CardKind::Creature,
             },
-            Atom::ControlledBy { player: you.clone() },
+            Atom::ControlledBy {
+                player: you.clone(),
+            },
         ];
         if token {
             atoms.push(Atom::Token);
@@ -2955,7 +2957,11 @@ fn object_choices_admit_token_copies_and_live_result_attachments() {
         choose(live.clone(), attach.clone()),
     ]);
     let requirements = check(&living_weapon, &triggered).unwrap();
-    assert!(requirements.capabilities.contains(&Capability::AttachmentsV1));
+    assert!(
+        requirements
+            .capabilities
+            .contains(&Capability::AttachmentsV1)
+    );
     assert_eq!(requirements.capabilities, node_capabilities(&living_weapon));
     // A spell has no source permanent to attach.
     let in_spell = Node::Seq(vec![

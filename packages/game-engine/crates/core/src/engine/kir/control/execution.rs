@@ -817,7 +817,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             what: Ref::Source,
             to: target @ Ref::BoundVar { .. },
         }) => {
-            let target = target.clone();
+            let target = *target;
             txn.nested_attach(task, &target, block)?;
         }
         Node::Do(_) => return Err("kernel control requires an evaluated verb".into()),

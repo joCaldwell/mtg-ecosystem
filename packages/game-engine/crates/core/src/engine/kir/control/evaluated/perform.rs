@@ -345,14 +345,16 @@ fn perform_step(
             // CR 111.1, 608.2b, 707.2: a copy reads its original as the
             // step is performed; an original that left is not copied.
             let spec = match token {
-                mtg_contracts::kir::TokenSpec::Copy { original } => match txn.evaluated_object(&task, original)? {
-                    Resolved::Present(original)
-                        if txn.is_controlled_token(*controller, original)? =>
-                    {
-                        TokenCreationSpec::Copy { original }
+                mtg_contracts::kir::TokenSpec::Copy { original } => {
+                    match txn.evaluated_object(&task, original)? {
+                        Resolved::Present(original)
+                            if txn.is_controlled_token(*controller, original)? =>
+                        {
+                            TokenCreationSpec::Copy { original }
+                        }
+                        _ => return txn.complete_evaluated(&task, None, [empty]),
                     }
-                    _ => return txn.complete_evaluated(&task, None, [empty]),
-                },
+                }
                 token => TokenCreationSpec::Recipe {
                     token: Box::new(token.clone()),
                 },

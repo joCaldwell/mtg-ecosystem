@@ -1228,17 +1228,19 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     for p in a.programs() {
         if a.modal.as_ref().and_then(|m| m.selections.get(&0)) != Some(p) {
             if d.characteristics.subtypes != ["Equipment"]
-                && p.instructions.iter().any(|Instruction::Kernel { node, .. }| {
-                    node.any_verb(&mut |verb| {
-                        matches!(
-                            verb,
-                            kir::Verb::Attach {
-                                what: kir::Ref::Source,
-                                to: kir::Ref::BoundVar { .. },
-                            }
-                        )
+                && p.instructions
+                    .iter()
+                    .any(|Instruction::Kernel { node, .. }| {
+                        node.any_verb(&mut |verb| {
+                            matches!(
+                                verb,
+                                kir::Verb::Attach {
+                                    what: kir::Ref::Source,
+                                    to: kir::Ref::BoundVar { .. },
+                                }
+                            )
+                        })
                     })
-                })
             {
                 return cell("trigger", "attachment_choice_requires_equipment");
             }

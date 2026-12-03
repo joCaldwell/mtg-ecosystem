@@ -324,25 +324,21 @@ impl RulesTxn {
     }
 }
 
-fn is_controlled_token(
-    txn: &RulesTxn,
-    player: PlayerId,
-    object: ObjectId,
-) -> Result<bool, String> {
+fn is_controlled_token(txn: &RulesTxn, player: PlayerId, object: ObjectId) -> Result<bool, String> {
     // CR 707.8, 708.2: a face-down or transformed original would copy
     // other values than its definition's front face; none is admitted.
     Ok(txn.current(object).is_ok_and(|o| {
-            o.present_on_battlefield()
-                && !o.face_down
-                && o.face() == CardFace::Front
-                && o.controller == player
-                && txn
-                    .state
-                    .rules
-                    .tokens
-                    .get(&object.card)
-                    .is_some_and(|t| t.is_token(o))
-        }))
+        o.present_on_battlefield()
+            && !o.face_down
+            && o.face() == CardFace::Front
+            && o.controller == player
+            && txn
+                .state
+                .rules
+                .tokens
+                .get(&object.card)
+                .is_some_and(|t| t.is_token(o))
+    }))
 }
 fn typed_fault(txn: &RulesTxn) -> Option<&RuleFault> {
     txn.state.rules.typed_fault.as_ref()
@@ -712,33 +708,34 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     // CR 111.1, 707.2: the original was an earlier token,
                     // copied by a `Copy` recipe of the source's own program.
                     if original.card.0 >= id.0
-                            || original.face != CardFace::Front
-                            || original.incarnation != u32::from(prior.is_copy())
-                            || txn.state.rules.tokens.contains_key(&t.source.card)
-                                && t.source.card.0 >= id.0
-                            || !source
-                                .spell_programs()
-                                .chain(
-                                    source
-                                        .triggered
-                                        .iter()
-                                        .flat_map(|ability| ability.programs()),
+                        || original.face != CardFace::Front
+                        || original.incarnation != u32::from(prior.is_copy())
+                        || txn.state.rules.tokens.contains_key(&t.source.card)
+                            && t.source.card.0 >= id.0
+                        || !source
+                            .spell_programs()
+                            .chain(
+                                source
+                                    .triggered
+                                    .iter()
+                                    .flat_map(|ability| ability.programs()),
+                            )
+                            .chain(
+                                source
+                                    .activated
+                                    .iter()
+                                    .flat_map(|ability| ability.programs()),
+                            )
+                            .any(|program| {
+                                program.instructions.iter().any(
+                                    |Instruction::Kernel { node, .. }| {
+                                        node.any_verb(&mut copies_token)
+                                    },
                                 )
-                                .chain(
-                                    source
-                                        .activated
-                                        .iter()
-                                        .flat_map(|ability| ability.programs()),
-                                )
-                                .any(|program| {
-                                    program
-                                        .instructions
-                                        .iter()
-                                        .any(|Instruction::Kernel { node, .. }| node.any_verb(&mut copies_token))
-                                })
-                        {
-                            return Err("snapshot token copy provenance invariant".into());
-                        }
+                            })
+                    {
+                        return Err("snapshot token copy provenance invariant".into());
+                    }
                     token_copy_definition(&prior.definition, *id)
                 }
                 TokenTemplate::SpellCopy {

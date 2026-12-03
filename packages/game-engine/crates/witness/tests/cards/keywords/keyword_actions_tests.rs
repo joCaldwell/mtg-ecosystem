@@ -841,11 +841,16 @@ fn cast_with_oltec(
         .unwrap();
     if let Some(target) = target {
         let targets = Driver::request(game, 1);
-        assert!(matches!(targets.reason, Reason::Targets { .. }), "{targets:?}");
+        assert!(
+            matches!(targets.reason, Reason::Targets { .. }),
+            "{targets:?}"
+        );
         game.respond(
             targets.player,
             targets.id,
-            targets.pick_one(&Candidate::Object { object: target }).unwrap(),
+            targets
+                .pick_one(&Candidate::Object { object: target })
+                .unwrap(),
         )
         .unwrap();
     }
@@ -886,7 +891,13 @@ fn copy_of_target_artifact_token_copies_a_clue_and_a_copy_of_it() {
 
     // CR 608.2b: an original that left before resolution is not copied.
     let mut departed = game.fork();
-    cast_with_oltec(&mut departed, "Grizzly Bears", &["Forest", "Forest"], 2, Some(clue));
+    cast_with_oltec(
+        &mut departed,
+        "Grizzly Bears",
+        &["Forest", "Forest"],
+        2,
+        Some(clue),
+    );
     Driver::action(
         &mut departed,
         Action::ActivateAbility {
@@ -902,7 +913,13 @@ fn copy_of_target_artifact_token_copies_a_clue_and_a_copy_of_it() {
 
     // CR 111.1, 707.2: the copy is a Clue with the original's copiable
     // values, created by Oltec Matterweaver's controller.
-    cast_with_oltec(&mut game, "Grizzly Bears", &["Forest", "Forest"], 2, Some(clue));
+    cast_with_oltec(
+        &mut game,
+        "Grizzly Bears",
+        &["Forest", "Forest"],
+        2,
+        Some(clue),
+    );
     assert_recoverable((&game).into());
     empty_stack(&mut game);
     let [_, _, copy] = tokens(&game)[..] else {
@@ -917,7 +934,13 @@ fn copy_of_target_artifact_token_copies_a_clue_and_a_copy_of_it() {
     checked(&game);
 
     // CR 707.2-3: a copy of the copy has the same copiable values.
-    cast_with_oltec(&mut game, "Grizzly Bears", &["Forest", "Forest"], 2, Some(copy));
+    cast_with_oltec(
+        &mut game,
+        "Grizzly Bears",
+        &["Forest", "Forest"],
+        2,
+        Some(copy),
+    );
     empty_stack(&mut game);
     let [_, _, _, second] = tokens(&game)[..] else {
         panic!("expected a copy of the copy: {:?}", tokens(&game));
