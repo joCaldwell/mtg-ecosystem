@@ -393,7 +393,7 @@ fn static_player(
 ) -> bool {
     match expr {
         PlayerExpr::EachPlayer => txn.is_live(player),
-        PlayerExpr::EachOpponent => player != controller && txn.is_live(player),
+        expr if expr.is_opponents_of_you() => player != controller && txn.is_live(player),
         _ => *expr == PlayerExpr::static_controller() && player == controller,
     }
 }
@@ -704,10 +704,7 @@ fn cost_amount(
 ) -> Result<Option<Quantity>, String> {
     use mtg_contracts::kir::Stat;
     let (set, stat, total) = match amount {
-        Amount::CountPlayers {
-            players: PlayerExpr::EachOpponent,
-            such_that: None,
-        } => {
+        Amount::CountPlayers { players } if players.is_opponents_of_you() => {
             return Ok(Some(Quantity::from(
                 txn.opponents(source.controller).len() as i64
             )));
@@ -786,10 +783,7 @@ fn entry_amount(txn: &RulesTxn, entrant: &Object, amount: &Amount) -> Result<Qua
     match amount {
         Amount::Fixed { value } => Ok(value.clone()),
         Amount::Count { set } => count(txn.entry_count(entrant, set)?),
-        Amount::CountPlayers {
-            players: PlayerExpr::EachOpponent,
-            such_that: None,
-        } => count(
+        Amount::CountPlayers { players } if players.is_opponents_of_you() => count(
             txn.live_players()
                 .into_iter()
                 .filter(|p| *p != entrant.controller)

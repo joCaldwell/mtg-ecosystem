@@ -275,11 +275,9 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::PlayerDesignationV1
         | C::LibraryExileUntilV1
         | C::AnnouncedXDrawV1
-        | C::EachPlayerDrawV1
         | C::AnnouncedXEffectsV1
         | C::TargetPlayerDiscardV1
         | C::RandomPlayerDiscardV1
-        | C::GroupHandDiscardV1
         // CR 603.4: opened with its executor and rules tests; no review yet.
         | C::InterveningIfV1
         | C::ResolutionTriggerV1

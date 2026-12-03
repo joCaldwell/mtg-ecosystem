@@ -466,8 +466,9 @@ fn unadmitted_mana_grant_shapes_reject() {
     rejected(ability(&|a| a.costs.0.clear()));
     // CR 602.5b: an activation condition belongs to its own admission row.
     rejected(ability(&|a| {
-        a.condition = Some(mtg_contracts::kir::Cond::ActivePlayer {
-            player: mtg_contracts::kir::PlayerExpr::static_controller(),
+        a.condition = Some(mtg_contracts::kir::Cond::Among {
+            player: mtg_contracts::kir::PlayerExpr::active(),
+            players: mtg_contracts::kir::PlayerExpr::static_controller(),
         })
     }));
     rejected(ability(&|a| {
@@ -487,8 +488,9 @@ fn unadmitted_mana_grant_shapes_reject() {
         let StaticEffect::Continuous { condition, .. } = effect else {
             unreachable!()
         };
-        *condition = Some(mtg_contracts::kir::Cond::ActivePlayer {
-            player: mtg_contracts::kir::PlayerExpr::static_controller(),
+        *condition = Some(mtg_contracts::kir::Cond::Among {
+            player: mtg_contracts::kir::PlayerExpr::active(),
+            players: mtg_contracts::kir::PlayerExpr::static_controller(),
         });
     });
     assert!(guarded.is_err());

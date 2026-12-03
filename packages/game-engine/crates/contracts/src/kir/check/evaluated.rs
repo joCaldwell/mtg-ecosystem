@@ -243,17 +243,8 @@ impl Walk<'_, '_> {
                     },
                 ..
             } => Ok(()),
-            Amount::LifeOf { player }
-                if !matches!(
-                    player,
-                    PlayerExpr::EachPlayer
-                        | PlayerExpr::EachOpponent
-                        | PlayerExpr::Is {
-                            who: Ref::StepResult { .. }
-                        }
-                ) =>
-            {
-                Ok(())
+            Amount::LifeOf { player } if self.evaluated_singleton(player) => {
+                self.audit_evaluated_player(player)
             }
             Amount::Times { factor, of } if *factor >= Quantity::from(1) => self.audit_quantity(of),
             // CR 107.1a: half of an evaluated number, rounded as printed.
@@ -269,30 +260,6 @@ impl Walk<'_, '_> {
                 self.audit_quantity(subtrahend)
             }
             Amount::History { .. } => Ok(()),
-            // CR 102.2-102.3, 608.2h: the live players of the controller's
-            // relative set that pass a comparison of their own measure.
-            Amount::CountPlayers {
-                players: PlayerExpr::EachOpponent | PlayerExpr::EachPlayer,
-                such_that: Some(test),
-            } => {
-                if let PlayerMeasure::Controls { filter } = &test.measure {
-                    Self::audited_filter(&ZoneExpr::Battlefield, filter)?;
-                }
-                self.audit_quantity(&test.value)
-            }
-            // CR 608.2c: the live players an earlier step reports as having
-            // acted ("each opponent who drew a card this way").
-            Amount::CountPlayers {
-                players:
-                    PlayerExpr::Is {
-                        who:
-                            Ref::StepResult {
-                                role: StepRole::Player,
-                                ..
-                            },
-                    },
-                such_that: None,
-            } => Ok(()),
             amount => self.audit_verb_amount(amount),
         }
     }
@@ -324,7 +291,7 @@ impl Walk<'_, '_> {
 
     /// The battlefield atoms the evaluator reads, where a controller may be
     /// any singleton player expression it can denote.
-    fn audited_relative_filter(&self, filter: &Pred) -> Result<(), KirError> {
+    pub(super) fn audited_relative_filter(&self, filter: &Pred) -> Result<(), KirError> {
         let mut rest = Vec::new();
         for atom in &filter.0 {
             match atom {
@@ -356,23 +323,40 @@ impl Walk<'_, '_> {
                     | Ref::Target { .. }
                     | Ref::CostResult { .. }
             ),
-            PlayerExpr::EachOpponent | PlayerExpr::EachPlayer => false,
+            PlayerExpr::Where { players, .. } => self.evaluated_singleton(players),
+            PlayerExpr::Union { members } => {
+                matches!(members.as_slice(), [player] if self.evaluated_singleton(player))
+            }
+            PlayerExpr::OpponentsOf { .. } | PlayerExpr::EachPlayer => false,
         }
     }
 
-    fn audit_evaluated_player(&self, player: &PlayerExpr) -> Result<(), KirError> {
-        if let PlayerExpr::OwnerOf { object } | PlayerExpr::ControllerOf { object } = player {
-            match object {
+    pub(super) fn audit_evaluated_player(&self, player: &PlayerExpr) -> Result<(), KirError> {
+        match player {
+            PlayerExpr::OpponentsOf { player }
+            | PlayerExpr::Where {
+                players: player, ..
+            } => self.audit_evaluated_player(player),
+            PlayerExpr::Union { members } => members
+                .iter()
+                .try_for_each(|player| self.audit_evaluated_player(player)),
+            PlayerExpr::OwnerOf { object } | PlayerExpr::ControllerOf { object } => match object {
                 Ref::Source
                 | Ref::EventObject { .. }
                 | Ref::BoundVar { .. }
-                | Ref::CostResult { .. } => {}
+                | Ref::CostResult { .. } => Ok(()),
                 Ref::Target { slot }
-                    if !matches!(self.domain(*slot)?, TargetDomain::Stack { .. }) => {}
-                _ => return unaudited("player relation without object facts"),
-            }
+                    if !matches!(self.domain(*slot)?, TargetDomain::Stack { .. }) =>
+                {
+                    Ok(())
+                }
+                _ => unaudited("player relation without object facts"),
+            },
+            PlayerExpr::Is {
+                who: Ref::ActivePlayer,
+            } => unaudited("active_player"),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     fn player_amount_tiers(

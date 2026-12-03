@@ -651,7 +651,8 @@ fn controlled_creatures() -> Pred {
 
 pub(super) fn player_is_bound(player: &PlayerExpr) -> bool {
     *player == PlayerExpr::static_controller()
-        || matches!(player, PlayerExpr::EachOpponent | PlayerExpr::EachPlayer)
+        || *player == PlayerExpr::opponents_of(PlayerExpr::static_controller())
+        || matches!(player, PlayerExpr::EachPlayer)
 }
 
 fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
@@ -860,10 +861,7 @@ fn pt_modifier_amount(amount: &Amount) -> bool {
 /// permanents by their current characteristics.
 pub(crate) fn cost_amount(amount: &Amount) -> bool {
     match amount {
-        Amount::CountPlayers {
-            players,
-            such_that: None,
-        } => *players == PlayerExpr::EachOpponent,
+        Amount::CountPlayers { players } => players.is_opponents_of_you(),
         Amount::Greatest {
             set:
                 SetExpr::Matching {
@@ -1131,7 +1129,9 @@ fn layer_free_condition(condition: &Cond) -> bool {
         Cond::Compare { left, right, .. } => [left, right]
             .iter()
             .all(|a| matches!(a, Amount::Fixed { .. } | Amount::Devotion { .. })),
-        Cond::ActivePlayer { player } => player_is_bound(player),
+        Cond::Among { player, players } => {
+            *player == PlayerExpr::active() && player_is_bound(players)
+        }
         // CR 725.3: a player's designation is not a layered characteristic.
         Cond::Designated { players, .. } => player_is_bound(players),
         Cond::Not { condition } => layer_free_condition(condition),

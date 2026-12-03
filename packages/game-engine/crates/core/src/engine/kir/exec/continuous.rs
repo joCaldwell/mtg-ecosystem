@@ -203,13 +203,14 @@ fn continuous_kind(
     for change in changes {
         resolved.push(match change {
             Change::Controller { player } => {
-                let Players::One(player) = txn.kernel_players(frame, player)? else {
+                let players = txn.kernel_players(frame, player)?;
+                let [player] = players.as_slice() else {
                     return Ok(None);
                 };
-                if !txn.is_live(player) {
+                if !txn.is_live(*player) {
                     return Ok(None);
                 }
-                ResolvedChange::Controller { player }
+                ResolvedChange::Controller { player: *player }
             }
             // CR 608.2h, 611.2c: a count or X is read once, as the
             // effect begins; the delta keeps that value.

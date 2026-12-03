@@ -381,7 +381,11 @@ fn split_development_plays_a_land_first_and_retries_only_the_other_half() {
 #[test]
 fn selective_set_damage_uses_the_stack_controller_and_scores_lethal_recipients() {
     for (players, hits_controller, score) in [
-        (kir::PlayerExpr::EachOpponent, false, i64::MAX),
+        (
+            kir::PlayerExpr::opponents(kir::Context::Spell),
+            false,
+            i64::MAX,
+        ),
         (kir::PlayerExpr::you(kir::Context::Spell), true, i64::MIN),
     ] {
         let mut catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
@@ -1757,7 +1761,7 @@ mod shared_query_tests {
         let nonland = kir::Pred::nonland_permanents();
         let mut opposing_nonland = nonland.clone();
         opposing_nonland.0.push(kir::Atom::ControlledBy {
-            player: kir::PlayerExpr::EachOpponent,
+            player: kir::PlayerExpr::opponents(kir::Context::Spell),
         });
         for filter in [nonland, opposing_nonland] {
             let set = SetExpr::battlefield(filter);

@@ -155,12 +155,10 @@ fn designate_player(
     designation: PlayerDesignation,
     holder: &PlayerExpr,
 ) -> Result<(), String> {
-    match txn.kernel_players(frame, holder)? {
-        kir::Players::One(player) if txn.is_live(player) => {
-            txn.set_designated_player(designation, Some(player))
-        }
-        kir::Players::One(_) | kir::Players::Nobody => Ok(()),
-        kir::Players::EachOpponent => Err("designation requires one player".into()),
+    match txn.kernel_players(frame, holder)?.as_slice() {
+        [player] if txn.is_live(*player) => txn.set_designated_player(designation, Some(*player)),
+        [_] | [] => Ok(()),
+        _ => Err("designation requires one player".into()),
     }
 }
 fn transfer_departing_designation(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> {

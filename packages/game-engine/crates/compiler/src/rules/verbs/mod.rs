@@ -114,10 +114,7 @@ fn stable_rereads(steps: &[ast::Effect], reads_x: &[bool], x: &kir::Amount) -> R
 
 /// CR 102.2, 102.3, 806.1, 903.2: "each other player" is a player-set word:
 /// the each-player base with only "other", every player but the block's
-/// controller. With no teams (two-player and Free-for-All Commander), every
-/// other player is an opponent, so the typed lowering reads it as each
-/// opponent. Its base and `other` are the phrase, not a source exclusion; any
-/// other player filter stays outside the vocabulary.
+/// controller.
 pub(crate) fn each_other_player(player: &ast::PlayerRef) -> bool {
     let ast::PlayerRef::Filtered(filtered) = player else {
         return false;
@@ -178,7 +175,36 @@ fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr,
         {
             card_result::players_who_drew(cx, &filtered.filter, &PlayerExpr::EachPlayer)
         }
-        player if each_other_player(player) => Ok(PlayerExpr::EachOpponent),
+        player if each_other_player(player) => {
+            let member = cx.vars.bind();
+            let var = member.id();
+            Ok(PlayerExpr::Where {
+                players: Box::new(PlayerExpr::EachPlayer),
+                var,
+                condition: Box::new(kir::Cond::Not {
+                    condition: Box::new(kir::Cond::Among {
+                        player: PlayerExpr::Is {
+                            who: Ref::BoundVar { id: var },
+                        },
+                        players: PlayerExpr::you(cx.context),
+                    }),
+                }),
+            })
+        }
+        ast::PlayerRef::Group(group) if listed_player_group(group) => Ok(PlayerExpr::Union {
+            members: group
+                .members
+                .iter()
+                .map(|player| pilot_player(cx, player))
+                .collect::<Result<_, _>>()?,
+        }),
+        ast::PlayerRef::EachOpponentOf(relative) => {
+            let player = pilot_player(cx, &relative.of)?;
+            if player.is_group() {
+                return Err(operand("player", "opponents_of:multiple_players"));
+            }
+            Ok(PlayerExpr::opponents_of(player))
+        }
         ast::PlayerRef::TargetOpponent(target) => match target.as_ref() {
             ast::PlayerRefTargetOpponent {
                 count: None,
@@ -195,6 +221,16 @@ fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr,
         },
         who => lower_player_ref(cx.program, cx.slots, who.clone(), cx.context),
     }
+}
+
+/// CR 608.2c: a controller and an announced opponent cannot be the same
+/// player, so the printed occurrences can be lowered as a set.
+pub(crate) fn listed_player_group(group: &ast::PlayerRefGroup) -> bool {
+    use ast::PlayerRef::{TargetOpponent, You};
+    matches!(
+        group.members.as_slice(),
+        [You(_), TargetOpponent(_)] | [TargetOpponent(_), You(_)]
+    )
 }
 
 /// CR 608.2d: the direct subject decides unless the printed clause
@@ -446,13 +482,12 @@ fn pilot_measure_filter(
 ) -> Result<Pred, Failure> {
     // "Each player ... they control" needs a separate read per member,
     // whereas this operand is one shared quantity (CR 608.2c,h).
-    if matches!(
-        subject,
-        Some(PlayerExpr::EachOpponent | PlayerExpr::EachPlayer)
-    ) && matches!(
-        filter.controlled_by.as_deref(),
-        Some(ast::PlayerRef::They(_))
-    ) {
+    if subject.is_some_and(PlayerExpr::is_group)
+        && matches!(
+            filter.controlled_by.as_deref(),
+            Some(ast::PlayerRef::They(_))
+        )
+    {
         return Err(operand("filter", "per_player_controller"));
     }
     // A step's "you" is second person. Its third-person count filter
@@ -542,8 +577,7 @@ fn pilot_amount_relative(
         // live opponents as the step reads it.
         ast::Amount::OpponentCount(count) => match pilot_player(cx, &count.who)? {
             player if player.is_you() => Ok(Amount::CountPlayers {
-                players: PlayerExpr::EachOpponent,
-                such_that: None,
+                players: PlayerExpr::opponents_of(player),
             }),
             _ => Err(operand("amount", "opponent_count:not_you")),
         },
@@ -555,17 +589,16 @@ fn pilot_amount_relative(
             {
                 let base = match filtered.base.as_ref() {
                     ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
-                    ast::PlayerRef::EachOpponent(_) => PlayerExpr::EachOpponent,
+                    ast::PlayerRef::EachOpponent(_) => PlayerExpr::opponents(cx.context),
                     other => {
                         return Err(operand("player_count", format!("base:{}", variant(other))));
                     }
                 };
                 Ok(Amount::CountPlayers {
                     players: card_result::players_who_drew(cx, &filtered.filter, &base)?,
-                    such_that: None,
                 })
             }
-            _ => crate::operands::lower_player_count(count, cx.context),
+            _ => crate::operands::lower_player_count(count, cx.context, cx.vars),
         },
         ast::Amount::LifeTotal(total) => Ok(Amount::LifeOf {
             player: pilot_player(cx, &total.of)?,
@@ -605,7 +638,7 @@ fn pilot_x_binding(
         }
     }
     let bindings = sentence.bindings.as_deref().unwrap_or_default();
-    let original = match lower_x_binding(bindings, cx.context) {
+    let original = match lower_x_binding(bindings, cx.context, cx.vars) {
         Ok(amount) => return Ok(amount),
         Err(failure) => failure,
     };

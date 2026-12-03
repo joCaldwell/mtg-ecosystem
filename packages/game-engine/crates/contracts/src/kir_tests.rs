@@ -269,7 +269,7 @@ fn announced_x_is_in_scope_only_when_the_object_has_x() {
     for (player, env) in [
         (PlayerExpr::you(Context::Spell), &with_x),
         (PlayerExpr::target(0), &targeted),
-        (PlayerExpr::EachOpponent, &with_x),
+        (PlayerExpr::opponents(Context::Spell), &with_x),
     ] {
         let node = Node::Do(Verb::LoseLife {
             player,
@@ -294,7 +294,7 @@ fn life_loss_projects_actual_amount_to_a_later_verb() {
     let pair = |amount| {
         Node::Seq(vec![
             Node::Do(Verb::LoseLife {
-                player: PlayerExpr::EachOpponent,
+                player: PlayerExpr::opponents(Context::Spell),
                 amount,
             }),
             gain(
@@ -330,7 +330,7 @@ fn a_binder_rejects_an_id_already_in_scope() {
     let each = |var, body| Node::ForEach {
         var,
         over: Domain::Players {
-            players: PlayerExpr::EachOpponent,
+            players: PlayerExpr::opponents(Context::Spell),
         },
         body: Box::new(body),
     };
@@ -385,7 +385,7 @@ fn bound_variables_and_step_results_follow_lexical_scope() {
     let each = |body| Node::ForEach {
         var: 7,
         over: Domain::Players {
-            players: PlayerExpr::EachOpponent,
+            players: PlayerExpr::opponents(Context::Spell),
         },
         body: Box::new(body),
     };
@@ -533,7 +533,7 @@ fn step_and_decision_reads_pass_through_single_child_control_bodies() {
     let each = Node::ForEach {
         var: 7,
         over: Domain::Players {
-            players: PlayerExpr::EachOpponent,
+            players: PlayerExpr::opponents(Context::Spell),
         },
         body: Box::new(result(0)),
     };
@@ -582,7 +582,10 @@ fn measured_step_and_cost_objects_need_exactly_one_object() {
     assert!(check(&Node::Seq(vec![one, read.clone()]), &spell(&targets)).is_ok());
     for producer in [
         sacrifice(PlayerExpr::target(0), None),
-        sacrifice(PlayerExpr::EachOpponent, Some(Amount::fixed(1))),
+        sacrifice(
+            PlayerExpr::opponents(Context::Spell),
+            Some(Amount::fixed(1)),
+        ),
         sacrifice(PlayerExpr::target(0), Some(Amount::fixed(2))),
     ] {
         assert!(matches!(
@@ -774,7 +777,7 @@ fn control_rejects_unsupported_operands_and_children() {
             body: child(),
         },
         Node::Optional {
-            chooser: PlayerExpr::EachOpponent,
+            chooser: PlayerExpr::opponents(Context::Spell),
             node: child(),
         },
         Node::If {
@@ -1143,7 +1146,7 @@ fn a_continuous_effect_is_complete_changes_of_distinct_kinds() {
         ),
         (
             Change::Controller {
-                player: PlayerExpr::EachOpponent,
+                player: PlayerExpr::opponents(Context::Spell),
             },
             Layer::Control,
         ),
@@ -1158,7 +1161,7 @@ fn life_cells_admit_exactly_the_audited_recipients_and_amounts() {
     let env = spell(&targets);
     for player in [
         PlayerExpr::you(Context::Spell),
-        PlayerExpr::EachOpponent,
+        PlayerExpr::opponents(Context::Spell),
         PlayerExpr::target(0),
     ] {
         for node in [
@@ -1354,7 +1357,7 @@ fn capabilities_include_the_continuation_and_its_leaves() {
     );
     assert_eq!(
         caps(&Node::Do(Verb::LoseLife {
-            player: PlayerExpr::EachOpponent,
+            player: PlayerExpr::opponents(Context::Spell),
             amount: Amount::fixed(1)
         })),
         BTreeSet::from([Capability::LifeLossV1, Capability::SacrificeV1])
@@ -1431,7 +1434,7 @@ fn nodes_round_trip_and_reject_unknown_fields() {
                     value: Amount::fixed(4),
                 },
                 Atom::ControlledBy {
-                    player: PlayerExpr::EachOpponent,
+                    player: PlayerExpr::opponents(Context::Spell),
                 },
             ])),
             regeneration_forbidden: false,
@@ -1540,7 +1543,7 @@ fn tap_and_untap_check_the_same_live_permanent_operand() {
 fn event_stack_counter_can_coexist_with_an_independent_announced_target() {
     let event = TriggerCondition::on(EventPattern::BecomesTarget {
         object: Pred::source(),
-        by: PlayerExpr::EachOpponent,
+        by: PlayerExpr::opponents(Context::Triggered),
         kind: TargetingKind::SpellOrAbility,
     });
     let env = Env {
@@ -1716,7 +1719,7 @@ fn a_definition_earns_the_meet_over_its_surfaces_and_execution() {
             targets: vec![],
             instructions: vec![crate::Instruction::act(
                 Verb::GainLife {
-                    player: PlayerExpr::EachOpponent,
+                    player: PlayerExpr::opponents(Context::Spell),
                     amount: Amount::fixed(1),
                 },
                 0,
@@ -2080,7 +2083,7 @@ fn library_checks_reject_other_libraries_destinations_and_filters() {
     for to in [
         Destination::Exile,
         Destination::Battlefield {
-            controller: PlayerExpr::EachOpponent,
+            controller: PlayerExpr::opponents(Context::Spell),
             tapped: false,
         },
     ] {
@@ -2494,6 +2497,9 @@ fn counts_of_all_counter_kinds_are_rejected_in_cost_changes_and_static_condition
 fn designation_reads_admit_their_players_per_site() {
     struct Scope;
     impl ResolutionScope for Scope {
+        fn membership(&self, _: &PlayerExpr, _: &PlayerExpr, _: bool) -> Result<(), KirError> {
+            Err(KirError::Unaudited("membership".into()))
+        }
         fn amount(&self, _: &Amount) -> Result<(), KirError> {
             Ok(())
         }
@@ -2519,7 +2525,10 @@ fn designation_reads_admit_their_players_per_site() {
     let resolution = CondSite::Resolution { scope: &Scope };
     let refused = Err(KirError::Unaudited("condition:designation".into()));
     for site in [CondSite::Static, trigger, resolution] {
-        for players in [PlayerExpr::EachOpponent, PlayerExpr::EachPlayer] {
+        for players in [
+            PlayerExpr::opponents(Context::Spell),
+            PlayerExpr::EachPlayer,
+        ] {
             assert_eq!(check_cond(site, &held(players.clone())), Ok(()));
             assert_eq!(check_cond(site, &not(held(players))), Ok(()));
         }
@@ -2557,6 +2566,9 @@ fn designation_reads_admit_their_players_per_site() {
 fn resolution_site_admits_through_its_scope() {
     struct Scope(bool);
     impl ResolutionScope for Scope {
+        fn membership(&self, _: &PlayerExpr, _: &PlayerExpr, _: bool) -> Result<(), KirError> {
+            Err(KirError::Unaudited("membership".into()))
+        }
         fn amount(&self, _: &Amount) -> Result<(), KirError> {
             Ok(())
         }
@@ -2619,12 +2631,13 @@ fn resolution_site_admits_through_its_scope() {
         );
     }
     for cond in [
-        Cond::ActivePlayer {
-            player: you.clone(),
+        Cond::Among {
+            player: PlayerExpr::active(),
+            players: you.clone(),
         },
         Cond::AnyPlayer {
             var: 1,
-            players: PlayerExpr::EachOpponent,
+            players: PlayerExpr::opponents(Context::Spell),
             condition: Box::new(exists.clone()),
         },
         Cond::Measured {
@@ -2737,7 +2750,10 @@ fn another_player_decides_only_as_one_player() {
     check(&sacrifice, &spell(&opponent)).unwrap();
     assert!(unaudited(&optional(PlayerExpr::target(0)), &two));
     assert!(unaudited(&sacrifice, &two));
-    assert!(unaudited(&optional(PlayerExpr::EachOpponent), &opponent));
+    assert!(unaudited(
+        &optional(PlayerExpr::opponents(Context::Spell)),
+        &opponent
+    ));
     check(&discard(PlayerExpr::you(Context::Spell)), &spell(&opponent)).unwrap();
     assert!(unaudited(&discard(PlayerExpr::target(0)), &opponent));
 }
@@ -2771,4 +2787,56 @@ fn unqualified_damage_groups_supply_amount_without_a_recipient_or_object() {
         )
         .is_err()
     );
+}
+
+/// CR 102.2–3, 608.2b,c,h: group membership is checked in its lexical
+/// scope, with a singleton member and absence handled before negation.
+#[test]
+fn player_groups_require_scoped_members_and_audited_reads() {
+    let you = PlayerExpr::you(Context::Spell);
+    let var = |id| PlayerExpr::Is {
+        who: Ref::BoundVar { id },
+    };
+    let others = |member, players| PlayerExpr::Where {
+        players: Box::new(PlayerExpr::EachPlayer),
+        var: 2,
+        condition: Box::new(Cond::Not {
+            condition: Box::new(Cond::Among {
+                player: member,
+                players,
+            }),
+        }),
+    };
+    let targets = player_target();
+    let env = spell(&targets);
+    let can_gain = |player| check(&gain(player, Amount::fixed(1)), &env);
+    can_gain(others(var(2), you.clone())).unwrap();
+    assert!(matches!(
+        can_gain(others(var(3), you.clone())),
+        Err(KirError::Scope(_))
+    ));
+    assert!(matches!(
+        can_gain(others(var(2), PlayerExpr::target(0))),
+        Err(KirError::Unaudited(reason)) if reason == "condition:negated_absent"
+    ));
+    assert!(can_gain(others(PlayerExpr::EachPlayer, you.clone())).is_err());
+    assert!(can_gain(PlayerExpr::opponents_of(PlayerExpr::EachPlayer)).is_err());
+    assert!(
+        check(
+            &gain(
+                you,
+                Amount::LifeOf {
+                    player: others(var(2), PlayerExpr::you(Context::Spell))
+                }
+            ),
+            &env
+        )
+        .is_err()
+    );
+    for obsolete in [
+        serde_json::json!({"cond":"active_player","player":{"player":"each_opponent"}}),
+        serde_json::json!({"cond":"same_player","left":{"player":"each_player"},"right":{"player":"each_player"}}),
+    ] {
+        assert!(serde_json::from_value::<Cond>(obsolete).is_err());
+    }
 }

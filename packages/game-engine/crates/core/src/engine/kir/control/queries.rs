@@ -434,55 +434,9 @@ fn control_players(
     task: &Task,
     expression: &PlayerExpr,
 ) -> Result<Vec<PlayerId>, String> {
-    let frame = txn.kernel_root()?;
-    Ok(match expression {
-        PlayerExpr::EachPlayer => txn.apnap_players(),
-        PlayerExpr::Is {
-            who: Ref::BoundVar { id },
-        } => {
-            let Some(Binding::Player(p)) = task.bindings.get(id) else {
-                return Err("missing kernel player binding".into());
-            };
-            vec![*p]
-        }
-        // CR 608.2h: a filtered target's current or last-known
-        // controller, captured by the resolving frame.
-        PlayerExpr::ControllerOf {
-            object: Ref::Target { .. },
-        } => match txn.kernel_players(frame, expression)? {
-            Players::One(player) => vec![player],
-            Players::Nobody => vec![],
-            Players::EachOpponent => return Err("invalid target controller".into()),
-        },
-        PlayerExpr::ControllerOf {
-            object: Ref::EventStackObject,
-        } => vec![txn.event_stack_controller(frame.stack_id)?],
-        PlayerExpr::OwnerOf { object } | PlayerExpr::ControllerOf { object } => {
-            let objects = txn.control_objects(task, &SetExpr::One { object: *object })?;
-            let [id] = objects.as_slice() else {
-                return Err("kernel reference requires one object".into());
-            };
-            vec![if matches!(expression, PlayerExpr::OwnerOf { .. }) {
-                txn.state
-                    .rules
-                    .cards
-                    .get(&id.card)
-                    .ok_or("missing kernel owner")?
-                    .owner
-            } else {
-                txn.current(*id)?.controller
-            }]
-        }
-        _ => match txn.kernel_players(frame, expression)? {
-            Players::Nobody => vec![],
-            Players::One(p) => vec![p],
-            Players::EachOpponent => {
-                let controller = txn.entry(frame.stack_id)?.controller;
-                txn.apnap_seats()
-                    .filter(|p| *p != controller && txn.is_live(*p))
-                    .collect()
-            }
-        },
+    Ok(match txn.denoted_players(task, expression)? {
+        Resolved::Present(players) => players,
+        Resolved::Absent(_) => vec![],
     })
 }
 
@@ -499,6 +453,40 @@ fn chooser(
 }
 
 fn control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quantity, String> {
+    let evaluated = match amount {
+        Amount::Count {
+            set:
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                },
+        } => filter.0.iter().any(|atom| {
+            matches!(
+                atom,
+                Atom::ControlledBy {
+                    player: PlayerExpr::Is {
+                        who: Ref::BoundVar { .. }
+                    }
+                }
+            )
+        }),
+        Amount::Count {
+            set:
+                SetExpr::Matching {
+                    zone: ZoneExpr::Hand { .. },
+                    ..
+                },
+        }
+        | Amount::Sum { .. }
+        | Amount::Difference { .. } => true,
+        _ => false,
+    };
+    if evaluated {
+        return match txn.evaluated_amount(task, amount)? {
+            Resolved::Present(amount) => Ok(amount),
+            Resolved::Absent(_) => Err("condition amount read an absent operand".into()),
+        };
+    }
     match amount {
         Amount::Count { set } => Ok(Quantity::from(txn.control_objects(task, set)?.len() as i64)),
         _ => txn.kernel_amount(txn.kernel_root()?, amount),

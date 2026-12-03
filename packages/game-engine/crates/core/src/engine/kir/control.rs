@@ -17,6 +17,7 @@ use mtg_contracts::kir::{
     Resolved, StepDecision, ValueDomain,
 };
 mod evaluated;
+pub(super) use evaluated::denoted_players;
 mod procedure;
 use evaluated::{StepDecisions, StepProgress, StepResults};
 
@@ -144,6 +145,18 @@ where
 }
 
 impl Task {
+    pub(in crate::engine) fn with_player(
+        &self,
+        var: u32,
+        player: PlayerId,
+    ) -> Result<Self, String> {
+        let mut task = self.clone();
+        if task.bindings.insert(var, Binding::Player(player)).is_some() {
+            return Err("kernel player binding already in scope".into());
+        }
+        Ok(task)
+    }
+
     fn single_pick(&self) -> Option<(PlayerId, &[ObjectId])> {
         match &self.stage {
             Stage::Ask(AskKind::Pick {

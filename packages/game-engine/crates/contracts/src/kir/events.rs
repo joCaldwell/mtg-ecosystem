@@ -470,7 +470,7 @@ impl EventPattern {
                     kind: CardKind::Creature,
                 },
                 Atom::ControlledBy {
-                    player: PlayerExpr::EachOpponent,
+                    player: PlayerExpr::opponents(Context::Triggered),
                 },
             ]),
         }
@@ -531,15 +531,15 @@ impl Pred {
 /// The player expressions an event pattern may name: "you", each opponent
 /// or each player (CR 109.5, 102.3).
 fn event_players(player: &PlayerExpr) -> bool {
-    matches!(
-        player,
-        PlayerExpr::Is {
-            who: Ref::Controller {
-                role: ControllerRole::AbilityController
-            }
-        } | PlayerExpr::EachOpponent
-            | PlayerExpr::EachPlayer
-    )
+    *player == PlayerExpr::opponents(Context::Triggered)
+        || matches!(
+            player,
+            PlayerExpr::Is {
+                who: Ref::Controller {
+                    role: ControllerRole::AbilityController
+                }
+            } | PlayerExpr::EachPlayer
+        )
 }
 
 /// The atoms an event's object predicate may use. Each one is evaluated on

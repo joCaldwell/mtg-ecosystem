@@ -4,7 +4,7 @@
 //! source. Every finished resolution replays in all trace modes at quanta 1
 //! and u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{Tiers, definition_tiers};
+use mtg_contracts::kir::{Destination, Node, Tiers, TokenSpec, definition_tiers};
 use mtg_core::testkit::*;
 
 macro_rules! r7 {
@@ -21,6 +21,11 @@ const MOOGLES_VALOR: &str = r7!("9627ed9a-5ade-412d-bf8d-f0705b1c9405");
 const CULMINATION: &str = r7!("d4e124af-d335-4c42-b60a-fe578f69f7ed");
 const SPINESPLITTER: &str = r7!("f4964f74-07c0-4edc-984d-57722fb16961");
 
+const SECRET_RENDEZVOUS: &str = r7!("34b90d3e-f48c-41ff-b3e4-5cab7a9cd597");
+const FARSIGHT_ADEPT: &str = r7!("72b10cba-0f46-4b99-9634-e7173ac4c259");
+const OATH_OF_THE_GREY_HOST: &str = r7!("228fe7f0-54ad-411b-bedb-65a1bc2a099b");
+const BLOODROOT_APOTHECARY: &str = r7!("09ecb8df-2a17-4e5a-814c-474bce54794d");
+
 const P0: PlayerId = PlayerId(0);
 
 /// Four seats, each with a library from `libraries` (CR 103.1).
@@ -32,6 +37,9 @@ fn board() -> Board {
         CUT_A_DEAL,
         BRASS_BOUNTY,
         MOOGLES_VALOR,
+        SECRET_RENDEZVOUS,
+        FARSIGHT_ADEPT,
+        OATH_OF_THE_GREY_HOST,
     ] {
         let result = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
@@ -252,5 +260,310 @@ fn other_bodies_and_player_tests_reject() {
             panic!("{why}: must reject");
         };
         assert_eq!(reason, why);
+    }
+}
+
+fn pick_player(g: &mut Game, player: PlayerId) {
+    let decision = Driver::request(g, 1);
+    assert!(
+        matches!(decision.reason, Reason::Targets { .. }),
+        "{decision:?}"
+    );
+    let answer = decision.pick_one(&Candidate::Player { player }).unwrap();
+    g.respond(decision.player, decision.id, answer).unwrap();
+}
+
+/// CR 121.2c, 603.3d, 608.2b: a spell and an entry trigger both produce the
+/// listed group. Only the effect controller and the announced opponent
+/// draw, with the active player drawing their whole allocation first.
+#[test]
+fn listed_players_draw_in_apnap_order() {
+    for (name, draws) in [("Secret Rendezvous", 3), ("Farsight Adept", 1)] {
+        let mut g = Game::with_trace(
+            lands(board().permanent_or_hand(name, 0, 0, true), "Plains", 3)
+                .libraries("Island", 5)
+                .prepare(),
+            TraceMode::Detailed,
+        );
+        Driver::cast(&mut g, CardId(0));
+        if draws == 3 {
+            pick_player(&mut g, PlayerId(2));
+        }
+        Driver::pay(&mut g, &[1, 2, 3]);
+        if draws == 1 {
+            choose_trigger_target(&mut g, PlayerId(2));
+        }
+        settle(&mut g);
+        let attempts: Vec<_> = g
+            .trace()
+            .occurrences()
+            .filter_map(|row| match row.proposed {
+                ProposedEvent::DrawAttempt { player, .. } => Some(player),
+                _ => None,
+            })
+            .collect();
+        let mut expected = vec![P0; draws];
+        expected.extend(vec![PlayerId(2); draws]);
+        assert_eq!(attempts, expected, "{name}");
+        assert_eq!((hand_size(&g, 1), hand_size(&g, 3)), (0, 0));
+    }
+}
+
+/// CR 111.2, 608.2b,f: one controller listed twice still creates once.
+/// An illegal target contributes nobody if another target stays legal.
+/// If the only target is illegal the entire spell fails to resolve.
+#[test]
+fn listed_players_create_separate_artifacts_in_one_batch() {
+    let target = PlayerId(2);
+    for (concedes, other_target, expected) in [
+        (false, false, vec![P0, target]),
+        (true, true, vec![P0]),
+        (true, false, vec![]),
+    ] {
+        let mut prepared = lands(
+            board().permanent_or_hand("Secret Rendezvous", 0, 0, true),
+            "Plains",
+            3,
+        )
+        .libraries("Island", 5)
+        .prepare();
+        let catalog = std::sync::Arc::make_mut(&mut prepared.catalog);
+        let def = catalog
+            .definitions
+            .iter_mut()
+            .find(|d| d.name == "Secret Rendezvous")
+            .unwrap();
+        let spell = def.spell.as_mut().unwrap();
+        let controller = PlayerExpr::you(Context::Spell);
+        let mut instructions = vec![Instruction::Kernel {
+            node: Node::Do(Verb::CreateTokens {
+                controller: PlayerExpr::Union {
+                    members: vec![PlayerExpr::target(0), controller.clone(), controller],
+                },
+                count: Amount::fixed(1),
+                token: TokenSpec::Predefined {
+                    kind: PredefinedToken::Food,
+                },
+                tapped: false,
+            }),
+            source_block: 0,
+        }];
+        if other_target {
+            spell
+                .targets
+                .push(TargetSpec::new(1, "line:0:3", TargetDomain::OpponentPlayer));
+            instructions.push(Instruction::Kernel {
+                node: Node::Do(Verb::GainLife {
+                    player: PlayerExpr::target(1),
+                    amount: Amount::fixed(1),
+                }),
+                source_block: 0,
+            });
+        }
+        spell.instructions = instructions;
+        def.capabilities = def.requirements();
+        def.validate().unwrap();
+        prepared.catalog_digest = digest(catalog).unwrap();
+
+        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+        Driver::cast(&mut g, CardId(0));
+        if other_target {
+            let decision = Driver::request(&mut g, 1);
+            let opponent = decision
+                .index(&Candidate::Player { player: target })
+                .unwrap();
+            let other = decision
+                .index(&Candidate::Player {
+                    player: PlayerId(3),
+                })
+                .unwrap();
+            g.respond(
+                decision.player,
+                decision.id,
+                Answer::Pick {
+                    picks: vec![vec![opponent], vec![other]],
+                },
+            )
+            .unwrap();
+        } else {
+            pick_player(&mut g, target);
+        }
+        Driver::pay(&mut g, &[1, 2, 3]);
+        if concedes {
+            g.concede(target).unwrap();
+        }
+        settle(&mut g);
+
+        assert_food_batch(&g, &expected);
+    }
+}
+
+/// CR 111.2, 608.2f, 714.2a: Chapter I creates one Food for each of its
+/// two distinct players, in the same batch.
+#[test]
+fn oath_of_the_grey_host_creates_two_foods_together() {
+    let mut g = Game::with_trace(
+        lands(
+            board().permanent_or_hand("Oath of the Grey Host", 0, 0, true),
+            "Swamp",
+            4,
+        )
+        .libraries("Island", 5)
+        .prepare(),
+        TraceMode::Detailed,
+    );
+    let opponent = PlayerId(2);
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[1, 2, 3, 4]);
+    choose_trigger_target(&mut g, opponent);
+    settle(&mut g);
+    assert_food_batch(&g, &[P0, opponent]);
+}
+
+fn choose_trigger_target(g: &mut Game, player: PlayerId) {
+    for _ in 0..12 {
+        let d = Driver::request(g, 1);
+        if matches!(d.reason, Reason::Targets { .. }) {
+            pick_player(g, player);
+            return;
+        }
+        Driver::pass(g);
+    }
+    panic!("trigger did not request a target");
+}
+
+fn assert_food_batch(g: &Game, expected: &[PlayerId]) {
+    let mut batches = g.trace().batches().filter(|batch| {
+        batch
+            .occurrences
+            .iter()
+            .any(|row| row.actual.creation.is_some())
+    });
+    if expected.is_empty() {
+        assert!(batches.next().is_none());
+        return;
+    }
+    let batch = batches.next().unwrap();
+    assert!(batches.next().is_none());
+    if expected.len() == 2 {
+        assert!(matches!(batch.group, EventGroup::Simultaneous { .. }));
+    }
+    assert_eq!(batch.occurrences.len(), expected.len());
+    for (index, (event, &creator)) in batch.occurrences.iter().zip(expected).enumerate() {
+        if batch.occurrences.len() > 1 {
+            assert_eq!(event.id.path, [index as u32]);
+        }
+        let creation = event.actual.creation.as_ref().unwrap();
+        assert_eq!(creation.controller, creator);
+        assert_eq!(creation.predefined, Some(PredefinedToken::Food));
+        let [id] = creation.objects.as_slice() else {
+            panic!("{creation:?}")
+        };
+        let token = g.current(*id).unwrap();
+        assert_eq!(g.state.rules.cards[&id.card].owner, creator);
+        assert_eq!(token.controller, creator);
+        assert_eq!(
+            g.copiable_definition(*id).unwrap().characteristics.kind,
+            CardKind::Artifact
+        );
+    }
+}
+
+/// Bloodroot Apothecary stays rejected at an unresolved ability reference.
+#[test]
+fn bloodroot_apothecary_keeps_its_independent_rejection() {
+    match mtg_witness::compile_pinned(BLOODROOT_APOTHECARY) {
+        mtg_compiler::CompileResult::Unsupported { path, reason } => {
+            assert_eq!(path, "account");
+            assert_eq!(reason, "account:ref:unrepresented");
+        }
+        other => panic!("expected a located rejection: {other:?}"),
+    }
+}
+
+/// CR 110.2, 400.7, 608.2h: the Sol Ring's owner and controller both
+/// draw, including when the very same instruction has moved the artifact.
+#[test]
+fn listed_players_read_noncreature_owner_and_controller() {
+    for bounce in [false, true] {
+        let owner = PlayerId(1);
+        let controller = PlayerId(2);
+        let mut prepared = lands(
+            board().permanent_or_hand("Secret Rendezvous", 0, 0, true),
+            "Plains",
+            3,
+        )
+        .permanent_or_hand("Sol Ring", owner.0, controller.0, false)
+        .libraries("Island", 5)
+        .prepare();
+        let catalog = std::sync::Arc::make_mut(&mut prepared.catalog);
+        let def = catalog
+            .definitions
+            .iter_mut()
+            .find(|d| d.name == "Secret Rendezvous")
+            .unwrap();
+        let spell = def.spell.as_mut().unwrap();
+        spell.targets = vec![
+            TargetSpec::new(0, "line:0:1", TargetDomain::BattlefieldPermanent)
+                .with_filter(PermanentFilter::any().with_types([CardKind::Artifact])),
+        ];
+        let target = Ref::Target { slot: 0 };
+        let draw = Node::Do(Verb::Draw {
+            player: PlayerExpr::Union {
+                members: vec![
+                    PlayerExpr::OwnerOf {
+                        object: target.clone(),
+                    },
+                    PlayerExpr::ControllerOf {
+                        object: target.clone(),
+                    },
+                ],
+            },
+            amount: Amount::fixed(1),
+        });
+        let node = if bounce {
+            Node::Seq(vec![
+                Node::Do(Verb::Move {
+                    what: SetExpr::One { object: target },
+                    to: Destination::OwnerHand,
+                }),
+                draw,
+            ])
+        } else {
+            draw
+        };
+        spell.instructions = vec![Instruction::Kernel {
+            node,
+            source_block: 0,
+        }];
+        def.capabilities = def.requirements();
+        def.validate().unwrap();
+        prepared.catalog_digest = digest(catalog).unwrap();
+
+        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+        let ring = Driver::object(&g, 4);
+        assert_eq!(g.current(ring).unwrap().controller, controller);
+        assert_eq!(g.state.rules.cards[&ring.card].owner, owner);
+        Driver::cast(&mut g, CardId(0));
+        Driver::pick_object(&mut g, ring);
+        Driver::pay(&mut g, &[1, 2, 3]);
+        settle(&mut g);
+
+        if bounce {
+            assert!(g.current(ring).is_err());
+            assert_eq!(
+                g.current(Driver::object(&g, 4)).unwrap().zone,
+                Zone::Hand { owner }
+            );
+        }
+        let drawn_by: Vec<_> = g
+            .trace()
+            .occurrences()
+            .filter_map(|row| match row.proposed {
+                ProposedEvent::DrawAttempt { player, .. } => Some(player),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(drawn_by, [owner, controller]);
     }
 }

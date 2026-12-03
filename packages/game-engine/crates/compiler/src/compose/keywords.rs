@@ -208,8 +208,7 @@ pub(super) fn affinity(
 /// opponents as the common cost lock runs.
 pub(super) fn undaunted() -> StaticAbility {
     reduce_generic_cast_cost(kir::Amount::CountPlayers {
-        players: kir::PlayerExpr::EachOpponent,
-        such_that: None,
+        players: kir::PlayerExpr::opponents_of(kir::PlayerExpr::static_controller()),
     })
 }
 
@@ -2090,7 +2089,7 @@ pub(super) fn ward(
     Ok(trigger_on(
         EventPattern::BecomesTarget {
             object: Pred::source(),
-            by: PlayerExpr::EachOpponent,
+            by: PlayerExpr::opponents(Context::Triggered),
             kind: TargetingKind::SpellOrAbility,
         },
         program,
@@ -2371,7 +2370,7 @@ pub(super) fn triggered(
                     required: false,
                     node: Box::new(Node::Seq(vec![
                         Node::Do(Verb::LoseLife {
-                            player: PlayerExpr::EachOpponent,
+                            player: PlayerExpr::opponents(Context::Triggered),
                             amount: kir::Amount::fixed(1),
                         }),
                         Node::Do(Verb::GainLife {

@@ -17,8 +17,7 @@
 use super::*;
 use history_query::HistoryContext;
 use mtg_contracts::kir::{
-    Amount, Atom, Destination, Node, PlayerExpr, PlayerMeasure, PlayerTest, Pred, Ref, SetExpr,
-    Verb, ZoneExpr,
+    Amount, Atom, Destination, Node, PlayerExpr, Pred, Ref, SetExpr, Verb, ZoneExpr,
 };
 
 mod control;
@@ -62,16 +61,6 @@ pub(super) fn unbound_values(filter: &Pred) -> Result<(), String> {
     Ok(())
 }
 
-/// The players a player expression denotes for one resolving invocation.
-pub(super) enum Players {
-    One(PlayerId),
-    /// The only denoted player is an illegal target or an absent event
-    /// player: the verb is performed on no one (CR 608.2b).
-    Nobody,
-    /// CR 102.3, 101.4: every opponent of the controller.
-    EachOpponent,
-}
-
 impl RulesTxn {
     #[inline]
     pub(crate) fn execute_kernel(
@@ -94,32 +83,6 @@ impl RulesTxn {
         legal_kernel_object_targets(self, frame, slots)
     }
 
-    /// CR 102.2-102.3, 608.2h: how many of `members` pass `test` against
-    /// `value`, the number read for the controller.
-    #[inline]
-    pub(super) fn count_players(
-        &self,
-        frame: &Resolving,
-        members: Vec<PlayerId>,
-        test: Option<&PlayerTest>,
-        value: Option<&Quantity>,
-    ) -> Result<Quantity, String> {
-        count_players(self, frame, members, test, value)
-    }
-
-    /// CR 109.4, 402.1: a player's own measure as the step reads it.
-    #[inline]
-    fn player_measure(
-        &self,
-        frame: &Resolving,
-        player: PlayerId,
-        measure: &PlayerMeasure,
-    ) -> Result<Quantity, String> {
-        player_measure(self, frame, player, measure)
-    }
-
-    /// CR 608.2h, 109.5: the members of a board-wide or graveyard-wide set,
-    /// relative to the invocation's controller, in object order.
     #[inline]
     pub(super) fn kernel_set(
         &self,
@@ -135,7 +98,7 @@ impl RulesTxn {
         &self,
         frame: &Resolving,
         player: &PlayerExpr,
-    ) -> Result<Players, String> {
+    ) -> Result<Vec<PlayerId>, String> {
         kernel_players(self, frame, player)
     }
 
@@ -332,44 +295,6 @@ fn legal_kernel_object_targets(
         })
         .collect())
 }
-fn count_players(
-    txn: &RulesTxn,
-    frame: &Resolving,
-    members: Vec<PlayerId>,
-    test: Option<&PlayerTest>,
-    value: Option<&Quantity>,
-) -> Result<Quantity, String> {
-    let mut count = 0i64;
-    for player in members {
-        if let Some(test) = test {
-            let value = value.ok_or("missing player test value")?;
-            if !test.holds(&txn.player_measure(frame, player, &test.measure)?, value) {
-                continue;
-            }
-        }
-        count += 1;
-    }
-    Ok(Quantity::from(count))
-}
-fn player_measure(
-    txn: &RulesTxn,
-    frame: &Resolving,
-    player: PlayerId,
-    measure: &PlayerMeasure,
-) -> Result<Quantity, String> {
-    let count = match measure {
-        PlayerMeasure::Controls { filter } => txn
-            .kernel_set(frame, &ZoneExpr::Battlefield, filter)?
-            .0
-            .into_iter()
-            .filter(|id| txn.current(*id).is_ok_and(|o| o.controller == player))
-            .count(),
-        PlayerMeasure::HandSize => txn.player_hand_count(player),
-    };
-    Ok(Quantity::from(
-        i64::try_from(count).map_err(|_| "player measure limit")?,
-    ))
-}
 fn kernel_set(
     txn: &RulesTxn,
     frame: &Resolving,
@@ -464,95 +389,11 @@ fn kernel_players(
     txn: &RulesTxn,
     frame: &Resolving,
     player: &PlayerExpr,
-) -> Result<Players, String> {
-    Ok(match player {
-        PlayerExpr::Is {
-            who: Ref::Controller { .. },
-        } => Players::One(txn.entry(frame.stack_id)?.controller),
-        PlayerExpr::Is {
-            who:
-                Ref::EventPlayer {
-                    role: role @ mtg_contracts::kir::EventPlayerRole::ControllerOfEventObject,
-                },
-        } => txn
-            .entry(frame.stack_id)?
-            .kind
-            .event_binding()?
-            .role_player(*role)
-            .map_or(Players::Nobody, Players::One),
-        PlayerExpr::Is {
-            who:
-                Ref::EventPlayer {
-                    role: mtg_contracts::kir::EventPlayerRole::AttackingOpponent,
-                },
-        } => {
-            let entry = txn.entry(frame.stack_id)?;
-            entry
-                .kind
-                .event_player()?
-                .filter(|player| *player != entry.controller)
-                .map_or(Players::Nobody, Players::One)
-        }
-        PlayerExpr::Is {
-            who: Ref::EventPlayer { .. },
-        } => txn
-            .entry(frame.stack_id)?
-            .kind
-            .event_player()?
-            .map_or(Players::Nobody, Players::One),
-        PlayerExpr::Is {
-            who: Ref::Target { slot },
-        } => {
-            let slot = *slot as usize;
-            if frame.legal_targets.get(slot) != Some(&true) {
-                Players::Nobody
-            } else {
-                Players::One(
-                    *txn.entry(frame.stack_id)?
-                        .player_targets
-                        .get(slot)
-                        .ok_or("missing kernel player target")?,
-                )
-            }
-        }
-        PlayerExpr::EachOpponent => Players::EachOpponent,
-        // CR 702.21a: the controller of the spell or ability that
-        // targeted this trigger's permanent.
-        PlayerExpr::ControllerOf {
-            object: Ref::EventStackObject,
-        } => Players::One(txn.event_stack_controller(frame.stack_id)?),
-        PlayerExpr::ControllerOf {
-            object:
-                Ref::EventObject {
-                    role: mtg_contracts::kir::EventObjectRole::DealtDamage,
-                },
-        } => {
-            let binding = txn.entry(frame.stack_id)?.kind.event_binding()?;
-            let facts = binding
-                .object
-                .as_deref()
-                .ok_or("missing damage source facts")?;
-            let player = txn
-                .current(facts.object)
-                .ok()
-                .filter(|o| o.present_on_battlefield())
-                .map_or_else(
-                    || binding.last_known.as_deref().unwrap_or(facts).controller,
-                    |o| o.controller,
-                );
-            Players::One(player)
-        }
-        PlayerExpr::ControllerOf {
-            object: Ref::Target { slot },
-        } => {
-            if frame.legal_targets.get(*slot as usize) != Some(&true) {
-                Players::Nobody
-            } else {
-                Players::One(txn.kernel_target_facts(frame, *slot)?.controller())
-            }
-        }
-        _ => return Err("kernel player expression has no audited evaluation".into()),
-    })
+) -> Result<Vec<PlayerId>, String> {
+    match control::denoted_players(txn, frame, None, player)? {
+        mtg_contracts::kir::Resolved::Present(players) => Ok(players),
+        mtg_contracts::kir::Resolved::Absent(_) => Ok(Vec::new()),
+    }
 }
 fn kernel_target_facts<'a>(
     _txn: &RulesTxn,
@@ -764,22 +605,9 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
                 i64::try_from(count).map_err(|_| "blocker count limit")?,
             ))
         }
-        // CR 102.2-102.3, 800.4a: the controller's opponents or all
-        // players still in the game, those passing the test if any.
-        Amount::CountPlayers {
-            players: players @ (PlayerExpr::EachOpponent | PlayerExpr::EachPlayer),
-            such_that,
-        } => {
+        Amount::CountPlayers { players } if players.is_opponents_of_you() => {
             let controller = txn.entry(frame.stack_id)?.controller;
-            let members = match players {
-                PlayerExpr::EachOpponent => txn.opponents(controller),
-                _ => txn.live_players(),
-            };
-            let value = match such_that {
-                Some(test) => Some(txn.kernel_amount(frame, &test.value)?),
-                None => None,
-            };
-            txn.count_players(frame, members, such_that.as_ref(), value.as_ref())
+            Ok(Quantity::from(txn.opponents(controller).len() as i64))
         }
         Amount::StatOf {
             object: Ref::Target { slot },
