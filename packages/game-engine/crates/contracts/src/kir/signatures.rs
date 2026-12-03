@@ -999,10 +999,11 @@ pub fn group_movement_player(verb: &Verb) -> Option<&PlayerExpr> {
         Verb::Sacrifice {
             player,
             count,
-            what: SetExpr::Matching {
-                zone: ZoneExpr::Battlefield,
-                ..
-            },
+            what:
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    ..
+                },
             greatest_power: false,
         } => (player, count),
         _ => return None,
