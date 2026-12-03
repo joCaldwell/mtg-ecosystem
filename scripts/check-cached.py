@@ -2,9 +2,10 @@
 """Content-keyed engine guards: python3 -B scripts/check-cached.py format|generated-ast
 
 Each guard's verdict depends only on the bytes it reads and its tool versions.
-The key hashes all of them; a pass is recorded under the deletable
-generated/check-cache/ and an unchanged key reuses it. Failures are never
-recorded. A miss runs the same check the engine driver ran before:
+The key hashes all of them before the check and again after it; a pass is
+recorded under the deletable generated/check-cache/ only when both agree (an
+edit during the check, later reverted, must not stamp a state the check never
+saw), and an unchanged key reuses it. Failures are never recorded. A miss runs the same check the engine driver ran before:
 `cargo fmt --all -- --check` (one `cargo fmt -p` per workspace member, run
 concurrently) or `node scripts/generate-rust-ast.ts --check`.
 """
@@ -12,6 +13,7 @@ concurrently) or `node scripts/generate-rust-ast.ts --check`.
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -20,7 +22,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / 'generated/check-cache'
-SKIP = {'.git', 'node_modules', 'target', 'generated'}
+# Only the top-level caches are skipped, so a nested `generated/` or `target/`
+# Rust module stays keyed. node_modules is skipped at any depth: npm trees hold
+# no workspace Rust and installed application trees are large.
+TOP_LEVEL_SKIP = {'.git', 'target', 'generated'}
 
 
 def tool(*command):
@@ -29,7 +34,9 @@ def tool(*command):
 
 def walk(top, keep):
     for directory, children, files in os.walk(ROOT / top):
-        children[:] = sorted(child for child in children if child not in SKIP)
+        top_level = Path(directory) == ROOT
+        children[:] = sorted(child for child in children
+                             if child != 'node_modules' and not (top_level and child in TOP_LEVEL_SKIP))
         yield from (Path(directory, name) for name in sorted(files) if keep(name))
 
 
@@ -49,13 +56,21 @@ def members():
 
 
 def format_inputs():
-    # rustfmt reads Rust sources (any of them may be a `#[path]` module) and its
-    # config; Cargo manifests choose crate roots and editions.
+    # rustfmt reads Rust sources (any of them may be a `#[path]` module) and the
+    # nearest rustfmt config above each file, falling back to ancestors of the
+    # repository and the home directory. The committed root rustfmt.toml ends
+    # every lookup inside the repository, where the walk keys each config.
+    if not (ROOT / 'rustfmt.toml').is_file():
+        raise SystemExit('rustfmt.toml must exist at the repository root: rustfmt would read configs outside the key')
     configs = ('Cargo.toml', 'rustfmt.toml', '.rustfmt.toml')
     files = list(walk('.', lambda name: name.endswith('.rs') or name in configs))
-    user = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config'), 'rustfmt')
-    files += [user / 'rustfmt.toml', user / '.rustfmt.toml', ROOT / 'rust-toolchain.toml']
-    return [tool('rustfmt', '--version')], files
+    # `rustfmt --version` names no build, so the rustc build (its commit and
+    # LLVM) and the bytes of the rustfmt cargo fmt runs (RUSTFMT, else PATH) do.
+    binary = shutil.which(os.environ.get('RUSTFMT', 'rustfmt'))
+    if binary is None:
+        raise SystemExit('rustfmt is not on PATH; run through sh scripts/engine-env.sh')
+    rustfmt = hashlib.sha256(Path(binary).resolve().read_bytes()).hexdigest()
+    return [tool('rustfmt', '--version'), tool('rustc', '-vV'), rustfmt], files + [ROOT / 'rust-toolchain.toml']
 
 
 def format_check():
@@ -86,10 +101,10 @@ def generated_ast_check():
 GUARDS = {'format': (format_inputs, format_check), 'generated-ast': (generated_ast_inputs, generated_ast_check)}
 
 
-def main(name):
+def main(name, cache=CACHE):
     inputs, check = GUARDS[name]
     expected = key(*inputs())
-    record = CACHE / f'{name}.json'
+    record = cache / f'{name}.json'
     try:
         if json.loads(record.read_text())['key'] == expected:
             print(f'{name}: unchanged inputs {expected[:16]} passed before; reused')
@@ -97,8 +112,10 @@ def main(name):
     except (OSError, ValueError, KeyError):
         pass
     code = check()
-    if code == 0:
-        CACHE.mkdir(parents=True, exist_ok=True)
+    if code == 0 and key(*inputs()) != expected:
+        print(f'{name}: inputs changed during the check; pass not recorded', file=sys.stderr)
+    elif code == 0:
+        cache.mkdir(parents=True, exist_ok=True)
         temporary = record.with_suffix(f'.{os.getpid()}.tmp')
         temporary.write_text(json.dumps({'key': expected}) + '\n')
         temporary.replace(record)

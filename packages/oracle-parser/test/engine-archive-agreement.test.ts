@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { availableParallelism } from 'node:os';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { availableParallelism, tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { test, type TestContext } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import type { ReparseJob } from './support/archive-reparse-worker.ts';
 
@@ -17,16 +17,19 @@ const read = (name: string) => {
   if (text === undefined) texts.set(name, text = readFileSync(new URL(name, fixtures), 'utf8'));
   return text;
 };
+const fresh = (name: string) => readFileSync(new URL(name, fixtures), 'utf8');
 const sha = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 
 // A pass is a pure function of the files hashed here: this test and its worker,
 // the parser (src imports only node: builtins and reads no files), Node and
 // every fixture the test reads. An identical key reuses the recorded pass;
-// delete the deletable generated/ cache to force a full run.
+// delete the deletable generated/ cache to force a full run. The key is taken
+// again after the run, with fixtures read fresh (the memo pins the bytes the
+// assertions see), and a pass is recorded only if both keys agree.
 const worker = new URL('./support/archive-reparse-worker.ts', import.meta.url);
 const parserSources = fileURLToPath(new URL('../src/', import.meta.url));
 const passes = new URL('../../../generated/check-cache/engine-archive-agreement.json', import.meta.url);
-function inputKey() {
+function inputKey(fixture: (name: string) => string) {
   const hash = createHash('sha256').update(`node ${process.version}\0`);
   const add = (name: string, bytes: string | Buffer) => hash.update(`${name}\0${sha(bytes)}\0`);
   add('test', readFileSync(new URL(import.meta.url)));
@@ -36,21 +39,33 @@ function inputKey() {
     .map(entry => relative(parserSources, join(entry.parentPath, entry.name)))
     .sort();
   for (const name of parser) add(`src/${name}`, readFileSync(join(parserSources, name)));
-  const provenance = JSON.parse(read('provenance.json'));
-  const archives = JSON.parse(read('accepted-archives.json'));
+  const provenance = JSON.parse(fixture('provenance.json'));
+  const archives = JSON.parse(fixture('accepted-archives.json'));
   for (const name of ['provenance.json', 'accepted-archives.json',
     ...archives.map((archive: { manifest_file: string }) => archive.manifest_file),
-    ...provenance.records.map((witness: { file: string }) => witness.file)]) add(name, read(name));
+    ...provenance.records.map((witness: { file: string }) => witness.file)]) add(name, fixture(name));
   return hash.digest('hex');
 }
-const recordedPass = () => {
-  try { return JSON.parse(readFileSync(passes, 'utf8')).key; } catch { return null; }
-};
-function recordPass(key: string) {
-  mkdirSync(new URL('.', passes), { recursive: true });
-  const temporary = `${fileURLToPath(passes)}.${process.pid}`;
+
+// Runs `check` unless `record` holds `key`; records a pass only when `rehash`
+// still yields `key`, so an edit made during the run (and later reverted)
+// cannot stamp a state the check never saw.
+async function passOnce(t: TestContext, record: URL, key: string, rehash: () => string, check: () => Promise<void>) {
+  try {
+    if (JSON.parse(readFileSync(record, 'utf8')).key === key) {
+      t.diagnostic(`unchanged inputs ${key} passed before; reused`);
+      return;
+    }
+  } catch { /* no usable record: run the check */ }
+  await check();
+  if (rehash() !== key) {
+    t.diagnostic('inputs changed during the run; pass not recorded');
+    return;
+  }
+  mkdirSync(new URL('.', record), { recursive: true });
+  const temporary = `${fileURLToPath(record)}.${process.pid}`;
   writeFileSync(temporary, `${JSON.stringify({ key })}\n`);
-  renameSync(temporary, passes);
+  renameSync(temporary, record);
 }
 
 // Reparse in interleaved shards; parsing ~1,400 faces is ~6 s on one thread.
@@ -66,12 +81,27 @@ async function reparse(jobs: ReparseJob[]) {
   return jobs.map((_, index) => results[index % shards][Math.floor(index / shards)]);
 }
 
-test('retained archive hashes agree with JavaScript and source parser', async t => {
-  const key = inputKey();
-  if (recordedPass() === key) {
-    t.diagnostic(`unchanged inputs ${key} passed before; reused`);
-    return;
-  }
+test('a pass is recorded only for inputs unchanged across the run', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'archive-pass-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const input = join(directory, 'input');
+  const record = pathToFileURL(join(directory, 'record.json'));
+  const inputHash = () => sha(readFileSync(input));
+  let checks = 0;
+  writeFileSync(input, 'failing state');
+  // A fix lands while the check runs on the failing state, then is reverted.
+  await passOnce(t, record, inputHash(), inputHash, async () => { checks++; writeFileSync(input, 'fixed state'); });
+  writeFileSync(input, 'failing state');
+  await passOnce(t, record, inputHash(), inputHash, async () => { checks++; });
+  assert.equal(checks, 2, 'the reverted state is checked again, not reused');
+  await passOnce(t, record, inputHash(), inputHash, async () => { checks++; });
+  assert.equal(checks, 2, 'a pass on unchanged inputs is reused');
+});
+
+test('retained archive hashes agree with JavaScript and source parser', t =>
+  passOnce(t, passes, inputKey(read), () => inputKey(fresh), agreement));
+
+async function agreement() {
   const provenance = JSON.parse(read('provenance.json'));
   const archives = JSON.parse(read('accepted-archives.json'));
   assert.equal(archives.length, 1);
@@ -156,5 +186,4 @@ test('retained archive hashes agree with JavaScript and source parser', async t 
     // Archive interchange omits optional undefined properties.
     assert.deepEqual(JSON.parse(abilities), archived[index], job.name);
   }
-  recordPass(key);
-});
+}
