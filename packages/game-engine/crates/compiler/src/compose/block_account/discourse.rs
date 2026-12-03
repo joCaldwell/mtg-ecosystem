@@ -1257,7 +1257,7 @@ impl Walker<'_> {
     /// CR 201.5: in a permanent's ability "another" can exclude the source.
     pub(super) fn other(&mut self, parent: &str, path: &str) -> Proof<()> {
         if let Some(object) = parent.strip_suffix("/filter")
-            && matches!(self.paths.object(object), Some(ast::ObjectRef::Target(_)))
+            && let Some(ast::ObjectRef::Target(target)) = self.paths.object(object)
             && let Some(own) = self.paths.selection_id(object)
         {
             let mut prior: Vec<_> = self
@@ -1298,6 +1298,16 @@ impl Walker<'_> {
                 [] => {}
                 _ => return Err(no("other:ambiguous-target")),
             }
+            if target.filter.zone.is_none()
+                && matches!(
+                    target.filter.cls,
+                    None | Some(ast::ObjectFilterCls::Permanent | ast::ObjectFilterCls::Token)
+                )
+                && self.source_is_only_target_antecedent(object, own)
+            {
+                self.refer(path.to_owned(), source());
+                return Ok(());
+            }
         }
         if self.kind == "spell"
             || !self.permanent
@@ -1335,6 +1345,59 @@ impl Walker<'_> {
         }
         self.refer(path.to_owned(), source());
         Ok(())
+    }
+
+    /// CR 109.1, 113.7a, 201.5: the permanent's ability identifies its
+    /// source. After excluding any competing antecedent, that is the object
+    /// "another target" excludes at announcement (CR 601.2c, 602.2b).
+    fn source_is_only_target_antecedent(&self, object: &str, own: &str) -> bool {
+        let Some(step) = step_of(object) else {
+            return false;
+        };
+        if !self.permanent
+            || !matches!(self.kind, "activated" | "triggered")
+            || self.left
+            || self.instruction_moved
+            || !self.introduced.is_empty()
+            || !object
+                .rsplit_once('/')
+                .is_some_and(|(at, _)| at == step && self.paths.effect(at).is_some())
+        {
+            return false;
+        }
+        // A later action may use the same announcement already bound by
+        // this sequence. A fresh occurrence there still needs an antecedent.
+        if step != "/effects/0/steps/0"
+            && !self.out.iter().any(|entry| {
+                matches!(entry, RefEntry::Ref(row)
+                if matches!(row.r#ref.as_ref(), ResolvedRef::Target(_))
+                    && self.paths.selection_id(&row.path) == Some(own)
+                    && step_of(&row.path).is_some_and(|prior| {
+                        prior != step && after(prior, object) && in_scope(&row.path, object)
+                    }))
+            })
+        {
+            return false;
+        }
+        // A non-target antecedent may still own the exclusion. For example,
+        // Farrel's Mantle names the enchanted attacker, whose damage goes to
+        // another creature. Excluding the Aura would admit that attacker.
+        // Check the whole current instruction, including deferred operands.
+        self.paths.nodes().all(|(at, _)| {
+            if step_of(at).is_some_and(|other| !after(other, object)) {
+                return true;
+            }
+            match object_evidence::reference(self.paths, at) {
+                None | Some(object_evidence::Reference::Source) => true,
+                Some(object_evidence::Reference::Object(ast::ObjectRef::Target(_))) => {
+                    self.paths.selection_id(at) == Some(own)
+                }
+                _ => self.out.iter().any(|entry| {
+                    matches!(entry, RefEntry::Ref(row) if row.path == at
+                        && matches!(*row.r#ref, ResolvedRef::Source(_)))
+                }),
+            }
+        })
     }
 }
 
