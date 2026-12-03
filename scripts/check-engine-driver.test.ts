@@ -695,6 +695,9 @@ process.exit(0);
       TEST_TARGETS: JSON.stringify(targets),
     };
     delete baseEnv.RUST_MIN_STACK;
+    // The final gate runs these tests under MTG_ENGINE_GATE_NO_CACHE=1; the warm
+    // rerun below needs stamps read, so the nested gate never inherits it.
+    delete baseEnv.MTG_ENGINE_GATE_NO_CACHE;
     const stampable = Object.keys(CLOSED_INPUTS).sort();
 
     // Commit stamps as check-engine.ts does once the source identity held.
