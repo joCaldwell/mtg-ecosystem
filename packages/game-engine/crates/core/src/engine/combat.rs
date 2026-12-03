@@ -212,11 +212,6 @@ impl RulesTxn {
 
     // CR 506.4: a blocking creature that stops being a creature is removed from combat.
     #[inline]
-    pub(crate) fn is_blocking_creature(&self, object: ObjectId) -> Result<bool, String> {
-        is_blocking_creature(self, object)
-    }
-
-    #[inline]
     pub(super) fn clear_combat(&mut self) {
         clear_combat(self)
     }
@@ -1035,10 +1030,6 @@ fn remove_from_combat(txn: &mut RulesTxn, object: ObjectId) {
     }
     txn.rules_mut().damage_choices.remove(&object);
     txn.rules_mut().defender_damage_choices.remove(&object);
-}
-fn is_blocking_creature(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
-    Ok(txn.state.rules.blocking_creatures.contains(&object)
-        && txn.is_battlefield_creature(object)?)
 }
 fn clear_combat(txn: &mut RulesTxn) {
     txn.rules_mut().combat.clear();

@@ -437,11 +437,8 @@ export type Chooser = "controller";
  */
 export type TargetDomain =
   | (
-      | "creature_or_planeswalker"
       | "battlefield_permanent"
       | "controlled_battlefield_permanent"
-      | "controlled_battlefield_creature"
-      | "battlefield_creature"
       | "own_graveyard_creature_card"
       | "own_graveyard_card"
       | "opponent_player"
@@ -454,7 +451,6 @@ export type TargetDomain =
         owner_slot: number;
       };
     }
-  | "blocking_battlefield_creature"
   | {
       graveyard_card: {
         opponents_only: boolean;

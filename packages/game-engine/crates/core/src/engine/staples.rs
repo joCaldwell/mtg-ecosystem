@@ -154,34 +154,12 @@ fn object_target_legal_by(
         | TargetDomain::OwnGraveyardCard => txn
             .current(object)
             .is_ok_and(|o| txn.graveyard_target_legal_for(o, controller, spec, x)),
-        TargetDomain::AnyDamageTarget | TargetDomain::CreatureOrPlaneswalker => {
+        TargetDomain::AnyDamageTarget => {
             txn.creature_or_planeswalker(object)? && txn.targetable_by(object, controller)?
         }
         TargetDomain::PlayerOrPlaneswalker => {
             txn.is_battlefield_planeswalker(object) && txn.targetable_by(object, controller)?
         }
-        // CR 109.2: "creature you control" means a creature permanent on the battlefield.
-        TargetDomain::ControlledBattlefieldCreature => {
-            txn.is_battlefield_creature(object)?
-                && txn
-                    .current(object)
-                    .is_ok_and(|o| o.controller == controller && Some(o.id) != source_object)
-                && if spec.filter.is_some() {
-                    txn.permanent_target_legal(
-                        object,
-                        controller,
-                        source_object,
-                        source.power.as_ref(),
-                        spec,
-                    )?
-                } else {
-                    txn.targetable_by(object, controller)?
-                }
-        }
-        TargetDomain::BlockingBattlefieldCreature => {
-            txn.is_blocking_creature(object)? && txn.targetable_by(object, controller)?
-        }
-        // CR 109.2: "target creature" means a creature permanent on the battlefield.
-        _ => txn.is_battlefield_creature(object)? && txn.targetable_by(object, controller)?,
+        _ => false,
     })
 }

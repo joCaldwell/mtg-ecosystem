@@ -759,6 +759,8 @@ fn edict_with_kernel(node: Node, target_domain: TargetDomain) -> Prepared {
         .spell
         .as_mut()
         .unwrap();
+    program.targets[0].filter = (target_domain == TargetDomain::BattlefieldPermanent)
+        .then(|| PermanentFilter::any().with_types([CardKind::Creature]));
     program.targets[0].domain = target_domain;
     mtg_contracts::kir::check(
         &node,
@@ -1079,7 +1081,7 @@ fn an_optional_move_of_a_departed_target_offers_no_choice() {
         } else {
             optional.clone()
         };
-        let prepared = edict_with_kernel(node, TargetDomain::BattlefieldCreature);
+        let prepared = edict_with_kernel(node, TargetDomain::BattlefieldPermanent);
         let creature = Game::new(prepared.clone()).object_id(CardId(1)).unwrap();
         let mut game = cast_edict_at(prepared, TargetEntity::Object { object: creature });
         game.validate_state().unwrap();

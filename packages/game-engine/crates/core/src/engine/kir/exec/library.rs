@@ -374,9 +374,12 @@ fn historical_host_compatible(
         .as_ref()
         .and_then(|spell| spell.targets.first())
         .is_some_and(|spec| match spec.domain {
-            TargetDomain::BattlefieldCreature => txn.historical_creature_possible(printed),
             TargetDomain::BattlefieldPermanent => spec.filter.as_ref().is_some_and(|filter| {
-                filter.types.is_empty() || filter.types.iter().any(|kind| printed.has_type(*kind))
+                filter.types.is_empty()
+                    || filter.types.iter().any(|kind| match kind {
+                        CardKind::Creature => txn.historical_creature_possible(printed),
+                        _ => printed.has_type(*kind),
+                    })
             }),
             _ => false,
         }))

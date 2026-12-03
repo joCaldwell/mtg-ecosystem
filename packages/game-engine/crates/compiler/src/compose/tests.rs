@@ -3388,7 +3388,7 @@ fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
             crackshot,
             self_attacks,
             "{2}{W}",
-            TargetDomain::BattlefieldCreature,
+            TargetDomain::BattlefieldPermanent,
         ),
     ] {
         assert!(matches!(
@@ -3446,6 +3446,14 @@ fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
         };
         assert_eq!(program.targets.len(), 1);
         assert_eq!(program.targets[0].domain, target);
+        if target == TargetDomain::BattlefieldPermanent {
+            assert!(
+                program.targets[0]
+                    .filter
+                    .as_ref()
+                    .is_some_and(PermanentFilter::requires_creature)
+            );
+        }
         match &program.instructions[..] {
             [
                 Instruction::Kernel {
@@ -3470,7 +3478,7 @@ fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
                     node: kir::Node::Do(kir::Verb::Tap { .. }),
                     ..
                 },
-            ] if target == TargetDomain::BattlefieldCreature => (),
+            ] if target == TargetDomain::BattlefieldPermanent => (),
             instructions => panic!("unexpected reflexive body: {instructions:?}"),
         }
         let mut bad = effects.clone();

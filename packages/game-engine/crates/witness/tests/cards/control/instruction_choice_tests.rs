@@ -26,6 +26,7 @@ const TOILS_OF_NIGHT_AND_DAY: &str = fixture!("a50be01d-821f-4fdc-b12a-4a1a76432
 /// "Flash / Flying / When this creature enters, you may tap or untap target
 /// permanent."
 const PESTERMITE: &str = fixture!("83cf4235-eb4e-4c55-839a-f2740d41ed5e");
+const TEARDROP_KAMI: &str = fixture!("6f47a67e-1fcd-4f3f-81d0-1a6868606390");
 /// "Put target card from a graveyard on your choice of the top or bottom
 /// of its owner's library. Create a 1/1 white Spirit creature token with
 /// flying."
@@ -35,7 +36,12 @@ const QUANTA: [u64; 2] = [1, u64::MAX];
 
 fn board() -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    for card in [TOILS_OF_NIGHT_AND_DAY, PESTERMITE, NOT_FORGOTTEN] {
+    for card in [
+        TOILS_OF_NIGHT_AND_DAY,
+        PESTERMITE,
+        NOT_FORGOTTEN,
+        TEARDROP_KAMI,
+    ] {
         let result = mtg_witness::compile_pinned(card);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("instruction choice witness failed to lower: {result:?}");
@@ -303,6 +309,64 @@ fn pestermite_offers_what_the_target_allows_when_it_resolves() {
             choose(&mut g, &d, index);
             assert!(next_choice(&mut g, quanta).is_none());
             assert_eq!(tapped(&g, 7), !tapped_in_response);
+        }
+    }
+}
+
+#[test]
+fn teardrop_kami_offers_tap_or_untap_for_the_same_creature() {
+    for quanta in QUANTA {
+        for tapped_in_response in [false, true] {
+            let mut g = Game::new(
+                board()
+                    .permanent_or_hand("Teardrop Kami", 0, 0, false)
+                    .permanent_or_hand("Pressure Point", 0, 0, true)
+                    .permanent_or_hand("Plains", 0, 0, false)
+                    .permanent_or_hand("Plains", 0, 0, false)
+                    .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                    .libraries("Island", 4)
+                    .prepare(),
+            );
+            let kami = Driver::object(&g, 0);
+            Driver::action(
+                &mut g,
+                Action::ActivateAbility {
+                    object: kami,
+                    ability: 0,
+                },
+            );
+            let d = Driver::request(&mut g, quanta);
+            assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
+            assert!(
+                d.pick_one(&Candidate::Object {
+                    object: Driver::object(&g, 2)
+                })
+                .is_err()
+            );
+            g.respond(d.player, d.id, d.entity_targets(objects(&g, &[4])))
+                .unwrap();
+            assert_eq!(Driver::request(&mut g, quanta).reason, Reason::Priority);
+            assert_eq!(
+                g.zone(Driver::object(&g, 0)),
+                Some(Zone::Graveyard { owner: PlayerId(0) })
+            );
+            if tapped_in_response {
+                cast(&mut g, 1, &[4], &[2, 3]);
+                while g.state.rules.stack.len() > 1 {
+                    Driver::pass(&mut g);
+                }
+            }
+            optional(&mut g, quanta, Flag::Accept);
+            let (d, offered, labels) = options(&mut g, quanta);
+            let (index, label) = if tapped_in_response {
+                (1, "Untap")
+            } else {
+                (0, "Tap")
+            };
+            assert_eq!((offered, labels), (vec![index], vec![label.to_owned()]));
+            choose(&mut g, &d, index);
+            assert!(next_choice(&mut g, quanta).is_none());
+            assert_eq!(tapped(&g, 4), !tapped_in_response);
         }
     }
 }

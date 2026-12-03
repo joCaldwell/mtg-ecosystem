@@ -30,7 +30,7 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "8d3ec7158677a48588382aa66a2f3f7128134b006e14ee4714245a217c387a3e",
+    "0f7b2a2b3532a74c4a60a8702737e274f347639d3986b8247504edd12a80ec89",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
@@ -1445,7 +1445,7 @@ fn stack_target_and_shields() -> Game {
     for (name, domain, verb) in [
         (
             "Unsummon",
-            TargetDomain::BattlefieldCreature,
+            TargetDomain::BattlefieldPermanent,
             Verb::InstallReplacement {
                 rule: mtg_contracts::kir::ReplacementRule::Destruction {
                     what: SetExpr::target(0),
@@ -1468,6 +1468,8 @@ fn stack_target_and_shields() -> Game {
             .unwrap();
         spell.source_labels = None;
         let program = spell.spell.as_mut().unwrap();
+        program.targets[0].filter = (domain == TargetDomain::BattlefieldPermanent)
+            .then(|| PermanentFilter::any().with_types([CardKind::Creature]));
         program.targets[0].domain = domain;
         program.instructions = vec![Instruction::act(verb, 0)];
         spell.capabilities = spell.requirements();

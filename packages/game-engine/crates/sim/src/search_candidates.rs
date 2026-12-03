@@ -282,23 +282,14 @@ fn target_plans(
         .map(|p| p.player)
         .collect::<Vec<_>>();
     players.sort_by_key(|p| ((*p == view.viewer) != own, p.0));
-    let variants = match domain {
-        TargetDomain::ControlledBattlefieldCreature
-        | TargetDomain::ControlledBattlefieldPermanent
-        | TargetDomain::BlockingBattlefieldCreature
+    let common = match domain {
+        TargetDomain::ControlledBattlefieldPermanent
         | TargetDomain::OwnGraveyardCreatureCard
-        | TargetDomain::CreatureOrPlaneswalker
         | TargetDomain::PlayerGraveyardCards { .. }
         | TargetDomain::GraveyardCard { .. }
         | TargetDomain::OwnGraveyardCard => {
             return Err("staples target outside foundations search".into());
         }
-        TargetDomain::BattlefieldCreature => objects
-            .iter()
-            .map(|o| TargetPlan::Objects {
-                objects: vec![o.handle.clone()],
-            })
-            .collect::<Vec<_>>(),
         TargetDomain::OpponentPlayer | TargetDomain::AnyPlayer => players
             .iter()
             .map(|p| TargetPlan::Players { players: vec![*p] })
@@ -317,10 +308,34 @@ fn target_plans(
         TargetDomain::BattlefieldPermanent | TargetDomain::Stack { .. } => vec![],
     };
     let mut plans = vec![TargetPlan::None];
-    for _ in &program.targets {
+    for target in &program.targets {
+        // Evaluate each slot independently. The permitted view may lack a
+        // fact needed by the filter, so only a definite match is offered.
+        let filtered;
+        let variants = if domain == &TargetDomain::BattlefieldPermanent {
+            filtered = objects
+                .iter()
+                .filter(|o| {
+                    target.filter.as_ref().is_some_and(|filter| {
+                        mtg_core::query::matches_permanent_filter(
+                            &mtg_core::query::in_view(view, o),
+                            view.viewer,
+                            filter,
+                        )
+                        .is_yes()
+                    })
+                })
+                .map(|o| TargetPlan::Objects {
+                    objects: vec![o.handle.clone()],
+                })
+                .collect::<Vec<_>>();
+            &filtered
+        } else {
+            &common
+        };
         let mut next = vec![];
         'outer: for prefix in &plans {
-            for choice in &variants {
+            for choice in variants {
                 check()?;
                 let plan = match (prefix, choice) {
                     (TargetPlan::None, choice) => choice.clone(),
@@ -352,6 +367,7 @@ fn target_plans(
     }
     Ok(plans)
 }
+
 fn push(
     decision: &Decision<Viewer>,
     set: &mut CandidateSet,
@@ -515,4 +531,61 @@ pub fn generate(
         }
     }
     Ok(set)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mtg_contracts::{PermanentFilter, TargetSpec};
+
+    #[test]
+    fn target_plans_require_a_known_match_for_each_slot() {
+        let catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
+        let root = crate::search_roots::prepare(&catalog, 0).unwrap();
+        let capture = crate::search_roots::capture(&root.game, root.case.viewer).unwrap();
+        let mut observation = capture.data().context.observation.clone();
+        let visible = observation
+            .view
+            .objects
+            .iter()
+            .find(|o| o.zone == Zone::Battlefield && o.characteristics.is_some())
+            .unwrap()
+            .clone();
+        let object = |key: &str, kind: Option<CardKind>| {
+            let mut object = visible.clone();
+            object.handle = ObjectHandle(key.into());
+            match kind {
+                Some(kind) => object.characteristics.as_mut().unwrap().kind = kind,
+                None => object.characteristics = None,
+            }
+            object
+        };
+        observation.view.objects = vec![
+            object("artifact", Some(CardKind::Artifact)),
+            object("creature", Some(CardKind::Creature)),
+            object("unknown", None),
+        ];
+        let mut program = SpellProgram::instructions(mtg_contracts::SpellTiming::Instant);
+        program.targets = [CardKind::Artifact, CardKind::Creature]
+            .into_iter()
+            .enumerate()
+            .map(|(slot, kind)| {
+                TargetSpec::new(
+                    slot as u32,
+                    format!("line:0:{slot}"),
+                    TargetDomain::BattlefieldPermanent,
+                )
+                .with_filter(PermanentFilter::any().with_types([kind]))
+            })
+            .collect();
+        assert_eq!(
+            target_plans(&program, &observation, &mut || Ok(())).unwrap(),
+            [TargetPlan::Objects {
+                objects: vec![
+                    ObjectHandle("artifact".into()),
+                    ObjectHandle("creature".into())
+                ],
+            }]
+        );
+    }
 }

@@ -78,14 +78,12 @@ fn copy_of(
     }
     let slot = bind_permanent_target(cx.program, cx.slots, what)?;
     let target = &cx.program.targets[slot as usize];
-    let token_you_control = matches!(
-        target.domain,
-        TargetDomain::ControlledBattlefieldPermanent | TargetDomain::ControlledBattlefieldCreature
-    ) && target
-        .filter
-        .as_ref()
-        .and_then(|filter| filter.predicate.as_ref())
-        .is_some_and(|predicate| predicate.0.contains(&Atom::Token));
+    let token_you_control = target.domain == TargetDomain::ControlledBattlefieldPermanent
+        && target
+            .filter
+            .as_ref()
+            .and_then(|filter| filter.predicate.as_ref())
+            .is_some_and(|predicate| predicate.0.contains(&Atom::Token));
     if !token_you_control {
         return Err(operand("token", "copy_of:nontoken"));
     }

@@ -145,7 +145,6 @@ fn board() -> Board {
             other => panic!("unexpected combat request {other:?}"),
         }
     }
-    assert!(game.is_blocking_creature(blocker));
     // Status facts no archived card here supplies: tapped noncreatures, three
     // +1/+1 counters and a phased-out permanent.
     let grown = game.object_id(card(2, BEARS)).unwrap();
@@ -212,14 +211,7 @@ fn core_domain(g: &Game, o: &Object, you: PlayerId, domain: &TargetDomain) -> bo
         | TargetDomain::OwnGraveyardCreatureCard => {
             g.graveyard_target_legal(o, you, domain.clone())
         }
-        TargetDomain::CreatureOrPlaneswalker => g.creature_or_planeswalker(o.id),
-        TargetDomain::ControlledBattlefieldCreature => {
-            g.is_battlefield_creature(o.id) && o.controller == you
-        }
-        TargetDomain::BlockingBattlefieldCreature => g.is_blocking_creature(o.id),
-        TargetDomain::BattlefieldCreature | TargetDomain::AnyDamageTarget => {
-            g.is_battlefield_creature(o.id)
-        }
+        TargetDomain::AnyDamageTarget => g.creature_or_planeswalker(o.id),
         _ => false,
     }
 }
@@ -336,14 +328,10 @@ fn sets(own: Slots) -> [(ZoneExpr, Pred, Slots); 12] {
         ),
     ]
 }
-fn domains() -> [TargetDomain; 15] {
+fn domains() -> [TargetDomain; 11] {
     [
-        TargetDomain::CreatureOrPlaneswalker,
         TargetDomain::BattlefieldPermanent,
         TargetDomain::ControlledBattlefieldPermanent,
-        TargetDomain::ControlledBattlefieldCreature,
-        TargetDomain::BattlefieldCreature,
-        TargetDomain::BlockingBattlefieldCreature,
         TargetDomain::GraveyardCard {
             opponents_only: false,
         },
@@ -384,7 +372,13 @@ fn query_matches_expected_board_sets_on_derived_and_permitted_facts() {
         blocker,
     } = board();
     let views = views(&g);
-    let filters = filters();
+    let mut filters = filters();
+    // Only attacker links prove a blocker to a permitted reader.
+    let blocking = PermanentFilter {
+        predicate: Some(Pred(vec![Atom::Blocking])),
+        ..PermanentFilter::any().with_types([CardKind::Creature])
+    };
+    filters.push((blocking.clone(), [1 << blocker.card.0; 4]));
     let sacrifices = [
         Pred::creatures(),
         Pred(vec![Atom::AnyType {
@@ -480,7 +474,7 @@ fn query_matches_expected_board_sets_on_derived_and_permitted_facts() {
                             )
                         })
                         .collect(),
-                    true,
+                    f != &blocking,
                     &|| format!("filter {f:?} for {you:?}"),
                 );
             }
@@ -532,8 +526,6 @@ fn query_matches_expected_board_sets_on_derived_and_permitted_facts() {
             }
             for domain in &domains() {
                 counted[2] += 1;
-                // Only attacker links prove a blocker to a permitted reader.
-                let complete = domain != &TargetDomain::BlockingBattlefieldCreature;
                 check(
                     core_domain(&g, o, you, domain),
                     query::matches_target_domain(&derived, you, domain),
@@ -549,7 +541,7 @@ fn query_matches_expected_board_sets_on_derived_and_permitted_facts() {
                             )
                         })
                         .collect(),
-                    complete,
+                    true,
                     &|| format!("domain {domain:?} for {you:?}"),
                 );
             }
@@ -631,11 +623,7 @@ fn query_matches_expected_board_sets_on_derived_and_permitted_facts() {
     assert_eq!(seen(blocker).blocking(), Tri::Yes);
     assert_eq!(seen(grown).blocking(), Tri::Unknown);
     assert_eq!(
-        query::matches_target_domain(
-            &seen(grown),
-            you,
-            &TargetDomain::BlockingBattlefieldCreature
-        ),
+        query::matches_permanent_filter(&seen(grown), you, &blocking),
         Tri::Unknown
     );
     // A hidden object's unpublished characteristics are unknown, never guessed.

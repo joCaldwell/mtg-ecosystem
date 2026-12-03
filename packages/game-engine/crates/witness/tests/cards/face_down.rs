@@ -16,6 +16,7 @@ const AKROMA: &str = record!("2b80faaf-92fd-4fa0-a3f6-8bb263e7ff1d");
 const NAMELESS: &str = record!("bd8d0498-53f9-484c-a59a-78daca468859");
 const BATTLEGROWTH: &str = record!("650bf82e-7f83-470c-bf4a-34281bfe9341");
 const SPHERE: &str = record!("09c96077-3804-4f12-a613-5bebc5e0413f");
+const SUBDUE: &str = record!("81bac4b8-277b-415a-9064-a80a68fd7051");
 
 fn lower(raw: &str) -> Definition {
     match mtg_witness::compile_pinned(raw) {
@@ -34,6 +35,7 @@ fn board() -> Board {
         NAMELESS,
         BATTLEGROWTH,
         SPHERE,
+        SUBDUE,
     ] {
         catalog.definitions.push(lower(record));
     }
@@ -404,6 +406,41 @@ fn megamorph_turns_face_up_with_a_counter_and_its_trigger_targets() {
     assert_eq!(
         game.current(Driver::object(&game, 1)).unwrap().zone,
         Zone::Graveyard { owner: PlayerId(1) }
+    );
+    assert_recoverable((&game).into());
+}
+
+/// CR 608.2h, 708.8: turning the target face up changes its mana value
+/// without changing its identity. Subdue reads X after that change.
+#[test]
+fn subdue_reads_mana_value_after_the_target_turns_face_up() {
+    let mut game = Game::new(
+        lands(
+            board()
+                .permanent_or_hand("Ainok Survivalist", 0, 0, true)
+                .permanent_or_hand("Subdue", 0, 0, true),
+            "Forest",
+            7,
+        )
+        .prepare(),
+    );
+    let ainok = cast_face_down(&mut game);
+    assert_eq!(
+        game.characteristics(ainok).unwrap().printed_mana_value(),
+        0.into()
+    );
+    Driver::cast(&mut game, CardId(1));
+    Driver::pick_object(&mut game, ainok);
+    Driver::pay(&mut game, &[5, 6]);
+    Driver::action(&mut game, Action::TurnFaceUp { object: ainok });
+    Driver::pay(&mut game, &[7, 8]);
+    let face_up = game.characteristics(ainok).unwrap();
+    assert_eq!(face_up.printed_mana_value(), 2.into());
+    assert_eq!(face_up.toughness, Some(2.into()));
+    settle_stack(&mut game);
+    assert_eq!(
+        game.characteristics(ainok).unwrap().toughness,
+        Some(4.into())
     );
     assert_recoverable((&game).into());
 }

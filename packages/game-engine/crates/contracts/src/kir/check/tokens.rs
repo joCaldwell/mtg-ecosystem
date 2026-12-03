@@ -63,17 +63,14 @@ impl Walk<'_, '_> {
         let proved = match original {
             Ref::BoundVar { id } => self.token_choices.contains(id),
             Ref::Target { slot } => {
-                matches!(
-                    self.domain(*slot)?,
-                    TargetDomain::ControlledBattlefieldPermanent
-                        | TargetDomain::ControlledBattlefieldCreature
-                ) && self
-                    .env
-                    .targets
-                    .get(*slot as usize)
-                    .and_then(|target| target.filter.as_ref())
-                    .and_then(|filter| filter.predicate.as_ref())
-                    .is_some_and(|predicate| predicate.0.contains(&Atom::Token))
+                *self.domain(*slot)? == TargetDomain::ControlledBattlefieldPermanent
+                    && self
+                        .env
+                        .targets
+                        .get(*slot as usize)
+                        .and_then(|target| target.filter.as_ref())
+                        .and_then(|filter| filter.predicate.as_ref())
+                        .is_some_and(|predicate| predicate.0.contains(&Atom::Token))
             }
             _ => false,
         };
