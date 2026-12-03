@@ -2523,7 +2523,13 @@ pub(super) fn triggered(
             ));
             let attacker = Pred::source();
             if keyword.keyword == "dethrone" {
-                EventPattern::AttacksPlayerWithMostLife { attacker }
+                EventPattern::Attacks {
+                    attacker,
+                    defender: Some(kir::AttackDefenderTest {
+                        player: Some(kir::AttackPlayerTest::MostLife),
+                        planeswalker_controller: None,
+                    }),
+                }
             } else {
                 EventPattern::AttacksWithGreaterPower { attacker }
             }
@@ -2568,6 +2574,7 @@ pub(super) fn triggered(
             ));
             EventPattern::Attacks {
                 attacker: Pred::source(),
+                defender: None,
             }
         }
         // CR 702.121a: "Whenever this creature attacks, it gets +1/+1 until
@@ -2595,6 +2602,7 @@ pub(super) fn triggered(
             ));
             EventPattern::Attacks {
                 attacker: Pred::source(),
+                defender: None,
             }
         }
         // CR 702.130a: "Whenever this creature becomes blocked, defending
@@ -2627,6 +2635,7 @@ pub(super) fn triggered(
             ));
             EventPattern::Attacks {
                 attacker: Pred::source(),
+                defender: None,
             }
         }
         // CR 702.134a: "Whenever this creature attacks, put a +1/+1 counter
@@ -2655,6 +2664,7 @@ pub(super) fn triggered(
             ));
             EventPattern::Attacks {
                 attacker: Pred::source(),
+                defender: None,
             }
         }
         // CR 702.25a: the reviewed whole ability; its keyword marker is

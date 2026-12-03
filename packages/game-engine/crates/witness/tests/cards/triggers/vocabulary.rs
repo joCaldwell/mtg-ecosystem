@@ -66,7 +66,7 @@ fn counted_attacks_trigger_once_for_a_declaration_across_defenders() {
             if count == threshold {
                 assert_eq!(game.state.rules.stack.len(), 1);
                 assert!(matches!(&game.top().unwrap().kind,
-                    StackKind::Triggered { witness: TriggerEventWitness::AttackDeclared { player, attackers }, .. }
+                    StackKind::Triggered { witness: TriggerEventWitness::AttackDeclared { player, attackers, per_defender: false, .. }, .. }
                         if *player == PlayerId(0) && attackers.len() == count as usize));
                 checked(&game);
                 assert_recoverable((&game).into());

@@ -2998,7 +2998,7 @@ pub(crate) fn until_end_of_turn(duration: &ast::Duration) -> Result<(), Failure>
 /// The archive spellings of a player filter's present fields, in spelling
 /// order. The destructure is exhaustive, so a new filter field must be named
 /// here before any count can read it.
-fn player_filter_fields(filter: &ast::PlayerFilter) -> Vec<&'static str> {
+pub(crate) fn player_filter_fields(filter: &ast::PlayerFilter) -> Vec<&'static str> {
     let ast::PlayerFilter {
         all_of,
         attack_history,

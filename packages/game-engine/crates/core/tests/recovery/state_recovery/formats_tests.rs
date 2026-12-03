@@ -30,11 +30,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "37d53a2275d6df422d94a3dae509cef877c049dd92d2737785eee8b6d0d1b387",
+    "68560b1b876bfa3116c56197ea6d43d52704daf189c15e8404ce96bc069ddd99",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "58e3f9db8c2fa1b6cf5f1ba47bf5f77763f733e4b9c6f9de4e1f2488cc89f670",
+    "ef11c634ee06618683468883d5c50460e050b73d7be1b4010a750f331a192146",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2452,9 +2452,9 @@ fn trigger_event_binding_shape() -> String {
     serde_json::to_string(&sample).unwrap()
 }
 
-/// Sample the two witness payloads through the native snapshot serializers.
+/// Sample the witness payloads through the native snapshot serializers.
 /// Card witnesses exercise the same shapes with actual declarations and moves.
-fn new_trigger_evidence_shapes() -> [String; 3] {
+fn new_trigger_evidence_shapes() -> [String; 4] {
     let mut sample: Value = serde_json::from_str(&trigger_event_binding_shape()).unwrap();
     let change: MoveOutcome =
         serde_json::from_value(sample["state"]["pending_triggers"][0]["witness"]["change"].clone())
@@ -2468,9 +2468,28 @@ fn new_trigger_evidence_shapes() -> [String; 3] {
         .prepare(),
     );
     let attacker = game.object_before(Driver::object(&game, 0)).unwrap();
+    let member = DeclaredAttacker {
+        attacker,
+        defender: AttackDestination::Player {
+            player: PlayerId(1),
+            most_life: true,
+        },
+    };
     let declaration = TriggerEventWitness::AttackDeclared {
         player: PlayerId(0),
-        attackers: vec![attacker],
+        attackers: vec![member.clone()],
+        per_defender: false,
+        attached_player: None,
+    };
+    let creature_attacks = TriggerEventWitness::CreatureAttacked {
+        attacker: Box::new(member.attacker.clone()),
+        defender: AttackDestination::Planeswalker {
+            object: change.previous,
+            controller: PlayerId(1),
+        },
+        alone: false,
+        outpowered: true,
+        attached_player: None,
     };
     let movement = TriggerEventWitness::ResolutionMoved {
         movement: MoveOutcome {
@@ -2484,11 +2503,13 @@ fn new_trigger_evidence_shapes() -> [String; 3] {
             redirect: None,
         },
     };
-    let attacked = TriggerEventWitness::PlayerAttacked {
-        attacker: PlayerId(0),
-        defender: PlayerId(1),
+    let attacked = TriggerEventWitness::AttackDeclared {
+        player: PlayerId(0),
+        attackers: vec![member],
+        per_defender: true,
+        attached_player: Some(PlayerId(1)),
     };
-    [declaration, movement, attacked].map(|witness| {
+    [declaration, creature_attacks, movement, attacked].map(|witness| {
         sample["state"]["pending_triggers"][0]["witness"] = serde_json::to_value(witness).unwrap();
         serde_json::to_string(&sample).unwrap()
     })

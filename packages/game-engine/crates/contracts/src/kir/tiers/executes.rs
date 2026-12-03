@@ -1212,7 +1212,8 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
         .map_err(|e| format!("cell:trigger:{key}:{e}"))?;
     if pattern
         .alternatives()
-        .any(|event| matches!(event, kir::EventPattern::AttachedPlayerAttacked))
+        .filter_map(kir::EventPattern::attack_defender)
+        .any(|defender| defender.player == Some(kir::AttackPlayerTest::AttachedPlayer))
         && !(d.characteristics.has_supported_aura_subtypes()
             && d.spell.as_ref().is_some_and(|spell| {
                 spell
