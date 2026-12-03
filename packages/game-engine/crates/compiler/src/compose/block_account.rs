@@ -2412,6 +2412,61 @@ impl<'a> Walker<'a> {
     /// that consumes "that many" carries its antecedent forward. The step's
     /// own actual could differ (for example, when a replacement doubles
     /// the counters placed).
+    /// CR 608.2c, 609.3: the named players come from the preceding action
+    /// on the same group. Only a mandatory single discard or sacrifice
+    /// proves that a live player who didn't act couldn't act.
+    fn player_result_antecedent(
+        &self,
+        path: &str,
+        filtered: &ast::PlayerRefFiltered,
+        read: crate::rules::card_result::PlayerResultRead,
+    ) -> Proof<String> {
+        use crate::rules::card_result::PlayerResultRead::{Drew, Unable};
+        use ast::{Effect as E, PlayerRef as P};
+        let base = filtered.base.as_ref();
+        if !matches!(base, P::EachPlayer(_) | P::EachOpponent(_)) {
+            return Err(no("player_result:group"));
+        }
+        let Some((prior, effect)) = self.paths.prior_player_step(path).map_err(no)? else {
+            return Err(no("player_result:unproved"));
+        };
+        let selects_one = |object: &ast::ObjectRef| {
+            matches!(object, ast::ObjectRef::Filter(selection)
+                if matches!(selection.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1)
+                    && selection.up_to.is_none()
+                    && selection.group_constraints.is_none()
+                    && selection.random.is_none())
+        };
+        let subject = match (read, effect) {
+            (Drew, E::Draw(draw)) if draw.optional.is_none() => draw.who.as_ref(),
+            (Unable, E::Discard(discard))
+                if discard.optional.is_none()
+                    && discard.random.is_none()
+                    && discard.for_each.is_none()
+                    && matches!(discard.what.as_ref(), ast::CostDiscardWhat::ObjectRef(object)
+                        if selects_one(object)) =>
+            {
+                discard.who.as_ref()
+            }
+            (Unable, E::Sacrifice(sacrifice))
+                if sacrifice.optional.is_none() && selects_one(&sacrifice.what) =>
+            {
+                sacrifice.who.as_ref()
+            }
+            // CR 614.6, 614.15: a replacement that substitutes an
+            // instruction can erase an action the player was able to take.
+            // A destination redirect keeps the committed ZoneAction.
+            (Unable, E::SelfReplacement(_)) => {
+                return Err(no("player_result:replacement_substitutes_action"));
+            }
+            _ => return Err(no("player_result:unsupported_producer")),
+        };
+        if subject != base {
+            return Err(no("player_result:group"));
+        }
+        Ok(prior)
+    }
+
     fn quantity_antecedent(&self, path: &str) -> Proof<String> {
         let event = self.kind == "triggered" && self.trigger.is_some_and(measured) && !self.grouped;
         if event && step_of(path).is_some_and(first_instruction) {
@@ -3125,6 +3180,12 @@ impl<'a> Walker<'a> {
                         && super::events::attack_player(player).is_some() =>
                 {
                     self.evaluated(path.to_owned());
+                }
+                P::Filtered(filtered)
+                    if let Some(read) = crate::rules::card_result::player_result_read(filtered) =>
+                {
+                    let prior = self.player_result_antecedent(path, filtered, read)?;
+                    self.refer(path.to_owned(), step_result(prior, StepResultRole::Player));
                 }
                 // CR 102.2-102.3, 608.2h: the players a count reads, each by
                 // its own measure; the base and filter are walked as members.
@@ -4062,6 +4123,49 @@ mod tests {
         .into_iter()
         .map(|entry| serde_json::to_value(entry).unwrap())
         .collect())
+    }
+
+    #[test]
+    fn unable_players_need_a_mandatory_action_that_settles() {
+        let discard = json!({
+            "effect": "discard", "who": {"player": "each-opponent"},
+            "what": {"ref": "filter", "filter": {"cls": "card"},
+                     "count": {"amount": "fixed", "value": 1}}
+        });
+        let mut ability = json!({
+            "kind": "triggered", "trigger": {"trigger": "enters", "what": {"ref": "this", "noun": "creature"}},
+            "effects": [
+                {"steps": [discard.clone()]},
+                {"steps": [{
+                    "effect": "for-each",
+                    "each": {"player": "filtered", "base": {"player": "each-opponent"}, "filter": {"precedingAction": "unable"}},
+                    "effects": [{"steps": [{
+                        "effect": "draw", "who": {"player": "you"}, "amount": {"amount": "fixed", "value": 1}
+                    }]}],
+                    "processing": "instruction-wise"
+                }]}
+            ]
+        });
+        assert!(test_refs(ability.clone(), true).unwrap().contains(&json!({
+            "path": "/effects/1/steps/0/each",
+            "ref": {"ref": "step-result", "step": "/effects/0/steps/0", "role": "player"}
+        })));
+        ability["effects"][0]["steps"][0] = json!({
+            "effect": "self-replacement",
+            "original": discard,
+            "condition": {"condition": "control", "who": {"player": "you"}, "what": {
+                "ref": "filter", "filter": {"types": ["artifact"]},
+                "count": {"amount": "fixed", "value": 1}
+            }},
+            "instead": [{
+                "effect": "draw", "who": {"player": "you"}, "amount": {"amount": "fixed", "value": 1}
+            }],
+            "targetPolicy": "retain-original"
+        });
+        let Err(Decline(reason)) = test_refs(ability, true) else {
+            panic!("substituting the action cannot prove inability");
+        };
+        assert_eq!(reason, "player_result:replacement_substitutes_action");
     }
 
     #[test]
