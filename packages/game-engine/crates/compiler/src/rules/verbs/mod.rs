@@ -64,6 +64,7 @@ pub(crate) struct StepCx<'a> {
     /// The lowerer read [`Self::x`] for every X the step prints.
     pub x_consumed: bool,
     pub result_from: Option<usize>,
+    pub captured_result: Option<u32>,
     /// The ability's bound-variable ids.
     pub vars: &'a VarIds,
 }
@@ -852,6 +853,7 @@ pub(crate) fn append_spell_effects(
                 x: None,
                 x_consumed: false,
                 result_from: None,
+                captured_result: scope.captured_result,
                 vars,
             },
             sentence,
@@ -881,6 +883,7 @@ pub(crate) fn append_spell_effects(
                 x: None,
                 x_consumed: false,
                 result_from: None,
+                captured_result: scope.captured_result,
                 vars,
             };
             if let Some((range, subjects)) = &member_sequence
@@ -1637,6 +1640,7 @@ mod tests {
             x: None,
             x_consumed: false,
             result_from: None,
+            captured_result: None,
             vars: &crate::compose::vars::VarIds::default(),
         };
         let player = PlayerExpr::target(0);

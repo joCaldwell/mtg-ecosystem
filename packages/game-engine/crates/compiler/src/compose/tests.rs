@@ -3192,27 +3192,27 @@ fn delayed_registration_and_tokens_share_the_typed_effect_path() {
 /// S3-D D4: "Exile it at the beginning of the next end step" after a
 /// creation names the created set through the account's step result (CR
 /// 111.1, 603.7c, 608.2c). Rakdos Guildmage (activated) and Daring Piracy
-/// (triggered) lower to a capture of the creation. Edited Daring Piracy rows:
-/// "return it to its owner's hand" still stops at the account's derived
-/// owner; "sacrifice it" names the missing operation; and a creation that is
-/// not the immediately preceding instruction is not captured.
+/// (triggered) use ordinary exile. Tidal Wave uses ordinary sacrifice.
+/// The edited hand return still lacks an account-proved owner, and the
+/// earlier creation cannot be read across another instruction.
 #[test]
 fn delayed_move_of_a_created_token_captures_its_creation() {
     const RAKDOS_GUILDMAGE: &str =
         include_str!("../../../../tests/fixtures/cards/650949ca-609b-46c5-bc6b-6f782cdcb6d2.json");
     const DARING_PIRACY: &str =
         include_str!("../../../../tests/fixtures/cards/ae74efc6-4649-4783-a3a5-7a34d4667f64.json");
+    const TIDAL_WAVE: &str =
+        include_str!("../../../../tests/fixtures/cards/c5f5b7e5-af1e-4c8a-8d44-3e2152955d4e.json");
     #[track_caller]
-    fn captured<'a>(raw: impl Into<Fixture<'a>>) -> kir::CapturedPermanentDestination {
+    fn captured<'a>(raw: impl Into<Fixture<'a>>) -> kir::Verb {
         let result = compile(CURRENT, raw);
         let CompileResult::Lowered { definition } = result else {
             panic!("{result:?}");
         };
         kir::definition_tiers(&definition).unwrap();
         let program = definition
-            .activated
-            .iter()
-            .map(|ability| &ability.program)
+            .spell_programs()
+            .chain(definition.activated.iter().map(|ability| &ability.program))
             .chain(definition.triggered.iter().map(|ability| &ability.program))
             .find(|program| program.instructions.len() == 2)
             .unwrap();
@@ -3236,26 +3236,54 @@ fn delayed_move_of_a_created_token_captures_its_creation() {
         assert_eq!(*capture_from, Some(0));
         let [
             Instruction::Kernel {
-                node: kir::Node::Do(kir::Verb::MoveCapturedPermanent { to }),
+                node: kir::Node::Do(verb),
                 ..
             },
         ] = body.instructions.as_slice()
         else {
             panic!("expected a captured move: {body:?}");
         };
-        *to
+        verb.clone()
     }
     fn step(row: &mut serde_json::Value) -> &mut serde_json::Value {
         &mut row["faces"][0]["result"]["abilities"][0]["effects"][1]["steps"][0]["effects"][0]["steps"]
             [0]
     }
+    let exile = kir::Verb::Move {
+        what: kir::SetExpr::Captured {},
+        to: kir::Destination::Exile,
+    };
+    assert_eq!(captured(RAKDOS_GUILDMAGE), exile);
+    assert_eq!(captured(DARING_PIRACY), exile);
     assert_eq!(
-        captured(RAKDOS_GUILDMAGE),
-        kir::CapturedPermanentDestination::Exile
+        captured(TIDAL_WAVE),
+        kir::Verb::Sacrifice {
+            player: kir::PlayerExpr::you(Context::Triggered),
+            count: None,
+            what: kir::SetExpr::Captured {},
+            greatest_power: false,
+        }
     );
-    assert_eq!(
-        captured(DARING_PIRACY),
-        kir::CapturedPermanentDestination::Exile
+    let CompileResult::Lowered { mut definition } = compile(CURRENT, TIDAL_WAVE) else {
+        panic!("Tidal Wave did not lower");
+    };
+    let Some(Instruction::Kernel {
+        node: kir::Node::Do(kir::Verb::CreateTokens { controller, .. }),
+        ..
+    }) = definition
+        .spell
+        .as_mut()
+        .and_then(|program| program.instructions.first_mut())
+    else {
+        panic!("Tidal Wave did not create tokens");
+    };
+    *controller = kir::PlayerExpr::EachPlayer;
+    let error = kir::definition_tiers(&definition).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("delayed_capture_requires_preceding_move"),
+        "{error}"
     );
     let hand = changed(DARING_PIRACY, |row| {
         *step(row) = json!({"effect": "return-to-hand", "what": {"ref": "it"}, "to": "owner"});
@@ -3267,16 +3295,6 @@ fn delayed_move_of_a_created_token_captures_its_creation() {
     assert!(
         matches!(&result, CompileResult::Unsupported { path, reason }
             if path == "account" && reason == "account:scope:nested-ability"),
-        "{result:?}"
-    );
-    let sacrifice = changed(DARING_PIRACY, |row| {
-        *step(row) =
-            json!({"effect": "sacrifice", "who": {"player": "you"}, "what": {"ref": "it"}});
-    });
-    let result = compile(CURRENT, &sacrifice);
-    assert!(
-        matches!(&result, CompileResult::Unsupported { path, reason }
-            if path == "effects.steps" && reason == "verb:create-delayed-trigger:captured_sacrifice"),
         "{result:?}"
     );
     // A step between the creation and the registration leaves "it" an

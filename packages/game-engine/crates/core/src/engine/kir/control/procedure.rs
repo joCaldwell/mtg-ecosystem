@@ -68,7 +68,7 @@ fn evaluate_procedure(
                 Resolved::Present(objects) => objects,
                 Resolved::Absent(_) => vec![],
             };
-            txn.move_board_objects(frame, objects, wipes::SetMove::Destroy, block, false)
+            txn.destroy_board_objects(frame, objects, block)
         }
         _ => Err("evaluated procedure requires a procedure verb".into()),
     }

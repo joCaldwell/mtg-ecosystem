@@ -1264,7 +1264,7 @@ pub(super) fn dash(
             delayed: mtg_contracts::kir::Node::delayed_permanent_move(
                 block,
                 mtg_contracts::kir::DelayedEvent::NextEndStep,
-                mtg_contracts::kir::CapturedPermanentDestination::OwnersHand,
+                mtg_contracts::kir::Destination::OwnerHand,
             ),
         }),
     })
@@ -2628,7 +2628,7 @@ pub(super) fn triggered(
                 Node::Do(Verb::Sacrifice {
                     player: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
                     count: Some(kir::Amount::fixed(i64::from(n))),
-                    filter: Pred::default(),
+                    what: SetExpr::battlefield(Pred::default()),
                     greatest_power: false,
                 }),
                 block,

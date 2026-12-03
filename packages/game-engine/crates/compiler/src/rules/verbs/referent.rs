@@ -113,16 +113,22 @@ pub(super) fn permanent(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref,
     Ok(resolved)
 }
 
-/// CR 608.2c: the one permanent a pronoun ("it", "that <noun>") names, for
-/// a step that acts on it ([`permanent`]); `None` for any other operand.
+/// CR 608.2c, 603.7c: the permanent or captured set a pronoun names.
 pub(super) fn pronoun(
     cx: &StepCx<'_>,
     object: &ast::ObjectRef,
 ) -> Result<Option<SetExpr>, Failure> {
     match object {
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => Ok(Some(SetExpr::One {
-            object: permanent(cx, object)?,
-        })),
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => {
+            if cx.captured_result.is_some_and(|producer| {
+                references::objects_result_instruction(object) == Some(producer as usize)
+            }) {
+                return Ok(Some(SetExpr::Captured {}));
+            }
+            Ok(Some(SetExpr::One {
+                object: permanent(cx, object)?,
+            }))
+        }
         _ => Ok(None),
     }
 }

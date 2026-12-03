@@ -1898,7 +1898,7 @@ fn registered_permanent_completion() -> Game {
             delayed: mtg_contracts::kir::Node::delayed_permanent_move(
                 0,
                 mtg_contracts::kir::DelayedEvent::NextEndStep,
-                mtg_contracts::kir::CapturedPermanentDestination::OwnersHand,
+                mtg_contracts::kir::Destination::OwnerHand,
             ),
         }),
     });
@@ -2242,18 +2242,25 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
 
 /// CR 707.2, 708.2: the retained recipe records the original appearance.
 fn face_down_copy_token_shape() -> String {
-    use mtg_core::testkit::tokens::{TokenIdentity, TokenTemplate};
+    use mtg_core::testkit::tokens::{TokenIdentity, TokenOrigin, TokenTemplate};
     let game = suspended_copy_targets();
     let original = game.state.rules.stack[0].source.unwrap();
     let mut value: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
     value["state"]["tokens"] = serde_json::json!({
         "100000": TokenIdentity {
             source: original,
+            origin: None,
             spec: TokenTemplate::SpellCopy {
                 original,
                 stack_id: StackId(42),
                 original_face_down: true,
             },
+            definition: FixtureCatalog::Base.get().definitions[0].clone(),
+        },
+        "100001": TokenIdentity {
+            source: original,
+            origin: Some(TokenOrigin { stack_id: StackId(42), instruction: 0 }),
+            spec: TokenTemplate::Predefined { kind: mtg_contracts::PredefinedToken::Treasure },
             definition: FixtureCatalog::Base.get().definitions[0].clone(),
         }
     });

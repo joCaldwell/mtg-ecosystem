@@ -237,6 +237,7 @@ fn move_members(
         // CR 608.2c-d: the objects an enclosing choice named; one that
         // changed zones since is a new object and is not moved (CR 400.7).
         SetExpr::Targets { .. }
+        | SetExpr::Captured {}
         | SetExpr::Pool {
             pool: Ref::BoundVar { .. },
         } => match txn.evaluated_objects(task, what)? {
@@ -806,7 +807,13 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
     } else {
         None
     };
+    let captured = if matches!(what, SetExpr::Captured {}) {
+        txn.resolution_capture_members(txn.kernel_root()?)?
+    } else {
+        vec![]
+    };
     let named = |object: &ObjectId| match what {
+        SetExpr::Captured {} => captured.contains(object),
         SetExpr::One {
             object: Ref::Source,
         } => Some(*object) == entry.source,

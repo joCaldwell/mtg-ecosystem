@@ -66,12 +66,22 @@ pub enum RuleFault {
 pub struct TokenIdentity {
     pub source: ObjectId,
     pub spec: TokenTemplate,
+    /// CR 111.1, 603.7c: the committed instruction whose result includes this token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<TokenOrigin>,
     // Generated runtime characteristics, not an admitted source card. Keeping
     // this immutable after cessation preserves keyword/damage lookback facts,
     // including every grouped witness member's base power. Token identities
     // are retained under TOKEN_HISTORY_LIMIT, not reclaimed from a witness's
     // single subject(), so a multi-source trigger needs no new LKI archive.
     pub definition: Definition,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TokenOrigin {
+    pub stack_id: StackId,
+    pub instruction: u32,
 }
 // Preserve the ordinary token template on the wire. A spell copy derives
 // its complete definition from a previous physical spell, including when
@@ -616,6 +626,7 @@ fn apply_token_creation(
             TokenIdentity {
                 source,
                 spec,
+                origin: None,
                 definition,
             },
             tapped,
@@ -674,6 +685,9 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                 .and_then(|i| TOKEN_ID_START.checked_add(i))
             || txn.prepared.config.cards.iter().any(|c| c.id == *id)
             || txn.state.rules.commanders.history(*id).is_some()
+            || t.origin.is_some_and(|origin| {
+                origin.stack_id.0 >= txn.state.rules.next_stack_id || t.is_copy()
+            })
         {
             return Err("snapshot token physical identity invariant".into());
         }

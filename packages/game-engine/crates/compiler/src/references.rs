@@ -672,6 +672,21 @@ pub(crate) fn member_enclosing(path: &str) -> Option<(usize, usize)> {
     })
 }
 
+/// CR 608.2c: the account's proved object-result antecedent.
+pub(crate) fn objects_result_instruction(what: &ast::ObjectRef) -> Option<usize> {
+    use crate::resolution::vocabulary::StepResultRole;
+    let RefEntry::Ref(entry) = object(what)?.entry else {
+        return None;
+    };
+    let ResolvedRef::StepResult(result) = *entry.r#ref else {
+        return None;
+    };
+    if result.role != StepResultRole::Objects {
+        return None;
+    }
+    instruction_of(&result.step)
+}
+
 /// The program instruction the account's step `step` (an archive path)
 /// lowered to, while it is still an instruction of its own.
 pub(crate) fn instruction_of(step: &str) -> Option<usize> {
