@@ -1933,7 +1933,11 @@ fn registered_permanent_completion() -> Game {
             grant_haste: true,
             delayed: mtg_contracts::kir::Node::delayed_permanent_move(
                 0,
-                mtg_contracts::kir::DelayedEvent::NextEndStep,
+                mtg_contracts::kir::DelayedEvent::step(
+                    mtg_contracts::BeginningStep::End,
+                    mtg_contracts::kir::PlayerExpr::EachPlayer,
+                    false,
+                ),
                 mtg_contracts::kir::Destination::OwnerHand,
             ),
         }),

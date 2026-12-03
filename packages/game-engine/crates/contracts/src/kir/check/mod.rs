@@ -2,8 +2,8 @@
 //! It derives the capabilities and execution tiers of each checked node.
 use super::*;
 use crate::{
-    ChosenCostAction, ChosenObjectCost, FunctioningZone, Instruction, ObjectCost, PermanentFilter,
-    SpellProgram, SpellResolution, SpellTiming,
+    BeginningStep, ChosenCostAction, ChosenObjectCost, FunctioningZone, Instruction, ObjectCost,
+    PermanentFilter, SpellProgram, SpellResolution, SpellTiming,
 };
 
 mod counter;
@@ -1411,10 +1411,21 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     fn delayed(&mut self, event: &DelayedEvent) -> Result<(), KirError> {
-        match event {
-            DelayedEvent::NextUpkeep { of } => self.player(of),
-            _ => Ok(()),
+        let EventPattern::StepBegins { step, active } = &event.pattern else {
+            return unaudited("delayed trigger pattern");
+        };
+        let controller = *active == PlayerExpr::you(self.env.context);
+        let everyone = *active == PlayerExpr::EachPlayer;
+        if !(match step {
+            BeginningStep::Upkeep => everyone || controller,
+            BeginningStep::End => everyone || controller,
+            BeginningStep::EndOfCombat => everyone,
+            _ => false,
+        }) || event.next_turn_only && (!everyone || *step != BeginningStep::Upkeep)
+        {
+            return unaudited("delayed trigger step or player");
         }
+        self.player(active)
     }
 
     /// Scope and type of every operand of a verb. Total over [`Verb`].
@@ -2259,15 +2270,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                     return Ok(());
                 }
-                if in_control {
+                if in_control || !program.targets.is_empty() {
                     return unaudited("nested delayed trigger");
                 }
+                self.delayed(event)?;
                 let child = resolution_trigger_body(program)?;
-                match (event, capture_from, child) {
+                match (capture_from, child) {
                     // CR 603.7c: the enclosing program proves the capture's
                     // producer. The child checks its verb and capture read normally.
                     (
-                        DelayedEvent::NextEndStep,
                         Some(_),
                         Node::Do(
                             Verb::Move {
@@ -2279,47 +2290,48 @@ impl<'a, 'e> Walk<'a, 'e> {
                                 ..
                             },
                         ),
-                    ) if program.targets.is_empty() => {
+                    ) => {
                         self.resolution_trigger_child(program, child, true)?;
                     }
                     (
-                        DelayedEvent::NextUpkeep { of },
                         None,
                         Node::Do(Verb::Discard {
                             player,
                             amount: Some(amount),
                             random: true,
                         }),
-                    ) if *of == PlayerExpr::you(self.env.context)
-                        && *player == PlayerExpr::you(Context::Triggered)
-                        && amount.as_fixed().is_some_and(|n| *n > Quantity::zero())
-                        && program.targets.is_empty() =>
+                    ) if *player == PlayerExpr::you(Context::Triggered)
+                        && amount.as_fixed().is_some_and(|n| *n > Quantity::zero()) =>
+                    {
+                        self.resolution_trigger_child(program, child, false)?;
+                    }
+                    (None, Node::Do(Verb::Draw { player, amount }))
+                        if player.is_you()
+                            && amount.as_fixed().is_some_and(|n| *n > Quantity::zero()) =>
                     {
                         self.resolution_trigger_child(program, child, false)?;
                     }
                     (
-                        DelayedEvent::NextEndStep
-                        | DelayedEvent::NextTurnUpkeep
-                        | DelayedEvent::NextUpkeep { .. },
                         None,
-                        Node::Do(Verb::Draw { player, amount }),
-                    ) if player.is_you()
-                        && amount.as_fixed().is_some_and(|n| *n > Quantity::zero())
-                        && program.targets.is_empty() =>
-                    {
-                        if let DelayedEvent::NextUpkeep { of } = event
-                            && *of != PlayerExpr::you(self.env.context)
-                        {
-                            return unaudited("delayed upkeep player");
-                        }
-                        self.resolution_trigger_child(program, child, false)?;
-                    }
-                    (DelayedEvent::NextEndStep, None, Node::Do(Verb::CreateTokens { .. }))
-                        if program.targets.is_empty() =>
-                    {
-                        self.resolution_trigger_child(program, child, false)?
-                    }
-                    _ => return unaudited("delayed trigger event and body"),
+                        Node::Do(
+                            Verb::CreateTokens { .. }
+                            | Verb::Destroy {
+                                what:
+                                    SetExpr::One {
+                                        object: Ref::Source,
+                                    },
+                                ..
+                            }
+                            | Verb::Sacrifice {
+                                what:
+                                    SetExpr::One {
+                                        object: Ref::Source,
+                                    },
+                                ..
+                            },
+                        ),
+                    ) => self.resolution_trigger_child(program, child, false)?,
+                    _ => return unaudited("delayed trigger body"),
                 }
                 self.resolution_trigger();
                 Ok(())

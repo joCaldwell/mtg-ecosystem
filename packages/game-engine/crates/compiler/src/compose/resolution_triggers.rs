@@ -6,7 +6,8 @@
 //! that capture and its event can be expressed in the ordinary delayed path.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use kir::{DelayedEvent, Node};
+use kir::{DelayedEvent, Node, PlayerExpr};
+use mtg_contracts::BeginningStep;
 
 fn reject(field: &str) -> Failure {
     unsupported(
@@ -34,31 +35,42 @@ pub(crate) fn delayed(
     if effect.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Next {
         return Err(reject("occurrence"));
     }
-    if effect.next_only.is_none() {
-        return Err(reject("nextOnly"));
-    }
     use ast::{PhaseName, Trigger, TriggerAnyOfInPhasePhase, TriggerVariant37Whose, TurnOwner};
     let trigger = effect.trigger.as_ref();
     let event = match trigger {
         Trigger::Variant37(phase) if trigger.first_unread_field(&["phase", "whose"]).is_none() => {
-            match (phase.phase, phase.whose.as_ref()) {
-                (PhaseName::EndStep, TriggerVariant37Whose::TurnOwner(TurnOwner::EachPlayer)) => {
-                    DelayedEvent::NextEndStep
-                }
-                (PhaseName::Upkeep, TriggerVariant37Whose::TurnOwner(TurnOwner::Your)) => {
-                    DelayedEvent::NextUpkeep {
-                        of: kir::PlayerExpr::you(context),
-                    }
-                }
-                _ => return Err(reject("trigger")),
+            // CR 511.2, 603.7b: "at end of combat" names the first such
+            // step to begin after registration, without a printed "next".
+            if effect.next_only.is_none() && phase.phase != PhaseName::EndOfCombat {
+                return Err(reject("nextOnly"));
             }
+            let step = match phase.phase {
+                PhaseName::EndStep => BeginningStep::End,
+                PhaseName::Upkeep => BeginningStep::Upkeep,
+                PhaseName::EndOfCombat => BeginningStep::EndOfCombat,
+                _ => return Err(reject("trigger")),
+            };
+            let active = match phase.whose.as_ref() {
+                TriggerVariant37Whose::TurnOwner(TurnOwner::EachPlayer) => PlayerExpr::EachPlayer,
+                TriggerVariant37Whose::TurnOwner(TurnOwner::Your) => PlayerExpr::you(context),
+                _ => return Err(reject("trigger")),
+            };
+            // Preserve the admitted clock expressions. In particular,
+            // the end-of-combat occurrence can belong to any player's turn.
+            if step == BeginningStep::EndOfCombat && active != PlayerExpr::EachPlayer {
+                return Err(reject("trigger"));
+            }
+            DelayedEvent::step(step, active, false)
         }
         Trigger::PhaseInTurn(phase)
             if trigger.first_unread_field(&["phase", "turn"]).is_none()
                 && phase.phase == TriggerAnyOfInPhasePhase::Upkeep
                 && matches!(phase.turn.as_ref(), ast::TurnRef::Next(next) if next.whose.is_none()) =>
         {
-            DelayedEvent::NextTurnUpkeep
+            if effect.next_only.is_none() {
+                return Err(reject("nextOnly"));
+            }
+            DelayedEvent::step(BeginningStep::Upkeep, PlayerExpr::EachPlayer, true)
         }
         _ => return Err(reject("trigger")),
     };

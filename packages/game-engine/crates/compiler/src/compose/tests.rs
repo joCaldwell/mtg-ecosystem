@@ -3277,7 +3277,14 @@ fn delayed_registration_and_tokens_share_the_typed_effect_path() {
             3,
         )
     );
-    assert_eq!(*event, kir::DelayedEvent::NextTurnUpkeep);
+    assert_eq!(
+        *event,
+        kir::DelayedEvent::step(
+            mtg_contracts::BeginningStep::Upkeep,
+            kir::PlayerExpr::EachPlayer,
+            true
+        )
+    );
     assert_eq!(*capture_from, None);
     assert_eq!(*source_block, 3);
     assert!(
@@ -3369,7 +3376,14 @@ fn delayed_move_of_a_created_token_captures_its_creation() {
             panic!("expected creation then capture: {program:?}");
         };
         assert!(create.token_recipe().is_some());
-        assert_eq!(*event, kir::DelayedEvent::NextEndStep);
+        assert_eq!(
+            *event,
+            kir::DelayedEvent::step(
+                mtg_contracts::BeginningStep::End,
+                kir::PlayerExpr::EachPlayer,
+                false
+            )
+        );
         assert_eq!(*capture_from, Some(0));
         let [
             Instruction::Kernel {
@@ -3493,7 +3507,13 @@ fn delayed_registration_on_self_death_uses_source_identity() {
         ability.program.instructions.as_slice(),
         [Instruction::Kernel {
             node: kir::Node::Delayed {
-                event: kir::DelayedEvent::NextEndStep,
+                event: kir::DelayedEvent {
+                    pattern: EventPattern::StepBegins {
+                        step: mtg_contracts::BeginningStep::End,
+                        active: kir::PlayerExpr::EachPlayer,
+                    },
+                    next_turn_only: false,
+                },
                 ..
             },
             source_block: 0,

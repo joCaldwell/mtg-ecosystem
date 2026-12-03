@@ -189,7 +189,6 @@ impl RulesTxn {
                 linked_returns: vec![],
                 mana_origin_facts: Vec::new(),
                 resolution_triggers: Shared::default(),
-                resolution_trigger_clock: Default::default(),
                 next_trigger_id: 0,
                 libraries: prepared.config.initial.libraries.clone().into(),
                 combat: vec![],

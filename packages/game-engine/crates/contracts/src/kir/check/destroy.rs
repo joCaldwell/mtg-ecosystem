@@ -8,6 +8,11 @@ impl Walk<'_, '_> {
         regeneration_forbidden: bool,
     ) -> Result<Tiers, KirError> {
         match what {
+            // CR 400.7, 603.7e, 701.8: a battlefield ability can destroy
+            // its own source if that incarnation is still a permanent.
+            SetExpr::One {
+                object: Ref::Source,
+            } if self.env.source_zone == FunctioningZone::Battlefield => Ok(Tiers::EXECUTES),
             // CR 301.5f, 303.4m, 701.8: destroy the source's host.
             SetExpr::One {
                 object: Ref::AttachedTo,

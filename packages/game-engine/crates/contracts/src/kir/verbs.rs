@@ -528,22 +528,22 @@ impl SelectionZone {
     }
 }
 
-/// CR 603.7: when a delayed triggered ability triggers.
+/// CR 603.7b, 603.7c: a one-shot watch of an ordinary event pattern.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "at", rename_all = "snake_case", deny_unknown_fields)]
-pub enum DelayedEvent {
-    #[serde(deserialize_with = "no_operands")]
-    NextEndStep,
-    #[serde(deserialize_with = "no_operands")]
-    NextTurnUpkeep,
-    NextUpkeep {
-        of: PlayerExpr,
-    },
-    /// An ordinary event pattern, watched until `until` (CR 603.7c).
-    Event {
-        event: Box<TriggerCondition>,
-        until: Until,
-    },
+#[serde(deny_unknown_fields)]
+pub struct DelayedEvent {
+    pub pattern: EventPattern,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub next_turn_only: bool,
+}
+
+impl DelayedEvent {
+    pub fn step(step: crate::BeginningStep, active: PlayerExpr, next_turn_only: bool) -> Self {
+        Self {
+            pattern: EventPattern::StepBegins { step, active },
+            next_turn_only,
+        }
+    }
 }
 
 /// One game action. A verb acts on every member of its operands as one
