@@ -2,7 +2,7 @@
 use super::*;
 
 /// A signed P/T change until end of turn of a checked board set, the exact
-/// source, one announced creature, the announced group a plural pronoun
+/// source, one announced permanent, the announced group a plural pronoun
 /// names, or the object a pronoun names (CR 608.2c:
 /// an announced target, the source, or the trigger's event object, such as
 /// "whenever this creature attacks, it gets ..."): fixed, by announced X, or (CR 608.2h)
@@ -46,7 +46,7 @@ pub(super) fn lower(
         set
     } else if crate::references::names_source(what) && cx.context != Context::Spell {
         kir::SetExpr::source()
-    } else if let Some(object) = attached_host(cx, what, TargetRequirement::AdmittedCreature)? {
+    } else if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
         SetExpr::One { object }
     } else if let Some(set) = referent::pronoun(cx, what)? {
         set
@@ -58,7 +58,7 @@ pub(super) fn lower(
             cx.program,
             cx.slots,
             what,
-            TargetRequirement::AdmittedCreature,
+            TargetRequirement::Permanent,
         )?)
     };
     let (power, toughness) = match (for_each, &bound) {

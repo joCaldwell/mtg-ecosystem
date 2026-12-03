@@ -467,7 +467,7 @@ fn derived_characteristics_with_sources(
         }
     }
     for e in &txn.state.rules.effects {
-        // CR 611.2c, 613.4c: a resolved modification applies to its
+        // CR 208.3a, 611.2c, 613.4c: a resolved modification applies to its
         // captured incarnation while that object is a creature.
         let ResolvedEffectKind::Continuous {
             targets, changes, ..
