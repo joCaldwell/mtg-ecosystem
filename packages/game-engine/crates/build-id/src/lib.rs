@@ -7,6 +7,9 @@
 //! this crate, and Cargo still reruns rustc for crates that depend on it or on
 //! the edited crate (`mtg-server` after an `mtg-compiler` edit, for example).
 
+// Doctests belong to mtg-core alone; rustdoc's collection pass skips this crate.
+#![cfg(not(doctest))]
+
 #[inline(never)]
 pub fn fields() -> (
     &'static str,

@@ -19,6 +19,10 @@ subtle = "=2.6.1"
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio", "json", "query"] }
 tokio = { version = "=1.53.3", default-features = false, features = ["rt-multi-thread", "macros", "net", "io-util", "process", "sync", "time", "signal"] }
 
+[dev-dependencies]
+# Paused test clocks advance through broker sleeps without real waiting.
+tokio = { version = "=1.53.3", default-features = false, features = ["test-util"] }
+
 [build-dependencies]
 sha2.workspace = true
 

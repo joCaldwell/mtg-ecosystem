@@ -58,10 +58,7 @@ fn board(cards: &[&str]) -> Board {
 
 /// State validation and an exact snapshot round trip.
 fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    let snapshot = g.snapshot().unwrap();
-    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
-    assert_eq!(restored.snapshot().unwrap(), snapshot);
+    assert_restorable(g);
 }
 
 fn observation(g: &Game, seat: u8) -> Observation {

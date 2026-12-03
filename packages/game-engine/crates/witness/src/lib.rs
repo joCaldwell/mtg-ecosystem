@@ -1,6 +1,8 @@
 //! Shared helpers for the mtg-witness card witnesses in `tests/cards`.
 //! Development-only: exact frozen source compiled by mtg-compiler and run
 //! through mtg-core's `testkit` surface.
+// Doctests belong to mtg-core alone; rustdoc's collection pass skips this crate.
+#![cfg(not(doctest))]
 use mtg_compiler::CompileResult;
 use std::{
     collections::HashMap,

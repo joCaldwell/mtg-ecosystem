@@ -245,7 +245,7 @@ fn a_captured_object_that_leaves_is_shown_as_left() {
     cast_on(&mut g, 0, &[], &[4, 5, 6]);
 
     let snapshot = g.snapshot().unwrap();
-    let mut restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
+    let mut restored = restore_snapshot(&g, &snapshot);
     assert_eq!(restored.snapshot().unwrap(), snapshot);
     assert_eq!(captured(&restored), captured(&g));
     next_turn(&mut restored);
@@ -385,7 +385,7 @@ fn broadcast_takeover_gives_the_stolen_artifacts_haste() {
     // The haste grant over step 0's captured set restores, proved by the
     // control change that captured it.
     let snapshot = g.snapshot().unwrap();
-    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
+    let restored = restore_snapshot(&g, &snapshot);
     assert_eq!(restored.snapshot().unwrap(), snapshot);
     // A grant naming an object the control change did not capture, with
     // the object's own stored handles, is refused only by the sibling
