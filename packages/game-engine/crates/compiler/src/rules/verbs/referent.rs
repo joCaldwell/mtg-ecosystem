@@ -242,6 +242,29 @@ pub(super) fn filter_controller(
     answer(cx, &resolved)
 }
 
+/// CR 608.2h: a public zone count names its owner through the account.
+pub(super) fn zone_owner(
+    cx: &StepCx<'_>,
+    filter: &ast::ObjectFilter,
+) -> Result<Option<PlayerExpr>, Failure> {
+    references::zone_owner(filter)
+        .map(|owner| answer(cx, &owner))
+        .transpose()
+}
+
+/// Whether a zone owner reads the same announced player as this mention.
+pub(super) fn zone_owner_names(filter: &ast::ObjectFilter, who: &ast::PlayerRef) -> bool {
+    let target = |account: Option<Resolved>| match account?.entry {
+        RefEntry::Ref(row) if row.scope.is_none() => match *row.r#ref {
+            ResolvedRef::Target(target) => Some(target.slot),
+            _ => None,
+        },
+        _ => None,
+    };
+    let owner = target(references::zone_owner(filter));
+    owner.is_some() && owner == target(references::player(who))
+}
+
 /// CR 506.2, 508.1b: the trigger's event names the defending player, as the
 /// attacked object's event or in its own right.
 pub(super) fn defending_player(event: EventRoles) -> bool {

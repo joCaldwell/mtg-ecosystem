@@ -460,8 +460,8 @@ fn pilot_count(
     if let Some(amount) = card_result::linked_count(cx, of)? {
         return Ok(amount);
     }
-    // CR 402.3, 404.1, 608.2c,h: an explicit owner, or the sole named
-    // subject of the instruction, identifies whose zone to count.
+    // CR 402.3, 404.1, 608.2h: count the named owner's zone. The account
+    // resolves a possessive independently of this instruction's subject.
     let owner = match of.zone.as_deref() {
         Some(ast::ZoneRef {
             zone: ast::Zone::Graveyard | ast::Zone::Hand,
@@ -470,7 +470,7 @@ fn pilot_count(
             position: None,
         }) => match &**owner {
             Owner::PlayerRef(who) => Some(pilot_player(cx, who)?),
-            Owner::Their | Owner::ThatPlayer => subject.filter(|player| !player.is_you()).cloned(),
+            Owner::Their | Owner::ThatPlayer => referent::zone_owner(cx, of)?,
             _ => None,
         },
         _ => None,
@@ -664,36 +664,24 @@ fn pilot_x_binding(
         && let Some(zone) = &count.of.zone
         && matches!(zone.zone, ast::Zone::Graveyard | ast::Zone::Hand)
     {
-        use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-        let subject = if matches!(
-            zone.owner.as_deref(),
-            Some(Owner::Their | Owner::ThatPlayer)
-        ) {
-            // CR 608.2c: a trailing "their graveyard" can name the common
-            // direct target subject of the sentence. Reject intervening or
-            // differently addressed steps rather than guessing its owner.
-            let mut shared = None;
-            for step in &sentence.steps {
-                let who = match step {
-                    ast::Effect::Draw(draw) => &draw.who,
-                    ast::Effect::Mill(mill) => &mill.who,
-                    ast::Effect::Variant99(life) => &life.who,
-                    _ => return Err(original),
-                };
-                if !matches!(
-                    &**who,
-                    ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_)
-                ) || shared.is_some_and(|previous| previous != who)
-                {
-                    return Err(original);
-                }
-                shared = Some(who);
-            }
-            shared.map(|who| pilot_player(cx, who)).transpose()?
-        } else {
-            None
+        // Allocate a target on the first step before lowering the count,
+        // preserving announcement order. The account identifies its slot.
+        let who = match sentence.steps.first() {
+            Some(ast::Effect::Draw(draw)) => Some(&draw.who),
+            Some(ast::Effect::Mill(mill)) => Some(&mill.who),
+            Some(ast::Effect::Variant99(life)) => Some(&life.who),
+            _ => None,
         };
-        let value = pilot_count(cx, &count.of, subject.as_ref())?;
+        if let Some(who) = who
+            && matches!(
+                who.as_ref(),
+                ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_)
+            )
+            && referent::zone_owner_names(&count.of, who)
+        {
+            pilot_player(cx, who)?;
+        }
+        let value = pilot_count(cx, &count.of, None)?;
         if cx.result_from.is_some() {
             return Err(operand("bindings", "linked_result_lifetime"));
         }

@@ -173,6 +173,16 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn nested_attach(
+        &mut self,
+        task: Task,
+        target: &Ref,
+        block: u32,
+    ) -> Result<(), String> {
+        nested_attach(self, task, target, block)
+    }
+
+    #[inline]
     pub(in crate::engine::kir::control) fn live_result(
         &self,
         task: &Task,
@@ -739,6 +749,10 @@ fn evaluated_object(
         },
         Ref::BoundVar { id } => match task.bindings.get(id) {
             Some(Binding::Objects(ids)) if ids.len() == 1 => ids[0],
+            // CR 608.2d: a choice from an empty domain named nothing.
+            Some(Binding::Objects(ids)) if ids.is_empty() => {
+                return Ok(Resolved::Absent(AbsentReason::NotChosen));
+            }
             _ => return Err("expected one bound object".into()),
         },
         _ => return Err("unsupported evaluated object".into()),
@@ -952,6 +966,23 @@ fn nested_continuous(
     )
 }
 
+/// CR 701.3a-b: attach the source to the object an enclosing choice
+/// named. A source or host that is gone or can no longer legally be
+/// attached stays where it is (`resolution_attachment_legal`).
+fn nested_attach(txn: &mut RulesTxn, task: Task, target: &Ref, block: u32) -> Result<(), String> {
+    let target = match txn.evaluated_object(&task, target)? {
+        Resolved::Present(target) => Some(target),
+        Resolved::Absent(_) => None,
+    };
+    let frame = txn.kernel_root()?.clone();
+    let source = txn.entry(frame.stack_id)?.source_id()?;
+    let actual = match target {
+        Some(target) => txn.attach_during_resolution(&frame, source, target, block)?,
+        None => None,
+    };
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual }])
+}
+
 fn live_result(
     txn: &RulesTxn,
     task: &Task,
@@ -971,8 +1002,14 @@ fn live_result(
         result
             .objects
             .iter()
-            .filter(|member| member.destination == Some(expected))
-            .filter_map(|member| member.successor)
+            // CR 111.1, 400.7: a step that moved nothing (a token's
+            // creation) names the objects it acted on, live while each is
+            // still that same object; a moved member is its successor in
+            // the expected zone.
+            .filter_map(|member| match member.destination {
+                None => Some(member.prior),
+                Some(zone) => (zone == expected).then_some(member.successor).flatten(),
+            })
             .filter(|id| {
                 txn.current(*id).is_ok_and(|object| {
                     object.zone == expected

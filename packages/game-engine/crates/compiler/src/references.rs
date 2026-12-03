@@ -39,6 +39,8 @@ struct Held {
     path: String,
     /// The account's answer, for an object or player node it resolved.
     answer: Option<Resolved>,
+    /// The owner of a filter's printed zone, at `/zone/owner`.
+    zone_owner: Option<Resolved>,
     /// CR 115.3: the account slot an "another target" qualifier excludes.
     distinct_target: Option<i64>,
 }
@@ -174,6 +176,15 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
         .map(|entry| Resolved {
             entry: (*entry).clone(),
         });
+        let zone_owner = if matches!(node, Node::Filter(_)) {
+            by_path
+                .get(format!("{path}/zone/owner").as_str())
+                .map(|entry| Resolved {
+                    entry: (*entry).clone(),
+                })
+        } else {
+            None
+        };
         let distinct_target = if let Node::Object(ast::ObjectRef::Target(target)) = node
             && target.selection_id.is_some()
             && target.filter.other == Some(true)
@@ -190,6 +201,7 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
                 node: node.owned(),
                 path: path.to_owned(),
                 answer,
+                zone_owner,
                 distinct_target,
             },
         );
@@ -212,6 +224,7 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
                     entry: (*entry).clone(),
                 }),
                 path,
+                zone_owner: None,
                 distinct_target: None,
             },
         );
@@ -313,6 +326,14 @@ pub(crate) fn filter_control(node: &ast::ObjectFilter) -> Option<Resolved> {
     lookup(Node::Filter(node))
 }
 
+/// The account's entry for the owner of a filter's printed zone.
+pub(crate) fn zone_owner(node: &ast::ObjectFilter) -> Option<Resolved> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        block.as_ref()?.held(Node::Filter(node))?.zone_owner.clone()
+    })
+}
+
 /// A typed tree a lowerer may copy: its operand nodes at tree-relative
 /// paths.
 pub(crate) trait Operands {
@@ -407,6 +428,7 @@ impl<T> Copied<T> {
                     node: at.owned(),
                     path: held.path.clone(),
                     answer: held.answer.clone().filter(|_| unchanged),
+                    zone_owner: held.zone_owner.clone().filter(|_| unchanged),
                     distinct_target: held.distinct_target.filter(|_| unchanged),
                 };
                 table.nodes.insert(at.address(), held);

@@ -115,12 +115,22 @@ pub(super) fn lower(
         && selection.random.is_none()
         && selection.filter.control == Some(ast::ObjectFilterControl::You)
     {
+        let chosen = cx.vars.bind();
         return Ok(Instruction::Kernel {
-            node: kir::Node::ChooseSubjects {
-                from: kir::ChoiceSubjects::Objects {
+            node: kir::Node::Choose {
+                var: chosen.id(),
+                chooser: PlayerExpr::you(cx.context),
+                domain: kir::ChoiceDomain::Objects {
                     set: SetExpr::battlefield(board_filter(&selection.filter, cx.context, false)?),
+                    minimum: kir::Amount::fixed(1),
+                    maximum: kir::Amount::fixed(1),
                 },
-                action: kir::SubjectChoiceAction::ReturnToOwnerHand,
+                body: Box::new(kir::Node::Do(Verb::Move {
+                    what: SetExpr::Pool {
+                        pool: kir::Ref::BoundVar { id: chosen.id() },
+                    },
+                    to: Destination::OwnerHand,
+                })),
             },
             source_block: cx.source_block,
         });

@@ -278,9 +278,9 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
         }
         Frame::CommanderReturn {
             object,
-            destination,
             continuation,
-        } => txn.answer_commander_return(object, destination, continuation)?,
+            ..
+        } => txn.answer_commander_return(object, continuation)?,
         frame @ (Frame::Attackers
         | Frame::Blockers { .. }
         | Frame::Damage
