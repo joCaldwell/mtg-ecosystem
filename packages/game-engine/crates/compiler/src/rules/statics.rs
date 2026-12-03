@@ -984,8 +984,7 @@ fn entry_condition(value: &ast::Condition) -> Result<Cond, Failure> {
         amount: &amount,
         reject: &|what| gap(&format!("enters-tapped:{what}")),
         object: None,
-        committed: crate::compose::condition::Committed::Source,
-        turn_history: true,
+        at: crate::compose::condition::ReadAt::Source,
         leaf: None,
         vars: &crate::compose::vars::VarIds::default(),
     };
@@ -1120,8 +1119,7 @@ fn condition(value: &ast::Condition) -> Result<Cond, Failure> {
         amount: &amount,
         reject: &|what| gap(&format!("conditional:{what}")),
         object: None,
-        committed: crate::compose::condition::Committed::Source,
-        turn_history: true,
+        at: crate::compose::condition::ReadAt::Source,
         leaf: None,
         vars: &crate::compose::vars::VarIds::default(),
     };

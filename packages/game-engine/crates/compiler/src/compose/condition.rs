@@ -27,15 +27,18 @@ pub(crate) type ObjectAt<'a> =
 /// shared forms; `None` when the clause is not one of them.
 pub(crate) type LeafAt<'a> = dyn Fn(&str, &ast::Condition) -> Result<Option<Cond>, Failure> + 'a;
 
-/// CR 601.2: which committed cast "if you cast it" reads.
+/// The timing of the printed condition determines which history it reads.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Committed {
-    /// The source's own cast; [`kir::check_cond`] admits it only on the
-    /// source's own entry.
+pub(crate) enum ReadAt {
+    /// Trigger, activation, static and entry conditions share the source
+    /// and turn queries. CR 601.2: "if you cast it" names the source's own
+    /// cast, admitted by the checker only on the source's own entry.
     Source,
-    /// None: at resolution "it" names an antecedent, and this spell's own
-    /// cast reads are the site's leaves.
-    Unnamed,
+    /// CR 608.2c: a resolving condition reads the block's operands and
+    /// the supported origin of casts and activations this turn.
+    Resolution,
+    /// CR 611.2b: a duration condition reads the live game state.
+    Duration,
 }
 
 /// Where a printed condition is read.
@@ -54,12 +57,7 @@ pub(crate) struct Site<'a> {
     pub(crate) reject: &'a dyn Fn(&str) -> Failure,
     /// The objects the site binds to printed mentions (resolution only).
     pub(crate) object: Option<&'a ObjectAt<'a>>,
-    pub(crate) committed: Committed,
-    /// Whether printed turn history lowers through [`turn_facts::lower`].
-    /// Temporary: false only at resolution, whose two graveyard history
-    /// reads are its own leaves (`compose::control`). Owner S3: folding
-    /// those into `turn_facts` with witnesses drops this flag.
-    pub(crate) turn_history: bool,
+    pub(crate) at: ReadAt,
     pub(crate) leaf: Option<&'a LeafAt<'a>>,
     /// The ability's bound-variable ids.
     pub(crate) vars: &'a VarIds,
@@ -75,13 +73,25 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
     {
         return Ok(cond);
     }
-    if site.turn_history
-        && let Some(turn_facts::Check { query, cmp, value }) = turn_facts::lower(clause)
-    {
-        if matches!(
-            clause,
-            C::Attacked(_) | C::LifeChange(_) | C::PlayerActionHistory(_) | C::CastCount(_)
-        ) && let Some(resolved) = site.resolved
+    let history = match site.at {
+        ReadAt::Source => turn_facts::lower(clause),
+        ReadAt::Resolution => turn_facts::resolving(clause, || {
+            site.resolved
+                .map(|resolved| resolved(&format!("{path}/who")))
+                .transpose()?
+                .flatten()
+                .map(|player| player.is_you())
+                .ok_or_else(|| unsupported("compose.control", "unbound_player"))
+        })?,
+        ReadAt::Duration => None,
+    };
+    if let Some(turn_facts::Check { query, cmp, value }) = history {
+        if site.at == ReadAt::Source
+            && matches!(
+                clause,
+                C::Attacked(_) | C::LifeChange(_) | C::PlayerActionHistory(_) | C::CastCount(_)
+            )
+            && let Some(resolved) = site.resolved
         {
             require(
                 site,
@@ -152,7 +162,7 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
                 from: None,
                 not_from: None,
                 when: None,
-            } if site.committed == Committed::Source
+            } if site.at == ReadAt::Source
                 && matches!(**what, ast::ObjectRef::It(_))
                 && matches!(**by, ast::PlayerRef::You(_)) =>
             {

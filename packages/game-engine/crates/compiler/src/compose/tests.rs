@@ -3128,6 +3128,100 @@ fn activation_and_intervening_if_read_the_same_turn_fact() {
 }
 
 #[test]
+fn printed_turn_history_keeps_each_condition_sites_admission() {
+    const DRUDGE: &str =
+        include_str!("../../../../tests/fixtures/cards/1c6a0d19-c7dd-4353-95ad-dfdef2d5d2d9.json");
+    const ANIMATOR: &str =
+        include_str!("../../../../tests/fixtures/cards/6e51a0b2-e07f-4c9d-b055-dd1dcd2e29d4.json");
+    const REGENT: &str =
+        include_str!("../../../../tests/fixtures/cards/bb1c6266-5e25-4a5b-b15a-faeda3ce04dc.json");
+    const FORTRESS: &str =
+        include_str!("../../../../tests/fixtures/cards/027dd013-baa7-4111-b3c9-f4d1414e9c45.json");
+    let row: serde_json::Value = serde_json::from_str(DRUDGE).unwrap();
+    let clauses =
+        &row["faces"][0]["result"]["abilities"][0]["effects"][0]["condition"]["conditions"];
+    let cast = clauses[0].clone();
+    let activate = clauses[1].clone();
+    let mut cast_anywhere = cast.clone();
+    cast_anywhere.as_object_mut().unwrap().remove("from");
+    let mut draw = activate.clone();
+    draw["action"] = json!({"action": "draw"});
+    let you = |_: &str| Ok(Some(PlayerExpr::you(kir::Context::Activated)));
+    let edit = |raw, path: &str, clause: &serde_json::Value| {
+        let edited = changed(raw, |row| *row.pointer_mut(path).unwrap() = clause.clone());
+        lower_current(&edited).map(|_| ())
+    };
+
+    for (label, clause, resolving, shared) in [
+        ("cast from a graveyard", cast, true, false),
+        ("activate from a graveyard", activate, true, false),
+        ("cast anywhere", cast_anywhere, false, true),
+        ("draw this turn", draw, false, true),
+    ] {
+        let sites = [
+            (
+                "Resolution",
+                edit(
+                    DRUDGE,
+                    "/faces/0/result/abilities/0/effects/0/condition",
+                    &clause,
+                ),
+                resolving,
+            ),
+            (
+                "Trigger",
+                read_intervening(&clause, &EventPattern::self_enters()).map(|_| ()),
+                shared,
+            ),
+            (
+                "Activation",
+                read_activation_restriction(
+                    Some(json!({"restriction": "condition", "condition": clause})),
+                    &you,
+                )
+                .map(|_| ()),
+                shared,
+            ),
+            (
+                "Duration",
+                edit(
+                    ANIMATOR,
+                    "/faces/0/result/abilities/0/effects/0/steps/0/duration/condition",
+                    &clause,
+                ),
+                false,
+            ),
+            (
+                "Static",
+                edit(
+                    REGENT,
+                    "/faces/0/result/abilities/1/effect/condition",
+                    &clause,
+                ),
+                false,
+            ),
+            (
+                "Entry",
+                edit(
+                    FORTRESS,
+                    "/faces/0/result/abilities/0/effect/condition",
+                    &clause,
+                ),
+                false,
+            ),
+        ];
+        for (site, result, admits) in sites {
+            let outcome = match &result {
+                Ok(()) => "admit".into(),
+                Err(failure) => crate::coverage::reason_code(&failure.path, &failure.reason, None),
+            };
+            println!("{site}\t{label}\t{outcome}");
+            assert_eq!(result.is_ok(), admits, "{site}: {label}: {result:?}");
+        }
+    }
+}
+
+#[test]
 fn delayed_registration_and_tokens_share_the_typed_effect_path() {
     let token = json!({
         "effect": "create-token", "count": {"amount": "fixed", "value": 2},
