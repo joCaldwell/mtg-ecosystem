@@ -367,7 +367,6 @@ pub enum Capability {
     CastInstantV1,
     CastCreatureV1,
     CreatureTargetV1,
-    BlockingCreatureTargetV1,
     TappedPermanentTargetV1,
     PowerFilteredRemovalV1,
     UntapPermanentV1,
@@ -439,7 +438,6 @@ pub enum Capability {
     /// the public per-turn ledger.
     TriggerTurnHistoryV1,
     ResolutionTriggerV1,
-    CreatureOrPlaneswalkerTargetV1,
 
     ModalChoiceV1,
 
@@ -564,17 +562,12 @@ pub enum StackTargetClass {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum TargetDomain {
-    CreatureOrPlaneswalker,
     PlayerGraveyardCards {
         owner_slot: u32,
         maximum: u8,
     },
     BattlefieldPermanent,
     ControlledBattlefieldPermanent,
-    ControlledBattlefieldCreature,
-    BattlefieldCreature,
-    /// CR 509.1g: a current blocking creature; ordinary spell pumps only.
-    BlockingBattlefieldCreature,
     OwnGraveyardCreatureCard,
     OwnGraveyardCard,
     /// CR 404.1: a card in any graveyard, or only an opponent's.
@@ -672,6 +665,24 @@ pub struct PermanentFilter {
     /// Additional fixed characteristic tests at announcement and resolution.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub predicate: Option<kir::Pred>,
+}
+
+impl PermanentFilter {
+    /// The explicit type alternatives must require a creature (CR 601.2c).
+    /// The compiler makes the implied type of a creature subtype explicit.
+    pub fn requires_creature(&self) -> bool {
+        self.types == [CardKind::Creature]
+    }
+
+    fn is_unqualified_creature(&self) -> bool {
+        self.requires_creature()
+            && self.non_types.is_empty()
+            && self.non_colors.is_empty()
+            && !self.opponent
+            && !self.tapped
+            && self.power.is_none()
+            && self.predicate.is_none()
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "comparison", rename_all = "snake_case", deny_unknown_fields)]
@@ -2414,24 +2425,43 @@ pub fn supported_temporary_keywords(keywords: &[KeywordAbility]) -> bool {
                 && !keywords[..index].contains(keyword)
         })
 }
-/// Borrowed parameters of one complete ordinary targeted temporary keyword program.
 /// CR 701.8: a destroy of one announced permanent (the permanent-removal
 /// surface), as distinct from a destroy of one announced creature.
-fn permanent_destroy(program: &SpellProgram, instruction: &Instruction) -> bool {
-    target_destroy_domain(program, instruction) == Some(&TargetDomain::BattlefieldPermanent)
-}
-fn target_destroy_domain<'a>(
-    program: &'a SpellProgram,
-    instruction: &Instruction,
-) -> Option<&'a TargetDomain> {
-    let (slot, ..) = instruction.target_destroy()?;
-    program.targets.get(slot as usize).map(|t| &t.domain)
+fn target_destroy_capability(
+    target: &TargetSpec,
+    regeneration_forbidden: bool,
+) -> Option<Capability> {
+    (target.domain == TargetDomain::BattlefieldPermanent).then(|| {
+        if !regeneration_forbidden
+            && target
+                .filter
+                .as_ref()
+                .is_some_and(PermanentFilter::is_unqualified_creature)
+        {
+            Capability::DestroyCreatureV1
+        } else {
+            Capability::PermanentRemovalV1
+        }
+    })
 }
 fn has_destroy_permanent(program: &SpellProgram) -> bool {
-    program
-        .instructions
-        .iter()
-        .any(|i| permanent_destroy(program, i))
+    program.instructions.iter().any(|instruction| {
+        instruction
+            .target_destroy()
+            .is_some_and(|(slot, _, regeneration_forbidden, _)| {
+                program.targets.get(slot as usize).is_some_and(|target| {
+                    target_destroy_capability(target, regeneration_forbidden)
+                        == Some(Capability::PermanentRemovalV1)
+                })
+            })
+    })
+}
+fn permanent_owner_hand_target(target: &TargetSpec) -> bool {
+    target.domain == TargetDomain::BattlefieldPermanent
+        && !target
+            .filter
+            .as_ref()
+            .is_some_and(PermanentFilter::requires_creature)
 }
 fn has_permanent_owner_hand(program: &SpellProgram) -> bool {
     program
@@ -2444,7 +2474,7 @@ fn has_permanent_owner_hand(program: &SpellProgram) -> bool {
             }) => program
                 .targets
                 .get(*target_slot as usize)
-                .is_some_and(|target| target.domain == TargetDomain::BattlefieldPermanent),
+                .is_some_and(permanent_owner_hand_target),
             _ => false,
         })
 }
@@ -2533,7 +2563,11 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
         });
     }
     for target in &program.targets {
-        if target.filter.is_some() {
+        if target
+            .filter
+            .as_ref()
+            .is_some_and(|filter| !filter.is_unqualified_creature())
+        {
             set.insert(Capability::PermanentRemovalV1);
         }
         match target
@@ -2579,12 +2613,16 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
         }
         set.insert(match target.domain {
             TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent => {
-                Capability::PermanentRemovalV1
+                if target
+                    .filter
+                    .as_ref()
+                    .is_some_and(PermanentFilter::requires_creature)
+                {
+                    Capability::CreatureTargetV1
+                } else {
+                    Capability::PermanentRemovalV1
+                }
             }
-            TargetDomain::CreatureOrPlaneswalker => Capability::CreatureOrPlaneswalkerTargetV1,
-            TargetDomain::BattlefieldCreature => Capability::CreatureTargetV1,
-            TargetDomain::BlockingBattlefieldCreature => Capability::BlockingCreatureTargetV1,
-            TargetDomain::ControlledBattlefieldCreature => Capability::AttachmentsV1,
             TargetDomain::OwnGraveyardCreatureCard => Capability::GraveyardRecursionV1,
             TargetDomain::GraveyardCard { .. } => Capability::GraveyardCardTargetV1,
             TargetDomain::OwnGraveyardCard => Capability::OwnGraveyardCardReturnV1,
@@ -2610,7 +2648,7 @@ fn add_kernel_leaf_requirements(
     targets: &[TargetSpec],
     node: &kir::Node,
 ) {
-    let target_domain = |slot: u32| targets.get(slot as usize).map(|target| &target.domain);
+    let target = |slot: u32| targets.get(slot as usize);
     kir::visit_verbs(node, &mut |verb| {
         let capability = match verb {
             Verb::Draw {
@@ -2628,16 +2666,17 @@ fn add_kernel_leaf_requirements(
             Verb::Discard { player, .. } if player.is_you() => Capability::ControllerDiscardV1,
             Verb::Destroy {
                 what: target_object!(slot),
-                ..
-            } => match target_domain(*slot) {
-                Some(TargetDomain::BattlefieldCreature) => Capability::DestroyCreatureV1,
-                Some(TargetDomain::BattlefieldPermanent) => Capability::PermanentRemovalV1,
-                _ => return,
+                regeneration_forbidden,
+            } => match target(*slot)
+                .and_then(|target| target_destroy_capability(target, *regeneration_forbidden))
+            {
+                Some(capability) => capability,
+                None => return,
             },
             Verb::Move {
                 what: target_object!(slot),
                 to: kir::Destination::OwnerHand,
-            } if target_domain(*slot) == Some(&TargetDomain::BattlefieldPermanent) => {
+            } if target(*slot).is_some_and(permanent_owner_hand_target) => {
                 Capability::PermanentOwnerHandMoveV1
             }
             Verb::GainLife { player, amount } | Verb::LoseLife { player, amount }

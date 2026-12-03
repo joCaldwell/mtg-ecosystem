@@ -333,7 +333,6 @@ pub trait GameTestkit {
     fn history_charge(&self) -> usize;
     fn initial_query_task(&self, query: &Query) -> Result<Task, QueryRejection>;
     fn is_battlefield_creature(&self, id: ObjectId) -> bool;
-    fn is_blocking_creature(&self, object: ObjectId) -> bool;
     fn is_live(&self, player: PlayerId) -> bool;
     fn is_spell_copy(&self, entry: &StackInstance) -> bool;
     fn known_library_positions(
@@ -940,9 +939,6 @@ impl GameTestkit for Game {
     }
     fn is_battlefield_creature(&self, id: ObjectId) -> bool {
         RulesTxn::is_battlefield_creature(self, id).unwrap()
-    }
-    fn is_blocking_creature(&self, object: ObjectId) -> bool {
-        RulesTxn::is_blocking_creature(self, object).unwrap()
     }
     fn is_live(&self, player: PlayerId) -> bool {
         RulesTxn::is_live(self, player)

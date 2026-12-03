@@ -2,8 +2,8 @@
 //! It derives the capabilities and execution tiers of each checked node.
 use super::*;
 use crate::{
-    ChosenCostAction, ChosenObjectCost, FunctioningZone, Instruction, ObjectCost, SpellProgram,
-    SpellResolution, SpellTiming,
+    ChosenCostAction, ChosenObjectCost, FunctioningZone, Instruction, ObjectCost, PermanentFilter,
+    SpellProgram, SpellResolution, SpellTiming,
 };
 
 mod counter;
@@ -488,15 +488,21 @@ impl<'a, 'e> Walk<'a, 'e> {
     // The permanent filter is checked at both target boundaries (CR 601.2c,
     // 608.2b). A disjunction that includes another type cannot prove creature.
     fn creature_target(&self, slot: u32) -> Result<bool, KirError> {
-        let domain = self.domain(slot)?;
-        Ok(domain == &TargetDomain::BattlefieldCreature
-            || (matches!(
-                domain,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            ) && self.env.targets[slot as usize]
+        Ok(matches!(
+            self.domain(slot)?,
+            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
+        ) && self.env.targets[slot as usize]
+            .filter
+            .as_ref()
+            .is_some_and(PermanentFilter::requires_creature))
+    }
+
+    fn unqualified_creature_target(&self, slot: u32) -> Result<bool, KirError> {
+        Ok(self.domain(slot)? == &TargetDomain::BattlefieldPermanent
+            && self.env.targets[slot as usize]
                 .filter
                 .as_ref()
-                .is_some_and(|filter| filter.types == [CardKind::Creature])))
+                .is_some_and(PermanentFilter::is_unqualified_creature))
     }
 
     fn reference(&mut self, reference: &Ref) -> Result<RefKind, KirError> {
@@ -538,10 +544,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                 match domain {
                     TargetDomain::BattlefieldPermanent
                     | TargetDomain::ControlledBattlefieldPermanent
-                    | TargetDomain::BattlefieldCreature
-                    | TargetDomain::ControlledBattlefieldCreature
-                    | TargetDomain::BlockingBattlefieldCreature
-                    | TargetDomain::CreatureOrPlaneswalker
                     | TargetDomain::OwnGraveyardCreatureCard
                     | TargetDomain::GraveyardCard { .. }
                     | TargetDomain::OwnGraveyardCard => RefKind::Object,
@@ -2586,7 +2588,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 what: Ref::Source,
                 to: Ref::Target { slot: 0 },
             } if self.env.context == Context::Activated
-                && self.domain(0)? == &TargetDomain::ControlledBattlefieldCreature =>
+                && self.domain(0)? == &TargetDomain::ControlledBattlefieldPermanent
+                && self.creature_target(0)? =>
             {
                 Ok(())
             }
@@ -2801,10 +2804,6 @@ impl ResolutionScope for Walk<'_, '_> {
                     self.domain(*slot)?,
                     TargetDomain::BattlefieldPermanent
                         | TargetDomain::ControlledBattlefieldPermanent
-                        | TargetDomain::BattlefieldCreature
-                        | TargetDomain::ControlledBattlefieldCreature
-                        | TargetDomain::BlockingBattlefieldCreature
-                        | TargetDomain::CreatureOrPlaneswalker
                         | TargetDomain::GraveyardCard { .. }
                         | TargetDomain::OwnGraveyardCard
                         | TargetDomain::OwnGraveyardCreatureCard
@@ -2961,18 +2960,14 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         Verb::LookChooseHand { .. } => {
             out.insert(Capability::PrivateLibrarySelectionV1);
         }
-        // CR 701.3a: the source attaches to a host chosen as it resolves.
-        Verb::Attach {
-            to: Ref::BoundVar { .. },
-            ..
-        } => {
+        // CR 701.3a: attaching can use a target or a host chosen during resolution.
+        Verb::Attach { .. } => {
             out.insert(Capability::AttachmentsV1);
         }
         Verb::PartitionLibraryTop { .. }
         | Verb::AddMana { .. }
         | Verb::AdditionalLandPlays { .. }
         | Verb::Search { .. }
-        | Verb::Attach { .. }
         | Verb::MoveCapturedPermanent { .. }
         | Verb::CopySpell { .. }
         | Verb::Shuffle { .. } => {}

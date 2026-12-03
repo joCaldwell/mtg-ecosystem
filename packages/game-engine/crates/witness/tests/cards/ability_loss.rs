@@ -47,6 +47,8 @@ const BLAZING_ARCHON: &str = record!("82a70e4c-01ed-4280-80e4-86cb2bf6e63d");
 const URBORG: &str = record!("db6174d7-211d-4817-b8e4-8384594c83f9");
 const NATURES_REVOLT: &str = record!("0df0503b-25e7-499b-a703-a867f2da790c");
 const ENSOUL_ARTIFACT: &str = record!("02628058-c9d8-4265-afd1-3fb697ec89f7");
+const LIGHTNING_GREAVES: &str = record!("ca204b66-8d0c-431a-8d34-282f7c2d17da");
+const SKYBOX_FERRY: &str = record!("09726c3d-f700-4bf4-a9e7-326fe41b0a4a");
 const MIGHTSTONES_ANIMATION: &str = record!("de68a69a-0c4e-43b9-821d-2fe2269b5e48");
 const LIVING_LANDS: &str = record!("8f0179fe-6d7d-49cc-ab06-d3b402c6fc8d");
 const YAVIMAYA: &str = record!("8dd5f5af-d2d8-4356-8617-8381081b930c");
@@ -81,6 +83,8 @@ const ALL: &[&str] = &[
     URBORG,
     NATURES_REVOLT,
     ENSOUL_ARTIFACT,
+    LIGHTNING_GREAVES,
+    SKYBOX_FERRY,
     MIGHTSTONES_ANIMATION,
     LIVING_LANDS,
     YAVIMAYA,
@@ -1475,6 +1479,80 @@ fn ensoul_artifact_animates_the_enchanted_artifact() {
     assert!(c.has_type(CardKind::Artifact) && c.has_type(CardKind::Creature));
     assert_eq!(c.subtypes, ["Equipment"]);
     assert_eq!(pt(&g, hammer), (q(5), q(5)));
+}
+
+/// CR 702.6a: Equip can target its animated source. The attachment itself
+/// does nothing under CR 301.5c and 701.3b.
+#[test]
+fn equip_can_target_its_animated_source() {
+    let mut g = game(&[
+        ("Ensoul Artifact", 0, H),
+        ("Lightning Greaves", 0, B),
+        ("Island", 0, B),
+        ("Island", 0, B),
+    ]);
+    let greaves = object(&g, 1);
+    cast_on(&mut g, 0, &[greaves], &[2, 3]);
+    assert!(
+        g.characteristics(greaves)
+            .unwrap()
+            .has_type(CardKind::Creature)
+    );
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object: greaves,
+            ability: 0,
+        },
+    );
+    let targets = Driver::request(&mut g, u64::MAX);
+    assert_eq!(targets.objects_offered(), vec![greaves]);
+    Driver::pick_object(&mut g, greaves);
+    settle(&mut g, &[]);
+    assert_eq!(g.current(greaves).unwrap().attached_to, None);
+}
+
+/// CR 601.2c, 608.2b: the permanent filter uses the Vehicle's live types
+/// both when announced and after the animating Aura leaves.
+#[test]
+fn creature_target_becomes_illegal_when_the_vehicle_stops_being_a_creature() {
+    let mut cards = vec![
+        ("Ensoul Artifact", 0, H),
+        ("Skybox Ferry", 0, B),
+        ("Unsummon", 0, H),
+        ("Regress", 0, H),
+    ];
+    cards.extend([("Island", 0, B); 6]);
+    let mut g = game(&cards);
+    let ferry = object(&g, 1);
+    assert!(
+        !g.characteristics(ferry)
+            .unwrap()
+            .has_type(CardKind::Creature)
+    );
+    cast_on(&mut g, 0, &[ferry], &[4, 5]);
+    assert!(
+        g.characteristics(ferry)
+            .unwrap()
+            .has_type(CardKind::Creature)
+    );
+
+    Driver::cast(&mut g, CardId(2));
+    Driver::pick_object(&mut g, ferry);
+    Driver::pay(&mut g, &[6]);
+    assert_eq!(g.state.rules.stack.len(), 1);
+    let aura = object(&g, 0);
+    cast_on(&mut g, 3, &[aura], &[7, 8, 9]);
+    assert_eq!(g.zone(ferry), Some(Zone::Battlefield));
+    assert!(
+        !g.characteristics(ferry)
+            .unwrap()
+            .has_type(CardKind::Creature)
+    );
+    assert_eq!(
+        g.zone(object(&g, 2)),
+        Some(Zone::Graveyard { owner: PlayerId(0) })
+    );
 }
 
 /// CR 613.8a: Yavimaya makes every land a Forest, which changes what
