@@ -3957,12 +3957,10 @@ impl RulesTxn {
                     self.validate_source_appearance(d, &qualification.damage_source)?;
                     // Replay proves the already-consumed recipient and damage-time
                     // colors even when either object or its color provider left.
-                    // CR 702.16e: protection prevents damage to any permanent,
-                    // so the protector need not be a creature, matching the
-                    // producer (`intrinsic_protection_keys`).
                     if d.recipient != (DamageRecipient::Permanent { object: *source })
                         || protector.object != *source
                         || protector.zone != Zone::Battlefield
+                        || !protector.characteristics.has_type(CardKind::Creature)
                         || protector.controller.0 >= 4
                         || protector.default_controller.0 >= 4
                         || protector.marked_damage.is_negative()
