@@ -90,13 +90,15 @@ pub(super) fn untap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
             },
         }));
     }
-    Ok(Instruction::untap_target(
-        match continuous::followup_target(cx, what) {
-            Some(slot) => slot,
-            None => bind_permanent_target(cx.program, cx.slots, what)?,
-        },
-        cx.source_block,
-    ))
+    let slot = match referent::pronoun(cx, what)? {
+        Some(SetExpr::One {
+            object: Ref::Target { slot },
+        }) => slot,
+        // CR 608.2c: the source or its host the pronoun names.
+        Some(what) => return Ok(cx.act(Verb::Untap { what })),
+        None => bind_permanent_target(cx.program, cx.slots, what)?,
+    };
+    Ok(Instruction::untap_target(slot, cx.source_block))
 }
 
 /// CR 508.3a, 608.2h: tap status for the declaring opponent's live set.
