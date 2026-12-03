@@ -1005,6 +1005,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
         _ => matches!(
             trigger,
             T::AnyOf(_)
+                | T::EventGated(_)
                 | T::Attacks(_)
                 | T::AttacksAndIsntBlocked(_)
                 | T::BecomesBlocked(_)
@@ -1615,6 +1616,13 @@ fn one_decider(player: &ast::PlayerRef) -> bool {
         P::TargetPlayer(target) => target.count.is_none(),
         _ => false,
     }
+}
+
+/// Whether `path` is a mention in the trigger event. CR 603.2: the objects
+/// and players a "while" gate names are what its condition checks, as an
+/// intervening "if"'s are (CR 603.4), not objects of the event.
+fn event_mention(path: &str) -> bool {
+    path.starts_with("/trigger") && !path.starts_with("/trigger/gate/")
 }
 
 /// CR 603.2: the one player of the triggering event a later "that player"
@@ -2669,7 +2677,7 @@ impl<'a> Walker<'a> {
         if cost.is_some_and(evidence::cost_moves_source) {
             self.source_moved = true;
         }
-        let in_trigger = path.starts_with("/trigger");
+        let in_trigger = event_mention(path);
         // CR 603.2: each alternative of "this creature or another creature
         // you control enters" describes the one event's object.
         let subject = path == "/trigger/what"
@@ -2949,7 +2957,7 @@ impl<'a> Walker<'a> {
             let Some(player) = self.paths.player(path) else {
                 return Err(Decline(format!("player:{printed}")));
             };
-            let in_trigger = path.starts_with("/trigger");
+            let in_trigger = event_mention(path);
             match player {
                 P::You(_) => {
                     let you = controller(you);
