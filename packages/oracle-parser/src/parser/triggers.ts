@@ -263,7 +263,7 @@ function parsePlayerAttack(c: Cursor): Trigger | null {
     else if (c.word("with") !== null) {
       // CR 508.3c, 903.3: "your commander" is the commander card you own.
       if (who.player === "you" && c.words("your", "commander"))
-        return { trigger: "player-attacks", who, per: "attacker", ...(whom ? { whom } : {}), with: { commander: true, own: "you" } };
+        return { trigger: "player-attacks", who, per: "attacker", ...(whom ? { whom } : {}), ...attacked, with: { commander: true, own: "you" } };
       if (c.word("a", "an") !== null) per = "attacker";
       // "Attacks with creatures" states the whole declaration (CR 508.3d).
       else if (!c.isWord("creatures")) {
@@ -276,7 +276,7 @@ function parsePlayerAttack(c: Cursor): Trigger | null {
       if (!filter) return null;
       withFilter = filter;
     }
-    if (who.player === "you" && !whom && !parties && !withFilter) return { trigger: "you-attack" };
+    if (who.player === "you" && !whom && !parties && !defender && !withFilter) return { trigger: "you-attack" };
     return { trigger: "player-attacks", who, per, ...(whom ? { whom } : {}), ...attacked, ...(withFilter ? { with: withFilter } : {}), ...(count ? { count } : {}), ...(totalPower ? { totalPower } : {}) };
   });
 }

@@ -285,6 +285,32 @@ fn event_gates_reject_designations_and_casts_by_name() {
     assert_eq!(read(cast).unwrap_err().reason, "trigger:event_gated:cast");
 }
 
+/// CR 506.2: battles are attack destinations, but have no combat operand
+/// in this engine yet. Their printed field is reported on either form.
+#[test]
+fn battle_defenders_reject_at_their_printed_field() {
+    let creature = card(CardKind::Creature);
+    let battle = json!({"ref":"filter","filter":{"types":["battle"]},
+        "count":{"amount":"fixed","value":1}});
+    for (raw, reason) in [
+        (
+            json!({"trigger":"attacks","what":{"ref":"this","noun":"creature"},
+            "whom":[battle]}),
+            "trigger:attacks:whom:battle",
+        ),
+        (
+            json!({"trigger":"player-attacks","who":{"player":"you"},
+            "per":"declaration","whomPermanents":battle}),
+            "trigger:player-attacks:whomPermanents:battle",
+        ),
+    ] {
+        let result = sourced_trigger(raw, json!([]), |trigger, _| {
+            events::pattern(&creature, trigger)
+        });
+        assert_eq!(result.unwrap_err().reason, reason);
+    }
+}
+
 #[test]
 fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operands() {
     let creature = card(CardKind::Creature);
@@ -2657,7 +2683,8 @@ fn combat_keywords_lower_their_defining_triggers() {
     assert_eq!(
         *mentor.condition.pattern(),
         EventPattern::Attacks {
-            attacker: kir::Pred::source()
+            attacker: kir::Pred::source(),
+            defender: None,
         }
     );
     let [target] = mentor.program.targets.as_slice() else {
@@ -3446,6 +3473,7 @@ fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
         include_str!("../../../../tests/fixtures/cards/b1ce2971-fffa-40b3-9bfd-29afdb929e74.json");
     let self_attacks = EventPattern::Attacks {
         attacker: Pred::source(),
+        defender: None,
     };
     for (raw, pattern, cost, target) in [
         (
@@ -4747,7 +4775,11 @@ fn keleth_commander_attack_clause_lowers_with_event_time_control() {
     let [ability] = definition.triggered.as_slice() else {
         panic!("expected one commander trigger");
     };
-    let EventPattern::Attacks { attacker } = ability.condition.pattern() else {
+    let EventPattern::Attacks {
+        attacker,
+        defender: None,
+    } = ability.condition.pattern()
+    else {
         panic!("expected an attack");
     };
     assert!(attacker.0.contains(&Atom::CommanderOf {

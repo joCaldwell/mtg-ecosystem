@@ -49,6 +49,29 @@ pub enum BlockingSubject {
     Blocker,
 }
 
+/// CR 508.1b, 508.3a–e: the player or planeswalker that was actually
+/// attacked. The two branches are alternatives, each specific to its kind
+/// of destination. The planeswalker's controller is read at the event.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AttackDefenderTest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player: Option<AttackPlayerTest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planeswalker_controller: Option<PlayerExpr>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "test", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AttackPlayerTest {
+    Player {
+        who: PlayerExpr,
+    },
+    AttachedPlayer,
+    /// CR 702.105a: most life among all players still in the game, including ties.
+    MostLife,
+}
+
 /// One event an ordinary triggered ability triggers on (CR 603.2).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
@@ -75,16 +98,22 @@ pub enum EventPattern {
     TurnedFaceUp { object: Pred },
     /// CR 508.3a: a creature is declared as an attacker. It is matched on its
     /// facts immediately before the declaration.
-    Attacks { attacker: Pred },
-    /// CR 508.3a: a player this Aura enchants is directly attacked.
-    AttachedPlayerAttacked,
-    /// CR 508.1m and 508.2: one completed declaration, with a count of
-    /// all declared attackers matching the ability's predicate.
+    Attacks {
+        attacker: Pred,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        defender: Option<AttackDefenderTest>,
+    },
+    /// CR 508.3b, d–e: count qualifying attackers in one declaration, or
+    /// count them separately for each exact attacked destination.
     AttackDeclaration {
         player: PlayerExpr,
         attackers: Pred,
         cmp: Cmp,
         count: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        defender: Option<AttackDefenderTest>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        per_defender: bool,
     },
     /// CR 506.5, 508.3a: a creature is the only creature declared as an
     /// attacker in its declaration. Matched like [`Self::Attacks`].
@@ -93,10 +122,6 @@ pub enum EventPattern {
     /// least one other creature of greater power, both read as they were
     /// before the declaration.
     AttacksWithGreaterPower { attacker: Pred },
-    /// CR 702.105a: a creature is declared attacking the player with the
-    /// most life or tied for most life among the players in the game, read
-    /// at the declaration.
-    AttacksPlayerWithMostLife { attacker: Pred },
     /// CR 509.1h, 509.3g: no blockers were declared for this attacker.
     AttacksUnblocked { attacker: Pred },
     /// CR 601.2i: a player casts a spell. The spell is matched on its frozen
@@ -262,10 +287,8 @@ impl EventPattern {
             Self::TurnedFaceUp { .. } => "turned_face_up",
             Self::Attacks { .. } => "attacks",
             Self::AttackDeclaration { .. } => "attack_declaration",
-            Self::AttachedPlayerAttacked => "attached_player_attacked",
             Self::AttacksAlone { .. } => "attacks_alone",
             Self::AttacksWithGreaterPower { .. } => "attacks_with_greater_power",
-            Self::AttacksPlayerWithMostLife { .. } => "attacks_player_with_most_life",
             Self::AttacksUnblocked { .. } => "attacks_unblocked",
             Self::Cast { .. } => "cast",
             Self::ManaSpent { .. } => "mana_spent",
@@ -297,8 +320,7 @@ impl EventPattern {
             Self::Cast { .. } => Some(EventObjectRole::CastSpell),
             Self::Attacks { .. }
             | Self::AttacksAlone { .. }
-            | Self::AttacksWithGreaterPower { .. }
-            | Self::AttacksPlayerWithMostLife { .. } => Some(EventObjectRole::Attacked),
+            | Self::AttacksWithGreaterPower { .. } => Some(EventObjectRole::Attacked),
             Self::BlockingPair {
                 subject: BlockingSubject::Attacker,
                 ..
@@ -326,7 +348,18 @@ impl EventPattern {
         match self {
             Self::Cast { .. } => Some(EventPlayerRole::Caster),
             Self::Draws { .. } => Some(EventPlayerRole::DrawingPlayer),
-            Self::AttachedPlayerAttacked => Some(EventPlayerRole::AttackingOpponent),
+            Self::AttackDeclaration {
+                defender:
+                    Some(AttackDefenderTest {
+                        player: Some(AttackPlayerTest::AttachedPlayer),
+                        planeswalker_controller: None,
+                    }),
+                per_defender: true,
+                ..
+            } => Some(EventPlayerRole::AttackingOpponent),
+            Self::Attacks { .. } | Self::AttackDeclaration { .. } => {
+                Some(EventPlayerRole::AttackingPlayer)
+            }
             Self::AttacksUnblocked { .. } | Self::BecomesBlocked { .. } => {
                 Some(EventPlayerRole::DefendingPlayer)
             }
@@ -354,6 +387,9 @@ impl EventPattern {
                         }
                     ),
                     EventPlayerRole::DefendingPlayer => matches!(event, Self::Attacks { .. }),
+                    EventPlayerRole::AttackingPlayer => {
+                        matches!(event, Self::AttackDeclaration { .. })
+                    }
                     EventPlayerRole::ControllerOfEventObject => event.object_role().is_some(),
                     _ => false,
                 }
@@ -374,6 +410,15 @@ impl EventPattern {
                     | Self::GainsLife { .. }
             )
         })
+    }
+
+    pub fn attack_defender(&self) -> Option<&AttackDefenderTest> {
+        match self {
+            Self::Attacks { defender, .. } | Self::AttackDeclaration { defender, .. } => {
+                defender.as_ref()
+            }
+            _ => None,
+        }
     }
 
     /// The predicate on the event's object, when the event has one.
@@ -401,21 +446,19 @@ impl EventPattern {
                 attacker,
                 ..
             } => Some(attacker),
-            Self::Attacks { attacker }
+            Self::Attacks { attacker, .. }
             | Self::AttackDeclaration {
                 attackers: attacker,
                 ..
             }
             | Self::AttacksAlone { attacker }
             | Self::AttacksWithGreaterPower { attacker }
-            | Self::AttacksPlayerWithMostLife { attacker }
             | Self::AttacksUnblocked { attacker } => Some(attacker),
             Self::Cast { spell, .. } | Self::ManaSpent { spell } => Some(spell),
             Self::DealsDamage { source, .. } => Some(source),
             Self::StepBegins { .. }
             | Self::Draws { .. }
             | Self::GainsLife { .. }
-            | Self::AttachedPlayerAttacked
             | Self::Grouped { .. }
             | Self::AnyOf { .. } => None,
         }
@@ -728,10 +771,40 @@ fn check_event_branches(
     if let Some(player) = players.iter().find(|p| !event_players(p)) {
         return Err(KirError::Unaudited(format!("event player {player:?}")));
     }
-    if let EventPattern::AttackDeclaration { cmp, count, .. } = pattern
-        && (*count == 0 || *cmp == Cmp::AtMost)
+    if let Some(defender) = pattern.attack_defender() {
+        if defender.player.is_none() && defender.planeswalker_controller.is_none() {
+            return Err(KirError::Unaudited("empty attack defender test".into()));
+        }
+        if matches!(&defender.player, Some(AttackPlayerTest::Player { who }) if !event_players(who))
+            || defender
+                .planeswalker_controller
+                .as_ref()
+                .is_some_and(|who| !event_players(who))
+        {
+            return Err(KirError::Unaudited("attack defender selector".into()));
+        }
+        if !attachment && defender.player == Some(AttackPlayerTest::AttachedPlayer) {
+            return Err(KirError::Scope(
+                "attached player event without a host".into(),
+            ));
+        }
+    }
+    if let EventPattern::AttackDeclaration {
+        cmp,
+        count,
+        per_defender,
+        defender,
+        ..
+    } = pattern
     {
-        return Err(KirError::Unaudited("attack declaration count".into()));
+        if *count == 0 || *cmp == Cmp::AtMost {
+            return Err(KirError::Unaudited("attack declaration count".into()));
+        }
+        if *per_defender && defender.is_none() {
+            return Err(KirError::Unaudited(
+                "per-defender declaration without a defender test".into(),
+            ));
+        }
     }
     // CR 601.2c: a cast spell's targeted permanent is read as the spell
     // becomes cast; "this permanent" is `targets_source`.
@@ -815,7 +888,6 @@ fn check_event_branches(
                 | EventPattern::AttackDeclaration { .. }
                 | EventPattern::AttacksAlone { .. }
                 | EventPattern::AttacksWithGreaterPower { .. }
-                | EventPattern::AttacksPlayerWithMostLife { .. }
                 | EventPattern::Blocks { .. }
                 | EventPattern::BecomesBlocked { .. }
                 | EventPattern::BlockingPair { .. }

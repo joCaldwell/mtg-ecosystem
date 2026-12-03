@@ -567,6 +567,7 @@ impl Walker<'_> {
                     Some(
                         ast::Trigger::Enters(_)
                             | ast::Trigger::Attacks(_)
+                            | ast::Trigger::PlayerAttacks(_)
                             | ast::Trigger::Blocks(_)
                             | ast::Trigger::BecomesBlocked(_)
                     )

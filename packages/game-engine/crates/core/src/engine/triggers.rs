@@ -123,6 +123,7 @@ struct TriggerMember<'a> {
     damage: Option<DamageId>,
     group_player: Option<PlayerId>,
     group_source: Option<ObjectId>,
+    attack_defender: Option<AttackDefenderKey>,
 }
 
 #[derive(Default)]
@@ -310,6 +311,11 @@ impl EventBinding {
             kir::EventPlayerRole::ControllerOfEventObject => {
                 self.object.as_deref().map(|object| object.controller)
             }
+            kir::EventPlayerRole::AttackingPlayer => self
+                .object
+                .as_deref()
+                .map(|object| object.controller)
+                .or(self.player),
             _ => self.player,
         }
     }
@@ -423,25 +429,23 @@ pub enum TriggerEventWitness {
     },
     CreatureAttacked {
         attacker: Box<ObjectBefore>,
-        defender_player_id: PlayerId,
+        defender: AttackDestination,
         /// CR 506.5: the only creature declared as an attacker.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         alone: bool,
         /// CR 702.149a: another creature of greater power was declared too.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         outpowered: bool,
-        /// CR 702.105a: the defender had the most life or tied for most
-        /// life among the players in the game.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        most_life: bool,
-    },
-    PlayerAttacked {
-        attacker: PlayerId,
-        defender: PlayerId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attached_player: Option<PlayerId>,
     },
     AttackDeclared {
         player: PlayerId,
-        attackers: Vec<ObjectBefore>,
+        attackers: Vec<DeclaredAttacker>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        per_defender: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attached_player: Option<PlayerId>,
     },
     AttackerUnblocked {
         attacker: Box<ObjectBefore>,
@@ -568,6 +572,53 @@ pub struct GroupMember {
     pub id: EventId,
     pub witness: TriggerEventWitness,
 }
+
+/// The choice made at CR 508.1b for one committed attacker. CR 508.5
+/// identifies the defending player even when the attack names a planeswalker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AttackDestination {
+    Player {
+        player: PlayerId,
+        /// CR 702.105a: a tie for most life qualifies.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        most_life: bool,
+    },
+    Planeswalker {
+        object: ObjectId,
+        controller: PlayerId,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum AttackDefenderKey {
+    Player(PlayerId),
+    Planeswalker(ObjectId),
+}
+
+impl AttackDestination {
+    fn key(self) -> AttackDefenderKey {
+        match self {
+            Self::Player { player, .. } => AttackDefenderKey::Player(player),
+            Self::Planeswalker { object, .. } => AttackDefenderKey::Planeswalker(object),
+        }
+    }
+
+    fn defending_player(self) -> PlayerId {
+        match self {
+            Self::Player { player, .. } => player,
+            Self::Planeswalker { controller, .. } => controller,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeclaredAttacker {
+    pub attacker: ObjectBefore,
+    pub defender: AttackDestination,
+}
+
 /// Multiple witness views can describe one committed occurrence (CR 603.2c).
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum WitnessMember {
@@ -587,6 +638,17 @@ struct ActualTriggerContext<'a> {
 }
 
 impl TriggerEventWitness {
+    fn attack_defender_key(&self) -> Option<AttackDefenderKey> {
+        match self {
+            Self::AttackDeclared {
+                attackers,
+                per_defender: true,
+                ..
+            } => attackers.first().map(|row| row.defender.key()),
+            _ => None,
+        }
+    }
+
     pub(super) fn history_id(&self) -> Option<HistoryId> {
         match self {
             Self::SpellCast { cast } => Some(HistoryId::Cast(cast.stack_id)),
@@ -670,7 +732,6 @@ impl TriggerEventWitness {
             Self::Discarded { movement, .. } => Some(movement.previous),
             Self::LifeGained { .. }
             | Self::Grouped { .. }
-            | Self::PlayerAttacked { .. }
             | Self::AttackDeclared { .. }
             | Self::StepBegan { .. }
             | Self::SpellCast { .. }
@@ -754,13 +815,11 @@ impl TriggerEventWitness {
             | Self::Discarded { player, .. }
             | Self::Sacrificed { player, .. } => Some(*player),
             // CR 508.5: the defending player for this attack occurrence.
-            Self::CreatureAttacked {
-                defender_player_id, ..
-            } => Some(*defender_player_id),
+            Self::CreatureAttacked { defender, .. } => Some(defender.defending_player()),
             Self::AttackerUnblocked { defender, .. } | Self::BecameBlocked { defender, .. } => {
                 Some(*defender)
             }
-            Self::PlayerAttacked { attacker, .. } => Some(*attacker),
+            Self::AttackDeclared { player, .. } => Some(*player),
             Self::SpellCast { cast } => Some(cast.caster),
             _ => None,
         }
@@ -906,12 +965,36 @@ fn player_in(expr: &PlayerExpr, player: Option<PlayerId>, you: PlayerId) -> bool
     }
 }
 
+fn attack_defender_holds(
+    test: Option<&kir::AttackDefenderTest>,
+    defender: AttackDestination,
+    you: PlayerId,
+    attached_player: Option<PlayerId>,
+) -> bool {
+    let Some(test) = test else {
+        return true;
+    };
+    match defender {
+        AttackDestination::Player { player, most_life } => match &test.player {
+            Some(kir::AttackPlayerTest::Player { who }) => player_in(who, Some(player), you),
+            Some(kir::AttackPlayerTest::AttachedPlayer) => attached_player == Some(player),
+            Some(kir::AttackPlayerTest::MostLife) => most_life,
+            None => false,
+        },
+        AttackDestination::Planeswalker { controller, .. } => test
+            .planeswalker_controller
+            .as_ref()
+            .is_some_and(|who| player_in(who, Some(controller), you)),
+    }
+}
+
 /// CR 508.3c–d: evaluate the whole declaration, independently of how many
 /// separate attackers also cause ordinary attack triggers.
 fn attack_declaration_holds<'a>(
     pattern: &EventPattern,
     witness: &'a TriggerEventWitness,
     you: PlayerId,
+    attached_player: Option<PlayerId>,
     facts: impl Fn(&'a ObjectBefore, &Pred) -> bool,
 ) -> bool {
     let EventPattern::AttackDeclaration {
@@ -919,6 +1002,8 @@ fn attack_declaration_holds<'a>(
         attackers: pred,
         cmp,
         count,
+        defender,
+        per_defender,
     } = pattern
     else {
         return false;
@@ -926,16 +1011,21 @@ fn attack_declaration_holds<'a>(
     let TriggerEventWitness::AttackDeclared {
         player: active,
         attackers,
+        per_defender: grouped,
+        ..
     } = witness
     else {
         return false;
     };
-    if !player_in(player, Some(*active), you) {
+    if per_defender != grouped || !player_in(player, Some(*active), you) {
         return false;
     }
     let matches = attackers
         .iter()
-        .filter(|attacker| facts(attacker, pred))
+        .filter(|row| {
+            attack_defender_holds(defender.as_ref(), row.defender, you, attached_player)
+                && facts(&row.attacker, pred)
+        })
         .count();
     match cmp {
         mtg_contracts::kir::Cmp::AtLeast => matches >= *count as usize,
