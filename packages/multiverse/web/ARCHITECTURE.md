@@ -17,10 +17,10 @@ deck capture. No cross-package private imports, second identity system or storag
 migration. Preserve DECKBUILDER settings, data defaults, credentials, MCP and shared
 URL formats; the deck library keeps its independent database and release behavior.
 
-Live, preview and solo tables share public `@multiverse/game-ui` display, which is
+Live, preview and solo tables converge on one public `@multiverse/game-ui` table,
 router-free and effect-free over permitted view models ([manual](../../game-ui/AGENTS.md));
-solo gestures and edits stay in the product. The legacy solo playtester is not a
-game-client design reference.
+the host supplies gestures' meaning through an affordance adapter
+([play table plan](../../../docs/play-table.md)).
 
 ## Layers
 

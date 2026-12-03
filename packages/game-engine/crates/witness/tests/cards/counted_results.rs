@@ -32,6 +32,9 @@ const VITO: &str = r7!("7336a541-3ae9-4ab2-acb8-f574c0a5b3a9");
 const AWAKEN: &str = r7!("06fa6719-aa4f-4857-8029-e42d01232645");
 const ARMOR: &str = r7!("e5fa232a-c8f2-4532-88bf-60d1223181b0");
 const DOUBLING_SEASON: &str = r7!("01546b7d-a233-4176-8843-d732074dc5b6");
+const FAMILIAR: &str = r7!("009e1638-9055-4872-93e1-85841bce4648");
+const PLAGUECRAFTER: &str = r7!("2e3ee458-fa3f-4452-ab95-5a7fb5a0483b");
+const GRIMNARCH: &str = r7!("4c27b7cd-dcbf-45a7-9e15-a6d8dfd3a087");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -720,5 +723,192 @@ fn up_to_discard_stays_a_located_rejection() {
             "account".to_owned(),
             "account:printed:count:/effects/0/steps/0".to_owned()
         ),
+    );
+}
+
+fn enter_and_pass_trigger(g: &mut Game, lands: &[u32]) {
+    Driver::cast(g, CardId(0));
+    Driver::pay(g, lands);
+    for _ in 0..2 * g.live_players().len() {
+        Driver::pass(g);
+    }
+}
+
+/// Refurbished Familiar. Hidden choices remain private until the common
+/// discard round commits (CR 101.4a, 608.2e). Only then can the next
+/// instruction count the live opponents who could not discard (CR 609.3).
+#[test]
+fn familiar_counts_only_opponents_unable_to_discard() {
+    let start = |hands| {
+        let prepared =
+            group_discard_board(board(FAMILIAR), "Refurbished Familiar", 4, hands).prepare();
+        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+        enter_and_pass_trigger(&mut g, &[1, 2, 3, 4]);
+        g
+    };
+    let mut empty = start([0, 0, 0, 0]);
+    resolve(&mut empty, &[]);
+    assert_eq!(in_hand(&empty), 3);
+
+    let mut able = start([0, 1, 1, 1]);
+    for (seat, card) in (1..4).zip(5..8) {
+        let pick = Driver::request(&mut able, 1);
+        assert_eq!(
+            (pick.player, pick.reason),
+            (PlayerId(seat), Reason::ResolveDiscard)
+        );
+        let object = Driver::object(&able, card);
+        Driver::pick_object(&mut able, object);
+    }
+    resolve(&mut able, &[]);
+    assert_eq!(in_hand(&able), 0);
+
+    let mut left = start([0, 2, 0, 2]);
+    let first = Driver::request(&mut left, 1);
+    assert_eq!((first.player, first.reason), (P1, Reason::ResolveDiscard));
+    let mut right = left.fork();
+    for (g, card) in [(&mut left, 5), (&mut right, 6)] {
+        let object = Driver::object(g, card);
+        Driver::pick_object(g, object);
+        let pending = Driver::request(g, 1);
+        assert_eq!(
+            (pending.player, pending.reason),
+            (PlayerId(3), Reason::ResolveDiscard)
+        );
+        assert_eq!(zone(g, card), Zone::Hand { owner: P1 });
+        assert_recoverable_pending(g);
+    }
+    for seat in [P0, PlayerId(2), PlayerId(3)] {
+        let observed = |g: &Game| {
+            let QueryResult::Complete(QueryValue::Observation(view)) =
+                g.observe(seat, Budget::unlimited())
+            else {
+                panic!("missing observation");
+            };
+            view
+        };
+        assert_eq!(observed(&left), observed(&right));
+    }
+    for (g, card) in [(&mut left, 5), (&mut right, 6)] {
+        let second = Driver::object(g, 7);
+        Driver::pick_object(g, second);
+        let checkpoint = (0..32)
+            .find_map(|_| {
+                assert!(matches!(
+                    g.advance(Budget::new(1)),
+                    Advance::Suspended { .. }
+                ));
+                let snapshot: serde_json::Value =
+                    serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+                snapshot["state"]["frames"][1]["task"]["stage"]["results"][0][1]["players"]
+                    .is_array()
+                    .then_some(snapshot)
+            })
+            .expect("no checkpoint between the discard and the draw");
+        assert_eq!(zone(g, card), Zone::Graveyard { owner: P1 });
+        assert_eq!(zone(g, 7), Zone::Graveyard { owner: PlayerId(3) });
+        assert_eq!(in_hand(g), 0);
+        assert_recoverable((&*g).into());
+        for (remove_result, expected) in [
+            (false, "invalid reported player receipts"),
+            (true, "missing settled group movement result"),
+        ] {
+            let mut forged = checkpoint.clone();
+            let results = forged["state"]["frames"][1]["task"]["stage"]["results"]
+                .as_array_mut()
+                .unwrap();
+            if remove_result {
+                results.clear();
+            } else {
+                results[0][1]["players"][0] = serde_json::json!(2);
+            }
+            forged["state_sha256"] = digest(&forged["state"]).unwrap().into();
+            let error = Game::restore(g.prepared.as_ref().clone(), &forged.to_string())
+                .err()
+                .expect("forged player projection restored");
+            assert!(error.contains(expected), "{error}");
+        }
+        let mut departed = g.fork();
+        departed.concede(PlayerId(2)).unwrap();
+        resolve(&mut departed, &[]);
+        assert_eq!(in_hand(&departed), 0);
+        resolve(g, &[]);
+        assert_eq!(in_hand(g), 1);
+    }
+}
+
+/// Plaguecrafter (CR 701.21a, 101.4): the player who controls the
+/// planeswalker can sacrifice it, including under a destination redirect.
+/// A player who controls only an artifact must instead discard.
+#[test]
+fn plaguecrafter_reports_the_actual_sacrificing_players() {
+    use mtg_contracts::kir::{
+        Destination, ReplacementRule, Scope, StaticEffect, StaticRule, ZoneExpr,
+    };
+    use mtg_contracts::{FunctioningZone, StaticAbility};
+
+    let mut jace = lowered(super::planeswalker::JACE);
+    jace.source_labels = None;
+    jace.static_abilities.push(StaticAbility {
+        functioning_zone: FunctioningZone::Any,
+        effect: StaticEffect::Rule {
+            rule: StaticRule::Replacement {
+                effect: ReplacementRule::Move {
+                    affects: Scope::Source,
+                    from: Some(ZoneExpr::Battlefield),
+                    to: ZoneExpr::Graveyards,
+                    instead: Destination::Exile,
+                },
+            },
+            condition: None,
+        },
+    });
+    jace.capabilities = jace.requirements();
+    let prepared = group_discard_board(
+        board_with([lowered(PLAGUECRAFTER), jace]),
+        "Plaguecrafter",
+        3,
+        [1, 1, 1, 1],
+    )
+    .permanent_or_hand("Jace Beleren", 2, 1, false)
+    .permanent_or_hand("Sol Ring", 2, 2, false)
+    .prepare();
+    let mut g = Game::new(prepared);
+    enter_and_pass_trigger(&mut g, &[1, 2, 3]);
+    for (seat, card) in [(P0, 0), (P1, 40)] {
+        let object = Driver::object(&g, card);
+        let pick = Driver::request(&mut g, 1);
+        assert_eq!(pick.player, seat);
+        assert!(matches!(pick.reason, Reason::ForcedSacrifice { .. }));
+        assert_eq!(pick.objects_offered(), [object]);
+        assert_eq!(zone(&g, 0), Zone::Battlefield);
+        Driver::pick_object(&mut g, object);
+    }
+    for (seat, card) in [(PlayerId(2), 6), (PlayerId(3), 7)] {
+        let pick = Driver::request(&mut g, 1);
+        assert_eq!((pick.player, pick.reason), (seat, Reason::ResolveDiscard));
+        assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
+        assert_eq!(zone(&g, 40), Zone::Exile);
+        assert_eq!(zone(&g, 41), Zone::Battlefield);
+        assert_recoverable_pending(&g);
+        let object = Driver::object(&g, card);
+        Driver::pick_object(&mut g, object);
+    }
+    resolve(&mut g, &[]);
+    assert_eq!(
+        (0..4)
+            .map(|seat| hand(&g, PlayerId(seat)))
+            .collect::<Vec<_>>(),
+        [1, 1, 0, 0]
+    );
+}
+
+#[test]
+fn per_opponent_life_gain_stays_a_located_rejection() {
+    let (path, reason) = rejected(GRIMNARCH);
+    assert!(!path.is_empty());
+    assert!(
+        reason.contains("for_each_body") && reason.contains("gain-life"),
+        "{reason}"
     );
 }

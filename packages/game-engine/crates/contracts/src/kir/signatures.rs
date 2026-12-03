@@ -986,6 +986,29 @@ pub fn step_producer(node: &Node) -> Option<(&'static VerbSignature, Option<u32>
     Some((producer_signature(verb)?, child))
 }
 
+/// CR 609.3, 701.9, 701.21: these group actions settle a player
+/// projection even when nobody can act. An admitted destination redirect
+/// preserves the discard or sacrifice action (CR 614.6).
+pub fn group_movement_player(verb: &Verb) -> Option<&PlayerExpr> {
+    let (player, amount) = match verb {
+        Verb::Discard {
+            player,
+            amount,
+            random: false,
+        } => (player, amount),
+        Verb::Sacrifice {
+            player,
+            count,
+            filter,
+            greatest_power: false,
+        } if !matches!(filter.0.as_slice(), [Atom::Is { .. }]) => (player, count),
+        _ => return None,
+    };
+    (amount.as_ref().and_then(Amount::as_fixed) == Some(&Quantity::from(1))
+        && (*player == PlayerExpr::EachPlayer || player.is_opponents_of_you()))
+    .then_some(player)
+}
+
 /// CR 608.2e–f: the straight-line player bodies the executor can perform
 /// one action at a time, across all members. Draws whose quantities are
 /// already settled read them in APNAP order (CR 121.2c).

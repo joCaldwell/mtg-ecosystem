@@ -408,17 +408,19 @@ fn read_step_result<'txn>(
     if step >= current {
         return Err("step result does not dominate its reader".into());
     }
-    let (_, child) = nodes
-        .get(step as usize)
-        .and_then(kir::step_producer)
-        .ok_or("missing step producer")?;
+    let node = nodes.get(step as usize).ok_or("missing step producer")?;
+    let (_, child) = kir::step_producer(node).ok_or("missing step producer")?;
     parent.path.push(step);
     parent.path.extend(child);
-    Ok(txn
+    let result = txn
         .step_collector()?
         .0
         .0
-        .get(&(parent.path, parent.iterations)))
+        .get(&(parent.path, parent.iterations));
+    if result.is_none() && node.verb().and_then(kir::group_movement_player).is_some() {
+        return Err("missing settled group movement result".into());
+    }
+    Ok(result)
 }
 
 fn present_operand<T>(slot: &OperandSlot, value: Resolved<T>) -> Result<Option<T>, String> {

@@ -402,6 +402,9 @@ struct StepProducer {
     /// player's sacrifice of one (CR 701.21a), so a later read of it is of
     /// an object that left the zone it was expected in (CR 608.2h).
     single_departure: bool,
+    /// Even an empty mandatory discard or sacrifice round settles its
+    /// player projection. A guarded leaf can skip the round altogether.
+    settled_group_movement: bool,
 }
 
 impl StepProducer {
@@ -441,6 +444,7 @@ impl StepProducer {
                 }
                 _ => false,
             },
+            settled_group_movement: node.verb().and_then(group_movement_player).is_some(),
         })
     }
 }
@@ -2822,17 +2826,32 @@ impl ResolutionScope for Walk<'_, '_> {
         players: &PlayerExpr,
         negated: bool,
     ) -> Result<(), KirError> {
-        fn always_present(player: &PlayerExpr) -> bool {
+        fn always_present(walk: &Walk<'_, '_>, player: &PlayerExpr) -> bool {
             match player {
                 PlayerExpr::Is {
                     who: Ref::Controller { .. } | Ref::BoundVar { .. },
                 }
                 | PlayerExpr::EachPlayer => true,
-                PlayerExpr::OpponentsOf { player } => always_present(player),
+                PlayerExpr::Is {
+                    who:
+                        Ref::StepResult {
+                            step,
+                            role: StepRole::Player,
+                        },
+                } => {
+                    walk.direct_sequence_member
+                        && walk.player_group.is_none()
+                        && walk
+                            .steps
+                            .get(*step as usize)
+                            .and_then(Option::as_ref)
+                            .is_some_and(|step| step.settled_group_movement)
+                }
+                PlayerExpr::OpponentsOf { player } => always_present(walk, player),
                 // A filter can exclude its member when a read is absent.
                 // Its input alone cannot prove the filtered membership.
                 PlayerExpr::Where { .. } => false,
-                PlayerExpr::Union { members } => members.iter().all(always_present),
+                PlayerExpr::Union { members } => members.iter().all(|p| always_present(walk, p)),
                 _ => false,
             }
         }
@@ -2840,7 +2859,8 @@ impl ResolutionScope for Walk<'_, '_> {
         // active-player set is then known and empty, so "not your turn"
         // is decidable. An absent target is a different read (CR 608.2b).
         let active = *player == PlayerExpr::active();
-        if negated && ((!active && !always_present(player)) || !always_present(players)) {
+        if negated && ((!active && !always_present(self, player)) || !always_present(self, players))
+        {
             return unaudited("condition:negated_absent");
         }
         if !active {
