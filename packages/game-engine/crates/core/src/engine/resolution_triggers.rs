@@ -331,13 +331,26 @@ impl RulesTxn {
         resolution_trigger_created_token(self, source, needle)
     }
 
-    /// CR 603.7c, 702.26b: only the captured incarnations, while present.
     #[inline]
+    pub(super) fn resolution_capture(&self, frame: &Resolving) -> Result<&[ObjectId], String> {
+        resolution_capture(self, frame)
+    }
+
+    /// CR 400.7, 712.18, 702.26b: changing zones makes a new object.
+    /// Transforming keeps the incarnation. Act on the current face if present.
     pub(super) fn resolution_capture_members(
         &self,
         frame: &Resolving,
     ) -> Result<Vec<ObjectId>, String> {
-        resolution_capture_members(self, frame)
+        Ok(self
+            .resolution_capture(frame)?
+            .iter()
+            .filter_map(|member| {
+                let current = self.state.rules.objects.get(&member.card)?;
+                (current.id.incarnation == member.incarnation && current.present_on_battlefield())
+                    .then_some(current.id)
+            })
+            .collect())
     }
 }
 
@@ -790,7 +803,8 @@ fn resolution_trigger_created_token(
     }
     Ok(false)
 }
-fn resolution_capture_members(txn: &RulesTxn, frame: &Resolving) -> Result<Vec<ObjectId>, String> {
+/// CR 603.7c: membership survives the departure of any captured incarnation.
+fn resolution_capture<'a>(txn: &'a RulesTxn, frame: &Resolving) -> Result<&'a [ObjectId], String> {
     let StackKind::Triggered {
         ability: EffectiveTriggerAbility::Followup { creator },
         ..
@@ -805,20 +819,10 @@ fn resolution_capture_members(txn: &RulesTxn, frame: &Resolving) -> Result<Vec<O
         .get(&creator)
         .and_then(|row| row.capture.as_ref())
         .ok_or("missing resolution trigger capture")?;
-    let captured = match capture {
+    Ok(match capture {
         Capture::Moved { actual, .. } => std::slice::from_ref(&actual.successor),
         Capture::Created { created } => created.as_slice(),
-    };
-    // CR 400.7, 712.18, 702.26b: changing zones makes a new object.
-    // Transforming keeps the incarnation. Act on the current face if present.
-    Ok(captured
-        .iter()
-        .filter_map(|member| {
-            let current = txn.state.rules.objects.get(&member.card)?;
-            (current.id.incarnation == member.incarnation && current.present_on_battlefield())
-                .then_some(current.id)
-        })
-        .collect())
+    })
 }
 
 /// CR 111.1, 603.7c, 607.3: read the exact ordered result of the producing

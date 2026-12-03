@@ -304,8 +304,8 @@ fn restore_rejects_a_swapped_creation_even_after_cessation() {
         tied.state = serde_json::from_value(state.clone()).unwrap();
         tied.validate_state().unwrap();
         assert_eq!(
-            tied.current(first).unwrap().battlefield_entry_timestamp,
-            tied.current(second).unwrap().battlefield_entry_timestamp
+            serde_json::to_value(tied.current(first).unwrap()).unwrap()[time],
+            serde_json::to_value(tied.current(second).unwrap()).unwrap()[time]
         );
         swap(&mut state);
         tied.state = serde_json::from_value(state).unwrap();

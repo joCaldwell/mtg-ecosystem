@@ -808,12 +808,14 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
         None
     };
     let captured = if matches!(what, SetExpr::Captured {}) {
-        txn.resolution_capture_members(txn.kernel_root()?)?
+        txn.resolution_capture(txn.kernel_root()?)?
     } else {
-        vec![]
+        &[]
     };
     let named = |object: &ObjectId| match what {
-        SetExpr::Captured {} => captured.contains(object),
+        SetExpr::Captured {} => captured
+            .iter()
+            .any(|member| member.card == object.card && member.incarnation == object.incarnation),
         SetExpr::One {
             object: Ref::Source,
         } => Some(*object) == entry.source,
