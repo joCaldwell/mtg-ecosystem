@@ -257,7 +257,8 @@ fn granted_mana_with_sources<'a>(
         .into_iter()
         .filter_map(|(grant, ability)| match ability {
             mtg_contracts::kir::GrantedAbility::Mana(ability) => Some((grant, ability)),
-            mtg_contracts::kir::GrantedAbility::Activated(_) => None,
+            mtg_contracts::kir::GrantedAbility::Activated(_)
+            | mtg_contracts::kir::GrantedAbility::Triggered(_) => None,
         })
         .collect())
 }

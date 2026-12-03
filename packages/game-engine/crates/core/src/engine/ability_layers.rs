@@ -466,7 +466,7 @@ fn granted_activated_abilities(
         .into_iter()
         .filter_map(|(grant, ability)| match ability {
             GrantedAbility::Activated(ability) => Some((grant, ability)),
-            GrantedAbility::Mana(_) => None,
+            GrantedAbility::Mana(_) | GrantedAbility::Triggered(_) => None,
         })
         .collect())
 }

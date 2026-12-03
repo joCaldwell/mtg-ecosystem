@@ -382,13 +382,10 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             )?;
         }
     }
-    if !granted.is_empty() {
-        tiers = Tiers::EXECUTES;
-    }
     // CR 113.10a, 603.1: a granted triggered ability checks as its holder's
     // trigger.
-    let granted: Vec<_> = d.granted_triggered().collect();
-    for a in &granted {
+    let triggers: Vec<_> = d.granted_triggered().collect();
+    for a in &triggers {
         for p in a.programs() {
             add(
                 p,
@@ -401,7 +398,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             )?;
         }
     }
-    if !granted.is_empty() {
+    if !granted.is_empty() || !triggers.is_empty() {
         tiers = Tiers::EXECUTES;
     }
 
