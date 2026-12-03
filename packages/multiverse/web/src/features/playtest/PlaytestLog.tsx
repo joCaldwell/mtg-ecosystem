@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
+import { usePlay } from "@multiverse/game-ui";
 import type { PlaytestView } from "../../api/client.ts";
-import { logTurns, type TurnCounts } from "./playLog.ts";
+import { logTurns, type LogPart, type TurnCounts } from "./playLog.ts";
+import { printedCard } from "./playModel.ts";
 import styles from "./PlaytestLog.module.css";
 
 const COUNTS = [["drawn", "drawn"], ["lands", "land", "lands"], ["spells", "spell", "spells"]] as const;
@@ -12,8 +14,18 @@ function Counts({ counts, label }: { counts: TurnCounts; label: string }) {
   </span>;
 }
 
+/** A card's name in a line: pointing at it shows the card in the table's preview. */
+function Part({ part, view }: { part: LogPart; view: PlaytestView }) {
+  const play = usePlay();
+  if (typeof part === "string") return <>{part}</>;
+  const card = printedCard(view, part.oracle);
+  return <span className={styles.card} onPointerEnter={(e) => card && play.hover(card, e.currentTarget)}
+    onPointerLeave={() => play.hover(null, null)}>{part.name}</span>;
+}
+
 /** The game's totals pinned above the log, grouped by turn with the newest
- * entry last; each turn heading counts its own draws, lands and spells. */
+ * entry last; each turn heading counts its own draws, lands and spells and
+ * stays opaque at the top of the log's own scroll. */
 export function PlaytestLog({ view }: { view: PlaytestView }) {
   const s = view.session, stats = s.frame.stats;
   const turns = logTurns(s);
@@ -28,17 +40,20 @@ export function PlaytestLog({ view }: { view: PlaytestView }) {
   const since = stats.since_turn;
   return (
     <div className={styles.panel}>
+      <div className={styles.totalsBox}>
+      <span className={styles.totalsLabel} aria-hidden="true">Game totals</span>
       <dl className={styles.totals} aria-label={since ? `Game totals since turn ${since}` : "Game totals"}>
         {([["Drawn", "drawn"], ["Lands", "lands"], ["Spells", "spells"]] as const).map(([label, key]) => (
           <div key={key}><dt>{label}</dt><dd>{stats[key]}</dd></div>
         ))}
         {since !== null && <span className={styles.since} title={`Counted since turn ${since}`}>since T{since}</span>}
       </dl>
+      </div>
       <div ref={log} className={styles.log} aria-label="Action log">
         {turns.map((turn) => (
           <section key={`${turn.turn}-${turn.lines[0]!.key}`} className={styles.turn}>
             <h3><span>{turn.label}</span><Counts counts={turn.counts} label={`${turn.label} counts`} /></h3>
-            <ol>{turn.lines.map((line) => <li key={line.key}>{line.text}</li>)}</ol>
+            <ol>{turn.lines.map((line) => <li key={line.key}>{line.parts.map((part, i) => <Part key={i} part={part} view={view} />)}</li>)}</ol>
           </section>
         ))}
       </div>

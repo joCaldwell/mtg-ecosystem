@@ -276,9 +276,12 @@ test("face-down permanents: battlefield only, a 2/2 in the creature row, reveale
   t.act({ type: "move", ids: [a], zone: "graveyard" });
   assert.equal(t.view.session.frame.objects[a].face_down, false);
   const log = shown(t).slice(-4);
-  // Turning a face-up permanent down is public; what happens to it while
-  // face down is not; it is revealed as it leaves (CR 708.9).
-  assert.deepEqual(log.map((e) => [e.kind, e.private ?? false]), [["face-down", false], ["counter", true], ["face-up", false], ["move", false]]);
+  // Turning a permanent face down and what happens to it while face down
+  // are private, with the public labels the table shows (CR 708.5–6); it is
+  // revealed as it turns up or leaves (CR 708.9).
+  assert.deepEqual(log.map((e) => [e.kind, e.private ?? false, e.labels]), [
+    ["face-down", true, ["Face-down 1", "Face-down 2"]], ["counter", true, ["Face-down 1"]], ["face-up", false, undefined], ["move", false, undefined],
+  ]);
   t.act({ type: "undo" });
   assert.equal(t.view.session.frame.objects[a].face_down, true);
 });
@@ -500,5 +503,5 @@ test("log entries state what actually happened", () => {
   // what other players can see.
   t.act({ type: "face-down", ids: [c], face_down: true });
   t.act({ type: "counter", ids: [b, c], name: "+1/+1", delta: 1 });
-  assert.deepEqual(shown(t).slice(-2).map((e) => [e.cards, e.private ?? false]), [[[oracle(t, b)], false], [[oracle(t, c)], true]]);
+  assert.deepEqual(shown(t).slice(-2).map((e) => [e.cards, e.private ?? false, e.labels]), [[[oracle(t, b)], false, undefined], [[oracle(t, c)], true, ["Face-down 1"]]]);
 });

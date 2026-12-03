@@ -5,8 +5,6 @@ import { PlayIcon } from './PlayIcon.tsx';
 import styles from './PlayCard.module.css';
 
 const LONG_PRESS_MS = 500;
-/** How far the corner button reaches past the card: 1.25rem at a 16px rem (PlayCard.module.css). */
-const CORNER_REACH = 20;
 
 /** One face: its image when permitted and loadable, otherwise its text. */
 export function PlayFaceView({ face, textOnly = false, className }: { face: PlayFace; textOnly?: boolean; className?: string | undefined }) {
@@ -143,15 +141,6 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
   const tucked = size === 'field' ? attachmentTree(card) : [];
   const counterButton = size === 'field' && play.adapter.counterKinds !== undefined;
   const counting = play.counting === card.id;
-  // The corner button moves inside the card's upper-left corner where the
-  // board would clip it outside the upper-right one.
-  const [inside, setInside] = useState(false);
-  function placeCorner(element: HTMLElement) {
-    if (!counterButton) return;
-    const field = element.closest('[data-play-field]')?.getBoundingClientRect();
-    const box = element.getBoundingClientRect();
-    setInside(!!field && (box.right + CORNER_REACH > field.right || box.top - CORNER_REACH < field.top));
-  }
   function editCounters() {
     play.hover(null, null);
     if (cardRef.current) play.openCounters(card.id, cardRef.current);
@@ -163,12 +152,11 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
     const slot = active instanceof HTMLElement ? active.closest('[data-play-slot]') : null;
     if (slot && slot !== element.parentElement)
       element.closest<HTMLElement>('[data-play-table]')?.focus({ preventScroll: true });
-    placeCorner(element);
     play.hover(card, element);
   }
   return <div className={styles.slot} data-size={size} data-tapped={card.tapped || undefined} data-stacked={ids.length > 1 || undefined}
     data-face-down={card.faceDown || undefined}
-    data-corner={inside ? 'inside' : undefined} data-play-slot="" data-play-ids={encodeHandles(ids)} data-play-first={ids[0]}
+    data-play-slot="" data-play-ids={encodeHandles(ids)} data-play-first={ids[0]}
     style={tucked.length ? { ...style, '--game-tucked': tucked.length } as CSSProperties : style}>
     {tucked.map((attached, index) => <PlayCardView key={attached.id} card={attached} zone={zone} size="tucked"
       style={{ '--game-tuck': tucked.length - index } as CSSProperties} />)}
@@ -181,7 +169,7 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu(e.currentTarget, e.clientX, e.clientY); }}
       onPointerEnter={(e) => { if (e.pointerType !== 'touch') enter(e.currentTarget); }}
       onPointerLeave={() => play.hover(null, null)}
-      onFocus={(e) => { placeCorner(e.currentTarget); play.hover(card, e.currentTarget); }}
+      onFocus={(e) => play.hover(card, e.currentTarget)}
       onBlur={() => play.hover(null, null)}
       onPointerDown={pointerDown} onPointerUp={() => cancelPress()} onPointerCancel={() => cancelPress()} onPointerMove={cancelPress}
       onDragStart={(e) => {

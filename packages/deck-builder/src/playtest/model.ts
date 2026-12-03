@@ -165,9 +165,9 @@ export const LOG_KINDS = [
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
 /** One thing that happened, as data; the client words it. Cards are oracle
  * ids. `private` means the named cards are known only to `seat`, such as a
- * drawn card or a face-down permanent: a view for any other seat keeps the
- * kind and `count` and drops `cards`. In a solo session every entry is the
- * player's own. */
+ * drawn card or a face-down permanent: the public view of the entry keeps the
+ * kind, `count` and `labels` and drops `cards`. A face-down entry is always
+ * private. In a solo session every entry is the player's own. */
 export interface PlaytestLogEntry {
   /** The frame step this entry produced. */
   step: number;
@@ -188,6 +188,9 @@ export interface PlaytestLogEntry {
   on?: boolean;
   state?: DayNight;
   private?: boolean;
+  /** What every player calls private face-down permanents at that moment,
+   * such as "Face-down 1" (CR 708.5–6), in `cards` order. */
+  labels?: string[];
 }
 type LogDraft = Omit<PlaytestLogEntry, "step" | "turn" | "seat">;
 /** The longest log a session keeps; the oldest entries go first. */
@@ -615,9 +618,20 @@ function moveEntries(
  * private or public by what other players knew of it at that moment. */
 function byVisibility(f: Frame, ids: readonly string[], isPrivate: (id: string) => boolean, entry: LogDraft): LogDraft[] {
   const groups = [ids.filter((id) => !isPrivate(id)), ids.filter(isPrivate)];
-  return groups.flatMap((group, hidden) => group.length
-    ? [{ ...entry, cards: group.map((id) => object(f, id).oracle_id), count: group.length, ...(hidden ? { private: true } : {}) }]
-    : []);
+  return groups.flatMap((group, hidden) => {
+    if (!group.length) return [];
+    const labels = hidden ? faceDownLabels(f, group) : undefined;
+    return [{ ...entry, cards: group.map((id) => object(f, id).oracle_id), count: group.length,
+      ...(hidden ? { private: true } : {}), ...(labels ? { labels } : {}) }];
+  });
+}
+/** The public names of face-down permanents: "Face-down 1", "Face-down 2"…
+ * in battlefield order, as the table shows them (CR 708.5–6). Undefined
+ * unless every one of `ids` is a face-down permanent. */
+function faceDownLabels(f: Frame, ids: readonly string[]): string[] | undefined {
+  const order = f.zones.battlefield.filter((id) => object(f, id).face_down);
+  const labels = ids.map((id) => order.indexOf(id));
+  return labels.every((n) => n >= 0) ? labels.map((n) => `Face-down ${n + 1}`) : undefined;
 }
 type SingleAction = Exclude<PlaytestAction, { type: "batch" | "undo" | "redo" }>;
 function perform(session: PlaytestSession, action: SingleAction, tokenCard: TableCard | undefined, log: LogDraft[]): void {
@@ -693,15 +707,20 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
         if (zoneOf(f, id) !== "battlefield")
           throw new ServiceError("Only battlefield permanents turn face down");
       const changed = action.ids.filter((id) => object(f, id).face_down !== action.face_down);
-      // A face-up permanent was public as it turned face down.
-      if (changed.length)
-        log.push({ kind: action.face_down ? "face-down" : "face-up", cards: named(changed), count: changed.length });
+      // Turned up, a permanent is public; turned down, the entry names it
+      // only for its owner, with the label everyone else now uses.
+      if (changed.length && !action.face_down)
+        log.push({ kind: "face-up", cards: named(changed), count: changed.length });
       for (const id of changed) {
         const obj = object(f, id);
         obj.face_down = action.face_down;
         // A face-down permanent is a 2/2 creature (CR 708.2a) and sits with
         // the creatures; turned up, it takes its face's lane again.
         obj.row = action.face_down ? "creatures" : defaultRow(faceOf(session, obj));
+      }
+      if (changed.length && action.face_down) {
+        const labels = faceDownLabels(f, changed);
+        log.push({ kind: "face-down", cards: named(changed), count: changed.length, private: true, ...(labels ? { labels } : {}) });
       }
       break;
     }
@@ -1015,6 +1034,7 @@ const logSchema = z.object({
   on: z.boolean().optional(),
   state: z.enum(DAY_NIGHT).optional(),
   private: z.boolean().optional(),
+  labels: z.array(z.string().max(60)).max(1000).optional(),
 });
 export const sessionSchema = z.object({
   format: z.literal(1),

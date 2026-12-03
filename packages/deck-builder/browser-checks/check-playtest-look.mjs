@@ -1,6 +1,7 @@
 // Against a disposable fixture server only (node serve.ts --port 8830):
-// looking at the top of the library asks for N first and renders only those
-// cards; Escape belongs to the innermost open thing, keeps staged placements
+// looking at the top of the library asks for N first, in a popover by the
+// library that takes focus and confirms a quick number in one click, and
+// renders only those cards; Escape belongs to the innermost open thing, keeps staged placements
 // while focus is elsewhere, and returns focus to the opener; Done applies the
 // staged arrangement in one step.
 import assert from 'node:assert/strict';
@@ -41,6 +42,7 @@ try {
   await page.keyboard.press('s');
   await prompt.waitFor();
   assert.equal(await strip.count(), 0, 'no card shows before N is chosen');
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('type')), 'number', 'the count field takes focus');
   await prompt.getByRole('spinbutton').fill('1');
   await page.keyboard.press('Enter');
   await strip.waitFor();
@@ -58,6 +60,13 @@ try {
   await page.keyboard.press('Escape');
   await prompt.waitFor({ state: 'detached' });
   assert.equal(await strip.count(), 0);
+  // A quick number confirms at once.
+  await pile.click();
+  await prompt.getByRole('button', { name: '2', exact: true }).click();
+  await strip.waitFor();
+  assert.deepEqual(await looked(), library.slice(0, 2));
+  await page.keyboard.press('Escape');
+  await strip.waitFor({ state: 'detached' });
   await pile.click();
   await prompt.getByRole('spinbutton').fill('3');
   await page.keyboard.press('Enter');
@@ -110,7 +119,7 @@ try {
   assert.deepEqual(after.slice(0, 2), library.slice(1, 3));
   assert.equal(after.at(-1), library[0]);
   assert.deepEqual(errors, []);
-  console.log('PASS: count prompt before any card, look at 1 renders one card, Escape scoped (menu, other input, panel), focus returns, Done arranges.');
+  console.log('PASS: count popover before any card (focused, quick numbers), look at 1 renders one card, Escape scoped (menu, other input, panel), focus returns, Done arranges.');
 } finally {
   await browser.close();
 }

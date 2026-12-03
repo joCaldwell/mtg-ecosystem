@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { PlaytestAction, PlaytestView, TableCard, TableObject } from "../web/src/api/client.ts";
 import { playtestActions } from "../web/src/features/playtest/playAdapter.ts";
 import { buildModel, cardMaker, liveStats, publicNames, type ModelOptions } from "../web/src/features/playtest/playModel.ts";
-import { describe, logTurns, type LogEntry } from "../web/src/features/playtest/playLog.ts";
+import { describe, lineText, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
 
 // Placeholder cards: the adapter reads only type lines and face counts.
 const cards: Record<string, TableCard> = {
@@ -283,14 +283,17 @@ test("the log reads by turn with each turn's counts and hides undone steps", () 
   assert.deepEqual(logTurns(s).map((t) => [t.label, t.counts, t.lines.map((l) => l.text)]), [
     ["Opening hand", { drawn: 0, lands: 0, spells: 0 }, ["Mulliganed to 6", "Kept 6, bottomed a card"]],
     ["Turn 1", { drawn: 0, lands: 1, spells: 0 }, ["Played Test Creature"]],
-    ["Turn 2", { drawn: 3, lands: 0, spells: 1 }, ["Drew Test Walker", "Cast Test Walker", "Drew 2 cards"]],
+    // A private draw reads as a count, even to its owner.
+    ["Turn 2", { drawn: 3, lands: 0, spells: 1 }, ["Drew a card", "Cast Test Walker", "Drew 2 cards"]],
   ]);
 });
 
 test("log lines lead with a verb and state what actually happened", () => {
   const s = table([], {}).session;
-  const line = (entry: Omit<LogEntry, "step" | "turn" | "seat">) => describe(s, { step: 1, turn: 1, seat: 0, ...entry } as LogEntry);
-  assert.equal(line({ kind: "mill", cards: ["land", "instant"], count: 2, from: "library", to: "graveyard" }), "Milled Test Land, Test Instant");
+  const line = (entry: Omit<LogEntry, "step" | "turn" | "seat">) => lineText(describe(s, { step: 1, turn: 1, seat: 0, ...entry } as LogEntry));
+  // Several cards: one line, the count, then their names.
+  assert.equal(line({ kind: "mill", cards: ["land", "instant"], count: 2, from: "library", to: "graveyard" }), "Milled 2: Test Land, Test Instant");
+  assert.equal(line({ kind: "move", cards: ["land", "aura"], count: 2, from: "battlefield", to: "graveyard" }), "Put 2 cards into the graveyard from the battlefield: Test Land, Test Aura");
   // The server records the position a card actually took.
   assert.equal(line({ kind: "move", cards: ["aura"], count: 1, from: "hand", to: "library", position: 3 }), "Put Test Aura 3rd from the top of the library from your hand");
   assert.equal(line({ kind: "move", cards: ["aura"], count: 1, from: "hand", to: "library", position: "bottom" }), "Put Test Aura on the bottom of the library from your hand");
@@ -303,4 +306,23 @@ test("log lines lead with a verb and state what actually happened", () => {
   assert.equal(line({ kind: "resolve", cards: ["instant"], count: 1, from: "stack", to: "graveyard" }), "Resolved Test Instant into the graveyard");
   assert.equal(line({ kind: "life", value: 35, delta: -5 }), "Lost 5 life (35)");
   assert.equal(line({ kind: "keep", value: 7 }), "Kept 7");
+});
+
+test("the log is worded from its public view: face-down permanents are never named", () => {
+  const s = table([], {}).session;
+  const entry = (e: Omit<LogEntry, "step" | "turn" | "seat">) => ({ step: 1, turn: 1, seat: 0, ...e } as LogEntry);
+  const down = entry({ kind: "face-down", cards: ["creature"], count: 1, private: true, labels: ["Face-down 1"] });
+  assert.equal(publicEntry(down).cards, undefined);
+  const parts = describe(s, down);
+  assert.equal(lineText(parts), "Turned a card face down (Face-down 1)");
+  assert.ok(parts.every((p) => typeof p === "string" && !p.includes("Test Creature")));
+  // An older session logged turning a card down as public: still unnamed.
+  assert.equal(lineText(describe(s, entry({ kind: "face-down", cards: ["creature"], count: 1 }))), "Turned a card face down");
+  // What happens to it while face down uses its label too.
+  assert.equal(lineText(describe(s, entry({ kind: "counter", cards: ["creature"], count: 1, name: "p1p1", delta: 1, private: true, labels: ["Face-down 1"] }))),
+    "Added 1 +1/+1 counter to a card (Face-down 1)");
+  // Turned face up, it is public and named, as a card the reader can point at.
+  const up = describe(s, entry({ kind: "face-up", cards: ["creature"], count: 1 }));
+  assert.equal(lineText(up), "Turned Test Creature face up");
+  assert.deepEqual(up.filter((p) => typeof p !== "string"), [{ oracle: "creature", name: "Test Creature" }]);
 });

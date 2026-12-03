@@ -68,6 +68,13 @@ export function publicNames(view: PlaytestView): (id: string) => string {
   };
 }
 
+/** A card as printed, outside any zone: what a log line's card name shows. */
+export function printedCard(view: PlaytestView, oracleId: string): PlayCard | null {
+  const card = view.session.cards[oracleId];
+  if (!card) return null;
+  return { id: `printed:${oracleId}`, face: playFace(card, 0), otherFace: card.faces.length > 1 ? playFace(card, 1) : null };
+}
+
 function playFace(card: TableCard, face: number): PlayFace {
   const f = faceOf(card, face);
   const stats = f.power != null && f.toughness != null ? `${f.power}/${f.toughness}` : f.loyalty ?? null;

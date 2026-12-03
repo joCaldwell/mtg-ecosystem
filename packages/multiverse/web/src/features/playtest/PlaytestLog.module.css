@@ -5,17 +5,22 @@
   min-height: 0;
   height: 100%;
 }
-.totals {
+.totalsBox {
   flex-shrink: 0;
+  display: grid;
+  gap: var(--s-2);
+  padding-bottom: var(--s-3);
+  border-bottom: 1px solid var(--line);
+}
+.totals {
   display: flex;
   align-items: baseline;
   gap: var(--s-5);
   margin: 0;
-  padding-bottom: var(--s-3);
-  border-bottom: 1px solid var(--line);
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }
+.totalsLabel { color: var(--muted); font-size: var(--text-xs); font-weight: 600; }
 .totals div { display: flex; gap: var(--s-2); align-items: baseline; }
 .totals dt { color: var(--muted); font-size: var(--text-xs); }
 .totals dd { margin: 0; font-weight: 600; }
@@ -27,15 +32,17 @@
   color: var(--muted);
   font-size: var(--text-xs);
 }
+/* The log is its own scroll container, so its sticky headings stick to its
+   top edge; no padding or gap sits above a stuck heading. */
 .log {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  display: grid;
-  align-content: start;
-  gap: var(--s-4);
+  overscroll-behavior: contain;
   font-size: var(--text-sm);
+  padding-block-end: var(--s-5);
 }
+.turn + .turn { margin-block-start: var(--s-4); }
 .turn h3 {
   position: sticky;
   top: 0;
@@ -44,10 +51,10 @@
   justify-content: space-between;
   gap: var(--s-3);
   margin: 0 0 var(--s-2);
-  padding: var(--s-1) 0;
-  /* Opaque, so entries never show through the heading as they scroll. */
+  padding: var(--s-2) 0;
+  /* Opaque (the drawer's own colour), so entries never show through. */
   background: rgb(12 12 12);
-  box-shadow: 0 1px 0 var(--line);
+  box-shadow: 0 1px 0 var(--line), 0 var(--s-2) var(--s-2) rgb(12 12 12);
   color: var(--muted);
   font-size: var(--text-xs);
   font-weight: 600;
@@ -55,3 +62,11 @@
 .turn ol { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--s-1); }
 .counts { display: flex; gap: var(--s-3); color: var(--text-soft); font-weight: 400; font-variant-numeric: tabular-nums; }
 .counts b { color: var(--text); font-weight: 600; }
+.card {
+  border-radius: var(--r-sm);
+  color: var(--text);
+  text-decoration: underline dotted var(--line-hover);
+  text-underline-offset: 3px;
+  cursor: default;
+}
+.card:hover { background: var(--hover); text-decoration-color: var(--text-soft); }

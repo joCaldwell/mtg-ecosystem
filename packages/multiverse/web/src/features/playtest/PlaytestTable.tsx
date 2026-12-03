@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GameSurface, PlayIcon, PlayTable, TablePrompt } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { faceOf } from "../../domain/table.ts";
-import { Banner, Button, Dialog, Menu, Segmented, Tabs, TextField, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
+import { Banner, Button, Menu, Segmented, Tabs, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
+import { CountPrompt } from "./CountPrompt.tsx";
 import { HotkeySheet } from "./HotkeySheet.tsx";
 import { LibraryLook } from "./LibraryLook.tsx";
 import { NewGameDialog } from "./NewGameDialog.tsx";
@@ -20,6 +21,7 @@ import { ZoneViewer } from "./ZoneViewer.tsx";
 import styles from "./PlaytestTable.module.css";
 
 const COUNT_TITLES = { draw: "Draw cards", mill: "Mill cards", look: "Look at the top" } as const;
+const COUNT_VERBS = { draw: "Draw", mill: "Mill", look: "Look" } as const;
 /** How long a drawn card keeps its arrival mark. */
 const DRAWN_MARK_MS = 3000;
 const DEFAULT_SETTINGS: TableSettings = { textCards: false, activation: "click" };
@@ -49,17 +51,17 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const busy = c.pending > 0;
   const [dialog, setDialog] = useState<Dialogs>(null),
     [rolls, setRolls] = useState<Roll[]>([]),
-    [drawCount, setDrawCount] = useState("3"),
-    [notes, setNotes] = useState(false),
     [alternate, setAlternate] = useState(false),
     [drawn, setDrawn] = useState<string[]>([]),
-    [drawerTab, setDrawerTab] = useState<"notes" | "log">("notes"),
+    // The side drawer: notes or the log, or closed.
+    [drawer, setDrawer] = useState<"notes" | "log" | null>(null),
     // The cards out for a look at the top of the library, top first.
     [look, setLook] = useState<string[] | null>(null);
   const [settings, setSettings] = useLocalStorage("playtest.table", decodeSettings, (x) => JSON.stringify(x));
-  // How many top cards to look at is remembered between looks.
+  // How many cards to look at, and to draw or mill, are remembered.
   const [lookCount, setLookCount] = useLocalStorage("playtest.top", (raw) => raw ?? "3", (value) => value);
-  // Focus returns to whatever opened the look (the library, or the table).
+  const [drawCount, setDrawCount] = useLocalStorage("playtest.count", (raw) => raw ?? "3", (value) => value);
+  // Focus returns to whatever opened the count prompt or the look (the library, or the table).
   const lookOpener = useRef<HTMLElement | null>(null);
   const hovered = useRef<string | null>(null);
   const { toast, dismiss } = useToast();
@@ -150,15 +152,16 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     c.editUi({ viewer: c.ui.viewer === zone ? null : zone });
   };
   const askCount = (kind: "draw" | "mill" | "look") => {
-    if (kind === "look") {
-      if (!f.zones.library.length) return;
-      lookOpener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
-    }
+    if (kind === "look" && !f.zones.library.length) return;
+    lookOpener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     setDialog(kind);
   };
   const play = playtestActions(v, act, { openViewer, askCount });
   const closeLook = useCallback(() => {
     setLook(null);
+    returnFocus();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  function returnFocus() {
     const opener = lookOpener.current;
     lookOpener.current = null;
     // After the panel unmounts: back to the opener, else the library pile.
@@ -166,7 +169,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
       const target = opener?.isConnected ? opener : document.querySelector<HTMLElement>('[data-play-pile="library"] button');
       target?.focus({ preventScroll: true });
     });
-  }, []);
+  }
   // A look belongs to the cards it took: once the library top changes under
   // it (an undo, a draw from the board), it closes.
   const libraryKey = f.zones.library.slice(0, look?.length ?? 0).join(" ");
@@ -206,9 +209,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     "=": onTargets((ids) => play.stepCounter(ids, 1)),
     "-": onTargets((ids) => play.stepCounter(ids, -1)),
     d: () => playing && act({ type: "draw", count: 1 }),
-    "shift+d": () => playing && setDialog("draw"),
+    "shift+d": () => playing && askCount("draw"),
     m: () => playing && act({ type: "mill", count: 1 }),
-    "shift+m": () => playing && setDialog("mill"),
+    "shift+m": () => playing && askCount("mill"),
     s: () => playing && askCount("look"),
     n: () => playing && act({ type: "next-turn" }),
     u: () => playing && act({ type: "untap-all" }),
@@ -250,17 +253,21 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const closeViewer = useCallback(() => c.editUi({ viewer: null }), [c.editUi]) // eslint-disable-line react-hooks/exhaustive-deps;
   const counting = dialog === "draw" || dialog === "mill" || dialog === "look" ? dialog : null;
   const countValue = counting === "look" ? lookCount : drawCount;
-  const countOk = Number.isInteger(Number(countValue)) && Number(countValue) >= 1 && Number(countValue) <= 1000;
-  function submitCount() {
-    if (!counting || !countOk || !playing || busy) return;
-    const n = Number(countValue);
+  function submitCount(n: number) {
+    if (!counting || !playing || busy) return;
+    (counting === "look" ? setLookCount : setDrawCount)(String(n));
     setDialog(null);
     if (counting === "look") {
       c.editUi({ viewer: null });
       setLook(f.zones.library.slice(0, n));
-    } else act({ type: counting, count: n });
+    } else {
+      act({ type: counting, count: n });
+      returnFocus();
+    }
   }
   const dayNight = (f.day_night ?? "neither") as DayNight;
+  // The look's strip: cards about 200px wide on a 1080px-tall window.
+  const lookHeight = Math.round(Math.min(410, Math.max(300, innerHeight * .38)));
   return (
     <GameSurface className={styles.page}>
       <PlaytestHeader deckId={s.deck_id} title={s.deck_name}
@@ -274,11 +281,12 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
             items={DAY_NIGHT.map(({ value, label }) => ({ id: value, label, checked: value === dayNight, onSelect: () => play.setDayNight(value) }))} />}
         </span>}
         actions={
-          <SessionControls view={v} busy={busy} status={c.status} settings={settings} notesOpen={notes}
+          <SessionControls view={v} busy={busy} status={c.status} settings={settings} drawer={drawer}
             onAction={act} onSettings={setSettings}
-            onDrawSeveral={() => setDialog("draw")} onCreateToken={() => setDialog("token")}
+            onDrawSeveral={() => askCount("draw")} onCreateToken={() => setDialog("token")}
             onProliferate={() => setDialog("proliferate")} onRandomNumber={() => setDialog("roll")}
-            onRestart={() => setDialog("restart")} onNotes={() => setNotes(!notes)} onHotkeys={() => setDialog("hotkeys")} />
+            onRestart={() => setDialog("restart")} onNotes={() => setDrawer(drawer === "notes" ? null : "notes")}
+            onLog={() => setDrawer(drawer === "log" ? null : "log")} onHotkeys={() => setDialog("hotkeys")} />
         } />
       {deck.deck.revision !== s.deck_revision && (
         <Banner tone="warn">
@@ -303,10 +311,15 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onHoverChange={(id) => { hovered.current = id; }}
           alternate={alternate}
           prompt={prompt}
-          overlayAnchor={look ? "library" : viewer}
-          overlayPlacement={look ? "dock" : "pile"}
-          overlay={look ? (
-            <LibraryLook key={look.join(" ")} looked={look} card={card} playing={playing}
+          overlayAnchor={look || counting ? "library" : viewer}
+          overlayPlacement={look ? "dock" : counting ? "popover" : "pile"}
+          dockHeight={lookHeight}
+          overlay={counting ? (
+            <CountPrompt key={counting} title={COUNT_TITLES[counting]} verb={COUNT_VERBS[counting]} value={countValue}
+              disabled={busy || !playing} onChange={counting === "look" ? setLookCount : setDrawCount} onSubmit={submitCount}
+              onClose={(escaped) => { setDialog(null); if (escaped) returnFocus(); else lookOpener.current = null; }} />
+          ) : look ? (
+            <LibraryLook key={look.join(" ")} looked={look} card={card} playing={playing} height={lookHeight}
               onDone={(action) => { closeLook(); act(action); }} onClose={closeLook} />
           ) : viewer && (
             <ZoneViewer key={viewer} zone={viewer} order={f.zones[viewer]} card={card} selected={selectedIds}
@@ -314,33 +327,19 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
               onClose={closeViewer} />
           )}
           drawer={{
-            open: notes,
-            title: "Notes",
-            onClose: () => setNotes(false),
+            open: drawer !== null,
+            title: drawer === "log" ? "Log" : "Notes",
+            fill: true,
+            onClose: () => setDrawer(null),
             content: <div className={styles.drawerTabs}>
-              <Tabs aria-label="Drawer" value={drawerTab} onChange={(id) => setDrawerTab(id as "notes" | "log")}
+              <Tabs aria-label="Drawer" value={drawer ?? "notes"} onChange={(id) => setDrawer(id as "notes" | "log")}
                 tabs={[{ id: "notes", label: "Notes" }, { id: "log", label: "Log" }]} />
-              {drawerTab === "log" ? <PlaytestLog view={v} />
+              {drawer === "log" ? <PlaytestLog view={v} />
                 : <PlaytestNotes controller={c} deck={deck} objectId={pinned} onDeckReload={onDeckReload} />}
             </div>,
           }}
         />
       </div>
-      {counting && (
-        <Dialog title={COUNT_TITLES[counting]} onClose={() => setDialog(null)} footer={
-          <Button variant="primary" disabled={busy || !playing || !countOk} onClick={submitCount}>{COUNT_TITLES[counting]}</Button>
-        }>
-          {/* Enter submits: the number is the only choice. */}
-          <form className={styles.drawField} onSubmit={(e) => { e.preventDefault(); submitCount(); }}>
-            <label>
-              Number of cards
-              <TextField data-autofocus type="number" min={1} max={1000} aria-label={`Number of cards to ${counting === "look" ? "look at" : counting}`}
-                value={countValue} onChange={(e) => (counting === "look" ? setLookCount : setDrawCount)(e.target.value)}
-                onFocus={(e) => e.currentTarget.select()} />
-            </label>
-          </form>
-        </Dialog>
-      )}
       {dialog === "restart" && (
         <NewGameDialog deckName={s.deck_name} commanders={deck.cards.filter((x) => x.role === "commander" && !x.maybe)}
           initialMode={f.opening.mode} replaces="table" keepsDraft={!!c.ui.draft.text} busy={busy}

@@ -180,6 +180,9 @@ export interface PlayDrawer {
   readonly title: string;
   readonly onClose: () => void;
   readonly content: ReactNode;
+  /** The content fills the drawer and scrolls itself, so its sticky headings
+   * belong to its own scroll container. */
+  readonly fill?: boolean;
 }
 
 /** Every card attached to this one, directly or through a chain, host-first. */

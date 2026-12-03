@@ -169,13 +169,13 @@
 }
 button.counters { pointer-events: auto; cursor: pointer; }
 button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
-/* Counters on a battlefield card in one click: a button just outside its
+/* Counters on a battlefield card in one click: a button inside its
    upper-right corner on hover or focus; it stays lit while the panel is open,
    however the panel was opened. */
 .corner {
   position: absolute;
-  inset-block-start: -1.25rem;
-  inset-inline-end: -1.25rem;
+  inset-block-start: .25rem;
+  inset-inline-end: .25rem;
   z-index: 6;
   display: none;
   align-items: center;
@@ -192,12 +192,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   cursor: pointer;
 }
 .corner:hover, .corner[aria-expanded='true'] { background: var(--game-accent); color: var(--game-ink); border-color: transparent; }
-.slot[data-tapped] > .corner { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 - 1.25rem); }
-.slot[data-corner='inside'] > .corner { inset-block-start: .25rem; inset-inline: .25rem auto; }
-/* A face-down card has no name line to keep clear: the button sits inside its corner. */
-.slot[data-face-down] > .corner { inset-block-start: .25rem; inset-inline-end: .25rem; }
-.slot[data-face-down][data-tapped] > .corner { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + .25rem); }
-.slot[data-corner='inside'][data-tapped] > .corner { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + .25rem); }
+.slot[data-tapped] > .corner { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + .25rem); }
 /* Only the innermost slot: a host's button stays hidden while its attachment is pointed at. */
 .slot:hover:not(:has(.slot:hover)) > .corner, .slot:focus-within:not(:has(.slot:focus-within)) > .corner,
 .corner[aria-expanded='true'] { display: inline-flex; }

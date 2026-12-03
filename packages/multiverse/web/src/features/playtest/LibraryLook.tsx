@@ -17,14 +17,17 @@ const PLACES: { place: Place; label: string; key: string }[] = [
 const PILE_LABELS = { hand: "Hand", graveyard: "Graveyard", exile: "Exile" } as const;
 const DRAG_TYPE = "application/x-playtest-look";
 
-/** The top cards of the library in one strip docked above the hand, placed
- * before anything moves: Top (the next draw first) and Bottom (the deepest
- * last) take drags and arrow keys; hand, graveyard and exile are drop piles.
+/** The top cards of the library in one strip docked above the hand, as wide
+ * as its cards, placed before anything moves: Top (the next draw first) and
+ * Bottom (the deepest last) take drags and arrow keys; hand, graveyard and
+ * exile are a column of drop piles after them.
  * Done applies every placement as one action, sending the looked-at order so
  * the server refuses it if the library changed underneath. */
-export function LibraryLook({ looked, card, playing, onDone, onClose }: {
+export function LibraryLook({ looked, card, playing, height, onDone, onClose }: {
   /** The looked-at cards, top first. */
   looked: readonly string[];
+  /** The strip's height in px, which sizes its cards. */
+  height: number;
   card: (id: string) => PlayCard;
   playing: boolean;
   onDone: (action: Arrange) => void;
@@ -40,7 +43,9 @@ export function LibraryLook({ looked, card, playing, onDone, onClose }: {
   // Keys belong to the look while it is open: focus starts on the top card,
   // after the count prompt that opened it has handed focus back.
   useEffect(() => {
-    const frame = requestAnimationFrame(() => body.current?.querySelector<HTMLElement>("[data-look]")?.focus({ preventScroll: true }));
+    const focus = () => body.current?.querySelector<HTMLElement>("[data-look]")?.focus({ preventScroll: true });
+    focus();
+    const frame = requestAnimationFrame(focus);
     return () => cancelAnimationFrame(frame);
   }, []);
 
@@ -125,11 +130,10 @@ export function LibraryLook({ looked, card, playing, onDone, onClose }: {
       data-dragging={dragging === id || undefined} data-over={over?.place === place && over.before === id || undefined}
       onKeyDown={(e) => placeKey(e, id)} onClick={() => { setChosen(id); setMenu(false); }}
       onDragOver={dragOver(place, id)} onDrop={drop(place, id)} {...dragProps(id)}>
+      <span className={styles.position} aria-hidden="true">{index + 1}{mark && <span className={styles.mark}>{` · ${mark}`}</span>}</span>
       <span className={styles.card} onPointerEnter={(e) => play.hover(shown, e.currentTarget)} onPointerLeave={() => play.hover(null, null)}>
         <PlayFaceView face={shown.face} textOnly={play.settings.textCards || !shown.face.image} />
-        {mark && <span className={styles.mark} aria-hidden="true">{mark}</span>}
       </span>
-      <span className={styles.position} aria-hidden="true">{index + 1}</span>
       {selected && <span className={styles.tools} onClick={(e) => e.stopPropagation()}>
         <button type="button" className={styles.tool} tabIndex={-1} aria-label="Earlier" title="Earlier (←)"
           disabled={index === 0} onClick={() => shift(id, -1)}><Icon name="back" /></button>
@@ -137,14 +141,16 @@ export function LibraryLook({ looked, card, playing, onDone, onClose }: {
           disabled={index === length - 1} onClick={() => shift(id, 1)}><Icon name="back" className={styles.flip} /></button>
         <button type="button" className={styles.tool} tabIndex={-1} aria-label="Put on…" title="Put on…"
           aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="more" /></button>
-        {menu && <span className={styles.menu} role="menu" aria-label={`Put ${shown.face.name} on`}>
-          {PLACES.filter((p) => p.place !== place).map((p) => (
-            <button key={p.place} type="button" role="menuitem" className={styles.menuItem}
-              onClick={() => { put(id, p.place); setMenu(false); refocus.current = id; }}>
-              <span>{p.label}</span><kbd>{p.key.toUpperCase()}</kbd>
-            </button>
-          ))}
-        </span>}
+      </span>}
+      {/* Beside the card, clear of its rules text. */}
+      {selected && menu && <span className={styles.menu} role="menu" aria-label={`Put ${shown.face.name} on`}
+        data-side={place === "bottom" || index >= length - 1 ? "start" : undefined} onClick={(e) => e.stopPropagation()}>
+        {PLACES.filter((p) => p.place !== place).map((p) => (
+          <button key={p.place} type="button" role="menuitem" className={styles.menuItem}
+            onClick={() => { put(id, p.place); setMenu(false); refocus.current = id; }}>
+            <span>{p.label}</span><kbd>{p.key.toUpperCase()}</kbd>
+          </button>
+        ))}
       </span>}
     </li>;
   }
@@ -162,7 +168,7 @@ export function LibraryLook({ looked, card, playing, onDone, onClose }: {
   return (
     <section ref={body} className={styles.look} role="dialog" aria-modal="true" aria-label={`Top ${looked.length} of library`}
       onKeyDown={escape}>
-      <div className={styles.strip} style={{ ["--n" as string]: looked.length }}>
+      <div className={styles.strip} style={{ ["--n" as string]: looked.length, ["--look-h" as string]: `${height}px` }}>
         {row("top")}
         {row("bottom")}
         <div className={styles.piles}>
@@ -184,13 +190,13 @@ export function LibraryLook({ looked, card, playing, onDone, onClose }: {
               </ol>
             </div>
           ))}
-          <div className={styles.actions}>
-            <Button size="sm" variant="ghost" onClick={() => { setLists(fresh(looked)); setChosen(looked[0] ?? null); }}>Reset</Button>
-            <Button size="sm" variant="primary" disabled={!playing}
-              onClick={() => onDone({ type: "arrange-top", looked: [...looked], ...lists })}>Done</Button>
-          </div>
         </div>
-        <IconButton className={styles.close} label="Close" onClick={onClose}><Icon name="close" /></IconButton>
+        <div className={styles.actions}>
+          <IconButton size="sm" label="Close" onClick={onClose}><Icon name="close" /></IconButton>
+          <Button size="sm" variant="ghost" onClick={() => { setLists(fresh(looked)); setChosen(looked[0] ?? null); }}>Reset</Button>
+          <Button size="sm" variant="primary" disabled={!playing}
+            onClick={() => onDone({ type: "arrange-top", looked: [...looked], ...lists })}>Done</Button>
+        </div>
       </div>
     </section>
   );
