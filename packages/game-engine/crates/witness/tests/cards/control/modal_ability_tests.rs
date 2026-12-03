@@ -419,16 +419,35 @@ fn resolve_every_selection(raw: &str) -> Vec<u8> {
 
 /// Further entry triggers: counters on the source, token creation,
 /// targeted destruction, life gain and targeted tap or untap.
-#[test]
-fn every_offered_entry_mode_resolves() {
-    for (raw, masks) in [
-        (SAURIAN_SYMBIOTE, &[0b01, 0b10][..]),
-        (KNIGHT_OF_AUTUMN, &[0b001, 0b010, 0b100]),
-        (GLAMERMITE, &[0b01, 0b10]),
-        (TRUFFLESNOUT, &[0b01, 0b10]),
-        (DECEIVER_EXARCH, &[0b01, 0b10]),
-    ] {
-        assert_eq!(resolve_every_selection(raw), masks);
+mod every_offered_entry_mode_resolves {
+    use super::*;
+
+    #[test]
+    fn saurian_symbiote() {
+        assert_eq!(resolve_every_selection(SAURIAN_SYMBIOTE), [0b01, 0b10]);
+    }
+
+    #[test]
+    fn knight_of_autumn() {
+        assert_eq!(
+            resolve_every_selection(KNIGHT_OF_AUTUMN),
+            [0b001, 0b010, 0b100]
+        );
+    }
+
+    #[test]
+    fn glamermite() {
+        assert_eq!(resolve_every_selection(GLAMERMITE), [0b01, 0b10]);
+    }
+
+    #[test]
+    fn trufflesnout() {
+        assert_eq!(resolve_every_selection(TRUFFLESNOUT), [0b01, 0b10]);
+    }
+
+    #[test]
+    fn deceiver_exarch() {
+        assert_eq!(resolve_every_selection(DECEIVER_EXARCH), [0b01, 0b10]);
     }
 }
 

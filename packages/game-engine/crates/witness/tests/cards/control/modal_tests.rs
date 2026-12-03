@@ -456,18 +456,42 @@ fn resolve_every_selection(raw: &str) -> Vec<u8> {
 /// Each offered mode of further frozen charms and modal spells resolves on
 /// a shared board: counters, a player's graveyard, a library search, token
 /// creation, a targeted draw and loss and targeted pumps.
-#[test]
-fn every_offered_mode_resolves() {
-    for (raw, masks) in [
-        (JUND_CHARM, &[0b001, 0b010, 0b100][..]),
-        (REVERENT_HOWL, &[0b01, 0b10]),
-        (GO_FORTH, &[0b01, 0b10]),
-        (MOUSER_ATTACK, &[0b01, 0b10]),
-        (SIMIC_CHARM, &[0b001, 0b010, 0b100]),
-        (GRIXIS_CHARM, &[0b001, 0b010, 0b100]),
-        (CLEANSING_NOVA, &[0b01, 0b10]),
-    ] {
-        assert_eq!(resolve_every_selection(raw), masks);
+mod every_offered_mode_resolves {
+    use super::*;
+
+    #[test]
+    fn jund_charm() {
+        assert_eq!(resolve_every_selection(JUND_CHARM), [0b001, 0b010, 0b100]);
+    }
+
+    #[test]
+    fn reverent_howl() {
+        assert_eq!(resolve_every_selection(REVERENT_HOWL), [0b01, 0b10]);
+    }
+
+    #[test]
+    fn go_forth() {
+        assert_eq!(resolve_every_selection(GO_FORTH), [0b01, 0b10]);
+    }
+
+    #[test]
+    fn mouser_attack() {
+        assert_eq!(resolve_every_selection(MOUSER_ATTACK), [0b01, 0b10]);
+    }
+
+    #[test]
+    fn simic_charm() {
+        assert_eq!(resolve_every_selection(SIMIC_CHARM), [0b001, 0b010, 0b100]);
+    }
+
+    #[test]
+    fn grixis_charm() {
+        assert_eq!(resolve_every_selection(GRIXIS_CHARM), [0b001, 0b010, 0b100]);
+    }
+
+    #[test]
+    fn cleansing_nova() {
+        assert_eq!(resolve_every_selection(CLEANSING_NOVA), [0b01, 0b10]);
     }
 }
 
