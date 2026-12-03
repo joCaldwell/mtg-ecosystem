@@ -7,6 +7,8 @@
 //! edits never recompile the generated code.
 //!
 //! Printed evidence has separate path-aware decoders and a generated vocabulary.
+// Doctests belong to mtg-core alone; rustdoc's collection pass skips this crate.
+#![cfg(not(doctest))]
 pub use generated::*;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;

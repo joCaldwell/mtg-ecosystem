@@ -1,5 +1,7 @@
 //! Local hosting boundary for the Foundations Commander profile.
 //! Protocol code is not evidence that HTTP hosting/recovery has been completed.
+// Doctests belong to mtg-core alone; rustdoc's collection pass skips this crate.
+#![cfg(not(doctest))]
 pub mod protocol;
 pub mod store;
 

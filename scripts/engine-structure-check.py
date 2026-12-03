@@ -137,6 +137,27 @@ def test_module_errors(root):
     return errors
 
 
+SKIPS_DOCTESTS = re.compile(r'^#!\[cfg\(not\(doctest\)\)\]$', re.M)
+DOC_FENCE = re.compile(r'^\s*(?://[/!]|#!?\[doc\s*=).*```', re.M)
+
+
+def doctest_errors(root):
+    """A crate whose root is `#![cfg(not(doctest))]` is empty to rustdoc's
+    doctest collection (only mtg-core keeps doctests), so an example added
+    there would silently never run; reject its doc-comment code fences."""
+    errors = []
+    for member in tomllib.loads((root / 'Cargo.toml').read_text())['workspace']['members']:
+        src = root / member / 'src'
+        if not (src / 'lib.rs').is_file() or not SKIPS_DOCTESTS.search((src / 'lib.rs').read_text()):
+            continue
+        for path in sorted(src.rglob('*.rs')):
+            text = path.read_text()
+            for match in DOC_FENCE.finditer(text):
+                line = text[:match.start()].count('\n') + 1
+                errors.append(f'{path.relative_to(root)}:{line}: this crate skips doctest collection (#![cfg(not(doctest))]); make the example a unit test')
+    return errors
+
+
 def rust_code(text):
     # The pinned sources use ordinary literals and hash-delimited raw strings.
     return re.sub(r'//[^\n]*|/\*.*?\*/|r(#+)".*?"\1|"(?:\\.|[^"\\])*"', ' ', text, flags=re.S)
@@ -302,11 +323,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
     args = parser.parse_args()
-    errors = unsafe_errors(args.root) + dependency_errors(args.root) + testkit_errors(args.root) + test_module_errors(args.root) + decision_validator_errors(args.root) + topology_errors(args.root) + artifact_errors(args.root)
+    errors = unsafe_errors(args.root) + dependency_errors(args.root) + testkit_errors(args.root) + test_module_errors(args.root) + decision_validator_errors(args.root) + doctest_errors(args.root) + topology_errors(args.root) + artifact_errors(args.root)
     for error in errors:
         print(error, file=sys.stderr)
     if not errors:
-        print('Engine structure: dependency boundaries, testkit confinement, test-only modules and staged artifacts passed')
+        print('Engine structure: dependency boundaries, testkit confinement, test-only modules, doctest placement and staged artifacts passed')
     return bool(errors)
 
 

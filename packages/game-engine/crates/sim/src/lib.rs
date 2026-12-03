@@ -1,4 +1,6 @@
 //! Finite Commander simulation, public-view policy, analytics and bounded search.
+// Doctests belong to mtg-core alone; rustdoc's collection pass skips this crate.
+#![cfg(not(doctest))]
 pub mod mana_spend;
 mod search_candidates;
 mod search_jobs;
