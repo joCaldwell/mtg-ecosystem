@@ -94,7 +94,7 @@ impl Driver {
     pub fn prepare_damage_activation(
         game: &mut Game,
         source: ObjectId,
-        ability: ActivatedAbilityIdentity,
+        ability: ActivatedAbilityIdentity<ObjectId>,
         recipient: DamageRecipient,
     ) {
         Self::action(

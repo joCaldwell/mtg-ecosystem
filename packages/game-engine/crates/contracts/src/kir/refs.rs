@@ -144,6 +144,12 @@ pub enum Ref {
     /// ("that spell or ability"). A stack object, never a card.
     #[serde(deserialize_with = "no_operands")]
     EventStackObject,
+    /// CR 201.5a, 113.10, 608.2h: inside an activated ability a static
+    /// grants in quotes, the object whose static grants it, named by the
+    /// card's name in the quotation: the incarnation the activation recorded,
+    /// or its last known information once it has left.
+    #[serde(deserialize_with = "no_operands")]
+    Grantor,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]

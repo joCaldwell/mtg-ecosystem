@@ -119,6 +119,7 @@ fn prepared(node: Node, hand: &[&str], battlefield: &[&str]) -> Prepared {
     mtg_contracts::kir::check(
         &node,
         &mtg_contracts::kir::Env {
+            granted: false,
             context: Context::Spell,
             source_zone: mtg_contracts::FunctioningZone::Stack,
             targets: &program.targets,
@@ -393,6 +394,7 @@ fn opponent_combat_trigger(node: Node, battlefield: &[&str]) -> Game {
     mtg_contracts::kir::check(
         &node,
         &mtg_contracts::kir::Env {
+            granted: false,
             context: Context::Triggered,
             source_zone: mtg_contracts::FunctioningZone::Battlefield,
             targets: &[],
@@ -641,6 +643,7 @@ fn reads_of_a_wrapped_step_or_across_a_loop_fault() {
         let admitted = mtg_contracts::kir::check(
             &node,
             &mtg_contracts::kir::Env {
+                granted: false,
                 context: Context::Spell,
                 source_zone: mtg_contracts::FunctioningZone::Stack,
                 targets: &[],
