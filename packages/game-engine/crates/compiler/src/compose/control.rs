@@ -473,6 +473,7 @@ macro_rules! may_fields {
         use ast::Effect as E;
         match $step {
             E::CardType($effect) => $fields,
+            E::Choice($effect) => $fields,
             E::CreateToken($effect) => $fields,
             E::CreatureType($effect) => $fields,
             E::Damage($effect) => $fields,

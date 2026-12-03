@@ -90,6 +90,11 @@ pub enum Candidate<S: Space> {
     CardType {
         kind: mtg_contracts::kir::CardTypeName,
     },
+    /// CR 608.2d: one option of a resolving instruction choice, by its
+    /// position among the printed options.
+    Instruction {
+        index: u8,
+    },
     ManaBundle {
         symbols: Vec<Color>,
     },
@@ -289,7 +294,8 @@ pub enum Reason<S: Space> {
     /// CR 608.2d: choose public players or objects while applying an instruction.
     ResolveEntityChoice,
     /// CR 608.2d: name a value of `kind` (CR 205.3m creature type, CR 205.2a
-    /// card type) while applying an instruction.
+    /// card type) or choose one of an instruction's options while applying
+    /// it.
     ChooseValue {
         kind: mtg_contracts::kir::ValueKind,
     },

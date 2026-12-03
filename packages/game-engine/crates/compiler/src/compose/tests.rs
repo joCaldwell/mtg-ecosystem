@@ -4714,3 +4714,100 @@ fn value_choice_without_its_reader_or_printed_choice_rejects() {
         assert_eq!(rejection(&raw), expected);
     }
 }
+
+const TOILS_OF_NIGHT_AND_DAY: &str =
+    include_str!("../../../../tests/fixtures/cards/a50be01d-821f-4fdc-b12a-4a1a76432a21.json");
+const NOT_FORGOTTEN: &str =
+    include_str!("../../../../tests/fixtures/cards/e0fa6d08-1808-4a29-b1e4-5cec9d31d798.json");
+
+/// CR 608.2d: "tap or untap target permanent" lowers to one choice whose
+/// options are evaluated verbs on the one announced target; a printed may
+/// wraps it, and an unoptional choice ("your choice of the top or bottom")
+/// does not.
+#[test]
+fn instruction_choices_lower_options_over_one_announcement() {
+    use kir::{ChoiceDomain, Node, SetExpr};
+    let options = |node: &Node| match node {
+        Node::Choose {
+            domain: ChoiceDomain::Instructions { options },
+            body,
+            ..
+        } if matches!(&**body, Node::Seq(nodes) if nodes.is_empty()) => options
+            .iter()
+            .map(|option| match option {
+                Node::Do(verb) => verb.clone(),
+                other => panic!("{other:?}"),
+            })
+            .collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    let one = |slot| SetExpr::One {
+        object: kir::Ref::Target { slot },
+    };
+    let CompileResult::Lowered { definition } = compile(CURRENT, TOILS_OF_NIGHT_AND_DAY) else {
+        panic!("{:?}", compile(CURRENT, TOILS_OF_NIGHT_AND_DAY));
+    };
+    let [program] = definition.spell_programs().collect::<Vec<_>>()[..] else {
+        panic!("one spell program");
+    };
+    assert_eq!(program.targets.len(), 2);
+    for (slot, instruction) in program.instructions.iter().enumerate() {
+        let Instruction::Kernel {
+            node: Node::Optional { node, .. },
+            ..
+        } = instruction
+        else {
+            panic!("{instruction:?}");
+        };
+        let slot = u32::try_from(slot).unwrap();
+        assert_eq!(
+            options(node),
+            [
+                Verb::Tap { what: one(slot) },
+                Verb::Untap { what: one(slot) }
+            ]
+        );
+    }
+    let CompileResult::Lowered { definition } = compile(CURRENT, NOT_FORGOTTEN) else {
+        panic!("{:?}", compile(CURRENT, NOT_FORGOTTEN));
+    };
+    let [program] = definition.spell_programs().collect::<Vec<_>>()[..] else {
+        panic!("one spell program");
+    };
+    let Instruction::Kernel { node, .. } = &program.instructions[0];
+    let [
+        Verb::Move { what: top, .. },
+        Verb::Move { what: bottom, .. },
+    ] = &options(node)[..]
+    else {
+        panic!("{node:?}");
+    };
+    assert_eq!((top, bottom), (&one(0), &one(0)));
+}
+
+/// CR 608.2d: a choice the instruction domain cannot express rejects
+/// instead of lowering part of it.
+#[test]
+fn instruction_choice_neighbours_reject() {
+    let rejects = |change: fn(&mut serde_json::Value)| {
+        let raw = changed(TOILS_OF_NIGHT_AND_DAY, |row| {
+            change(&mut row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][0])
+        });
+        lower(accepted_manifest(CURRENT).unwrap(), &raw).unwrap_err()
+    };
+    // Options that announce two different targets: the printed text has
+    // one, so the account rejects before the lowerer's own guard.
+    let failure = rejects(|choice| choice["options"][1]["what"]["selectionId"] = json!("line:0:9"));
+    assert_eq!(failure.reason, "account:other:ambiguous-target");
+    // One option is no choice.
+    let failure = rejects(|choice| {
+        choice["options"].as_array_mut().unwrap().pop();
+    });
+    assert_eq!(
+        (failure.path.as_str(), failure.reason.as_str()),
+        ("effects.steps", "verb:choice:options")
+    );
+    // Another player chooses: not the printed chooser.
+    let failure = rejects(|choice| choice["who"] = json!({"player": "opponent"}));
+    assert_eq!(failure.path, "account");
+}

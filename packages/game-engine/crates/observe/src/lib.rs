@@ -410,6 +410,7 @@ pub fn encode(
             // CR 608.2d: one named value; `b` is its kind.
             Candidate::CreatureType { kind } => (17, -1, -1, i32::from(kind.index()), 0),
             Candidate::CardType { kind } => (17, -1, -1, i32::from(kind.index()), 1),
+            Candidate::Instruction { index } => (17, -1, -1, i32::from(*index), 2),
             Candidate::ManaBundle { symbols } => {
                 let mut counts = [0i32; 6];
                 for symbol in symbols {

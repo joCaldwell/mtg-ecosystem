@@ -1703,6 +1703,10 @@ export type ChoiceDomain =
   | {
       domain: "value";
       kind: ValueDomain;
+    }
+  | {
+      domain: "instructions";
+      options: Node[];
     };
 /**
  * The kinds of value a resolution choice names.
