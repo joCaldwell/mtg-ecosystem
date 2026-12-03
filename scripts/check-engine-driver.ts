@@ -14,18 +14,47 @@ export const digest = (bytes: string | Buffer) => createHash("sha256").update(by
 // these files. Native executable build/source introspection remains required.
 export function sourceIdentity(root: string) {
   const git = (...args: string[]) => {
-    const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+    const result = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     if (result.status !== 0) throw new Error(`git ${args[0]} failed`);
     return result.stdout;
   };
-  const names = [...new Set(git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0").filter(Boolean))].sort();
-  const inventory = names.map(name => {
+  const gitHead = git("rev-parse", "HEAD").trim();
+  const gitTree = git("rev-parse", "HEAD^{tree}").trim();
+  // Fast worktree tamper fingerprint: HEAD^{tree} commits every clean tracked
+  // file; --no-optional-locks avoids taking .git/index.lock; porcelain -z lists
+  // every staged, unstaged, deleted, renamed or untracked path, and diff
+  // --cached --raw catches index-only changes even when the working tree matches.
+  const rawStatus = git("--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all");
+  const stagedDiff = git("--no-optional-locks", "diff", "--cached", "--raw", "-z");
+  const dirty: string[] = [];
+  const entries = rawStatus.split("\0");
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (!entry) continue;
+    const xy = entry.slice(0, 2);
+    const file = entry.slice(3);
+    if (file) dirty.push(file);
+    // Renames/copies emit an extra NUL-terminated original path right after.
+    if (xy.includes("R") || xy.includes("C")) {
+      const original = entries[++i];
+      if (original) dirty.push(original);
+    }
+  }
+  const uniqueDirty = [...new Set(dirty)].sort();
+  const dirtyInventory = uniqueDirty.map(name => {
     const filename = path.join(root, name);
-    if (!fs.existsSync(filename)) return [name, "missing"];
-    const stat = fs.lstatSync(filename);
-    return [name, stat.isSymbolicLink() ? "symlink" : "file", stat.mode & 0o777, digest(stat.isSymbolicLink() ? fs.readlinkSync(filename) : fs.readFileSync(filename))];
+    let stat: fs.Stats;
+    try { stat = fs.lstatSync(filename); } catch { return [name, "missing"]; }
+    if (stat.isSymbolicLink()) return [name, "symlink", stat.mode & 0o777, digest(fs.readlinkSync(filename))];
+    if (stat.isDirectory()) return [name, "dir", stat.mode & 0o777, ""];
+    return [name, "file", stat.mode & 0o777, digest(fs.readFileSync(filename))];
   });
-  return { git_head: git("rev-parse", "HEAD").trim(), git_tree: git("rev-parse", "HEAD^{tree}").trim(), worktree_inventory_sha256: digest(JSON.stringify(inventory)), files: names.length };
+  return {
+    git_head: gitHead,
+    git_tree: gitTree,
+    worktree_inventory_sha256: digest(JSON.stringify({ git_tree: gitTree, status: rawStatus, staged: stagedDiff, dirty: dirtyInventory })),
+    dirty_files: uniqueDirty.length,
+  };
 }
 
 function executableIdentity(command: string, options: { cwd: string; env?: NodeJS.ProcessEnv }) {
@@ -44,8 +73,34 @@ function executableIdentity(command: string, options: { cwd: string; env?: NodeJ
   throw new Error(`Executable not found: ${command}`);
 }
 
-const ordinaryHarnesses = ["cards", "host", "mtg_compiler", "mtg_contracts", "mtg_core", "mtg_env", "mtg_observe", "mtg_view", "mtg_server", "mtg_sim", "recovery", "rules"];
-const authorityExamples = ["engine::api::decision::model::Rules", "engine::player_session::PlayerSession"];
+export const RUST_MIN_STACK = "8388608";
+export const ordinaryHarnesses = ["cards", "host", "mtg_compiler", "mtg_contracts", "mtg_core", "mtg_env", "mtg_observe", "mtg_view", "mtg_server", "mtg_sim", "recovery", "rules"] as const;
+export const expectedTestBinaries = [...ordinaryHarnesses, "field_inventory", "mtg-sim", "printed_decoder"] as const;
+export const authorityExamples = ["engine::api::decision::model::Rules", "engine::player_session::PlayerSession"] as const;
+
+const cancelSignals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+const cancelHandlers = new Set<(signal: NodeJS.Signals) => void>();
+const signalDispatchers = new Map<NodeJS.Signals, () => void>();
+
+export function onCancelSignal(handler: (signal: NodeJS.Signals) => void): () => void {
+  if (cancelHandlers.size === 0) {
+    for (const signal of cancelSignals) {
+      const dispatch = () => {
+        for (const active of [...cancelHandlers]) active(signal);
+      };
+      signalDispatchers.set(signal, dispatch);
+      process.on(signal, dispatch);
+    }
+  }
+  cancelHandlers.add(handler);
+  return () => {
+    cancelHandlers.delete(handler);
+    if (cancelHandlers.size === 0) {
+      for (const [signal, dispatch] of signalDispatchers) process.off(signal, dispatch);
+      signalDispatchers.clear();
+    }
+  };
+}
 
 class CargoTestSelection {
   readonly passed = new Map<string, number>();
@@ -75,7 +130,7 @@ class CargoTestSelection {
 
   missing(label: string): string[] {
     if (label === "doc-tests") {
-      const missing = authorityExamples.filter(name => !this.examples.has(name));
+      const missing: string[] = authorityExamples.filter(name => !this.examples.has(name));
       if ((this.passed.get("mtg_core") ?? 0) < authorityExamples.length) missing.push("two passing core doctests");
       return missing;
     }
@@ -96,7 +151,6 @@ async function child(command: string, args: string[], options: { cwd: string; en
     processChild.stdout.pipe(process.stdout, { end: false });
     createInterface({ input: processChild.stdout }).on("line", line => selection.line(line));
   }
-  const handlers = new Map<NodeJS.Signals, () => void>();
   let cancelledSignal: NodeJS.Signals | undefined;
   let escalation: NodeJS.Timeout | undefined;
   const killGroup = (signal: NodeJS.Signals) => {
@@ -104,15 +158,12 @@ async function child(command: string, args: string[], options: { cwd: string; en
       try { process.kill(-processChild.pid, signal); } catch (error: any) { if (error.code !== "ESRCH") throw error; }
     }
   };
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-    const handler = () => {
-      cancelledSignal = signal;
-      killGroup(signal);
-      // Bound cancellation even when a command ignores graceful termination.
-      escalation ??= setTimeout(() => killGroup("SIGKILL"), 5000);
-    };
-    handlers.set(signal, handler); process.on(signal, handler);
-  }
+  const detachCancel = onCancelSignal(signal => {
+    cancelledSignal = signal;
+    killGroup(signal);
+    // Bound cancellation even when a command ignores graceful termination.
+    escalation ??= setTimeout(() => killGroup("SIGKILL"), 5000);
+  });
   try {
     return await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
       processChild.once("error", reject);
@@ -121,7 +172,7 @@ async function child(command: string, args: string[], options: { cwd: string; en
   } finally {
     clearTimeout(escalation);
     if (cancelledSignal) killGroup("SIGKILL");
-    for (const [signal, handler] of handlers) process.off(signal, handler);
+    detachCancel();
   }
 }
 
@@ -173,10 +224,11 @@ export const cachePreflight: CheckPhase = { label: "cache-preflight", command: "
 // Each worktree selects its own target (explicit CARGO_TARGET_DIR wins). Cargo
 // profiles own incrementality: dev/test/quick are incremental and release is
 // not, so CARGO_INCREMENTAL stays unset unless the caller chose a value.
+// RUST_MIN_STACK defaults to 8 MiB because [profile.dev] sets lto = "off".
 export function nativeEnvironment(root: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const selected = spawnSync("python3", ["-B", "scripts/engine-cache.py", "path"], { cwd: root, env: base, encoding: "utf8" });
   if (selected.status !== 0) throw new Error("Cannot select Cargo target; run engine:doctor.");
-  return { ...base, CARGO_TARGET_DIR: selected.stdout.trim() };
+  return { ...base, CARGO_TARGET_DIR: selected.stdout.trim(), RUST_MIN_STACK: base.RUST_MIN_STACK || RUST_MIN_STACK };
 }
 
 // The advisory lock of the selected target. Worktrees with distinct targets never
@@ -221,22 +273,24 @@ export const engineCheckPlans = {
     phases: [cachePreflight, ...liveGuards, parserTypecheck, archiveAgreement, format,
       { label: "clippy", command: "cargo", args: ["clippy", ...SHAPE, "--all-targets", "--", "-D", "warnings"] },
       productionCheck,
-      { label: "workspace-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads] },
-      { label: "doc-tests", command: "cargo", args: ["test", ...SHAPE, "--doc", "--", testThreads] },
+      { label: "workspace-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads], env: { RUST_MIN_STACK } },
+      { label: "doc-tests", command: "cargo", args: ["test", ...SHAPE, "--doc", "--", testThreads], env: { RUST_MIN_STACK } },
       ...harnessSelfTests],
     coverage: "Everything in check:engine plus the parser typecheck and archive agreement, Clippy with warnings denied, every workspace unit, doc and integration test, and all verifier harness self-tests.",
     omitted: "Opt-in host witnesses that need external services; whole-archive coverage; release builds; deck benches (engine:decks).",
   },
   // On demand only (Josh, 2026-12-02: no nightly run): the
-  // `#[ignore = "slow tier"]` simulator games, and every workspace test with
-  // the full recovery matrix. Other crates' ignored tests need external inputs.
+  // `#[ignore = "slow tier"]` simulator games, every workspace test with the
+  // full recovery matrix, and unconditional full `cargo test --doc`. Other
+  // crates' ignored tests need external inputs.
   slow: {
     needsCargo: true,
     phases: [cachePreflight, ...liveGuards,
-      { label: "slow-sim-tests", command: "cargo", args: ["test", "--locked", "-p", "mtg-sim", "--features", "testkit,mtg-core/testkit", "--lib", "--bins", "--", "--ignored", testThreads] },
-      { label: "full-recovery-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads], env: { MTG_RECOVERY: "full" } }],
-    coverage: "Live guards and cache admission, the slow-tier full-game simulator witnesses (the Krenko capacity mirror, paired arms, staged pod replay, live seat facts, Foundations stream delivery, search schedule equivalence), then every workspace unit and integration test with MTG_RECOVERY=full (every trace mode at both quanta at every recovery checkpoint).",
-    omitted: "Clippy, doc tests, parser checks and harness self-tests (run check:engine:gate); other crates' ignored qualification tests that need external inputs.",
+      { label: "slow-sim-tests", command: "cargo", args: ["test", "--locked", "-p", "mtg-sim", "--features", "testkit,mtg-core/testkit", "--lib", "--bins", "--", "--ignored", testThreads], env: { RUST_MIN_STACK } },
+      { label: "full-recovery-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads], env: { MTG_RECOVERY: "full", RUST_MIN_STACK } },
+      { label: "doc-tests", command: "cargo", args: ["test", ...SHAPE, "--doc", "--", testThreads], env: { RUST_MIN_STACK } }],
+    coverage: "Live guards and cache admission, the slow-tier full-game simulator witnesses (the Krenko capacity mirror, paired arms, staged pod replay, live seat facts, Foundations stream delivery, search schedule equivalence), every workspace unit and integration test with MTG_RECOVERY=full (every trace mode at both quanta at every recovery checkpoint), and full workspace doc tests.",
+    omitted: "Clippy, parser checks and harness self-tests (run check:engine:gate); other crates' ignored qualification tests that need external inputs.",
   },
   tooling: {
     needsCargo: false,

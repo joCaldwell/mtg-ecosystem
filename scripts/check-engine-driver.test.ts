@@ -5,7 +5,19 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { testThreads, engineCheckPlans, parseCheckArguments, runCheckPhases, measuredCommand, nativeEnvironment, nativeLock, sourceIdentity, withAdvisoryLock } from "./check-engine-driver.ts";
+import { testThreads, engineCheckPlans, expectedTestBinaries, parseCheckArguments, runCheckPhases, measuredCommand, nativeEnvironment, nativeLock, RUST_MIN_STACK, sourceIdentity, withAdvisoryLock } from "./check-engine-driver.ts";
+import {
+  CLOSED_INPUTS,
+  computePhaseStamp,
+  extractCompileFailBlock,
+  missingExpectedBinaries,
+  parsePassedCount,
+  probeToolVersions,
+  runFastGate,
+  scanRustDocCodeBlocks,
+  validateHarnessResults,
+  workspaceDocCodeInventory,
+} from "./check-engine-fast-gate.ts";
 
 test("one feature shape, a production-only dead-code check and no release build in any plan", () => {
   const { mode } = parseCheckArguments([]);
@@ -27,11 +39,24 @@ test("one feature shape, a production-only dead-code check and no release build 
   assert.deepEqual(cargo("slow"), [
     ["test", "--locked", "-p", "mtg-sim", "--features", "testkit,mtg-core/testkit", "--lib", "--bins", "--", "--ignored", testThreads],
     ["test", ...shape, "--tests", "--", testThreads],
+    ["test", ...shape, "--doc", "--", testThreads],
   ]);
-  // Only the slow tier's full-recovery run selects the full matrix.
+  // Only the slow tier's full-recovery run selects the full matrix, and every
+  // test phase pins RUST_MIN_STACK=8388608 for [profile.dev] lto = "off".
   for (const [mode, plan] of Object.entries(engineCheckPlans)) {
-    const full = plan.phases.filter((phase: { env?: Record<string, string> }) => phase.env).map(phase => [phase.label, (phase as { env?: Record<string, string> }).env]);
-    assert.deepEqual(full, mode === "slow" ? [["full-recovery-tests", { MTG_RECOVERY: "full" }]] : []);
+    const recovery = plan.phases
+      .filter((phase: { env?: Record<string, string> }) => phase.env?.MTG_RECOVERY)
+      .map(phase => [phase.label, (phase as { env?: Record<string, string> }).env?.MTG_RECOVERY]);
+    assert.deepEqual(recovery, mode === "slow" ? [["full-recovery-tests", "full"]] : []);
+    const stacks = plan.phases
+      .filter((phase: { env?: Record<string, string> }) => phase.env?.RUST_MIN_STACK)
+      .map(phase => [phase.label, (phase as { env?: Record<string, string> }).env?.RUST_MIN_STACK]);
+    const expectedStacks = mode === "gate"
+      ? [["workspace-tests", RUST_MIN_STACK], ["doc-tests", RUST_MIN_STACK]]
+      : mode === "slow"
+        ? [["slow-sim-tests", RUST_MIN_STACK], ["full-recovery-tests", RUST_MIN_STACK], ["doc-tests", RUST_MIN_STACK]]
+        : [];
+    assert.deepEqual(stacks, expectedStacks);
   }
   const gate = engineCheckPlans.gate.phases;
   assert.deepEqual(gate.find(phase => phase.label === "archive-parser")?.args, ["--test", "packages/oracle-parser/test/engine-archive-agreement.test.ts"]);
@@ -79,7 +104,7 @@ test("native plans admit the cache under their lock; gate and tooling retain eve
     "generated-step-visitor-guard", "generated-field-inventory-guard"];
   assert.deepEqual(labels("check"), ["cache-preflight", ...guards, "format", "rust-check", "production-check"]);
   assert.deepEqual(labels("gate"), ["cache-preflight", ...guards, "parser-typecheck", "archive-parser", "format", "clippy", "production-check", "workspace-tests", "doc-tests", ...suites.map(([label]) => label)]);
-  assert.deepEqual(labels("slow"), ["cache-preflight", ...guards, "slow-sim-tests", "full-recovery-tests"]);
+  assert.deepEqual(labels("slow"), ["cache-preflight", ...guards, "slow-sim-tests", "full-recovery-tests", "doc-tests"]);
   assert.deepEqual(labels("tooling"), [...suites.map(([label]) => label), ...guards]);
   const scripts = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
   assert.equal(scripts["check:engine"], "sh scripts/engine-env.sh node scripts/check-engine.ts");
@@ -110,7 +135,7 @@ function withCheckCli(work: (fixture: {
   try {
     fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
     fs.mkdirSync(bin);
-    for (const name of ["check-engine.ts", "check-engine-driver.ts", "check-engine-command.py"]) {
+    for (const name of ["check-engine.ts", "check-engine-driver.ts", "check-engine-fast-gate.ts", "check-engine-command.py"]) {
       fs.copyFileSync(fileURLToPath(new URL(name, import.meta.url)), path.join(root, "scripts", name));
     }
     fs.writeFileSync(path.join(root, "rust-toolchain.toml"), 'channel = "1.99.0"\n');
@@ -325,9 +350,12 @@ test("worktrees select isolated targets and locks; a shared target still seriali
     const base: NodeJS.ProcessEnv = { ...process.env, MTG_ENGINE_LOCK_DIR: path.join(directory, "locks") };
     delete base.CARGO_TARGET_DIR;
     delete base.CARGO_INCREMENTAL;
+    delete base.RUST_MIN_STACK;
     const [envA, envB] = [first, second].map(root => nativeEnvironment(root, base));
     assert.equal(envA.CARGO_TARGET_DIR, path.join(first, "target/engine"));
     assert.equal(envB.CARGO_TARGET_DIR, path.join(second, "target/engine"));
+    assert.equal(envA.RUST_MIN_STACK, RUST_MIN_STACK);
+    assert.equal(nativeEnvironment(first, { ...base, RUST_MIN_STACK: "16777216" }).RUST_MIN_STACK, "16777216");
     assert.equal("CARGO_INCREMENTAL" in envA, false, "profiles choose incrementality; release stays non-incremental");
     const [lockA, lockB] = [nativeLock(first, envA), nativeLock(second, envB)];
     assert.notEqual(lockA, lockB);
@@ -361,8 +389,20 @@ test("worktree identity detects unstaged and untracked source changes", () => {
     const unstaged = sourceIdentity(directory);
     assert.equal(original.git_head, unstaged.git_head);
     assert.notEqual(original.worktree_inventory_sha256, unstaged.worktree_inventory_sha256);
+    // Staging a modified file while changing the worktree again changes the index diff.
+    git("add", "source.rs");
+    const staged = sourceIdentity(directory);
+    assert.notEqual(unstaged.worktree_inventory_sha256, staged.worktree_inventory_sha256);
     fs.writeFileSync(path.join(directory, "new.rs"), "new\n");
-    assert.notEqual(unstaged.worktree_inventory_sha256, sourceIdentity(directory).worktree_inventory_sha256);
+    const untracked = sourceIdentity(directory);
+    assert.notEqual(staged.worktree_inventory_sha256, untracked.worktree_inventory_sha256);
+    // Dangling symlinks must hash their link target rather than collapsing to "missing".
+    fs.symlinkSync("missing-a", path.join(directory, "dangling"));
+    const linkA = sourceIdentity(directory);
+    fs.unlinkSync(path.join(directory, "dangling"));
+    fs.symlinkSync("missing-b", path.join(directory, "dangling"));
+    const linkB = sourceIdentity(directory);
+    assert.notEqual(linkA.worktree_inventory_sha256, linkB.worktree_inventory_sha256);
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
 
@@ -440,4 +480,245 @@ test("Cargo must execute each named harness and both authority doctests", async 
     const result = await measuredCommand(label, process.execPath, ["-e", emit, JSON.stringify(lines)], { cwd: process.cwd(), record() {} });
     assert.equal(result.code, expected);
   }
+});
+
+test("closed-input stamps cover exact non-Cargo inputs and return null on doubt", () => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const rustLabels = new Set(["cache-preflight", "clippy", "production-check", "workspace-tests", "doc-tests"]);
+  const liveAlways = new Set(["structure-guard", "format"]);
+  const expectedStampable = engineCheckPlans.gate.phases
+    .filter(p => !rustLabels.has(p.label) && !liveAlways.has(p.label))
+    .map(p => p.label)
+    .sort();
+  assert.deepEqual(Object.keys(CLOSED_INPUTS).sort(), expectedStampable);
+
+  const tools = probeToolVersions(root);
+  const structure = engineCheckPlans.gate.phases.find(p => p.label === "structure-guard")!;
+  const format = engineCheckPlans.gate.phases.find(p => p.label === "format")!;
+  const unknown = { label: "unlisted-future-check", command: "node", args: ["-v"] };
+  assert.equal(computePhaseStamp(root, structure, tools), null);
+  assert.equal(computePhaseStamp(root, format, tools), null);
+  assert.equal(computePhaseStamp(root, unknown, tools), null);
+
+  const docsPhase = engineCheckPlans.gate.phases.find(p => p.label === "documentation-guard")!;
+  assert.equal(computePhaseStamp(root, docsPhase, { ...tools, python3: null }), null);
+
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "mtg-engine-stamp-test-"));
+  const git = (...args: string[]) => assert.equal(spawnSync("git", args, { cwd: directory }).status, 0);
+  try {
+    fs.mkdirSync(path.join(directory, "scripts"), { recursive: true });
+    fs.mkdirSync(path.join(directory, "docs"), { recursive: true });
+    fs.writeFileSync(path.join(directory, "scripts/check-docs.py"), "# check\n");
+    fs.writeFileSync(path.join(directory, "docs/guide.md"), "[link](../linked.rs)\n");
+    fs.writeFileSync(path.join(directory, "linked.rs"), "fn a() {}\n");
+    git("init", "--quiet");
+    git("add", ".");
+    git("-c", "commit.gpgsign=false", "-c", "user.name=Focused test", "-c", "user.email=focused@example.invalid", "commit", "--quiet", "-m", "fixture");
+
+    const base = computePhaseStamp(directory, docsPhase, tools);
+    assert.ok(base);
+    // Editing a non-Markdown file's contents leaves documentation-guard stamp unchanged.
+    fs.writeFileSync(path.join(directory, "linked.rs"), "fn b() {}\n");
+    assert.equal(computePhaseStamp(directory, docsPhase, tools), base);
+    // Deleting a linked file invalidates documentation-guard via repo path set.
+    fs.unlinkSync(path.join(directory, "linked.rs"));
+    const afterDelete = computePhaseStamp(directory, docsPhase, tools);
+    assert.notEqual(afterDelete, base);
+    fs.writeFileSync(path.join(directory, "linked.rs"), "fn b() {}\n");
+    assert.equal(computePhaseStamp(directory, docsPhase, tools), base);
+    // Editing Markdown or changing tool version invalidates the stamp.
+    fs.writeFileSync(path.join(directory, "docs/guide.md"), "[link](../linked.rs)\nmore\n");
+    assert.notEqual(computePhaseStamp(directory, docsPhase, tools), base);
+    assert.notEqual(computePhaseStamp(directory, docsPhase, { ...tools, python3: "Python 3.99.0" }), computePhaseStamp(directory, docsPhase, tools));
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("parallel test runner enforces all 15 expected harnesses and >0 passed tests", () => {
+  const allBins = expectedTestBinaries.map(name => ({ name, kind: [name.startsWith("mtg_") ? "lib" : "test"] }));
+  assert.deepEqual(missingExpectedBinaries(allBins), []);
+  assert.deepEqual(missingExpectedBinaries(allBins.filter(b => b.name !== "recovery")), ["recovery"]);
+  assert.deepEqual(missingExpectedBinaries(allBins.filter(b => b.name !== "printed_decoder")), ["printed_decoder"]);
+
+  const okResults = allBins.map(b => ({ name: b.name, kind: b.kind, code: 0, signal: null, passed: 2, wallSeconds: 0.1 }));
+  assert.equal(validateHarnessResults(allBins, okResults).ok, true);
+  // Missing a built binary fails immediately.
+  assert.equal(validateHarnessResults(allBins.filter(b => b.name !== "cards"), okResults.filter(r => r.name !== "cards")).ok, false);
+  // Zero passed tests in any binary (including non-ordinary harnesses) fails.
+  const zeroField = okResults.map(r => (r.name === "field_inventory" ? { ...r, passed: 0 } : r));
+  assert.equal(validateHarnessResults(allBins, zeroField).ok, false);
+  // Nonzero exit reports the failing harness rather than a spurious missing error.
+  const failedCards = okResults.map(r => (r.name === "cards" ? { ...r, code: 101, passed: 0 } : r));
+  const failure = validateHarnessResults(allBins, failedCards);
+  assert.equal(failure.ok, false);
+  assert.equal(failure.failed, "test:cards");
+  // parsePassedCount takes the last summary line (enclosing libtest over subprocess output).
+  assert.equal(parsePassedCount("test result: ok. 1 passed; 0 failed;\ntest result: ok. 7 passed; 0 failed;\n"), 7);
+});
+
+test("doc-code-block inventory detects only the two authority blocks on clean workspace and catches additions", () => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const inv = workspaceDocCodeInventory(root, "rustc 1.99.0");
+  assert.equal(inv.unknown, false);
+  assert.deepEqual(inv.otherDocBlocks, []);
+  assert.equal(inv.blocks.length, 2);
+  assert.ok(inv.digest);
+  assert.match(extractCompileFailBlock(path.join(root, "packages/game-engine/crates/core/src/engine/player_session.rs")), /session\.snapshot\(\)/);
+  assert.match(extractCompileFailBlock(path.join(root, "packages/game-engine/crates/core/src/engine/api/decision/model.rs")), /trusted\(observed\)/);
+
+  // Scanner distinguishes ordinary prose/empty comments from fenced, indented, block-doc and #[doc] blocks.
+  assert.deepEqual(scanRustDocCodeBlocks("a.rs", "/// Plain prose.\n/**/ fn x() {}\n"), []);
+  assert.equal(scanRustDocCodeBlocks("a.rs", "/// ```rust\n/// assert_eq!(1, 1);\n/// ```\n").length, 1);
+  assert.equal(scanRustDocCodeBlocks("a.rs", "///\n///     let x = 1;\n").length, 1);
+  assert.equal(scanRustDocCodeBlocks("a.rs", "/** block doc */\n").length, 1);
+  assert.equal(scanRustDocCodeBlocks("a.rs", '#[doc = "hi"]\n').length, 1);
+});
+
+test("fast gate overlaps stages, hits stamps on rerun, checks direct doctests, and reruns full docs on doc-block edit", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "mtg-engine-fast-gate-"));
+  const root = path.join(directory, "repo");
+  const targetDir = path.join(directory, "target-engine");
+  const binDir = path.join(directory, "bin");
+  const testBinDir = path.join(directory, "test-bins");
+  const trace = path.join(directory, "trace.jsonl");
+  const python = spawnSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).stdout.trim();
+  const git = (...args: string[]) => assert.equal(spawnSync("git", args, { cwd: root }).status, 0);
+  try {
+    fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
+    fs.mkdirSync(path.join(root, "packages/game-engine/crates/core/src/engine/api/decision"), { recursive: true });
+    fs.mkdirSync(path.join(root, "packages/oracle-parser/src"), { recursive: true });
+    fs.mkdirSync(path.join(root, "packages/game-engine/crates/oracle-ast/src"), { recursive: true });
+    fs.mkdirSync(path.join(root, "packages/game-engine/tests/fixtures"), { recursive: true });
+    fs.mkdirSync(path.join(root, "packages/game-server/src"), { recursive: true });
+    fs.mkdirSync(path.join(root, "node_modules/typescript"), { recursive: true });
+    fs.mkdirSync(path.join(root, "node_modules/@types/node"), { recursive: true });
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.mkdirSync(testBinDir, { recursive: true });
+    fs.mkdirSync(path.join(targetDir, "debug/deps"), { recursive: true });
+
+    fs.writeFileSync(path.join(root, "Cargo.toml"), '[workspace]\nmembers = ["packages/game-engine/crates/core"]\n');
+    fs.writeFileSync(path.join(root, "packages/game-engine/crates/core/Cargo.toml"), '[package]\nname = "mtg-core"\n');
+    fs.writeFileSync(path.join(root, "rust-toolchain.toml"), 'channel = "1.99.0"\n');
+    fs.writeFileSync(path.join(root, ".node-version"), "26.11.1\n");
+    fs.writeFileSync(path.join(root, "package.json"), "{}\n");
+    fs.writeFileSync(path.join(root, "package-lock.json"), "{}\n");
+    fs.writeFileSync(path.join(root, "tsconfig.base.json"), "{}\n");
+    fs.writeFileSync(path.join(root, "inputs.lock.json"), "{}\n");
+    fs.writeFileSync(path.join(root, "packages/oracle-parser/package.json"), "{}\n");
+    fs.writeFileSync(path.join(root, "node_modules/typescript/package.json"), '{"version":"5.9.3"}\n');
+    fs.writeFileSync(path.join(root, "node_modules/@types/node/package.json"), '{"version":"26.6.6"}\n');
+    fs.writeFileSync(path.join(root, "packages/game-engine/crates/core/src/engine/player_session.rs"),
+      "/// ```compile_fail\n/// use mtg_core::PlayerSession;\n/// fn f(s: &PlayerSession<'_>) { s.snapshot(); }\n/// ```\npub struct PlayerSession;\n");
+    fs.writeFileSync(path.join(root, "packages/game-engine/crates/core/src/engine/api/decision/model.rs"),
+      "/// ```compile_fail\n/// use mtg_core::{Decision, Rules, Viewer};\n/// fn f(o: Decision<Viewer>) { let _: Decision<Rules> = o; }\n/// ```\npub enum Rules {}\n");
+    const coreRmeta = path.join(targetDir, "debug/deps/libmtg_core-abc123.rmeta");
+    fs.writeFileSync(coreRmeta, "fake-rmeta");
+
+    // Create 15 fake test binaries that verify RUST_MIN_STACK=8388608 and emit a passing summary.
+    for (const name of expectedTestBinaries) {
+      const exe = path.join(testBinDir, name);
+      fs.writeFileSync(exe, `#!${process.execPath}\nconst fs = require("node:fs");\nif (process.env.RUST_MIN_STACK !== "${RUST_MIN_STACK}") process.exit(88);\nfs.appendFileSync(${JSON.stringify(trace)}, JSON.stringify({kind:"test",name:${JSON.stringify(name)}}) + "\\n");\nconsole.log("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out");\n`, { mode: 0o755 });
+    }
+
+    const fakeBinScript = `#!${process.execPath}\n` + String.raw`
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const cmd = path.basename(process.argv[1]);
+const args = process.argv.slice(2);
+if (cmd === "python3" && args[0] && args[0].endsWith("check-engine-command.py")) {
+  const r = spawnSync(process.env.TEST_REAL_PYTHON, args, { stdio: "inherit" });
+  process.exit(r.status ?? 99);
+}
+if (args[0] === "--version") {
+  console.log(cmd === "rustc" ? "rustc 1.99.0 (fake)" : cmd + " 1.0.0");
+  process.exit(0);
+}
+fs.appendFileSync(process.env.TEST_TRACE, JSON.stringify({ cmd, args }) + "\n");
+if (cmd === "cargo" && args[0] === "test" && args.includes("--no-run")) {
+  const skip = process.env.TEST_OMIT_BIN;
+  const manifest = path.join(process.cwd(), "packages/game-engine/crates/core/Cargo.toml");
+  console.log(JSON.stringify({ reason: "compiler-artifact", target: { name: "mtg_core", kind: ["lib"] }, profile: { test: false }, filenames: [process.env.TEST_CORE_RMETA], manifest_path: manifest }));
+  for (const name of JSON.parse(process.env.TEST_ALL_BINS)) {
+    if (name === skip) continue;
+    console.log(JSON.stringify({ reason: "compiler-artifact", package_id: "path+file:///repo#" + name + "@0.1.0", target: { name, kind: [name.startsWith("mtg_") ? "lib" : "test"] }, profile: { test: true }, executable: path.join(process.env.TEST_BIN_DIR, name), manifest_path: manifest }));
+  }
+  process.exit(0);
+}
+if (cmd === "cargo" && args[0] === "test" && args.includes("--doc")) {
+  fs.writeSync(2, "Doc-tests mtg_core\n");
+  fs.writeSync(1, "test src/engine/api/decision/model.rs - engine::api::decision::model::Rules (line 4) - compile fail ... ok\n");
+  fs.writeSync(1, "test src/engine/player_session.rs - engine::player_session::PlayerSession (line 15) - compile fail ... ok\n");
+  fs.writeSync(1, "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n");
+  process.exit(0);
+}
+if (cmd === "rustc") {
+  const src = fs.readFileSync(0, "utf8");
+  if (src.includes("snapshot")) { process.stderr.write("error[E0599]: no method named snapshot\n"); process.exit(1); }
+  if (src.includes("Decision<Viewer>")) { process.stderr.write("error[E0308]: mismatched types\n"); process.exit(1); }
+  process.exit(0);
+}
+if (process.env.TEST_FAIL_ARG && args.includes(process.env.TEST_FAIL_ARG)) process.exit(9);
+process.exit(0);
+`;
+    for (const name of ["node", "python3", "cargo", "rustc", "flock"]) {
+      fs.writeFileSync(path.join(binDir, name), fakeBinScript, { mode: 0o755 });
+    }
+    git("init", "--quiet");
+    git("add", ".");
+    git("-c", "commit.gpgsign=false", "-c", "user.name=Focused test", "-c", "user.email=focused@example.invalid", "commit", "--quiet", "-m", "fixture");
+
+    const baseEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: `${binDir}${path.delimiter}${process.env.PATH}`,
+      CARGO_TARGET_DIR: targetDir,
+      TEST_TRACE: trace,
+      TEST_REAL_PYTHON: python,
+      TEST_CORE_RMETA: coreRmeta,
+      TEST_BIN_DIR: testBinDir,
+      TEST_ALL_BINS: JSON.stringify([...expectedTestBinaries]),
+    };
+
+    const runOnce = async (extraEnv: NodeJS.ProcessEnv = {}) => {
+      fs.writeFileSync(trace, "");
+      const records: any[] = [];
+      const res = await runFastGate({ cwd: root, env: { ...baseEnv, ...extraEnv }, record: r => records.push(r) });
+      const calls = fs.readFileSync(trace, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l));
+      return { res, records, calls };
+    };
+
+    // 1. Failing phase must NOT write its stamp.
+    const failRun = await runOnce({ TEST_FAIL_ARG: "scripts/check-docs.py" });
+    assert.equal(failRun.res.code, 9);
+    assert.equal(failRun.res.failed, "documentation-guard");
+    assert.equal(fs.existsSync(path.join(targetDir, "gate-stamps/documentation-guard.json")), false);
+
+    // 2. Cold run: runs everything including full cargo test --doc, writes stamps.
+    const cold = await runOnce();
+    assert.equal(cold.res.code, 0, JSON.stringify(cold.res));
+    assert.equal(cold.calls.filter(c => c.kind === "test").length, expectedTestBinaries.length);
+    assert.equal(cold.calls.filter(c => c.cmd === "cargo" && c.args.includes("--doc")).length, 1);
+    assert.equal(cold.calls.filter(c => c.cmd === "rustc").length, 2);
+
+    // 3. Warm rerun: all 18 stampable phases hit cache; structure-guard + format + direct rustc run; full --doc skips.
+    const warm = await runOnce();
+    assert.equal(warm.res.code, 0, JSON.stringify(warm.res));
+    assert.equal(warm.records.filter(r => r.cache_hit === true && r.stage === 0).length, Object.keys(CLOSED_INPUTS).length);
+    assert.equal(warm.calls.filter(c => c.cmd === "cargo" && c.args.includes("--doc")).length, 0);
+    assert.equal(warm.calls.filter(c => c.cmd === "rustc").length, 2);
+    assert.equal(warm.calls.filter(c => c.cmd === "cargo" && c.args[0] === "fmt").length, 1);
+    assert.equal(warm.calls.filter(c => c.cmd === "python3" && c.args.includes("scripts/engine-structure-check.py")).length, 1);
+
+    // 4. Editing a doc code block re-triggers full cargo test --doc.
+    fs.writeFileSync(path.join(root, "packages/game-engine/crates/core/src/engine/player_session.rs"),
+      "/// ```compile_fail\n/// use mtg_core::PlayerSession;\n/// fn g(s: &PlayerSession<'_>) { s.snapshot(); }\n/// ```\npub struct PlayerSession;\n");
+    const docEdit = await runOnce();
+    assert.equal(docEdit.res.code, 0, JSON.stringify(docEdit.res));
+    assert.equal(docEdit.calls.filter(c => c.cmd === "cargo" && c.args.includes("--doc")).length, 1);
+
+    // 5. Missing expected binary fails before launching tests.
+    const missingBin = await runOnce({ TEST_OMIT_BIN: "recovery" });
+    assert.equal(missingBin.res.code, 1);
+    assert.equal(missingBin.res.failed, "missing:recovery");
+    assert.equal(missingBin.calls.filter(c => c.kind === "test").length, 0);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });

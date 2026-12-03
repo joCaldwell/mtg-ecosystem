@@ -47,7 +47,7 @@ fn submit(w: &mut Worker, n: &mut u64, answer: Answer) -> Result<(), String> {
     settle(w)
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    mtg_core::install_build_identity(mtg_server::ENGINE_BUILD)?;
+    mtg_core::install_build_identity(*mtg_server::ENGINE_BUILD)?;
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.len() != 2 {
         return Err("usage: action_fixture NEW_SCRATCH NEW_PUBLIC_JSON".into());

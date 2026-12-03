@@ -295,8 +295,8 @@ public and query formats have separate identities;
 so an IR field addition needs a review of capability derivation. Catalog outputs
 and `Definition.source_labels` are regenerated, never hand-edited.
 
-The engine build identity (`mtg_contracts::engine_build_input`, computed in
-`build.rs` through `crates/build_identity.rs`) hashes production engine Rust
+The engine build identity (`mtg_contracts::engine_build_input`, computed once in
+the leaf `mtg-build-id` crate through `crates/build_identity.rs`) hashes production engine Rust
 sources and Cargo manifests, the root manifest and lock, toolchain and settings;
 test-only sources, fixtures, generated output and server source are excluded
 (the server has its own `SERVER_BUILD_ID`). `main` calls

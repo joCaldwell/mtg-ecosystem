@@ -1,5 +1,5 @@
-// Engine build identity, computed at the executable edge. Included with
-// `#[path]` by the mtg-sim and mtg-server build scripts, never compiled into
+// Engine build identity, computed once in the leaf `mtg-build-id` crate and
+// read at the executable edge (`mtg-sim`, `mtg-server`), never compiled into
 // mtg-core: core receives the value through `mtg_core::install_build_identity`
 // so compiler, simulator, host and test-only edits never rebuild it.
 //

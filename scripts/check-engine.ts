@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { digest, engineCheckPlans, nativeEnvironment, nativeLock, parseCheckArguments, pinnedRust, runCheckPhases, sourceIdentity, withAdvisoryLock } from "./check-engine-driver.ts";
+import { runFastGate } from "./check-engine-fast-gate.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { mode, planOnly, help } = parseCheckArguments(process.argv.slice(2));
@@ -33,9 +34,12 @@ console.error(`Engine timing evidence: ${report}`);
 try {
   const run = async (lockFd?: number) => {
     const source = sourceIdentity(root);
-    record({ kind: "freeze", mode, coverage: plan.coverage, omitted: plan.omitted, phases, source, driver_sha256: digest(fs.readFileSync(fileURLToPath(import.meta.url))), node: process.version, rust: version, cargo_incremental: env.CARGO_INCREMENTAL ?? "profile default", cargo_build_jobs: env.CARGO_BUILD_JOBS ?? (env.CARGO_MAKEFLAGS ? "shared jobserver" : "cargo default"), cargo_makeflags: env.CARGO_MAKEFLAGS ?? null, cargo_target_dir: env.CARGO_TARGET_DIR ?? path.join(root, "target"), cargo_lock: lock });
+    const useFastGate = mode === "gate" && env.MTG_ENGINE_GATE_LEGACY !== "1";
+    record({ kind: "freeze", mode, gate_runner: useFastGate ? "fast-overlapped" : "sequential", coverage: plan.coverage, omitted: plan.omitted, phases, source, driver_sha256: digest(fs.readFileSync(fileURLToPath(import.meta.url))), fast_gate_sha256: digest(fs.readFileSync(fileURLToPath(new URL("check-engine-fast-gate.ts", import.meta.url)))), node: process.version, rust: version, rust_min_stack: env.RUST_MIN_STACK ?? null, cargo_incremental: env.CARGO_INCREMENTAL ?? "profile default", cargo_build_jobs: env.CARGO_BUILD_JOBS ?? (env.CARGO_MAKEFLAGS ? "shared jobserver" : "cargo default"), cargo_makeflags: env.CARGO_MAKEFLAGS ?? null, cargo_target_dir: env.CARGO_TARGET_DIR ?? path.join(root, "target"), cargo_lock: lock });
     try {
-      const result = await runCheckPhases(phases, { ...options, lockFd });
+      const result = useFastGate
+        ? await runFastGate({ ...options, lockFd })
+        : await runCheckPhases(phases, { ...options, lockFd });
       record({ kind: "phases-complete", mode, ...result });
       process.exitCode = result.code;
     } finally {

@@ -41,8 +41,10 @@ arguments; inspect stderr too.
 [.node-version](../.node-version) and [rust-toolchain.toml](../rust-toolchain.toml)
 pin Node and Rust. `sh scripts/engine-env.sh COMMAND` selects the pinned bundle
 under `~/.local/share/mtg-ecosystem/engine-toolchains/` (override with an
-existing absolute `MTG_ENGINE_TOOLCHAIN_ROOT`), sets process-local paths and
-installs nothing. Native hosting requires Linux.
+existing absolute `MTG_ENGINE_TOOLCHAIN_ROOT`), pins `CARGO_TARGET_DIR` to the
+checkout's `target/engine` (unless explicitly overridden), defaults
+`RUST_MIN_STACK=8388608`, sets process-local paths and installs nothing. Native
+hosting requires Linux.
 
 ## Choose focused checks
 
@@ -98,13 +100,20 @@ sh scripts/engine-env.sh npm run check:engine:gate
 | Command | Executes |
 | --- | --- |
 | `npm run check:engine` | Live guards, formatting, workspace `cargo check` with `mtg-core/testkit`, production `mtg-server`/`mtg-sim` check |
-| `npm run check:engine:gate` | The above with Clippy `-D warnings`, the parser typecheck and archive agreement, every workspace unit, doc and integration test, and all harness self-tests |
-| `npm run check:engine:slow` | Live guards, the `#[ignore = "slow tier"]` simulator games, and every workspace test under `MTG_RECOVERY=full`; on demand, never per PR |
+| `npm run check:engine:gate` | Two-stage overlapped gate ([check-engine-fast-gate.ts](../scripts/check-engine-fast-gate.ts)): Stage 0 overlaps `cargo test --no-run` with live `structure-guard`/`format` and content-stamped parallel non-Cargo guards, parser checks and harness self-tests; Stage 1 overlaps parallel execution of all built test binaries (enforcing expected harnesses) with direct `rustc --emit=metadata` authority `compile_fail` doctest checks, Clippy `-D warnings`, production `mtg-server`/`mtg-sim` check and conditional full `cargo test --doc` |
+| `npm run check:engine:slow` | Live guards, the `#[ignore = "slow tier"]` simulator games, every workspace test under `MTG_RECOVERY=full` and unconditional full `cargo test --doc`; on demand, never per PR |
 | `npm run check:engine:tooling` | Harness self-tests and live guards; no Cargo |
 
 Prefix with `sh scripts/engine-env.sh`; `--plan` prints commands and omissions.
 Debug commands share one feature shape (`--workspace --features
-mtg-core/testkit`) and keep assertions and overflow checks. Whole-archive
+mtg-core/testkit`) under `[profile.dev]` (`debug = 0`, `lto = "off"`), keeping
+assertions, overflow checks and panic `file:line`, with `RUST_MIN_STACK=8388608`
+set by `engine-env.sh` and the driver. Content stamps live under
+`<CARGO_TARGET_DIR>/gate-stamps/` (written only after passing); set
+`MTG_ENGINE_GATE_NO_CACHE=1` to bypass stamps or `MTG_ENGINE_GATE_LEGACY=1` for
+the sequential path. Full `cargo test --doc` runs in the gate whenever doc
+comments containing code blocks exist outside the two `mtg-core` authority
+blocks or change, and always in `check:engine:slow`. Whole-archive
 `engine:decks coverage --all` is an optional diagnostic, never a required check.
 Python suites need explicit filenames.
 
