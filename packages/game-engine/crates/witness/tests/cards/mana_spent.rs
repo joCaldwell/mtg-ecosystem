@@ -1,6 +1,5 @@
-//! Frozen archive witnesses for mana-ability delayed triggers: "When that mana
-//! is spent to cast …" (CR 106.6, 603.7a, 603.7e) and "shares a creature type
-//! with your commander" (CR 205.3m, 702.73a, 903.3).
+//! Frozen archive witnesses for mana-spent conditions (CR 601.2h) and
+//! mana-ability delayed triggers (CR 106.6, 603.7a, 603.7e).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{ExecutionTier, LibraryPartitionDestination, definition_tiers};
 use mtg_core::testkit::*;
@@ -21,25 +20,29 @@ const UNIVERSAL_AUTOMATON: &str = r7!("d50b1d2e-1825-432a-ab73-068fdc356f50");
 const DRAGON_HATCHLING: &str = r7!("3f48f6a7-906d-4287-8440-06bfabc93b89");
 const TERROR: &str =
     include_str!("../../../../tests/fixtures/cards/b81f041d-98db-4408-9472-c483e4a502bc.json");
+const RIBBONS: &str = r7!("f074c0d0-8455-484d-ae75-820fdfbc4740");
+const SEED_SPARK: &str = r7!("fc2e441c-bc0b-439f-af71-daba3b033381");
+const DRYADS_CARESS: &str = r7!("7df07d16-e5cf-4c58-980a-632909aa1357");
 
 const P0: PlayerId = PlayerId(0);
 
 fn board() -> Board {
+    board_with(&[
+        PATH_OF_ANCESTRY,
+        LAPIS_ORB,
+        SCALED_NURTURER,
+        EZURI,
+        UNIVERSAL_AUTOMATON,
+        DRAGON_HATCHLING,
+        TERROR,
+        crate::token_controllers::ACT_OF_AGGRESSION,
+    ])
+}
+
+fn board_with(rows: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    for (manifest, raw) in [
-        (R7_MANIFEST, PATH_OF_ANCESTRY),
-        (R7_MANIFEST, LAPIS_ORB),
-        (R7_MANIFEST, SCALED_NURTURER),
-        (R7_MANIFEST, EZURI),
-        (R7_MANIFEST, UNIVERSAL_AUTOMATON),
-        (R7_MANIFEST, DRAGON_HATCHLING),
-        (mtg_witness::CURRENT_MANIFEST, TERROR),
-        (
-            mtg_witness::CURRENT_MANIFEST,
-            crate::token_controllers::ACT_OF_AGGRESSION,
-        ),
-    ] {
-        let result = mtg_witness::compile(manifest, raw);
+    for raw in rows {
+        let result = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("frozen mana-spent witness failed: {result:?}");
         };
@@ -154,6 +157,126 @@ fn settle(game: &mut Game) -> Vec<usize> {
         game.respond(request.player, request.id, answer).unwrap();
     }
     panic!("no empty-stack priority");
+}
+
+/// CR 601.2h, 608.2c: Ribbons always deals 4 and gains 4 life. Having an
+/// Island in play is insufficient unless blue mana paid for this spell.
+#[test]
+fn ribbons_of_night_draws_when_blue_mana_paid_for_it() {
+    for spent_blue in [false, true] {
+        let mut g = Game::new(
+            board_with(&[RIBBONS])
+                .seats(2)
+                .permanent_or_hand("Ribbons of Night", 0, 0, true)
+                .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
+                .permanent_or_hand("Swamp", 0, 0, false)
+                .permanent_or_hand("Swamp", 0, 0, false)
+                .permanent_or_hand("Swamp", 0, 0, false)
+                .permanent_or_hand("Swamp", 0, 0, false)
+                .permanent_or_hand("Swamp", 0, 0, false)
+                .permanent_or_hand("Island", 0, 0, false)
+                .libraries("Forest", 4)
+                .prepare(),
+        );
+        let target = Driver::object(&g, 1);
+        let mut expected_life = g.state.rules.players[0].life.clone();
+        expected_life.add(&4.into());
+        Driver::cast(&mut g, CardId(0));
+        Driver::pick_object(&mut g, target);
+        Driver::pay(&mut g, &[2, 3, 4, 5, if spent_blue { 7 } else { 6 }]);
+        assert_recoverable((&g).into());
+        assert!(settle(&mut g).is_empty());
+        assert_eq!(g.current(target).unwrap().marked_damage, 4.into());
+        assert_eq!(g.state.rules.players[0].life, expected_life);
+        let drawn = g
+            .state
+            .rules
+            .objects
+            .values()
+            .filter(|o| o.zone == Zone::Hand { owner: P0 })
+            .count();
+        assert_eq!(drawn, usize::from(spent_blue));
+    }
+}
+
+/// CR 601.2h, 608.2c: Seed Spark destroys the noncreature artifact in both
+/// cases. Its conditional token creation checks the committed green payment.
+#[test]
+fn seed_spark_creates_saprolings_when_green_mana_paid_for_it() {
+    let opponent = PlayerId(1);
+    for spent_green in [false, true] {
+        let mut g = Game::new(
+            board_with(&[SEED_SPARK])
+                .seats(2)
+                .permanent_or_hand("Seed Spark", 0, 0, true)
+                .permanent_or_hand("Sol Ring", 1, 1, false)
+                .permanent_or_hand("Plains", 0, 0, false)
+                .permanent_or_hand("Plains", 0, 0, false)
+                .permanent_or_hand("Plains", 0, 0, false)
+                .permanent_or_hand("Plains", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .libraries("Island", 4)
+                .prepare(),
+        );
+        Driver::cast(&mut g, CardId(0));
+        let ring = Driver::object(&g, 1);
+        Driver::pick_object(&mut g, ring);
+        Driver::pay(&mut g, &[2, 3, 4, if spent_green { 6 } else { 5 }]);
+        assert_recoverable((&g).into());
+        assert!(settle(&mut g).is_empty());
+        assert_eq!(
+            g.zone(Driver::object(&g, 1)),
+            Some(Zone::Graveyard { owner: opponent })
+        );
+        assert_eq!(g.state.rules.tokens.len(), 2 * usize::from(spent_green));
+        for card in g.state.rules.tokens.keys() {
+            let object = &g.state.rules.objects[card];
+            let facts = g.characteristics(object.id).unwrap();
+            assert_eq!(object.zone, Zone::Battlefield);
+            assert_eq!(object.controller, P0);
+            assert_eq!(facts.kind, mtg_contracts::CardKind::Creature);
+            assert_eq!(facts.subtypes, ["Saproling"]);
+            assert_eq!(facts.colors, [Color::G]);
+            assert_eq!(
+                (facts.power, facts.toughness),
+                (Some(1.into()), Some(1.into()))
+            );
+        }
+    }
+}
+
+/// CR 601.2h, 608.2c: Dryad's Caress counts creatures on both sides and
+/// untaps the Elf that paid for it only when the payment contained white.
+#[test]
+fn dryads_caress_untaps_creatures_when_white_mana_paid_for_it() {
+    for spent_white in [false, true] {
+        let mut g = Game::new(
+            board_with(&[DRYADS_CARESS])
+                .seats(2)
+                .permanent_or_hand("Dryad's Caress", 0, 0, true)
+                .permanent_or_hand("Llanowar Elves", 0, 0, false)
+                .permanent_or_hand("Sol Ring", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Plains", 0, 0, false)
+                .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                .libraries("Island", 4)
+                .prepare(),
+        );
+        let elf = Driver::object(&g, 1);
+        let ring = Driver::object(&g, 2);
+        let mut expected_life = g.state.rules.players[0].life.clone();
+        expected_life.add(&2.into());
+        Driver::cast(&mut g, CardId(0));
+        Driver::pay(&mut g, &[1, 2, 3, 4, if spent_white { 6 } else { 5 }]);
+        assert!(g.current(elf).unwrap().tapped);
+        assert_recoverable((&g).into());
+        assert!(settle(&mut g).is_empty());
+        assert_eq!(g.state.rules.players[0].life, expected_life);
+        assert_eq!(g.current(elf).unwrap().tapped, !spent_white);
+        assert!(g.current(ring).unwrap().tapped);
+    }
 }
 
 /// Path of Ancestry: "{T}: Add one mana of any color in your commander's

@@ -4077,6 +4077,31 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
     );
 }
 
+#[test]
+fn spent_mana_symbols_require_their_own_condition() {
+    let raw = card_fixture!("f074c0d0-8455-484d-ae75-820fdfbc4740");
+    let archive = accepted_manifest(CURRENT).unwrap();
+    lower(archive, raw).unwrap();
+    let wrong_color = changed(raw, |row| {
+        row["faces"][0]["result"]["abilities"][0]["effects"][1]["condition"]["mana"] =
+            json!("green");
+    });
+    let failure = lower(archive, &wrong_color).unwrap_err();
+    assert_eq!(failure.reason, "account:symbols:unread");
+
+    let mut stray = edited_card(archive, &edit_source(raw, |_| {})).unwrap();
+    let line = &mut stray.faces[0].1.lines[0];
+    let condition = "/effects/1/condition";
+    let start = line.node_starts[condition].unwrap();
+    assert_eq!(&line.text[start..start + 3], "{U}");
+    // Add an unread symbol to the action without shifting any recorded start.
+    line.text.insert_str(line.text.len() - 1, " {U}");
+    let Err(failure) = block_account::account(&stray) else {
+        panic!("a matching symbol in the action went unread");
+    };
+    assert_eq!(failure.reason, "account:symbols:unread");
+}
+
 /// The block account proves every printed symbol against the AST field its
 /// clause owns (CR 107.4, 107.5, 107.14, 614.6): mana costs with hybrid,
 /// Phyrexian and announced `{X}`, `{T}`, a mana ability's output and a

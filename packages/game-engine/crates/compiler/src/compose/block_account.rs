@@ -259,7 +259,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
             Ok(spans) => spans,
             Err(decline) => return Ok(Err(decline)),
         };
-        if let Err(decline) = printed_symbols(&fields, &line.text, &spans) {
+        if let Err(decline) = printed_symbols(&fields, &tree, line, &spans) {
             return Ok(Err(decline));
         }
         if let Err(reason) = super::printed::action_operands(typed, &line.text, &spans) {
@@ -3959,6 +3959,7 @@ fn spans(
 /// | Printed | AST reading |
 /// | --- | --- |
 /// | a mana symbol (`{2}`, `{G}`, `{C}`, `{S}`, `{X}`, hybrid `{W/B}`, `{2/U}`, Phyrexian `{U/P}`) | one entry of a `symbols` array, spelled as printed |
+/// | one plain mana symbol opening a spent-to-cast condition | that condition's color and minimum of one |
 /// | `{T}` | a `tap-self` cost |
 /// | `{E}` | one unit of a fixed `get-counters` energy count |
 /// | "two" … "ten" before a symbol | that many of it ("Add six {G}") |
@@ -3972,9 +3973,15 @@ fn spans(
 /// with no reading (`{Q}`, whose cost is outside the vocabulary, a `{P}`
 /// mode cost, `{TK}`, an X count of `{E}`) or a
 /// read symbol the clause does not print declines the block.
-fn printed_symbols(fields: &SpanFields<'_>, text: &str, spans: &BlockResolutionSpans) -> Proof<()> {
+fn printed_symbols(
+    fields: &SpanFields<'_>,
+    tree: &Tree<'_>,
+    line: &ingest::SourceLine,
+    spans: &BlockResolutionSpans,
+) -> Proof<()> {
     use ast::PrintedSymbol;
 
+    let text = &line.text;
     let owned: Vec<_> = spans
         .certificate
         .segments
@@ -3992,6 +3999,21 @@ fn printed_symbols(fields: &SpanFields<'_>, text: &str, spans: &BlockResolutionS
             ))
         })
         .collect::<Proof<_>>()?;
+    let pointers: Vec<&str> = owned
+        .iter()
+        .flat_map(|(_, _, f)| f.iter())
+        .map(String::as_str)
+        .collect();
+    let nested_fields = |field: &str| -> Vec<&str> {
+        pointers
+            .iter()
+            .copied()
+            .filter(|p| {
+                p.strip_prefix(field)
+                    .is_some_and(|part| part.starts_with('/'))
+            })
+            .collect()
+    };
     let mut groups: Vec<(&[String], BTreeMap<String, u64>)> = vec![];
     for (_, _, fields) in &owned {
         if !groups.iter().any(|(g, _)| *g == fields.as_slice()) {
@@ -4006,10 +4028,39 @@ fn printed_symbols(fields: &SpanFields<'_>, text: &str, spans: &BlockResolutionS
             && let Some(start) = opening.take().filter(|start| *start + 1 < index)
         {
             let at = start + 1;
-            let Some((_, _, owned_fields)) = owned.iter().find(|(a, b, _)| *a <= at && at < *b)
+            let Some((a, b, owned_fields)) = owned.iter().find(|(a, b, _)| *a <= at && at < *b)
             else {
                 return Err(no("symbols:outside-clause"));
             };
+            let mut conditions = line
+                .node_starts
+                .iter()
+                .filter(|(_, position)| **position == Some(start))
+                .flat_map(|(path, _)| {
+                    tree.nodes(path).filter_map(move |node| match node {
+                        ast::AbilityNode::Condition(
+                            condition @ ast::Condition::ManaSpentToCast(_),
+                        ) => Some((path, condition)),
+                        _ => None,
+                    })
+                });
+            if let Some((path, condition)) = conditions.next() {
+                // CR 107.4a,c, 601.2h: prove the comparison's own printed
+                // occurrence before counting the other symbols in this clause.
+                if conditions.next().is_some()
+                    || start < *a
+                    || index >= *b
+                    || text[index + 1..].trim_start().starts_with('{')
+                    || symbol_factor(&text[..start])? != 1
+                    || !owned_fields
+                        .iter()
+                        .any(|field| fields.owns_symbol(field, path, &nested_fields(field)))
+                    || !spent_mana_symbol(condition, &text[start..=index])
+                {
+                    return Err(no("symbols:unread"));
+                }
+                continue;
+            }
             let (_, printed) = groups
                 .iter_mut()
                 .find(|(g, _)| *g == owned_fields.as_slice())
@@ -4018,25 +4069,13 @@ fn printed_symbols(fields: &SpanFields<'_>, text: &str, spans: &BlockResolutionS
                 symbol_factor(&text[..start])?;
         }
     }
-    let pointers: Vec<&str> = owned
-        .iter()
-        .flat_map(|(_, _, f)| f.iter())
-        .map(String::as_str)
-        .collect();
     for (group, printed) in &groups {
         let mut read = BTreeMap::new();
         for field in group.iter() {
             if !fields.contains(field) {
                 return Err(no("symbols:field"));
             }
-            let nested: Vec<&str> = pointers
-                .iter()
-                .copied()
-                .filter(|p| {
-                    p.strip_prefix(field)
-                        .is_some_and(|part| part.starts_with('/'))
-                })
-                .collect();
+            let nested = nested_fields(field);
             for (path, symbol) in fields.symbols.iter() {
                 if !fields.owns_symbol(field, path, &nested) {
                     continue;
@@ -4072,6 +4111,26 @@ fn printed_symbols(fields: &SpanFields<'_>, text: &str, spans: &BlockResolutionS
         }
     }
     Ok(())
+}
+
+fn spent_mana_symbol(condition: &ast::Condition, symbol: &str) -> bool {
+    let Some(turn_facts::Check {
+        query:
+            kir::HistoryQuery {
+                aggregate:
+                    kir::HistoryAggregate::Sum {
+                        field: kir::HistoryField::ManaSpent { color },
+                    },
+                ..
+            },
+        cmp: kir::Cmp::AtLeast,
+        value,
+    }) = turn_facts::spell_cast(condition, kir::HistoryWindow::CommittedCast)
+    else {
+        return false;
+    };
+    value == Quantity::from(1)
+        && ingest::mana_cost(symbol).is_ok_and(|cost| cost.colored == [color])
 }
 
 /// An exact printed count word immediately before a symbol. For non-ASCII
