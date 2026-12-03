@@ -74,7 +74,7 @@ class ArchiveCut(unittest.TestCase):
             cut.replace_lock_entry(lock, 'absent.jsonl', 'one.jsonl', ENTRY, '2026-11-01')
 
     def test_register_refuses_a_locked_name_before_reading_anything(self):
-        locked = next(name for name in json.loads(cut.LOCK.read_bytes())['inputs'] if name.startswith('oracle-ast-r7'))
+        locked = cut.current_inputs()['archive']['file']
         args = argparse.Namespace(name=locked.removeprefix('oracle-ast-').removesuffix('.jsonl'), archive=None,
                                   fixture=['00000000-0000-0000-0000-000000000000'], sim=Path('sim'))
         with TemporaryDirectory() as tmp, patch.object(cut, 'BUILDS', Path(tmp)), \
