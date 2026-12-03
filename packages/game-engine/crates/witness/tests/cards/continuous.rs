@@ -55,6 +55,7 @@ const THRESHER_LIZARD: &str = record!("46a69558-fad1-4a04-9bb6-8f971bbbb038");
 
 mod affected_set;
 mod durations;
+mod keyword_grants;
 mod recipient;
 mod record;
 mod static_control;
