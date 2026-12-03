@@ -30,11 +30,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "2e27180fbcd6e63360e3f8ebcfdaf2c11fdc4958fdd5aa384b44f16af7558054",
+    "cc0e78e944116685d4e15984f1992de78e7662cacf842d41884cf79e0bfe502a",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "5835f1b356615325ef7c5d2b6a23ddc1896cb835a0d0371259f62d9ead14a84c",
+    "b7037898b69d112c7b584d7311b83198e4efa13cdc1dc40a9e5ed1598a138821",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2034,6 +2034,85 @@ fn registered_move_capture() -> Game {
     game
 }
 
+/// CR 400.7j, 603.7c: the capture and its committed instruction receipt.
+fn registered_exile_capture() -> Game {
+    use mtg_contracts::Instruction;
+    use mtg_contracts::kir::{
+        DelayedEvent, Destination, Domain, Node, PlayerExpr, Ref, SetExpr, Verb,
+    };
+
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let spell = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Unsummon")
+        .unwrap();
+    spell.source_labels = None;
+    let program = spell.spell.as_mut().unwrap();
+    let block = program.instructions[0].source_block();
+    program.instructions[0] = Instruction::move_target(0, Destination::Exile, block);
+    let mut delayed = SpellProgram::instructions(SpellTiming::Instant);
+    let object = Ref::BoundVar { id: 0 };
+    delayed.instructions.push(Instruction::Kernel {
+        source_block: block,
+        node: Node::ForEach {
+            var: 0,
+            over: Domain::Objects {
+                set: SetExpr::Captured {},
+            },
+            body: Box::new(Node::Do(Verb::Move {
+                what: SetExpr::One { object },
+                to: Destination::Battlefield {
+                    controller: PlayerExpr::OwnerOf { object },
+                    tapped: false,
+                },
+            })),
+        },
+    });
+    program.instructions.push(Instruction::Kernel {
+        source_block: block,
+        node: Node::Delayed {
+            event: DelayedEvent::NextEndStep,
+            capture_from: Some(0),
+            program: Box::new(delayed),
+        },
+    });
+    spell.capabilities = spell.requirements();
+    let mut game = Game::new(
+        Board::new(catalog, "snapshot-exile-capture")
+            .seats(2)
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Unsummon", 0, 0, true)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .libraries("Island", 4)
+            .prepare(),
+    );
+    Driver::cast(&mut game, CardId(0));
+    let target = Driver::object(&game, 1);
+    Driver::pick_object(&mut game, target);
+    Driver::pay(&mut game, &[2]);
+    for _ in 0..game.live_players().len() {
+        Driver::pass(&mut game);
+    }
+    Driver::request(&mut game, u64::MAX);
+    let exiled = Driver::object(&game, 1);
+    assert_eq!(game.zone(exiled), Some(Zone::Exile));
+    let wire: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    let rows = wire["state"]["resolution_triggers"].as_object().unwrap();
+    assert_eq!(rows.len(), 1);
+    let capture = &rows.values().next().unwrap()["capture"]["exiled"];
+    assert_eq!(capture, &serde_json::to_value([exiled]).unwrap());
+    assert!(
+        wire["state"]["history"]["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|record| record["fact"].get("exiling_instruction").is_some())
+    );
+    game
+}
+
 fn restricted_mana_pool() -> Game {
     use mtg_contracts::kir::{Atom, Pred};
     let restriction = ManaUnitRule::new(
@@ -2187,6 +2266,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             suspended_turn_draw(),
             registered_permanent_completion(),
             registered_move_capture(),
+            registered_exile_capture(),
             restricted_mana_pool(),
             suspended_copy_targets(),
             suspended_repeated_mana(),

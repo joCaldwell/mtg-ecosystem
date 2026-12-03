@@ -3318,6 +3318,54 @@ fn delayed_registration_and_tokens_share_the_typed_effect_path() {
     }
 }
 
+/// CR 400.7j, 603.7c: the return needs the preceding exile and the exact
+/// member's owner, including in a hand-built program.
+#[test]
+fn delayed_owner_return_requires_the_exile_and_its_bound_member() {
+    const FLICKERWISP: &str =
+        include_str!("../../../../tests/fixtures/cards/b23a3d30-6b8e-4aad-890f-db0c3af43ace.json");
+    let CompileResult::Lowered { definition } = compile(CURRENT, FLICKERWISP) else {
+        panic!("expected the exact Flickerwisp to lower");
+    };
+    kir::definition_tiers(&definition).unwrap();
+    let mut wrong_producer = definition.clone();
+    let actions = &mut wrong_producer.triggered[0].program.instructions;
+    actions[0] =
+        Instruction::move_target(0, kir::Destination::OwnerHand, actions[0].source_block());
+    let error = kir::definition_tiers(&wrong_producer).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("delayed_capture_requires_preceding_move"),
+        "{error}"
+    );
+
+    let mut wrong_owner = definition;
+    let Instruction::Kernel {
+        node: kir::Node::Delayed { program, .. },
+        ..
+    } = &mut wrong_owner.triggered[0].program.instructions[1]
+    else {
+        panic!("missing delayed owner return");
+    };
+    let Instruction::Kernel {
+        node: kir::Node::ForEach { body, .. },
+        ..
+    } = &mut program.instructions[0]
+    else {
+        panic!("missing captured member iteration");
+    };
+    let kir::Node::Do(kir::Verb::Move {
+        to: kir::Destination::Battlefield { controller, .. },
+        ..
+    }) = body.as_mut()
+    else {
+        panic!("missing bound move");
+    };
+    *controller = kir::PlayerExpr::you(Context::Triggered);
+    assert!(kir::definition_tiers(&wrong_owner).is_err());
+}
+
 /// S3-D D4: "Exile it at the beginning of the next end step" after a
 /// creation names the created set through the account's step result (CR
 /// 111.1, 603.7c, 608.2c). Rakdos Guildmage (activated) and Daring Piracy

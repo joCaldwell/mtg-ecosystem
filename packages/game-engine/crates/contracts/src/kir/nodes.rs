@@ -436,6 +436,28 @@ pub enum ReflexiveWhen {
 }
 
 impl Node {
+    /// CR 110.2a, 400.7j, 603.7c: the body moves each captured object
+    /// under its own owner's control. The producer proves cardinality and zone.
+    pub(crate) fn returns_captured_members(&self) -> bool {
+        let Self::ForEach {
+            var,
+            over: Domain::Objects {
+                set: SetExpr::Captured {},
+            },
+            body,
+        } = self
+        else {
+            return false;
+        };
+        matches!(body.as_ref(), Self::Do(Verb::Move {
+            what: SetExpr::One { object: Ref::BoundVar { id: subject } },
+            to: crate::kir::Destination::Battlefield {
+                controller: PlayerExpr::OwnerOf { object: Ref::BoundVar { id: owner_of } },
+                ..
+            },
+        }) if subject == var && owner_of == var)
+    }
+
     /// The final action may create one independent resolution trigger.
     pub fn resolution_followup(&self) -> Option<(&Self, &SpellProgram)> {
         match self {

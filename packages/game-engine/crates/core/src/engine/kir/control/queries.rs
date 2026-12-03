@@ -376,6 +376,7 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
     let frame = txn.kernel_root()?;
     let entry = txn.entry(frame.stack_id)?;
     Ok(match set {
+        SetExpr::Captured {} => txn.resolution_capture_members(frame)?,
         SetExpr::Matching { zone, filter } => txn.bound_set(task, zone, filter)?,
         SetExpr::Revealed {
             var,
