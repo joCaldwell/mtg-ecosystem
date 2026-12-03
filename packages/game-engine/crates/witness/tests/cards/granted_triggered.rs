@@ -8,7 +8,7 @@
 //! does not trigger (CR 603.10, 613.1f). Pinned CR 113.2c, 113.7a, 113.10a,
 //! 603.2, 603.3a, 603.6a, 603.10a, 613.1f, 701.21a, 702.3b:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{Change, StaticEffect};
+use mtg_contracts::kir::{Change, StaticEffect, Tiers, definition_tiers};
 use mtg_core::testkit::*;
 use mtg_core::{ActivatedAbilityIdentity, GrantedAbilityId};
 
@@ -224,6 +224,29 @@ fn hand(g: &Game, seat: u8) -> usize {
 
 fn zone(g: &Game, card: u32) -> Zone {
     g.state.rules.objects[&CardId(card)].zone
+}
+
+/// The whole-archive tier audit checks each granted trigger's program as
+/// its holder's trigger, so each consumer executes.
+#[test]
+fn granted_triggers_earn_the_executes_tier() {
+    for raw in [
+        INFERNAL_SCARRING,
+        DORMANT_SLIVER,
+        KATAKI,
+        RETALIATION,
+        DIAMOND_PICK_AXE,
+        CURIOUS_INQUIRY,
+        OPALINE_SLIVER,
+    ] {
+        let definition = lowered(raw);
+        assert_eq!(
+            definition_tiers(&definition).unwrap(),
+            Tiers::EXECUTES,
+            "{}",
+            definition.name
+        );
+    }
 }
 
 /// CR 603.10a, 113.7a: Infernal Scarring's grant applied as its creature
