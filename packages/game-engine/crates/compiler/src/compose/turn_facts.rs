@@ -192,6 +192,85 @@ pub(super) fn lower(condition: &ast::Condition) -> Option<Check> {
     }
 }
 
+/// CR 601.2i, 602.2b, 608.2c: the resolving condition reads committed
+/// casts and activations from a graveyard this turn. The block account
+/// proves whose actions the printed player names.
+pub(super) fn resolving(
+    condition: &ast::Condition,
+    controller: impl Fn() -> Result<bool, Failure>,
+) -> Result<Option<Check>, Failure> {
+    use ast::{Condition as C, ObjectFilterCls as Class, PlayerRef};
+    let reject = || unsupported("compose.control", "graveyard_history_shape");
+    let (event, comparison) = match condition {
+        C::CastCount(clause)
+            if matches!(
+                clause.who.as_ref(),
+                ast::AmountPlayerActionCountWho::PlayerRef(player)
+                    if matches!(player.as_ref(), PlayerRef::You(_))
+            ) && clause.during == ast::ConditionCastCountDuring::ThisTurn
+                && controller()? =>
+        {
+            if clause.what.cls != Some(Class::Spell)
+                || present_fields(&clause.what) != ["cls"]
+                || !any_graveyard(clause.from.as_deref())
+            {
+                return Err(reject());
+            }
+            let filter = HistoryCast {
+                from: Some(HistoryZone::Graveyard),
+                ..HistoryCast::default()
+            };
+            (HistoryEvent::Cast { filter }, &clause.comparison)
+        }
+        C::PlayerActionHistory(clause)
+            if matches!(clause.who.as_ref(), PlayerRef::You(_))
+                && clause.during == ast::ConditionLifeChangeDuring::ThisTurn
+                && controller()? =>
+        {
+            let ast::PlayerHistoryAction::Activate(action) = clause.action.as_ref() else {
+                return Err(reject());
+            };
+            let Some(ast::ObjectRef::Filter(source)) = action.what.ability_source.as_deref() else {
+                return Err(reject());
+            };
+            if action.what.cls != Some(Class::Ability)
+                || present_fields(&action.what) != ["cls", "ability_source"]
+                || source.filter.cls != Some(Class::Card)
+                || present_fields(&source.filter) != ["cls", "zone"]
+                || !any_graveyard(source.filter.zone.as_deref())
+                || !matches!(source.count.as_ref(), ast::Amount::Fixed(one) if one.value == 1)
+                || source.up_to.is_some()
+                || source.group_constraints.is_some()
+                || source.random.is_some()
+            {
+                return Err(reject());
+            }
+            (
+                HistoryEvent::Activate {
+                    from: HistoryZone::Graveyard,
+                },
+                &clause.comparison,
+            )
+        }
+        _ => return Ok(None),
+    };
+    let (cmp, value) = super::control::compare_fixed(comparison)?;
+    Ok(Some(Check {
+        query: HistoryQuery::count(HistoryWindow::Turn, event, HistoryPlayer::Controller),
+        cmp,
+        value,
+    }))
+}
+
+fn any_graveyard(zone: Option<&ast::ZoneRef>) -> bool {
+    matches!(zone, Some(ast::ZoneRef {
+        zone: ast::Zone::Graveyard,
+        owner: Some(owner),
+        position: None,
+        depth: None,
+    }) if matches!(owner.as_ref(), ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any))
+}
+
 // Restrict large object filters to the fields the ledger can distinguish.
 #[derive(Default, PartialEq, Eq)]
 struct Filter {

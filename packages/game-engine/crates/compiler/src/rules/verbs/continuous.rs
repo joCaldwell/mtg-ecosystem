@@ -64,8 +64,7 @@ fn as_long_as(context: Context, condition: &ast::Condition) -> Option<kir::Cond>
         amount: &|_| Err(reject()),
         reject: &|_| reject(),
         object: None,
-        committed: crate::compose::condition::Committed::Unnamed,
-        turn_history: false,
+        at: crate::compose::condition::ReadAt::Duration,
         leaf: None,
         vars: &crate::compose::vars::VarIds::default(),
     };
