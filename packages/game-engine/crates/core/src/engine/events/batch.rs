@@ -1305,6 +1305,9 @@ fn apply_leaf(
                 .activated
                 .get(index as usize)
                 .is_some_and(hand_discard_activation),
+            // Grants reach only battlefield permanents, so a granted
+            // ability never discards its source from hand.
+            ActivatedAbilityIdentity::Granted { .. } => false,
         };
     }
     let quantities = std::mem::take(&mut txn.quantity_log);

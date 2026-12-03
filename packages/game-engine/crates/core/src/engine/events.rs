@@ -11,7 +11,7 @@ pub enum BatchCause {
         player: PlayerId,
         source: ObjectId,
         decision_id: u64,
-        ability: ActivatedAbilityIdentity,
+        ability: ability_layers::ActivatedKey,
     },
     CommanderReturn,
     LinkedReturn,

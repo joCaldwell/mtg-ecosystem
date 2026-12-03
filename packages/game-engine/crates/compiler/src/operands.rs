@@ -1343,7 +1343,9 @@ pub(crate) fn lower_static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fa
     if matches!(
         plain.other_than.as_deref(),
         Some(ast::ObjectFilterOtherThan::ObjectRef(object))
-            if matches!(**object, ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_))
+            if matches!(**object, ast::ObjectRef::This(_))
+                || (matches!(**object, ast::ObjectRef::SelfObject(_))
+                    && !crate::references::in_quoted())
     ) {
         plain.other_than = None;
         other = Some(true);

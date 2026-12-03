@@ -77,7 +77,7 @@ pub struct VisibleAbility<H = StackHandle, O = ObjectHandle> {
     pub handle: H,
     pub source: VisibleTarget<O>,
     pub oracle_id: String,
-    pub ability: ActivatedAbilityIdentity,
+    pub ability: ActivatedAbilityIdentity<O>,
 }
 impl<H, O> VisibleAbility<H, O> {
     pub fn map_handles<T, P: for<'a> From<&'a O>>(
@@ -88,7 +88,7 @@ impl<H, O> VisibleAbility<H, O> {
             handle: convert(self.handle),
             source: self.source.convert(),
             oracle_id: self.oracle_id,
-            ability: self.ability,
+            ability: self.ability.map_handles(|object| P::from(&object)),
         }
     }
 }
@@ -781,21 +781,56 @@ impl<O> ManaAbilityIdentity<O> {
 }
 
 /// CR 602.1, 602.2: the activated ability an action activates or a stack
-/// item came from: an index into its source's printed activated abilities.
+/// item came from: an index into its source's printed activated abilities,
+/// or an activated ability a battlefield static grants it, named by its
+/// grant (`VisibleObject::granted_abilities`, CR 113.10a).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(tag = "ability", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(bound(deserialize = "O: Deserialize<'de>"))]
 #[schemars(rename = "ActivatedAbilityIdentity")]
-pub enum ActivatedAbilityIdentity {
+pub enum ActivatedAbilityIdentity<O = ObjectHandle> {
     Printed { index: u32 },
+    Granted { grant: GrantedAbilityId<O> },
 }
-impl ActivatedAbilityIdentity {
+impl<O> ActivatedAbilityIdentity<O> {
     /// The printed index this identity names.
-    pub fn printed_index(self) -> Option<u32> {
+    pub fn printed_index(&self) -> Option<u32> {
         match self {
-            Self::Printed { index } => Some(index),
+            Self::Printed { index } => Some(*index),
+            Self::Granted { .. } => None,
         }
+    }
+    /// The grant this identity names.
+    pub fn granted(&self) -> Option<&GrantedAbilityId<O>> {
+        match self {
+            Self::Printed { .. } => None,
+            Self::Granted { grant } => Some(grant),
+        }
+    }
+    pub fn map_handles<T>(self, convert: impl FnOnce(O) -> T) -> ActivatedAbilityIdentity<T> {
+        match self {
+            Self::Printed { index } => ActivatedAbilityIdentity::Printed { index },
+            Self::Granted { grant } => ActivatedAbilityIdentity::Granted {
+                grant: grant.map_handles(convert),
+            },
+        }
+    }
+    pub fn try_map_handles<T, E>(
+        self,
+        convert: impl FnOnce(O) -> Result<T, E>,
+    ) -> Result<ActivatedAbilityIdentity<T>, E> {
+        Ok(match self {
+            Self::Printed { index } => ActivatedAbilityIdentity::Printed { index },
+            Self::Granted { grant } => ActivatedAbilityIdentity::Granted {
+                grant: GrantedAbilityId {
+                    grantor: convert(grant.grantor)?,
+                    static_ability: grant.static_ability,
+                    change: grant.change,
+                },
+            },
+        })
     }
 }
 

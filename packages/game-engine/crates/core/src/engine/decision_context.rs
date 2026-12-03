@@ -41,8 +41,12 @@ impl RulesTxn {
 
     /// The granting static's printed line, named by its source.
     #[inline]
-    fn granted_mana_line(&self, grant: ability_layers::GrantKey) -> Option<String> {
-        granted_mana_line(self, grant)
+    fn granted_line(
+        &self,
+        grant: ability_layers::GrantKey,
+        face: Option<CardFace>,
+    ) -> Option<String> {
+        granted_line(self, grant, face)
     }
 
     #[inline]
@@ -149,7 +153,7 @@ fn described_face_source(
             .filter(|text| !text.is_empty());
         let lines = granted
             .iter()
-            .map(|(grant, _)| txn.granted_mana_line(*grant))
+            .map(|(grant, _)| txn.granted_line(*grant, None))
             .collect::<Option<Vec<_>>>()?;
         return Some(DecisionSource {
             kind,
@@ -205,8 +209,17 @@ fn described_face_source(
         text,
     })
 }
-fn granted_mana_line(txn: &RulesTxn, grant: ability_layers::GrantKey) -> Option<String> {
-    let definition = txn.copiable_definition(grant.grantor).ok()?;
+/// `face` is the grantor's face an ability on the stack recorded; a
+/// live grant reads the grantor's current characteristics.
+fn granted_line(
+    txn: &RulesTxn,
+    grant: ability_layers::GrantKey,
+    face: Option<CardFace>,
+) -> Option<String> {
+    let definition = match face {
+        Some(face) => txn.face_definition(grant.grantor.card, face).ok()?,
+        None => txn.copiable_definition(grant.grantor).ok()?,
+    };
     let labels = definition.source_labels.as_ref()?;
     let index = grant.static_ability as usize;
     let line = labels.blocks.get(*labels.statics.get(index)? as usize)?;
@@ -219,6 +232,21 @@ fn stack_description(
 ) -> Option<DecisionSource> {
     let (kind, ability) = match entry.kind {
         StackKind::Spell => (DecisionSourceKind::Spell, None),
+        // CR 113.7a: a granted ability is described by its granting line.
+        StackKind::Activated {
+            ability: ActivatedAbilityIdentity::Granted { grant },
+            ref grantor,
+            ..
+        } => {
+            let face = grantor.as_deref()?.face;
+            return Some(DecisionSource {
+                kind: DecisionSourceKind::Activated,
+                oracle_id: txn.visible_ability_oracle_id(grant.grantor).ok()?.into(),
+                object: txn.handle_for(viewer, grant.grantor).ok(),
+                ability: None,
+                text: txn.granted_line(grant, Some(face))?,
+            });
+        }
         StackKind::Activated { ability, .. } => {
             (DecisionSourceKind::Activated, ability.printed_index())
         }
@@ -303,6 +331,33 @@ fn candidate_label(
                     || format!("{verb} back face"),
                     |d| format!("{verb} {}", d.name),
                 )
+            }
+            Action::ActivateAbility {
+                ability: ActivatedAbilityIdentity::Granted { grant },
+                ..
+            } => {
+                let key = txn
+                    .resolve_handle(viewer, &grant.grantor)
+                    .ok()
+                    .map(|grantor| ability_layers::GrantKey {
+                        grantor,
+                        static_ability: grant.static_ability,
+                        change: grant.change,
+                    });
+                source = key.and_then(|key| {
+                    Some(DecisionSource {
+                        kind: DecisionSourceKind::Activated,
+                        oracle_id: txn.visible_ability_oracle_id(key.grantor).ok()?.into(),
+                        object: Some(grant.grantor.clone()),
+                        ability: None,
+                        text: txn.granted_line(key, None)?,
+                    })
+                });
+                key.and_then(|key| txn.copiable_definition(key.grantor).ok())
+                    .map_or_else(
+                        || "Activate granted ability".into(),
+                        |d| format!("Activate ability granted by {}", d.name),
+                    )
             }
             Action::ActivateAbility { object, ability } => {
                 source = describe(
@@ -407,7 +462,7 @@ fn candidate_label(
                         oracle_id: txn.visible_ability_oracle_id(key.grantor).ok()?.into(),
                         object: Some(grant.grantor.clone()),
                         ability: None,
-                        text: txn.granted_mana_line(key)?,
+                        text: txn.granted_line(key, None)?,
                     })
                 });
                 key.and_then(|key| txn.copiable_definition(key.grantor).ok())

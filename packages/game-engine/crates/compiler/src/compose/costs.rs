@@ -60,12 +60,29 @@ fn unread(cost: &ast::Cost) -> Failure {
     unsupported("compose.cost", format!("cost:{}", variant(cost)))
 }
 
+/// CR 602.1a: the printed text an activated ability's cost terms are checked
+/// against, and the recorded P6 spans of its chosen terms by cost index.
+#[derive(Clone, Copy)]
+pub(super) struct PrintedCosts<'a> {
+    pub(super) text: &'a str,
+    pub(super) recorded_costs: &'a BTreeMap<usize, std::ops::Range<usize>>,
+}
+
+impl<'a> From<&'a SourceLine> for PrintedCosts<'a> {
+    fn from(line: &'a SourceLine) -> Self {
+        Self {
+            text: &line.text,
+            recorded_costs: &line.recorded_costs,
+        }
+    }
+}
+
 /// CR 602.1a: an activated ability is printed "[cost]: [effect]", its cost a
 /// comma-separated list. Each AST term must be the printed term at the same
 /// position: `{T}` for tapping, the same mana symbols for mana, and a
 /// "Sacrifice" phrase for a sacrifice. Chosen terms must instead occupy
 /// their full recorded P6 span in the pinned source.
-pub(super) fn printed(costs: &[ast::Cost], line: &SourceLine) -> Result<(), Failure> {
+pub(super) fn printed(costs: &[ast::Cost], line: PrintedCosts<'_>) -> Result<(), Failure> {
     let mismatch = || unsupported("compose.cost", "printed cost differs from the AST");
     let (text, _) = line.text.split_once(": ").ok_or_else(mismatch)?;
     let end = text.len();

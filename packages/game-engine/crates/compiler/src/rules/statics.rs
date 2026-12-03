@@ -13,6 +13,7 @@ fn gap(code: &str) -> Failure {
 /// The printed ability a quoted grant adds to each recipient (CR 113.10a).
 pub(crate) enum QuotedAbility {
     Mana(ManaAbility),
+    Activated(mtg_contracts::ActivatedAbility),
 }
 
 /// The block-level lowerers a static's leaves need. The shared static
@@ -767,7 +768,7 @@ fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure> {
         R::This(x) if crate::references::names_source(what) && (x.noun == "spell") == spell => {
             Ok(Scope::Source)
         }
-        R::SelfObject(_) => Ok(Scope::Source),
+        R::SelfObject(_) if !crate::references::in_quoted() => Ok(Scope::Source),
         R::Each(x) => matching(&x.filter, spell),
         R::All(x) => matching(&x.filter, spell),
         R::Variant29(x) if !spell => {
@@ -1875,21 +1876,26 @@ fn modify(
                 plain!(m);
                 // CR 113.10, 613.1f: one layer-6 effect may add keywords and
                 // quoted abilities; each kind is its own change.
-                let (mut keywords, mut mana) = (Vec::new(), Vec::new());
+                let (mut keywords, mut quoted) = (Vec::new(), Vec::new());
                 for grant in &m.abilities {
                     match grant {
-                        ast::GainedAbility::Quoted(quoted) => {
-                            match (site.quoted)(&quoted.ability)? {
-                                QuotedAbility::Mana(ability) => mana.push(ability),
-                            }
+                        ast::GainedAbility::Quoted(ability) => {
+                            quoted.push(match (site.quoted)(&ability.ability)? {
+                                QuotedAbility::Mana(ability) => GrantedAbility::Mana(ability),
+                                QuotedAbility::Activated(ability) => {
+                                    GrantedAbility::Activated(ability)
+                                }
+                            });
                         }
                         other => keywords.push(keyword(other)?),
                     }
                 }
                 // One change per quoted ability: each is a grant of its own.
-                changes.extend(mana.into_iter().map(|ability| Change::GrantAbility {
-                    ability: GrantedAbility::Mana(ability),
-                }));
+                changes.extend(
+                    quoted
+                        .into_iter()
+                        .map(|ability| Change::GrantAbility { ability }),
+                );
                 if keywords.is_empty() {
                     continue;
                 }
@@ -2202,7 +2208,7 @@ fn damage_source_scope(what: &ast::ObjectRef) -> Result<Scope, Failure> {
         R::This(x) if x.noun != "spell" && crate::references::names_source(what) => {
             Ok(Scope::Source)
         }
-        R::SelfObject(_) => Ok(Scope::Source),
+        R::SelfObject(_) if !crate::references::in_quoted() => Ok(Scope::Source),
         R::Variant29(_) => scope(what, false),
         R::Filter(x)
             if one(&x.count)

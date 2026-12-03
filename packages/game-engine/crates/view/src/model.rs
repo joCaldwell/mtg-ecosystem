@@ -197,7 +197,7 @@ pub enum Action<S: Space> {
     },
     ActivateAbility {
         object: S::Object,
-        ability: ActivatedAbilityIdentity,
+        ability: ActivatedAbilityIdentity<S::Object>,
     },
 }
 

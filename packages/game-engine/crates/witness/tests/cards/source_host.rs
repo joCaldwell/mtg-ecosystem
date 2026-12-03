@@ -121,12 +121,13 @@ fn unsupported_source_and_host_neighbours_reject_where_located() {
         "static",
         "static:conditional:is_filter",
     );
-    // "This Equipment" inside an ability granted to the equipped creature
-    // has no bound source there.
+    // "Put an aim counter on Hankyu" inside an ability granted to the
+    // equipped creature: the card's name is the grantor (CR 201.5a), which
+    // takes no counters there.
     rejected(
         frozen!("940909b2-f59e-4f87-a119-675efd60a5bc"),
-        "/effect/modifiers/0/abilities/0/ability/effects/0/steps/0/on",
-        "ref:self:unbound_source",
+        "operand",
+        "operand:object:quoted:self",
     );
     // A dies trigger counting the source's counters gets past the source
     // and stops at the token's parameterized keyword.
@@ -134,14 +135,6 @@ fn unsupported_source_and_host_neighbours_reject_where_located() {
         frozen!("69facbc7-3859-4716-b627-5199571fb3cf"),
         "effects.token.keywords",
         "parameterized keyword",
-    );
-    // An Aura granting its host a quoted ability stays a static-grant gap.
-    // Its quoted "this creature" names the holder (CR 113.10), not the Aura,
-    // so the account's noun check passes it.
-    rejected(
-        frozen!("020225db-5623-49c2-8cdf-1ec2a05b8b0a"),
-        "static",
-        "static:modifier:grant:quoted",
     );
 }
 

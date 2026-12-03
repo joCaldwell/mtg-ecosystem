@@ -15,8 +15,9 @@ pub(super) fn granted_mana(
 ) -> impl Iterator<Item = (&mtg_core::GrantedAbilityId, &ManaAbility)> {
     o.granted_abilities
         .iter()
-        .map(|granted| match &granted.ability {
-            mtg_contracts::kir::GrantedAbility::Mana(ability) => (&granted.id, ability),
+        .filter_map(|granted| match &granted.ability {
+            mtg_contracts::kir::GrantedAbility::Mana(ability) => Some((&granted.id, ability)),
+            mtg_contracts::kir::GrantedAbility::Activated(_) => None,
         })
 }
 

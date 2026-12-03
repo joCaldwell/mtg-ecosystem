@@ -72,7 +72,7 @@ impl RulesTxn {
         &self,
         source: ObjectId,
         face: CardFace,
-        ability: ActivatedAbilityIdentity,
+        ability: ability_layers::ActivatedKey,
     ) -> Result<Option<KirCond>, String> {
         activated_condition(self, source, face, ability)
     }
@@ -82,7 +82,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         source: ObjectId,
-        ability: ActivatedAbilityIdentity,
+        ability: ability_layers::ActivatedKey,
         restriction: &ActivationRestriction,
     ) -> bool {
         activation_restriction_allows(self, player, source, ability, restriction)
@@ -118,7 +118,7 @@ impl RulesTxn {
         stack_id: StackId,
         source: ObjectId,
         player: PlayerId,
-        ability: ActivatedAbilityIdentity,
+        ability: ability_layers::ActivatedKey,
     ) -> Result<(), String> {
         record_ability_activated(self, stack_id, source, player, ability)
     }
@@ -199,7 +199,7 @@ impl RulesTxn {
         player: PlayerId,
         _decision_id: u64,
         object: ObjectId,
-        ability: ActivatedAbilityIdentity,
+        ability: ability_layers::ActivatedKey,
     ) -> Result<(), String> {
         announce_ability(self, player, _decision_id, object, ability)
     }
@@ -226,7 +226,7 @@ impl RulesTxn {
     pub(super) fn validate_activated_entry(
         &self,
         entry: &StackInstance,
-        ability: ActivatedAbilityIdentity,
+        ability: ability_layers::ActivatedKey,
         source_handles: &[publish::StoredObjectHandle],
     ) -> Result<(), String> {
         validate_activated_entry(self, entry, ability, source_handles)
@@ -294,14 +294,22 @@ fn activated_condition(
     txn: &RulesTxn,
     source: ObjectId,
     face: CardFace,
-    ability: ActivatedAbilityIdentity,
+    ability: ability_layers::ActivatedKey,
 ) -> Result<Option<KirCond>, String> {
-    let ActivatedAbilityIdentity::Printed { index } = ability;
-    Ok(txn
-        .face_definition(source.card, face)?
-        .activated
-        .get(index as usize)
-        .ok_or("missing activated ability")?
+    // `face` is the face defining the ability: the source's for a printed
+    // ability, the grantor's for a granted one (CR 113.7a).
+    let defined = match ability {
+        ActivatedAbilityIdentity::Printed { index } => txn
+            .face_definition(source.card, face)?
+            .activated
+            .get(index as usize)
+            .ok_or("missing activated ability")?,
+        ActivatedAbilityIdentity::Granted { grant } => ability_layers::granted_activated(
+            txn.face_definition(grant.grantor.card, face)?,
+            grant,
+        )?,
+    };
+    Ok(defined
         .restriction
         .as_ref()
         .and_then(|r| r.condition.clone()))
@@ -310,7 +318,7 @@ fn activation_restriction_allows(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    ability: ActivatedAbilityIdentity,
+    ability: ability_layers::ActivatedKey,
     restriction: &ActivationRestriction,
 ) -> bool {
     let own_turn = txn.state.rules.active == Some(player);
@@ -396,7 +404,7 @@ fn record_ability_activated(
     stack_id: StackId,
     source: ObjectId,
     player: PlayerId,
-    ability: ActivatedAbilityIdentity,
+    ability: ability_layers::ActivatedKey,
 ) -> Result<(), String> {
     // The activated face, fixed as the ability was put on the stack.
     let entry = txn.entry(stack_id)?;
@@ -561,7 +569,7 @@ fn announce_ability(
     player: PlayerId,
     _decision_id: u64,
     object: ObjectId,
-    ability: ActivatedAbilityIdentity,
+    ability: ability_layers::ActivatedKey,
 ) -> Result<(), String> {
     // CR602.2a/701.20a: reveal only after the ordinary priority authority
     // and exact source/ability permission have succeeded. This precedes
@@ -571,13 +579,26 @@ fn announce_ability(
     }
     txn.validate_activation(player, object, ability)?;
     // CR 602.5: the condition is read once, as the activation begins.
+    let defining = match ability.granted() {
+        Some(grant) => txn.current(grant.grantor)?.face(),
+        None => txn.current(object)?.face(),
+    };
     let condition = txn
-        .activated_condition(object, txn.current(object)?.face(), ability)?
+        .activated_condition(object, defining, ability)?
         .map(|c| txn.activation_condition_check(player, object, &c))
         .transpose()?;
     let cost = txn.object_activated(object, ability)?.cost.clone();
     let cast_from = txn.current(object)?.zone;
     let source_handles = txn.capture_trigger_source_handles(object)?;
+    // CR 113.7a: a granted ability keeps its grantor's face and facts.
+    let grantor = match ability.granted() {
+        Some(grant) => Some(Box::new(actions::GrantorRecord {
+            face: defining,
+            facts: txn.object_before(grant.grantor)?,
+            handles: txn.capture_trigger_source_handles(grant.grantor)?,
+        })),
+        None => None,
+    };
     let id = StackId(txn.state.rules.next_stack_id);
     txn.rules_mut().next_stack_id = txn
         .state
@@ -612,6 +633,7 @@ fn announce_ability(
         announced_entity_targets: vec![],
         kind: StackKind::Activated {
             ability,
+            grantor,
             source_handles,
             condition,
         },
@@ -709,9 +731,19 @@ fn continue_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), String
 fn validate_activated_entry(
     txn: &RulesTxn,
     entry: &StackInstance,
-    ability: ActivatedAbilityIdentity,
+    ability: ability_layers::ActivatedKey,
     source_handles: &[publish::StoredObjectHandle],
 ) -> Result<(), String> {
+    // CR 113.7a: exactly a granted ability records its grantor.
+    if ability.granted().map(|grant| grant.grantor)
+        != entry.kind.grantor().map(|record| record.facts.object)
+        || entry
+            .kind
+            .grantor()
+            .is_some_and(|record| record.handles.len() != 4)
+    {
+        return Err("snapshot granted activation grantor invariant".into());
+    }
     let activated = txn.entry_activated(entry)?;
     // CR 606.3: payment consumes the turn's activation for this incarnation.
     if entry.paid.is_some()
@@ -974,7 +1006,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     // CR 107.3a, 602.2b: a spell or activated ability announces its X.
     let x_spell = match entry.kind {
         StackKind::Spell => txn.stack_definition(entry)?.x_mana_cost,
-        StackKind::Activated { .. } => txn.entry_activated(entry).is_ok_and(|a| a.x_mana_cost),
+        StackKind::Activated { .. } => txn.entry_activated(entry)?.x_mana_cost,
         _ => false,
     };
     let announcing_x =

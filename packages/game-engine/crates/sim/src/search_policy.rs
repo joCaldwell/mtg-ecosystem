@@ -23,7 +23,9 @@ fn selected_program<'a>(
             .get(usize::try_from(*index).ok()?)?
             .program
     } else if let Some(ability) = &entry.ability {
-        let ActivatedAbilityIdentity::Printed { index } = ability.ability;
+        let ActivatedAbilityIdentity::Printed { index } = ability.ability else {
+            return None;
+        };
         &search_candidates::definition(catalog, &ability.oracle_id)
             .ok()?
             .activated

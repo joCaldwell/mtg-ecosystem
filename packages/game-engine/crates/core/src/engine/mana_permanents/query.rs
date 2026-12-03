@@ -252,20 +252,14 @@ fn granted_mana_with_sources<'a>(
     object: ObjectId,
     sources: Option<&'a [CardId]>,
 ) -> Result<Vec<(ability_layers::GrantKey, &'a ManaAbility)>, String> {
-    if txn.current(object).is_ok_and(|o| o.hideaway.is_some()) {
-        return Ok(vec![]);
-    }
-    // CR 613.7: a later removal of every ability, static or resolved,
-    // takes an earlier grant (the order is `ability_rows`'s).
-    let mut granted = vec![];
-    for row in txn.ability_rows(object, sources)?.0 {
-        match row {
-            ability_layers::AbilityRow::GrantMana(grant, ability) => granted.push((grant, ability)),
-            ability_layers::AbilityRow::RemoveAll => granted.clear(),
-            _ => {}
-        }
-    }
-    Ok(granted)
+    Ok(txn
+        .granted_abilities(object, sources)?
+        .into_iter()
+        .filter_map(|(grant, ability)| match ability {
+            mtg_contracts::kir::GrantedAbility::Mana(ability) => Some((grant, ability)),
+            mtg_contracts::kir::GrantedAbility::Activated(_) => None,
+        })
+        .collect())
 }
 
 fn printed_mana_abilities(txn: &RulesTxn, object: ObjectId) -> Result<&[ManaAbility], String> {

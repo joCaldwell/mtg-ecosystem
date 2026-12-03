@@ -38,6 +38,8 @@ pub enum EvaluatedVerb {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OperandClass {
     Source,
+    /// CR 201.5a: the object whose static grants the ability.
+    Grantor,
     /// CR 301.5f, 303.4m: the object the source is attached to.
     Attached,
     Controller,
@@ -62,6 +64,7 @@ impl OperandClass {
     pub fn reference(reference: &Ref) -> Option<Self> {
         Some(match reference {
             Ref::Source => Self::Source,
+            Ref::Grantor => Self::Grantor,
             Ref::AttachedTo => Self::Attached,
             Ref::Controller { .. } => Self::Controller,
             Ref::ActivePlayer => return None,
@@ -342,6 +345,7 @@ const SACRIFICE_SLOTS: &[OperandSlot] = &[
         field: "filter",
         accepts: &[
             OperandClass::Source,
+            OperandClass::Grantor,
             OperandClass::EventObject,
             OperandClass::Measure,
         ],

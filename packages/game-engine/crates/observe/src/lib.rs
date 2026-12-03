@@ -479,6 +479,22 @@ pub fn encode(
                     object: h,
                     ability: ActivatedAbilityIdentity::Printed { index },
                 } => (13, object(h), -1, *index as i32, 0),
+                // CR 113.10a: the grantor's entity row beside the holder's,
+                // as a granted cast's source; its static ability and
+                // change packed as for a granted mana ability.
+                Action::ActivateAbility {
+                    object: h,
+                    ability: ActivatedAbilityIdentity::Granted { grant },
+                } => (
+                    13,
+                    object(h),
+                    object(&grant.grantor),
+                    -1,
+                    i32::try_from(
+                        grant.static_ability.min(0x7fff) << 16 | grant.change.min(0xffff),
+                    )
+                    .unwrap_or(i32::MAX),
+                ),
             },
         };
         let funding = funding[offset + i];
