@@ -158,7 +158,6 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<()
         | kir::Node::IfPays { node, .. } => cost_conditions(node, out),
         kir::Node::ForEach { body, .. }
         | kir::Node::Choose { body, .. }
-        | kir::Node::ChooseCreatureType { body, .. }
         | kir::Node::RevealTop { body, .. } => cost_conditions(body, out),
         kir::Node::Delayed { .. } | kir::Node::Reflexive { .. } => Ok(()),
     }
@@ -376,7 +375,6 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
         // These amounts have no evaluator in a standalone group leaf.
         Amount::CountPlayers { .. }
         | Amount::History { .. }
-        | Amount::CountChosenCreatureType { .. }
         | Amount::Total { .. }
         | Amount::Distinct { .. }
         | Amount::UpkeepsInControl { .. } => return false,

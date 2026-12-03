@@ -409,12 +409,25 @@ impl Strategy<'_> {
                     Flag::Decline
                 },
             )?,
-            (Reason::ChooseCreatureType, Shape::Pick { slots, .. }) => {
+            (
+                Reason::ChooseValue {
+                    kind: mtg_contracts::kir::ValueKind::CreatureType,
+                },
+                Shape::Pick { slots, .. },
+            ) => {
                 let slot = slots.first().ok_or("missing creature type slot")?;
                 let pick = entry_choice::pick(self.catalog, v, d, slot, own_deck())
                     .ok_or("no creature type offered")?;
                 d.pick_one(d.candidate(pick)?)?
             }
+            // A card type the policy cannot yet weigh against the effect that
+            // reads it: the first offered type, so play stays deterministic.
+            (
+                Reason::ChooseValue {
+                    kind: mtg_contracts::kir::ValueKind::CardType,
+                },
+                Shape::Pick { .. },
+            ) => d.pick_one(d.candidates.first().ok_or("no card type offered")?)?,
             (Reason::AttackDestination, _) => {
                 let defender = d
                     .candidates

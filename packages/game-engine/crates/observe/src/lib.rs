@@ -405,7 +405,9 @@ pub fn encode(
                 order.len() as i32,
             ),
             Candidate::Color { color: c } => (4, -1, -1, color(*c) as i32, 0),
+            // CR 608.2d: one named value; `b` is its kind.
             Candidate::CreatureType { kind } => (17, -1, -1, i32::from(kind.index()), 0),
+            Candidate::CardType { kind } => (17, -1, -1, i32::from(kind.index()), 1),
             Candidate::ManaBundle { symbols } => {
                 let mut counts = [0i32; 6];
                 for symbol in symbols {
