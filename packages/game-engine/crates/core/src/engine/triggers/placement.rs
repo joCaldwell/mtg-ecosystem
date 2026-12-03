@@ -224,6 +224,32 @@ fn enqueue_trigger(
     if ability.granted().map(|grant| grant.grantor) != grantor.as_ref().map(|facts| facts.object) {
         return Err("granted trigger grantor mismatch".into());
     }
+    // CR 603.3a: a triggered ability is controlled by whoever controlled its
+    // source when it triggered, unless it is a delayed triggered ability,
+    // whose controller CR 603.7d-f set instead.
+    let controlled_by_source = match ability {
+        // A delayed (CR 603.7a) or reflexive (CR 603.12) trigger a resolving
+        // spell or ability creates is a resolution row, controlled by that
+        // spell's or ability's controller (CR 603.7d-e), whoever controls
+        // the row's source now.
+        EffectiveTriggerAbility::Followup { .. } => false,
+        // A mana ability doesn't use the stack (CR 605.3b), so it creates no
+        // resolution row: its "when that mana is spent" rider is the one
+        // delayed trigger carried as a printed ability (CR 106.6a). The
+        // player who controlled the mana ability controls it (CR 603.7e).
+        EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. } => {
+            !matches!(occurrence, TriggerOccurrenceId::ManaSpent(_))
+        }
+        // A game rule's trigger has no source object.
+        EffectiveTriggerAbility::Rule { .. } => false,
+    };
+    if controlled_by_source
+        && source_facts
+            .as_ref()
+            .is_some_and(|fact| fact.controller != controller)
+    {
+        return Err("trigger controller is not its source's controller".into());
+    }
     txn.preflight_trigger_emission(1)?;
     let id = TriggerId(txn.state.rules.next_trigger_id);
     txn.rules_mut().next_trigger_id += 1;
