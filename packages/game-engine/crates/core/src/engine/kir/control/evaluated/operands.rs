@@ -455,7 +455,7 @@ pub(in crate::engine::kir) fn denoted_players_in_frame(
         PlayerExpr::Is {
             who: Ref::BoundVar { id },
         } => match task.and_then(|task| task.bindings.get(id)) {
-            Some(Binding::Player(player)) => vec![*player],
+            Some(Binding::Players(players)) => players.clone(),
             _ => return Err("missing kernel player binding".into()),
         },
         PlayerExpr::Is {
@@ -1379,6 +1379,11 @@ fn evaluated_amount(
                 .map_or(&player.life, |last| &last.life)
                 .clone()
         }
+        // CR 122.1: the counters a player has; one who has left has none.
+        Amount::PlayerCounters { player, counter } => match txn.measured_player(task, player)? {
+            Resolved::Present(player) => txn.player_counter_total(player, *counter),
+            Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+        },
         _ => txn.kernel_amount(frame, amount)?,
     };
     Ok(Resolved::Present(value))
@@ -1437,6 +1442,10 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
                 && !txn.evaluated_recipients(task, to)?.is_empty()
         }
         Evaluated::Counters { on, .. } => !txn.counter_recipients(task, on)?.is_empty(),
+        Evaluated::ExistingCounters { on, players, .. } => {
+            let (objects, players) = txn.existing_counter_holders(task, on, players)?;
+            !objects.is_empty() || !players.is_empty()
+        }
         Evaluated::Move { .. } => unreachable!("moves return early"),
         Evaluated::TapStatus { what, tap } => {
             matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if

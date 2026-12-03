@@ -56,6 +56,12 @@ pub enum Amount {
         object: Ref,
         counter: Option<CounterKind>,
     },
+    /// CR 122.1, 608.2h: how many counters of the named kind (or of all
+    /// kinds) one player has.
+    PlayerCounters {
+        player: PlayerExpr,
+        counter: Option<PlayerCounterKind>,
+    },
     /// CR 509.1g, 702.23a: the number of creatures blocking `object` as the
     /// verb is performed, less `beyond`, never below zero.
     BlockersOf {

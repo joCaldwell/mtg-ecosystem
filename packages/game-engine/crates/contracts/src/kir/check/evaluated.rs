@@ -47,6 +47,14 @@ impl Walk<'_, '_> {
                 counter,
                 amount,
             } => self.audit_evaluated_counters(on, counter, amount),
+            // CR 701.34a: the chosen permanents and players (both bound by
+            // enclosing choices) get a fixed number more of each kind.
+            Evaluated::ExistingCounters { amount, .. } => {
+                if amount.as_fixed().is_none() {
+                    return unaudited("existing counter amount");
+                }
+                Ok(Tiers::EXECUTES)
+            }
             Evaluated::Sacrifice {
                 player,
                 count,

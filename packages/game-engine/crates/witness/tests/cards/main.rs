@@ -185,3 +185,68 @@ fn rejects_at(manifest: &str, raw: &str, path: &str, reason: &str) {
         "expected {path} rejection {reason}, got {result:?}"
     );
 }
+
+/// CR 701.34a: answers proliferate's two nested picks for `seat`, passing
+/// priority until the first. Each permanent with a counter is asked in turn
+/// and named by its decision instruction (`objects`: the permanent, and
+/// whether to include it). Then, only when some player has a
+/// counter, one pick offers exactly `players.0` and names `players.1`. Every
+/// pick is checked for state validity and an exact snapshot round trip.
+#[track_caller]
+fn proliferate(
+    g: &mut mtg_core::testkit::Game,
+    seat: u8,
+    objects: &[(mtg_core::testkit::ObjectId, bool)],
+    players: Option<(
+        &[mtg_core::testkit::PlayerId],
+        &[mtg_core::testkit::PlayerId],
+    )>,
+) {
+    use mtg_core::testkit::*;
+    let next = |g: &mut Game| {
+        for _ in 0..24 {
+            let d = Driver::request(g, u64::MAX);
+            if d.reason != Reason::Priority {
+                assert_eq!(d.player, PlayerId(seat), "{d:?}");
+                assert_restorable(g);
+                return d;
+            }
+            Driver::pass(g);
+        }
+        panic!("expected a proliferate pick");
+    };
+    for &(object, include) in objects {
+        let d = next(g);
+        assert_eq!(d.reason, Reason::OptionalEffect, "{object:?}: {d:?}");
+        let handle = g.handle_for(PlayerId(seat), object).unwrap().0;
+        let QueryResult::Complete(QueryValue::Observation(o)) =
+            g.observe(PlayerId(seat), Budget::unlimited())
+        else {
+            panic!("missing observation");
+        };
+        let text = o.decision_context.unwrap().instruction.unwrap().text;
+        assert_eq!(text, format!("Include {handle} among the chosen objects?"));
+        let flag = if include { Flag::Accept } else { Flag::Decline };
+        g.respond(
+            d.player,
+            d.id,
+            d.pick_one(&Candidate::Flag { flag }).unwrap(),
+        )
+        .unwrap();
+    }
+    if let Some((offered, chosen)) = players {
+        let d = next(g);
+        assert_eq!(d.reason, Reason::ResolveEntityChoice, "{d:?}");
+        let candidates: Vec<_> = offered
+            .iter()
+            .map(|&player| Candidate::Player { player })
+            .collect();
+        assert_eq!(d.candidates, candidates);
+        let picks = chosen
+            .iter()
+            .map(|&player| d.index(&Candidate::Player { player }).unwrap())
+            .collect();
+        g.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
+            .unwrap();
+    }
+}

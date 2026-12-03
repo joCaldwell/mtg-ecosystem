@@ -851,23 +851,8 @@ fn replacement_order_step(txn: &mut RulesTxn, mut order: PendingOrder) -> Result
     }
     let resume = txn.replacement_resume(order.resume)?;
     txn.rules_mut().frame = resume.clone();
-    // A departure can invalidate an accepted proposal from the original
-    // frame. Keep accepted counter allocations for surviving members.
-    let keeps_surviving_selection = if let Frame::ResolutionChoice {
-        frame,
-        choice: ResolutionChoice::Subjects {},
-    } = &resume
-    {
-        matches!(
-            txn.subject_choice_spec(frame)?.1,
-            mtg_contracts::kir::SubjectChoiceAction::AddExistingCounters { .. }
-        )
-    } else {
-        false
-    };
     if order.request.is_none()
         && let Some(input) = &order.deferred
-        && !keeps_surviving_selection
         && txn.frame_decision()?.is_some()
         && txn.validate_pending(&input.input).is_err()
     {

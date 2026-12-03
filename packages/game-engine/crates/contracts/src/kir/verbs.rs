@@ -226,7 +226,9 @@ impl CounterKind {
 }
 
 /// Player counters for poison and energy (CR 107.14, 122.1f, 704.5c).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum PlayerCounterKind {
     Poison,
@@ -634,6 +636,14 @@ pub enum Verb {
     PutCounters {
         on: SetExpr,
         counter: CounterKind,
+        amount: Amount,
+    },
+    /// CR 701.34a: each permanent in `on` and each player `players`
+    /// denotes gets `amount` more counters of each kind already there.
+    /// CR 122.1: players have counters as permanents do.
+    AddExistingCounters {
+        on: SetExpr,
+        players: PlayerExpr,
         amount: Amount,
     },
     /// CR 122.1, 609.3: remove up to the specified count from a legal target.
