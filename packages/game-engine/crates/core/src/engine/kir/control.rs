@@ -24,7 +24,9 @@ use evaluated::{StepDecisions, StepProgress, StepResults};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Binding {
-    Player(PlayerId),
+    /// CR 608.2d: the players a binder names; an iteration binds one, a
+    /// player choice binds every player it chose.
+    Players(Vec<PlayerId>),
     Objects(Vec<ObjectId>),
     Revealed(Vec<ObjectId>),
     /// CR 608.2d: a named value, not an object.
@@ -103,6 +105,14 @@ enum AskKind {
         payer: PlayerId,
         amount: Quantity,
     },
+    /// CR 608.2d: any number of the live `candidates`, chosen together.
+    #[serde(rename = "choose_players")]
+    PickPlayers {
+        chooser: PlayerId,
+        candidates: Vec<PlayerId>,
+        minimum: usize,
+        maximum: usize,
+    },
     #[serde(rename = "choose")]
     Pick {
         chooser: PlayerId,
@@ -151,7 +161,11 @@ impl Task {
         player: PlayerId,
     ) -> Result<Self, String> {
         let mut task = self.clone();
-        if task.bindings.insert(var, Binding::Player(player)).is_some() {
+        if task
+            .bindings
+            .insert(var, Binding::Players(vec![player]))
+            .is_some()
+        {
             return Err("kernel player binding already in scope".into());
         }
         Ok(task)
@@ -271,7 +285,8 @@ impl Task {
             Stage::Run | Stage::AwaitProcedure | Stage::Complete { .. } | Stage::Step(_) => None,
             Stage::Ask(AskKind::Optional { chooser })
             | Stage::Ask(AskKind::Value { chooser })
-            | Stage::Ask(AskKind::Pick { chooser, .. }) => Some(chooser),
+            | Stage::Ask(AskKind::Pick { chooser, .. })
+            | Stage::Ask(AskKind::PickPlayers { chooser, .. }) => Some(chooser),
             Stage::Ask(AskKind::OptionalDraws { ref remaining, .. }) => remaining.first().copied(),
             Stage::Ask(AskKind::PayLife { payer, .. })
             | Stage::Ask(AskKind::ObjectPayment { payer }) => Some(payer),

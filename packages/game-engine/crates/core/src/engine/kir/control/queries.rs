@@ -358,7 +358,7 @@ fn bound_set(
     });
     let mut objects = txn.kernel_set(txn.kernel_root()?, zone, &rest)?.0;
     for id in owners {
-        let Some(Binding::Player(owner)) = task.bindings.get(&id) else {
+        let Some(Binding::Players(owners)) = task.bindings.get(&id) else {
             return Err("missing kernel owner binding".into());
         };
         objects.retain(|object| {
@@ -366,7 +366,7 @@ fn bound_set(
                 .rules
                 .cards
                 .get(&object.card)
-                .is_some_and(|card| card.owner == *owner)
+                .is_some_and(|card| owners.contains(&card.owner))
         });
     }
     Ok(objects)
@@ -550,7 +550,8 @@ fn control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quanti
                 },
         }
         | Amount::Sum { .. }
-        | Amount::Difference { .. } => true,
+        | Amount::Difference { .. }
+        | Amount::PlayerCounters { .. } => true,
         _ => false,
     };
     if evaluated {
@@ -561,6 +562,12 @@ fn control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quanti
     }
     match amount {
         Amount::Count { set } => Ok(Quantity::from(txn.control_objects(task, set)?.len() as i64)),
+        // CR 608.2c: the players the control expression denotes now, as the
+        // choice over them reads them.
+        Amount::CountPlayers { players } => Ok(Quantity::from(
+            i64::try_from(txn.control_players(task, players)?.len())
+                .map_err(|_| "player count limit")?,
+        )),
         _ => txn.kernel_amount(txn.kernel_root()?, amount),
     }
 }
@@ -699,7 +706,9 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
                     .map(|index| Candidate::Instruction { index })
                     .collect(),
             ),
-            ChoiceDomain::Objects { .. } => return Err("missing value choice node".into()),
+            ChoiceDomain::Objects { .. } | ChoiceDomain::Players { .. } => {
+                return Err("missing value choice node".into());
+            }
         };
         return Ok(Some(txn.pick(
             player,
@@ -716,6 +725,30 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
                 previous: choices.clone(),
             },
             &[Flag::Accept, Flag::Decline],
+        )));
+    }
+    if let Stage::Ask(AskKind::PickPlayers {
+        candidates,
+        minimum,
+        maximum,
+        ..
+    }) = &task.stage
+    {
+        // CR 608.2d, 800.4a: one answer names every chosen player; a
+        // player who has left is not offered.
+        let offered: Vec<_> = candidates
+            .iter()
+            .filter(|player| txn.is_live(**player))
+            .map(|&player| Candidate::Player { player })
+            .collect();
+        let maximum = (*maximum).min(offered.len());
+        let bound = |n: usize| u32::try_from(n).map_err(|_| "too many player candidates");
+        return Ok(Some(txn.pick(
+            player,
+            Reason::ResolveEntityChoice,
+            offered,
+            bound((*minimum).min(maximum))?,
+            bound(maximum)?,
         )));
     }
     if let Some((_, remaining)) = task.single_pick() {
@@ -738,6 +771,9 @@ fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
     match (&task.stage, txn.node_at(task)?.0) {
         (Stage::Ask(AskKind::Optional { .. }), Node::Optional { node, .. }) => {
             txn.performable(task, node)
+        }
+        (Stage::Ask(AskKind::PickPlayers { candidates, .. }), _) => {
+            Ok(candidates.iter().any(|player| txn.is_live(*player)))
         }
         (Stage::Ask(AskKind::ObjectPayment { payer }), node)
             if RulesTxn::is_sacrifice_payment(node) =>

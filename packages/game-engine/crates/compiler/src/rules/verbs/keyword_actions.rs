@@ -55,10 +55,72 @@ pub(super) fn lower(
                 })),
             }
         }
-        Action::Proliferate => kir::Node::ChooseSubjects {
-            from: kir::ChoiceSubjects::CounterHolders,
-            action: kir::SubjectChoiceAction::AddExistingCounters { amount: 1 },
-        },
+        // CR 701.34a: choose any number of permanents and/or players with
+        // a counter, then give each another of each kind it has.
+        //
+        // Departure from the rule's single choice: the permanents and the
+        // players are chosen in two nested picks, permanents first. The
+        // kernel's choice domains are per kind (`ChoiceDomain::Objects`,
+        // `ChoiceDomain::Players`), and one mixed domain would be a second
+        // binder for this one verb. The result is the same choice: the second
+        // pick follows the first with nothing run between them (no
+        // instruction, trigger or priority), the player sees both before
+        // anything is placed, and the counters go on in one simultaneous
+        // placement (CR 701.34a).
+        Action::Proliferate => {
+            let objects = cx.vars.bind();
+            let players = cx.vars.bind();
+            let member = cx.vars.bind();
+            let has_counters = |var: u32| kir::Cond::Compare {
+                left: Amount::PlayerCounters {
+                    player: PlayerExpr::Is {
+                        who: Ref::BoundVar { id: var },
+                    },
+                    counter: None,
+                },
+                cmp: Cmp::AtLeast,
+                right: Amount::fixed(1),
+            };
+            let holders = SetExpr::battlefield(Pred(vec![Atom::Counters {
+                counter: None,
+                cmp: Cmp::AtLeast,
+                value: 1.into(),
+            }]));
+            let holding_players = PlayerExpr::Where {
+                players: Box::new(PlayerExpr::EachPlayer),
+                var: member.id(),
+                condition: Box::new(has_counters(member.id())),
+            };
+            kir::Node::Choose {
+                var: objects.id(),
+                chooser: player.clone(),
+                domain: kir::ChoiceDomain::Objects {
+                    set: holders.clone(),
+                    minimum: Amount::fixed(0),
+                    maximum: Amount::Count { set: holders },
+                },
+                body: Box::new(kir::Node::Choose {
+                    var: players.id(),
+                    chooser: player,
+                    domain: kir::ChoiceDomain::Players {
+                        players: holding_players.clone(),
+                        minimum: Amount::fixed(0),
+                        maximum: Amount::CountPlayers {
+                            players: holding_players,
+                        },
+                    },
+                    body: Box::new(kir::Node::Do(Verb::AddExistingCounters {
+                        on: SetExpr::Pool {
+                            pool: Ref::BoundVar { id: objects.id() },
+                        },
+                        players: PlayerExpr::Is {
+                            who: Ref::BoundVar { id: players.id() },
+                        },
+                        amount: Amount::fixed(1),
+                    })),
+                }),
+            }
+        }
     };
     Ok(Instruction::Kernel {
         source_block: cx.source_block,
