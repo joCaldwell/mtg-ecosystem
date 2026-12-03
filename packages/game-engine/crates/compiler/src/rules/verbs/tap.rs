@@ -105,12 +105,9 @@ pub(super) fn attacking_opponent_untap(
     uncounted(cx)?;
     let role = kir::EventPlayerRole::AttackingOpponent;
     let reject = || operand("untap_player", "attacking_opponent_nonland_set");
-    if cx.event.player != Some(role)
-        || !step
-            .who
-            .as_deref()
-            .is_some_and(crate::compose::attached_player::attacking_opponent)
-    {
+    let who = step.who.as_deref().ok_or_else(reject)?;
+    let player = super::referent::player(cx, who)?.ok_or_else(reject)?;
+    if player != PlayerExpr::event(role) {
         return Err(reject());
     }
     let ast::ObjectRef::All(group) = &*step.what else {
@@ -134,9 +131,7 @@ pub(super) fn attacking_opponent_untap(
             Atom::NotType {
                 kind: CardKind::Land,
             },
-            Atom::ControlledBy {
-                player: PlayerExpr::event(role),
-            },
+            Atom::ControlledBy { player },
         ])),
     }))
 }

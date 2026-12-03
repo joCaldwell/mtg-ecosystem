@@ -204,7 +204,8 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
         // reads whole.
         let omit = crate::resolution::closed_subtree(typed);
         let mut paths = AbilityPaths::new(typed);
-        let mut whole = attached_player::whole_operands(typed);
+        let attached_attack = attached_player::whole_operands(typed);
+        let mut whole = attached_attack.clone();
         whole.extend(omit.map(str::to_owned));
         if linked_exile.is_some_and(|(_, leave)| leave == block) {
             whole.extend(linked_exile::RETURN_OPERANDS.map(str::to_owned));
@@ -221,7 +222,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
             .filter(|c| c.block != block)
             .cloned()
             .collect();
-        let refs = match refs(
+        let mut refs = match refs(
             &paths,
             &tree,
             &line.node_starts,
@@ -233,6 +234,23 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
             Ok(refs) => refs,
             Err(decline) => return Ok(Err(decline)),
         };
+        // CR 508.3a: these complete operands name the declaring opponent
+        // when the event is an attack on the Aura's enchanted player.
+        refs.extend(
+            attached_attack
+                .into_iter()
+                .filter(|path| path.starts_with("/effects/") && path.ends_with("/who"))
+                .map(|path| {
+                    RefEntry::Ref(Box::new(RefEntryRef {
+                        path,
+                        scope: None,
+                        r#ref: Box::new(kernel_player_ref(
+                            mtg_contracts::kir::EventPlayerRole::AttackingOpponent,
+                        )),
+                    }))
+                }),
+        );
+        refs.sort_by(|a, b| entry_path(a).cmp(entry_path(b)));
         if let Err(decline) = source_nouns(&paths, &source.type_line, permanent) {
             return Ok(Err(decline));
         }
@@ -572,6 +590,10 @@ fn event_object(role: &str) -> ResolvedRef {
 
 fn event_player_ref(role: &str) -> ResolvedRef {
     ResolvedRef::EventPlayer(Box::new(ResolvedRefEventPlayer { role: role.into() }))
+}
+
+fn kernel_player_ref(role: mtg_contracts::kir::EventPlayerRole) -> ResolvedRef {
+    event_player_ref(resolution::player_role_label(role))
 }
 
 /// The printed number of the objects an instruction names: `Some(true)` for
@@ -1632,24 +1654,37 @@ fn event_mention(path: &str) -> bool {
     path.starts_with("/trigger") && !path.starts_with("/trigger/gate/")
 }
 
-/// CR 603.2: the one player of the triggering event a later "that player"
-/// names, by the trigger's kernel role (CR 500.1: a step's player is the
-/// active player; CR 601.2, 602.2: the caster or activator) or else its
-/// discriminant.
-fn event_player(trigger: &ast::Trigger) -> Option<(&'static str, Candidate)> {
+/// CR 603.2, 608.2c: the participants the printed event actually names.
+fn trigger_player_mentions(
+    paths: &AbilityPaths<'_>,
+    trigger: &ast::Trigger,
+    at: &str,
+) -> Vec<PlayerRow> {
     use ast::{PlayerRef, Trigger, TriggerDealsDamageTo, TriggerVariant37Whose, TurnOwner};
+    use mtg_contracts::kir::EventPlayerRole as Role;
     let named = |who: &PlayerRef| matches!(who, PlayerRef::APlayer(_) | PlayerRef::AnOpponent(_));
-    let (at, role) = match trigger {
-        Trigger::Cast(cast) if named(&cast.who) => ("/trigger/who", "caster"),
-        Trigger::Draws(draws) if named(&draws.who) => ("/trigger/who", "draws"),
+    if let Trigger::EventGated(gated) = trigger {
+        return trigger_player_mentions(paths, &gated.event, &format!("{at}/event"));
+    }
+    let participant = match trigger {
+        Trigger::Cast(cast) if named(&cast.who) => Some(("who", Role::Caster)),
+        Trigger::Draws(draws) if named(&draws.who) => Some(("who", Role::DrawingPlayer)),
         Trigger::PlayerAttacks(attack) if named(&attack.who) => {
-            ("/trigger/who", "attacking-player")
+            Some(("who", Role::AttackingPlayer))
+        }
+        // CR 508.1b, 508.5: the player is the direct destination of the
+        // attack. A planeswalker's controller is not that destination.
+        Trigger::Attacks(attack)
+            if matches!(attack.whom.as_deref(), Some([ast::AmountCounterCountOn::PlayerRef(who)])
+                if named(who) && super::events::attack_player(who).is_some()) =>
+        {
+            Some(("whom/0", Role::DefendingPlayer))
         }
         Trigger::DealsDamage(damage)
             if damage.recipients.is_none()
                 && damage.to.as_deref() == Some(&TriggerDealsDamageTo::Any) =>
         {
-            ("/trigger/to", "deals-damage")
+            Some(("to", Role::DamagedPlayer))
         }
         Trigger::Variant37(phase)
             if matches!(
@@ -1657,30 +1692,26 @@ fn event_player(trigger: &ast::Trigger) -> Option<(&'static str, Candidate)> {
                 TriggerVariant37Whose::TurnOwner(TurnOwner::EachPlayer | TurnOwner::EachOpponent)
             ) =>
         {
-            ("/trigger/whose", "active-player")
+            Some(("whose", Role::ActivePlayer))
         }
-        _ => return None,
+        _ => None,
     };
-    Some((at, Candidate::Named(event_player_ref(role))))
-}
-
-/// CR 603.2, 608.2h: "whenever a creature an opponent controls dies, that
-/// player ...": the one opponent a single event object's description
-/// names is the player who controlled it as the event occurred.
-fn event_controller(
-    paths: &AbilityPaths<'_>,
-    trigger: &ast::Trigger,
-) -> Option<(&'static str, Candidate)> {
-    let filter = paths.filter("/trigger/what/filter")?;
-    (filter.control == Some(ast::ObjectFilterControl::Opponent) && !trigger.grouped()).then(|| {
-        (
-            "/trigger/what",
-            Candidate::Related(
-                PlayerRelation::Controller,
-                event_object(crate::resolution::event_tag(trigger)),
-            ),
-        )
-    })
+    // CR 603.2, 603.10a: the event description itself can name its
+    // object's controller as the event occurred.
+    let controller = (paths
+        .filter(&format!("{at}/what/filter"))
+        .is_some_and(|filter| filter.control == Some(ast::ObjectFilterControl::Opponent))
+        && !trigger.grouped())
+    .then_some(("what", Role::ControllerOfEventObject));
+    participant
+        .into_iter()
+        .chain(controller)
+        .map(|(field, role)| PlayerRow {
+            at: format!("{at}/{field}"),
+            named: Ok(Candidate::Named(kernel_player_ref(role))),
+            member: false,
+        })
+        .collect()
 }
 
 /// CR 608.2h: the player a target object's description relates to it: the
@@ -1783,15 +1814,9 @@ fn refs(
         grouped: trigger.is_some_and(ast::Trigger::grouped),
         starts,
         player_rows: match typed {
-            ast::Ability::Triggered(block) => event_player(&block.trigger)
-                .into_iter()
-                .chain(event_controller(paths, &block.trigger))
-                .map(|(at, named)| PlayerRow {
-                    at: at.to_owned(),
-                    named: Ok(named),
-                    member: false,
-                })
-                .collect(),
+            ast::Ability::Triggered(block) => {
+                trigger_player_mentions(paths, &block.trigger, "/trigger")
+            }
             _ => vec![],
         },
         player_anaphors: vec![],
@@ -2021,6 +2046,13 @@ impl<'a> Walker<'a> {
             let candidate = self.player_antecedent(&self.player_anaphors[index])?;
             let path = self.player_anaphors[index].path.clone();
             match candidate {
+                Candidate::Named(ResolvedRef::EventPlayer(player))
+                    if resolution::player_role(&player.role)
+                        == Some(mtg_contracts::kir::EventPlayerRole::ControllerOfEventObject)
+                        && self.delayed.iter().any(|d| path.starts_with(d.as_str())) =>
+                {
+                    return Err(no("scope:nested-ability"));
+                }
                 Candidate::Named(player) => self.refer(path, player),
                 // CR 603.7c: a delayed trigger's derived player is unproved.
                 Candidate::Related(..)
@@ -3164,38 +3196,45 @@ impl<'a> Walker<'a> {
                 P::ThatPlayer(_) | P::ThePlayer(_) => {
                     self.player_anaphor(path, Pronoun::Demonstrative);
                 }
-                // CR 506.2, 508.1b: the defending player is the player the
-                // attacking creature attacks: the attacker of an attack or
-                // block trigger's event, or a static's source. Combat
-                // groupings and other triggers' defenders are S3's and S7's.
+                // CR 506.2, 508.5: this explicit role belongs to the
+                // creature in the attack event, or a static's own source.
                 P::DefendingPlayer(_) => {
-                    let of = match (self.kind, self.trigger) {
+                    use mtg_contracts::kir::EventPlayerRole as Role;
+                    let candidate = match (self.kind, self.trigger) {
                         (
                             "triggered",
                             Some(
-                                trigger @ (ast::Trigger::Attacks(_)
+                                ast::Trigger::Attacks(_)
                                 | ast::Trigger::AttacksAndIsntBlocked(_)
-                                | ast::Trigger::BecomesBlocked(_)),
+                                | ast::Trigger::BecomesBlocked(_),
                             ),
-                        ) if !self.grouped => event_object(crate::resolution::event_tag(trigger)),
-                        ("triggered", Some(trigger @ ast::Trigger::PlayerAttacks(attack)))
+                        ) if !self.grouped => {
+                            Candidate::Named(kernel_player_ref(Role::DefendingPlayer))
+                        }
+                        ("triggered", Some(ast::Trigger::PlayerAttacks(attack)))
                             if attack.per == ast::TriggerPlayerAttacksPer::Attacker =>
                         {
-                            event_object(crate::resolution::event_tag(trigger))
+                            Candidate::Named(kernel_player_ref(Role::DefendingPlayer))
                         }
-                        ("static", _) => source(),
+                        ("static", _) => Candidate::Related(PlayerRelation::Defending, source()),
                         _ => return Err(no("player:defending-player")),
                     };
-                    self.derive(path.to_owned(), PlayerRelation::Defending, of.clone());
-                    self.player_row(path, Ok(Candidate::Related(PlayerRelation::Defending, of)));
+                    match &candidate {
+                        Candidate::Named(player) => self.refer(path.to_owned(), player.clone()),
+                        Candidate::Related(relation, of) => {
+                            self.derive(path.to_owned(), *relation, of.clone());
+                        }
+                    }
+                    self.player_row(path, Ok(candidate));
                 }
                 P::AttackingPlayer(_) if !in_trigger => {
-                    let Some(trigger @ ast::Trigger::PlayerAttacks(_)) = self.trigger else {
+                    let player =
+                        kernel_player_ref(mtg_contracts::kir::EventPlayerRole::AttackingPlayer);
+                    if !self.player_rows.iter().any(|row| {
+                        event_mention(&row.at) && row.named == Ok(Candidate::Named(player.clone()))
+                    }) {
                         return Err(no("player:attacking-player"));
-                    };
-                    let Some((_, Candidate::Named(player))) = event_player(trigger) else {
-                        return Err(no("player:attacking-player"));
-                    };
+                    }
                     self.refer(path.to_owned(), player);
                 }
                 // CR 508.3: these complete player filters are read by the

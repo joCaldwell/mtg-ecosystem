@@ -608,9 +608,7 @@ impl Resolution {
                     u32::try_from(t.slot).ok().map(kir::PlayerExpr::target)
                 }
                 ResolvedRef::EventPlayer(e) if kind == BlockKind::Triggered => {
-                    kernel_event_player(&e.role)
-                        .filter(|(_, trigger)| trigger_tag(ability) == Some(*trigger))
-                        .map(|(role, _)| kir::PlayerExpr::event(role))
+                    player_role(&e.role).map(kir::PlayerExpr::event)
                 }
                 _ => None,
             },
@@ -736,19 +734,27 @@ impl Resolution {
     }
 }
 
-/// CR 102.1, 601.2, 602.2, 603.2: the kernel's event-player roles, each with
-/// the one trigger discriminant whose event supplies it. The parser spells a
-/// role in this vocabulary only for that trigger; any other event player
-/// keeps its trigger's discriminant and is no kernel role.
-pub(super) fn kernel_event_player(role: &str) -> Option<(kir::EventPlayerRole, &'static str)> {
+/// The account encodes a proved role as a label. Its inverse decodes the
+/// exact role; it does not select one based on the surrounding trigger.
+pub(crate) fn player_role_label(role: kir::EventPlayerRole) -> &'static str {
+    use kir::EventPlayerRole as Role;
     match role {
-        "active-player" => Some((kir::EventPlayerRole::ActivePlayer, "phase")),
-        "draws" => Some((kir::EventPlayerRole::DrawingPlayer, "draws")),
-        "caster" => Some((kir::EventPlayerRole::Caster, "cast")),
-        "attacking-player" => Some((kir::EventPlayerRole::AttackingPlayer, "player-attacks")),
-        "activating-player" => Some((kir::EventPlayerRole::ActivatingPlayer, "activate")),
-        _ => None,
+        Role::Caster => "caster",
+        Role::ActivatingPlayer => "activating-player",
+        Role::DamagedPlayer => "deals-damage",
+        Role::DrawingPlayer => "draws",
+        Role::DefendingPlayer => "defending-player",
+        Role::AttackingPlayer => "attacking-player",
+        Role::AttackingOpponent => "attacking-opponent",
+        Role::ControllerOfEventObject => "controller-of-event-object",
+        Role::ActivePlayer => "active-player",
     }
+}
+
+pub(crate) fn player_role(label: &str) -> Option<kir::EventPlayerRole> {
+    kir::EventPlayerRole::ALL
+        .into_iter()
+        .find(|&role| player_role_label(role) == label)
 }
 
 /// The printed block kind a reference sits in (CR 113.3).
@@ -790,14 +796,6 @@ impl BlockKind {
             Self::Static => Some(ControllerRole::StaticController),
             Self::Other => None,
         }
-    }
-}
-
-/// The discriminant of a triggered block's event (CR 603.1).
-fn trigger_tag(ability: &ast::Ability) -> Option<&'static str> {
-    match ability {
-        ast::Ability::Triggered(block) => Some(event_tag(&block.trigger)),
-        _ => None,
     }
 }
 

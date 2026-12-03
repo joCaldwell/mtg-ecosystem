@@ -292,8 +292,8 @@ fn type_comparison_sets(spell: &Pred) -> impl Iterator<Item = &kir::SetExpr> {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EventBinding {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) player: Option<PlayerId>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    players: BTreeMap<kir::EventPlayerRole, PlayerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) object: Option<Box<ObjectBefore>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -306,22 +306,18 @@ pub struct EventBinding {
 }
 
 impl EventBinding {
-    /// CR 603.2, 608.2h: the player an event reference in `role` names: the
-    /// controller recorded with the event object as the event occurred
-    /// ("whenever a creature an opponent controls enters, that player ..."),
-    /// or else the occurrence's own player.
-    pub(super) fn role_player(&self, role: kir::EventPlayerRole) -> Option<PlayerId> {
-        match role {
-            kir::EventPlayerRole::ControllerOfEventObject => {
-                self.object.as_deref().map(|object| object.controller)
-            }
-            kir::EventPlayerRole::AttackingPlayer => self
-                .object
-                .as_deref()
-                .map(|object| object.controller)
-                .or(self.player),
-            _ => self.player,
+    fn from_witness(witness: &TriggerEventWitness, object: Option<Box<ObjectBefore>>) -> Self {
+        Self {
+            players: witness.player_bindings(object.as_deref()),
+            amount: witness.event_amount(),
+            object,
+            ..Self::default()
         }
+    }
+
+    /// CR 603.2, 608.2h: the named participant as the event occurred.
+    pub(super) fn role_player(&self, role: kir::EventPlayerRole) -> Option<PlayerId> {
+        self.players.get(&role).copied()
     }
 
     pub(super) fn reads_departure(
@@ -343,12 +339,13 @@ impl EventBinding {
 
     fn validate(&self, game: &RulesTxn, witness: &TriggerEventWitness) -> Result<(), String> {
         let expected = witness.binding_subject();
-        if self.player != witness.binding_player()
+        if self.players != witness.player_bindings(self.object.as_deref())
             || self.amount != witness.event_amount()
             || self.object.as_ref().map(|facts| facts.object) != expected
             || self
-                .player
-                .is_some_and(|player| !game.state.rules.original_seating.contains(&player))
+                .players
+                .values()
+                .any(|player| !game.state.rules.original_seating.contains(player))
         {
             return Err("invalid triggered event binding".into());
         }
@@ -777,14 +774,53 @@ impl TriggerEventWitness {
         }
     }
 
-    fn binding_player(&self) -> Option<PlayerId> {
-        match self {
-            Self::Grouped { player, .. } => *player,
-            Self::DamageDealt { damage, .. } => match damage.recipient {
+    fn player_bindings(
+        &self,
+        object: Option<&ObjectBefore>,
+    ) -> BTreeMap<kir::EventPlayerRole, PlayerId> {
+        kir::EventPlayerRole::ALL
+            .into_iter()
+            .filter_map(|role| {
+                self.player_for_role(role, object)
+                    .map(|player| (role, player))
+            })
+            .collect()
+    }
+
+    /// CR 603.2: bind distinct roles from the committed witness. In a
+    /// creature attack the declaring player and defending player are
+    /// independent facts (CR 508.1a–b, 508.5).
+    fn player_for_role(
+        &self,
+        role: kir::EventPlayerRole,
+        object: Option<&ObjectBefore>,
+    ) -> Option<PlayerId> {
+        use kir::EventPlayerRole as Role;
+        match (self, role) {
+            (_, Role::ControllerOfEventObject) => object.map(|facts| facts.controller),
+            (Self::StepBegan { active, .. }, Role::ActivePlayer) => *active,
+            (Self::SpellCast { cast }, Role::Caster) => Some(cast.caster),
+            (Self::CardDrawn { player, .. }, Role::DrawingPlayer) => Some(*player),
+            (Self::CreatureAttacked { attacker, .. }, Role::AttackingPlayer) => {
+                Some(attacker.controller)
+            }
+            (Self::CreatureAttacked { defender, .. }, Role::DefendingPlayer) => {
+                Some(defender.defending_player())
+            }
+            (
+                Self::AttackerUnblocked { defender, .. } | Self::BecameBlocked { defender, .. },
+                Role::DefendingPlayer,
+            ) => Some(*defender),
+            (
+                Self::AttackDeclared { player, .. },
+                Role::AttackingPlayer | Role::AttackingOpponent,
+            ) => Some(*player),
+            (Self::Grouped { player, .. }, Role::DamagedPlayer) => *player,
+            (Self::DamageDealt { damage, .. }, Role::DamagedPlayer) => match damage.recipient {
                 DamageRecipient::Player { player } => Some(player),
                 DamageRecipient::Permanent { .. } => None,
             },
-            _ => self.event_player(),
+            _ => None,
         }
     }
 
@@ -1104,14 +1140,7 @@ fn captures_event_object_handles(ability: &TriggeredAbility) -> bool {
 
 impl TriggerEventWitness {
     pub(super) fn comparison_player(&self, role: kir::EventPlayerRole) -> Option<PlayerId> {
-        match (self, role) {
-            (Self::Entered { entrant, .. }, kir::EventPlayerRole::ControllerOfEventObject) => {
-                Some(entrant.controller)
-            }
-            (Self::StepBegan { active, .. }, kir::EventPlayerRole::ActivePlayer) => *active,
-            (Self::SpellCast { cast }, kir::EventPlayerRole::Caster) => Some(cast.caster),
-            _ => None,
-        }
+        self.player_for_role(role, self.bound_facts())
     }
 }
 

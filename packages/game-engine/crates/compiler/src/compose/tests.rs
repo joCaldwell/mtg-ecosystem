@@ -285,6 +285,21 @@ fn event_gates_reject_designations_and_casts_by_name() {
     assert_eq!(read(cast).unwrap_err().reason, "trigger:event_gated:cast");
 }
 
+#[test]
+fn spell_step_damage_is_not_a_trigger_participant() {
+    let raw =
+        include_str!("../../../../tests/fixtures/cards/ac844303-487b-49e9-9170-02892153ca6a.json");
+    let (account, _) = accounted(raw, 0, None).unwrap();
+    assert!(account.block_refs(0).unwrap().iter().all(|entry| {
+        !matches!(entry, resolution::RefEntry::Ref(row)
+            if matches!(row.r#ref.as_ref(), resolution::ResolvedRef::EventPlayer(_)))
+    }));
+    assert_eq!(
+        lower_current(raw).unwrap_err().reason,
+        "operand:object:pronoun:spell_source"
+    );
+}
+
 /// CR 506.2: battles are attack destinations, but have no combat operand
 /// in this engine yet. Their printed field is reported on either form.
 #[test]

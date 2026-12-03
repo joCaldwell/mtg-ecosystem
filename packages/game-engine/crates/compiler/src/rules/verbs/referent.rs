@@ -271,28 +271,16 @@ pub(super) fn zone_owner_names(filter: &ast::ObjectFilter, who: &ast::PlayerRef)
     owner.is_some() && owner == target(references::player(who))
 }
 
-/// CR 506.2, 508.1b: the trigger's event names the defending player, as the
-/// attacked object's event or in its own right.
-pub(super) fn defending_player(event: EventRoles) -> bool {
-    event.object == Some(kir::EventObjectRole::Attacked)
-        || event.player == Some(kir::EventPlayerRole::DefendingPlayer)
-}
-
-/// The account's player, spelled in KIR. A target player is its slot. The
-/// trigger's event player is the role the event pattern gives its player.
-/// A player related to an object is that relation of the object's
-/// reference, read from current or last known information (CR 608.2h),
-/// except where the account's object is the trigger's event object and
-/// the relation is its controller: the trigger's description names that
-/// player as the event occurred (CR 603.2, 603.10a), which the event
-/// records. A quantified member is available within its lexical scope.
+/// The account's player, spelled in KIR. Event roles must be supplied by
+/// the checked pattern. An object relation outside the trigger description
+/// reads the object's current or last known information (CR 608.2h).
 fn answer(cx: &StepCx<'_>, resolved: &Resolved) -> Result<PlayerExpr, Failure> {
     match &resolved.entry {
         RefEntry::Ref(entry) => match &*entry.r#ref {
             ResolvedRef::Target(target) => Ok(PlayerExpr::target(slot(cx, target.slot)?)),
-            ResolvedRef::EventPlayer(_) => cx
-                .event
-                .player
+            ResolvedRef::EventPlayer(_) => resolved
+                .event_role()
+                .filter(|&role| cx.event.supplies(role))
                 .map(PlayerExpr::event)
                 .ok_or_else(|| operand("player", "event_player:unbound")),
             ResolvedRef::BoundVar(bound) => Ok(PlayerExpr::Is {
@@ -304,19 +292,6 @@ fn answer(cx: &StepCx<'_>, resolved: &Resolved) -> Result<PlayerExpr, Failure> {
         RefEntry::Derived(derived) => {
             let of = &*derived.derived.of;
             match (derived.derived.relation, of) {
-                (PlayerRelation::Controller, ResolvedRef::EventObject(_)) => {
-                    cx.event
-                        .object
-                        .ok_or_else(|| operand("object", "event_object:unbound"))?;
-                    Ok(PlayerExpr::event(
-                        kir::EventPlayerRole::ControllerOfEventObject,
-                    ))
-                }
-                (PlayerRelation::Defending, ResolvedRef::EventObject(_))
-                    if defending_player(cx.event) =>
-                {
-                    Ok(PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer))
-                }
                 (PlayerRelation::Controller, _) => Ok(PlayerExpr::ControllerOf {
                     object: related(cx, of)?,
                 }),

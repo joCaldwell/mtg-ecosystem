@@ -523,24 +523,19 @@ fn collect_trigger_witness_staged(
                         }
                     }
                     if event_binding.is_none() {
-                        event_binding = Some(EventBinding {
-                            player: witness.binding_player(),
-                            amount: witness.event_amount(),
-                            last_known: None,
-                            object_handles: vec![],
-                            object: damage_match_source
-                                .as_deref()
-                                .or_else(|| witness.bound_facts())
-                                .cloned()
-                                .map(Ok)
-                                .or_else(|| {
-                                    witness
-                                        .binding_subject()
-                                        .map(|id| observers.object_before(id))
-                                })
-                                .transpose()?
-                                .map(Box::new),
-                        });
+                        let object = damage_match_source
+                            .as_deref()
+                            .or_else(|| witness.bound_facts())
+                            .cloned()
+                            .map(Ok)
+                            .or_else(|| {
+                                witness
+                                    .binding_subject()
+                                    .map(|id| observers.object_before(id))
+                            })
+                            .transpose()?
+                            .map(Box::new);
+                        event_binding = Some(EventBinding::from_witness(&witness, object));
                     }
                     let source_facts = observers.object_before(object.id)?;
                     let member_key = before.as_ref().and_then(|context| {

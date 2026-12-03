@@ -342,57 +342,43 @@ impl EventPattern {
         self.object_role() == Some(role)
     }
 
-    /// The printed participant the compiler can consider for a bare player
-    /// reference. Selecting a referent remains a compiler decision.
-    pub fn player_role(&self) -> Option<EventPlayerRole> {
-        match self {
-            Self::Cast { .. } => Some(EventPlayerRole::Caster),
-            Self::Draws { .. } => Some(EventPlayerRole::DrawingPlayer),
-            Self::AttackDeclaration {
-                defender:
-                    Some(AttackDefenderTest {
+    /// CR 603.2, 608.2h: whether every alternative supplies the named player.
+    pub fn supplies_player(&self, role: EventPlayerRole) -> bool {
+        use EventPlayerRole as Role;
+        self.alternatives().all(|event| match role {
+            Role::Caster => matches!(event, Self::Cast { .. }),
+            Role::ActivatingPlayer => false,
+            Role::DamagedPlayer => matches!(
+                event,
+                Self::DealsDamage {
+                    recipient: Some(_),
+                    ..
+                } | Self::Grouped {
+                    by: EventGroupBy::Recipient,
+                    ..
+                }
+            ),
+            Role::DrawingPlayer => matches!(event, Self::Draws { .. }),
+            Role::DefendingPlayer => matches!(
+                event,
+                Self::Attacks { .. } | Self::AttacksUnblocked { .. } | Self::BecomesBlocked { .. }
+            ),
+            Role::AttackingPlayer => {
+                matches!(event, Self::Attacks { .. } | Self::AttackDeclaration { .. })
+            }
+            Role::AttackingOpponent => matches!(
+                event,
+                Self::AttackDeclaration {
+                    defender: Some(AttackDefenderTest {
                         player: Some(AttackPlayerTest::AttachedPlayer),
                         planeswalker_controller: None,
                     }),
-                per_defender: true,
-                ..
-            } => Some(EventPlayerRole::AttackingOpponent),
-            Self::Attacks { .. } | Self::AttackDeclaration { .. } => {
-                Some(EventPlayerRole::AttackingPlayer)
-            }
-            Self::AttacksUnblocked { .. } | Self::BecomesBlocked { .. } => {
-                Some(EventPlayerRole::DefendingPlayer)
-            }
-            Self::StepBegins { .. } => Some(EventPlayerRole::ActivePlayer),
-            Self::AnyOf { first, second } => first
-                .player_role()
-                .filter(|role| second.player_role() == Some(*role)),
-            _ => None,
-        }
-    }
-
-    /// CR 603.2, 608.2h: whether every alternative supplies the named player.
-    pub fn supplies_player(&self, role: EventPlayerRole) -> bool {
-        self.alternatives().all(|event| {
-            event.player_role() == Some(role)
-                || match role {
-                    EventPlayerRole::DamagedPlayer => matches!(
-                        event,
-                        Self::DealsDamage {
-                            recipient: Some(_),
-                            ..
-                        } | Self::Grouped {
-                            by: EventGroupBy::Recipient,
-                            ..
-                        }
-                    ),
-                    EventPlayerRole::DefendingPlayer => matches!(event, Self::Attacks { .. }),
-                    EventPlayerRole::AttackingPlayer => {
-                        matches!(event, Self::AttackDeclaration { .. })
-                    }
-                    EventPlayerRole::ControllerOfEventObject => event.object_role().is_some(),
-                    _ => false,
+                    per_defender: true,
+                    ..
                 }
+            ),
+            Role::ControllerOfEventObject => event.object_role().is_some(),
+            Role::ActivePlayer => matches!(event, Self::StepBegins { .. }),
         })
     }
 

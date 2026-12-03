@@ -191,23 +191,18 @@ fn followup_event_binding(
     txn: &RulesTxn,
     witness: &TriggerEventWitness,
 ) -> Result<EventBinding, String> {
-    Ok(EventBinding {
-        player: witness.binding_player(),
-        amount: witness.event_amount(),
-        last_known: None,
-        object_handles: vec![],
-        object: witness
-            .bound_facts()
-            .cloned()
-            .map(Ok)
-            .or_else(|| {
-                witness
-                    .binding_subject()
-                    .map(|subject| txn.object_before(subject))
-            })
-            .transpose()?
-            .map(Box::new),
-    })
+    let object = witness
+        .bound_facts()
+        .cloned()
+        .map(Ok)
+        .or_else(|| {
+            witness
+                .binding_subject()
+                .map(|subject| txn.object_before(subject))
+        })
+        .transpose()?
+        .map(Box::new);
+    Ok(EventBinding::from_witness(witness, object))
 }
 
 fn enqueue_trigger(

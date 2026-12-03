@@ -166,7 +166,7 @@ pub(super) fn attack_player(who: &ast::PlayerRef) -> Option<kir::AttackPlayerTes
                 _ => None,
             }
         }
-        _ => event_player(who).map(players),
+        _ => player_match(who).map(players),
     }
 }
 
@@ -244,7 +244,7 @@ fn attacked(attack: &ast::TriggerIsAttacked) -> Result<EventPattern, Failure> {
 fn attack_declaration(attack: &ast::TriggerPlayerAttacks) -> Result<EventPattern, Failure> {
     let trigger = "player-attacks";
     let reject = |field| trigger_field(trigger, field);
-    let player = event_player(&attack.who).ok_or_else(|| reject("who"))?;
+    let player = player_match(&attack.who).ok_or_else(|| reject("who"))?;
     let mut attackers = attack
         .with
         .as_deref()
@@ -912,7 +912,7 @@ fn grouped_damage(
 ) -> Result<EventPattern, Failure> {
     let recipient = match damage.to.as_deref() {
         Some(ast::TriggerDealsDamageTo::Any) => Some(PlayerExpr::EachPlayer),
-        Some(ast::TriggerDealsDamageTo::PlayerRef(player)) => event_player(player),
+        Some(ast::TriggerDealsDamageTo::PlayerRef(player)) => player_match(player),
         _ => None,
     };
     if recipient.is_none() && by != kir::EventGroupBy::Source {
@@ -1053,7 +1053,7 @@ fn gains_life(gains: &ast::TriggerGainsLife, only: bool) -> Option<EventPattern>
     if !only {
         return None;
     }
-    let player = event_player(&gains.who)?;
+    let player = player_match(&gains.who)?;
     Some(EventPattern::GainsLife { player })
 }
 
@@ -1067,7 +1067,7 @@ fn sacrifices(
     if !only {
         return Ok(None);
     }
-    let Some(player) = event_player(&sacrificed.who) else {
+    let Some(player) = player_match(&sacrificed.who) else {
         return Ok(None);
     };
     let object = match sacrificed.what.as_ref() {
@@ -1114,7 +1114,7 @@ fn blocking_pair(
 }
 
 /// The event player "you", "an opponent" or "a player" (CR 109.5, 102.3).
-fn event_player(who: &ast::PlayerRef) -> Option<PlayerExpr> {
+fn player_match(who: &ast::PlayerRef) -> Option<PlayerExpr> {
     match who {
         ast::PlayerRef::You(_) => Some(PlayerExpr::you(Context::Triggered)),
         ast::PlayerRef::AnOpponent(_) => Some(PlayerExpr::opponents(Context::Triggered)),
@@ -1162,7 +1162,7 @@ fn discard_event(
     if let Some(field) = unread {
         return reject(field);
     }
-    let Some(player) = event_player(who) else {
+    let Some(player) = player_match(who) else {
         return reject("player");
     };
     let card = match what {
@@ -1372,11 +1372,7 @@ pub(super) fn intervening(
     let site = condition::Site {
         you: PlayerExpr::you(Context::Triggered),
         resolved: None,
-        event_player: Some(match pattern {
-            EventPattern::Cast { .. } => kir::EventPlayerRole::Caster,
-            EventPattern::StepBegins { .. } => kir::EventPlayerRole::ActivePlayer,
-            _ => kir::EventPlayerRole::ControllerOfEventObject,
-        }),
+        event_pattern: Some(pattern),
         set: &set,
         amount: &|_| Err(reject()),
         reject: &|_| reject(),

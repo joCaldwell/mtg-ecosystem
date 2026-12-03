@@ -560,12 +560,29 @@ pub(crate) struct Scope {
 /// answer in KIR.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct EventRoles {
-    /// The one player the event names in its own right.
-    pub(crate) player: Option<kir::EventPlayerRole>,
+    players: u16,
     /// The role of the event's object.
     pub(crate) object: Option<kir::EventObjectRole>,
     /// CR 608.2c: "that much" is the event's amount.
     pub(crate) amount: bool,
+}
+
+impl EventRoles {
+    pub(crate) fn of(pattern: &kir::EventPattern, amount: bool) -> Self {
+        let players = kir::EventPlayerRole::ALL
+            .into_iter()
+            .filter(|&role| pattern.supplies_player(role))
+            .fold(0, |bits, role| bits | (1 << role as u16));
+        Self {
+            players,
+            object: pattern.object_role(),
+            amount,
+        }
+    }
+
+    pub(crate) fn supplies(self, role: kir::EventPlayerRole) -> bool {
+        self.players & (1 << role as u16) != 0
+    }
 }
 
 /// CR 700.2, 700.2c: where one chosen mode's own targets and instructions
