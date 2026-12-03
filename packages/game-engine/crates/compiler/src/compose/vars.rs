@@ -1,7 +1,7 @@
 //! One ability's bound-variable ids.
 //!
 //! Every KIR construct that binds a variable over a body (`ForEach`,
-//! `Choose`, `ChooseCreatureType`, `RevealTop` and its found subset,
+//! `Choose` (of objects or of a value), `RevealTop` and its found subset,
 //! `Cond::AnyPlayer`) takes its id from the one allocator of the ability it
 //! lowers. Ids are lexical: an id is held while its binder's body is lowered,
 //! so nested binders get distinct ids and siblings reuse them. The kernel

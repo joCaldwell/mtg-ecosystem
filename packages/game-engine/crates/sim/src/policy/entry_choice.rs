@@ -1,5 +1,6 @@
 //! Rank linked entry and resolution choices from the chooser's deck and permitted board.
 use super::definition;
+use mtg_contracts::kir::ValueKind;
 use mtg_contracts::{
     CardKind, Catalog, Characteristics, Color, Definition,
     kir::{Atom, Change, Scope, StaticEffect},
@@ -55,7 +56,10 @@ pub(super) fn pick<'a>(
         Reason::Replacement {
             affected: Some(PlayerTargetEntity::Object { object }),
         } => Some(object),
-        Reason::Replacement { .. } | Reason::ChooseCreatureType => None,
+        Reason::Replacement { .. }
+        | Reason::ChooseValue {
+            kind: ValueKind::CreatureType,
+        } => None,
         _ => return None,
     };
     let filter = subject.and_then(|subject| {
@@ -93,8 +97,12 @@ pub(super) fn pick<'a>(
         .objects
         .iter()
         .filter(|object| {
-            matches!(decision.reason, Reason::ChooseCreatureType)
-                && object.zone == Zone::Battlefield
+            matches!(
+                decision.reason,
+                Reason::ChooseValue {
+                    kind: ValueKind::CreatureType
+                }
+            ) && object.zone == Zone::Battlefield
                 && object.controller == view.viewer
                 && !object.phased_out
         })

@@ -63,8 +63,6 @@ pub(crate) struct StepCx<'a> {
     pub x: Option<kir::Amount>,
     /// The lowerer read [`Self::x`] for every X the step prints.
     pub x_consumed: bool,
-    chosen_creature_type: Option<u32>,
-    chosen_creature_type_read: bool,
     pub result_from: Option<usize>,
     /// The ability's bound-variable ids.
     pub vars: &'a VarIds,
@@ -404,17 +402,19 @@ fn pilot_count(
 ) -> Result<Amount, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     if let Some(chosen) = &of.chosen_type
-        && let Some(var) = cx.chosen_creature_type
+        && crate::operands::chosen_value_bound()
     {
-        if chosen.kind.is_some() || of.zone.is_some() {
-            return Err(operand("result", "qualified_chosen_creature_type"));
+        if of.zone.is_some() {
+            return Err(operand("result", "qualified_chosen_type"));
         }
         let mut filter = of.clone();
         filter.chosen_type = None;
         let filter = crate::references::copied(of, filter);
-        let set = SetExpr::battlefield(pilot_filter_relative(cx, &filter, subject)?);
-        cx.chosen_creature_type_read = true;
-        return Ok(Amount::CountChosenCreatureType { set, var });
+        let mut pred = pilot_filter_relative(cx, &filter, subject)?;
+        pred.0.push(crate::operands::read_chosen_value(chosen)?);
+        return Ok(Amount::Count {
+            set: SetExpr::battlefield(pred),
+        });
     }
     if let Some(amount) = card_result::linked_count(cx, of)? {
         return Ok(amount);
@@ -818,8 +818,6 @@ pub(crate) fn append_spell_effects(
                 source_block,
                 x: None,
                 x_consumed: false,
-                chosen_creature_type: None,
-                chosen_creature_type_read: false,
                 result_from: None,
                 vars,
             },
@@ -847,8 +845,6 @@ pub(crate) fn append_spell_effects(
                 source_block,
                 x: None,
                 x_consumed: false,
-                chosen_creature_type: None,
-                chosen_creature_type_read: false,
                 result_from: None,
                 vars,
             };
@@ -924,9 +920,11 @@ pub(crate) fn append_spell_effects(
                         node: kir::Node::Choose {
                             var: army.id(),
                             chooser: PlayerExpr::you(context),
-                            from: armies,
-                            minimum: Amount::fixed(1),
-                            maximum: Amount::fixed(1),
+                            domain: kir::ChoiceDomain::Objects {
+                                set: armies,
+                                minimum: Amount::fixed(1),
+                                maximum: Amount::fixed(1),
+                            },
                             body: Box::new(kir::Node::Seq(vec![
                                 kir::Node::Do(Verb::PutCounters {
                                     on: chosen.clone(),
@@ -1022,9 +1020,32 @@ pub(crate) fn append_spell_effects(
                 at += 1;
                 continue;
             }
-            // "Choose a creature type" and the one step that reads the
-            // choice. Every other chosen value rejects in the step table.
-            if let ast::Effect::CreatureType(choice) = s {
+            // CR 608.2c-d: "choose a <type>" and the one step that reads the
+            // chosen value. Every other chosen value rejects in the step table.
+            let choice = match s {
+                ast::Effect::CreatureType(choice) => Some((
+                    kir::ValueDomain::CreatureType,
+                    &choice.who,
+                    &["category", "who"][..],
+                )),
+                // CR 205.2a: a card type; CR 110.4: "permanent type" offers
+                // only the types a permanent can have.
+                ast::Effect::CardType(choice) => Some((
+                    kir::ValueDomain::CardType {
+                        among: if choice.within.is_some() {
+                            kir::CardTypeName::PERMANENT.to_vec()
+                        } else {
+                            kir::CardTypeName::ALL.to_vec()
+                        },
+                    },
+                    &choice.who,
+                    &["category", "who", "within"][..],
+                )),
+                _ => None,
+            };
+            // A peeled "may" encloses the choice and its "if you do" reader,
+            // which arrives here as the choice's next step.
+            if let Some((kind, who, read)) = choice {
                 let following = if at + 1 == sentence.steps.len() {
                     sentences.peek().copied().filter(|next| {
                         next.condition.is_none()
@@ -1042,23 +1063,25 @@ pub(crate) fn append_spell_effects(
                 else {
                     return Err(step("choose-value", "unlowered"));
                 };
-                reads_only(s, &["category", "who"])?;
-                if !matches!(*choice.who, ast::PlayerRef::You(_)) || reads(at..at + 2) {
+                reads_only(s, read)?;
+                if !matches!(**who, ast::PlayerRef::You(_)) || reads(at..at + 2) {
                     return Err(step("choose-value", "unlowered"));
                 }
-                // CR 205.3m: the chosen type is bound while the next step,
-                // which reads it, is lowered.
+                // CR 608.2c-d: the chosen value is bound while the next
+                // step, which reads it, is lowered.
                 let chosen = vars.bind();
                 let var = chosen.id();
-                cx.chosen_creature_type = Some(var);
+                let scope = crate::operands::bind_chosen_value(var);
                 let Instruction::Kernel { node, .. } = lower_step(&mut cx, next)?;
-                if !cx.chosen_creature_type_read || cx.result_from.is_some() {
+                if !scope.read() || cx.result_from.is_some() {
                     return Err(step("choose-value", "unlowered"));
                 }
+                drop(scope);
                 program.instructions.push(Instruction::Kernel {
-                    node: kir::Node::ChooseCreatureType {
+                    node: kir::Node::Choose {
                         var,
                         chooser: PlayerExpr::you(context),
+                        domain: kir::ChoiceDomain::Value { kind },
                         body: Box::new(node),
                     },
                     source_block,
@@ -1501,8 +1524,6 @@ mod tests {
             x: None,
             x_consumed: false,
             result_from: None,
-            chosen_creature_type: None,
-            chosen_creature_type_read: false,
             vars: &crate::compose::vars::VarIds::default(),
         };
         let player = PlayerExpr::target(0);
