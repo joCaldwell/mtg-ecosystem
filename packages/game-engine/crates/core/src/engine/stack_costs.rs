@@ -595,6 +595,7 @@ fn announce_ability(
         Some(grant) => Some(Box::new(actions::GrantorRecord {
             face: defining,
             facts: txn.object_before(grant.grantor)?,
+            handles: txn.capture_trigger_source_handles(grant.grantor)?,
         })),
         None => None,
     };
@@ -736,6 +737,10 @@ fn validate_activated_entry(
     // CR 113.7a: exactly a granted ability records its grantor.
     if ability.granted().map(|grant| grant.grantor)
         != entry.kind.grantor().map(|record| record.facts.object)
+        || entry
+            .kind
+            .grantor()
+            .is_some_and(|record| record.handles.len() != 4)
     {
         return Err("snapshot granted activation grantor invariant".into());
     }

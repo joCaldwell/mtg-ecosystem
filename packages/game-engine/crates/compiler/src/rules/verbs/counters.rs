@@ -52,6 +52,10 @@ pub(super) fn lower(
         && cx.context != Context::Spell
     {
         kir::SetExpr::source()
+    } else if matches!(on, ast::ObjectRef::SelfObject(_)) && crate::references::in_quoted() {
+        // CR 201.5a: the card's name inside a quoted ability is its grantor,
+        // which takes no counters here.
+        return Err(operand("object", "quoted:self"));
     } else if let Some(object) = attached_host(cx, on, false)? {
         SetExpr::One { object }
     } else if let Some((set, _)) = card_result::step_result(cx, on)? {

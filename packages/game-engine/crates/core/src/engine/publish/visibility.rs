@@ -1237,6 +1237,7 @@ fn project_stack_entry<H: for<'a> From<&'a HandleId<b's'>>, O: for<'a> From<&'a 
         StackKind::Activated {
             ability,
             source_handles,
+            grantor,
             ..
         } => (
             None,
@@ -1253,8 +1254,13 @@ fn project_stack_entry<H: for<'a> From<&'a HandleId<b's'>>, O: for<'a> From<&'a 
                         .ok(),
                 },
                 oracle_id: txn.visible_ability_oracle_id(instance.source_id()?)?.into(),
-                ability: ability.try_map_handles(|grantor| {
-                    txn.object_handle_id(viewer, grantor).map(O::from)
+                // CR 113.7a: the grantor as announced; it may have left.
+                ability: ability.try_map_handles(|_| -> Result<O, String> {
+                    Ok(grantor
+                        .as_deref()
+                        .and_then(|record| record.handles.get(viewer.0 as usize))
+                        .ok_or("missing announced ability grantor")?
+                        .into())
                 })?,
             }),
             None,

@@ -272,6 +272,11 @@ pub trait GameTestkit {
         &self,
         object: ObjectId,
     ) -> Vec<(crate::GrantedAbilityId<ObjectId>, ManaAbility)>;
+    /// Each activated ability statics grant `object`, by its grant.
+    fn granted_activated_abilities(
+        &self,
+        object: ObjectId,
+    ) -> Vec<crate::GrantedAbilityId<ObjectId>>;
 
     fn damage_limit(&self) -> usize;
     fn pending_damage(&self) -> Result<&DamageGroup, String>;
@@ -817,6 +822,16 @@ impl GameTestkit for Game {
             .unwrap()
             .into_iter()
             .map(|(key, a)| (key, a.clone()))
+            .collect()
+    }
+    fn granted_activated_abilities(
+        &self,
+        object: ObjectId,
+    ) -> Vec<crate::GrantedAbilityId<ObjectId>> {
+        RulesTxn::granted_activated_abilities(self, object)
+            .unwrap()
+            .into_iter()
+            .map(|(key, _)| key)
             .collect()
     }
 

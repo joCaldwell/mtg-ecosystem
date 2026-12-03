@@ -69,12 +69,14 @@ impl StackKind {
 
 /// CR 113.7a, 113.10a: the object that granted an activated ability on the
 /// stack: the face whose static granted it, fixed at activation (CR
-/// 712.18), and its facts, last known once it leaves (CR 608.2h).
+/// 712.18), its facts, last known once it leaves (CR 608.2h), and each
+/// viewer's handle for it as announced.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GrantorRecord {
     pub face: CardFace,
     pub facts: ObjectBefore,
+    pub handles: Vec<publish::StoredObjectHandle>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "choice", rename_all = "snake_case", deny_unknown_fields)]

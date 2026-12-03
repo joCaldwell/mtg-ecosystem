@@ -677,6 +677,39 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                         Some(mtg_contracts::kir::TokenSpec::Creature { spec: token }) if token == spec)
                 })
         }
+        // CR 113.7a, 113.10a: an activated ability a static grants in quotes
+        // resolves from its grantor, whose grant may end before the token
+        // does; any card of this game whose face grants the recipe may be
+        // its origin.
+        let granted_creates = |spec: &CreatureToken| -> Result<bool, String> {
+            for card in &txn.prepared.config.cards {
+                let definition = txn.definition(card.id)?;
+                let granted = [CardFace::Front, CardFace::Back]
+                    .into_iter()
+                    .filter_map(|face| definition.face(face))
+                    .flat_map(|face| &face.static_abilities)
+                    .filter_map(|ability| match &ability.effect {
+                        mtg_contracts::kir::StaticEffect::Continuous { changes, .. } => {
+                            Some(changes)
+                        }
+                        _ => None,
+                    })
+                    .flatten()
+                    .filter_map(|change| match change {
+                        mtg_contracts::kir::Change::GrantAbility {
+                            ability: mtg_contracts::kir::GrantedAbility::Activated(ability),
+                        } => Some(ability),
+                        _ => None,
+                    });
+                if granted
+                    .flat_map(|ability| ability.programs())
+                    .any(|program| creates(program, spec))
+                {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        };
         let expected_for = |source: &Definition| -> Result<Definition, String> {
             Ok(match &t.spec {
                 TokenTemplate::Created(spec) => {
@@ -695,6 +728,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                             .flat_map(|a| a.programs())
                             .any(|p| creates(p, spec))
                         && !txn.resolution_trigger_created_token(t.source, &t.spec)?
+                        && !granted_creates(spec)?
                     {
                         return Err("snapshot token differs from creating instruction".into());
                     }

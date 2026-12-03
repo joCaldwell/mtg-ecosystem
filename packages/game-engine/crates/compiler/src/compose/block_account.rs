@@ -2140,9 +2140,13 @@ impl<'a> Walker<'a> {
             })
         };
         let mut mentions = source_rows().filter_map(mentioned);
-        let first = mentions.next();
-        // `Some(true)`: every mention names the grantor.
-        let pronoun = first.filter(|first| mentions.all(|kind| kind == *first));
+        // `Some(true)`: every mention names the grantor. With no mention, an
+        // implied source is the object that has the ability (CR 113.7);
+        // mixed mentions leave a pronoun unbound.
+        let pronoun = match mentions.next() {
+            None => Some(false),
+            Some(first) => mentions.all(|kind| kind == first).then_some(first),
+        };
         for mut entry in rows {
             // Its references and scopes are paths in the granting block.
             let implicit_scope = match &mut entry {
