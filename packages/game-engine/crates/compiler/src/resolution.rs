@@ -401,13 +401,13 @@ impl Resolution {
             })?;
             // CR 603.7d-e, 603.12: a reflexive ability has its creator's
             // source, so a source row scoped to one names this source.
-            let printed = serde_json::to_value(&*ability)
-                .map_err(|_| unsupported("resolution", "ability does not serialize"))?;
-            let reflexive = |scope: &str| {
-                printed
-                    .pointer(scope)
-                    .is_some_and(|step| step["effect"] == "create-reflexive-trigger")
-            };
+            let mut reflexives = Vec::new();
+            ability.visit_steps(|path, effect| {
+                if matches!(effect, ast::Effect::CreateReflexiveTrigger(_)) {
+                    reflexives.push(path.to_owned());
+                }
+            });
+            let reflexive = |scope: &str| reflexives.iter().any(|path| path == scope);
             ability.rewrite_self_references(|path, carrier| {
                 let source = block.refs.iter().any(|entry| {
                     matches!(entry, RefEntry::Ref(r) if r.path == path
