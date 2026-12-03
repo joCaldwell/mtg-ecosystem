@@ -89,6 +89,7 @@ sh scripts/engine-env.sh npm run check:engine:gate
 | --- | --- |
 | `npm run check:engine` | Live guards, formatting, workspace `cargo check` with `mtg-core/testkit`, production `mtg-server`/`mtg-sim` check |
 | `npm run check:engine:gate` | The above with Clippy `-D warnings`, the parser typecheck and archive agreement, every workspace unit, doc and integration test, and all harness self-tests |
+| `npm run check:engine:slow` | Live guards and the `#[ignore = "slow tier"]` simulator witnesses that play whole games; on demand, never per PR |
 | `npm run check:engine:tooling` | Harness self-tests and live guards; no Cargo |
 
 Prefix with `sh scripts/engine-env.sh`; `--plan` prints commands and omissions.

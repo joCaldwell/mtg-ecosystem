@@ -24,6 +24,9 @@ test("one feature shape, a production-only dead-code check and no release build 
     ["test", ...shape, "--tests", "--", testThreads],
     ["test", ...shape, "--doc", "--", testThreads],
   ]);
+  assert.deepEqual(cargo("slow"), [
+    ["test", "--locked", "-p", "mtg-sim", "--features", "mtg-core/testkit", "--lib", "--bins", "--", "--ignored", testThreads],
+  ]);
   const gate = engineCheckPlans.gate.phases;
   assert.deepEqual(gate.find(phase => phase.label === "archive-parser")?.args, ["--test", "packages/oracle-parser/test/engine-archive-agreement.test.ts"]);
   assert.deepEqual(gate.find(phase => phase.label === "parser-typecheck")?.args, ["node_modules/typescript/bin/tsc", "-p", "packages/oracle-parser", "--noEmit"]);
@@ -51,7 +54,7 @@ test("native plans admit the cache under their lock; gate and tooling retain eve
   ];
   for (const [mode, plan] of Object.entries(engineCheckPlans)) {
     const native = mode !== "tooling";
-    const selfTests = mode !== "check";
+    const selfTests = mode === "gate" || mode === "tooling";
     assert.equal(plan.needsCargo, native);
     assert.equal(plan.phases.filter(phase => phase.label === "cache-preflight").length, native ? 1 : 0);
     if (native) assert.deepEqual(plan.phases[0], { label: "cache-preflight", command: "python3", args: ["-B", "scripts/engine-cache.py", "check"], lock: true });
@@ -70,12 +73,14 @@ test("native plans admit the cache under their lock; gate and tooling retain eve
     "generated-step-visitor-guard", "generated-field-inventory-guard"];
   assert.deepEqual(labels("check"), ["cache-preflight", ...guards, "format", "rust-check", "production-check"]);
   assert.deepEqual(labels("gate"), ["cache-preflight", ...guards, "parser-typecheck", "archive-parser", "format", "clippy", "production-check", "workspace-tests", "doc-tests", ...suites.map(([label]) => label)]);
+  assert.deepEqual(labels("slow"), ["cache-preflight", ...guards, "slow-sim-tests"]);
   assert.deepEqual(labels("tooling"), [...suites.map(([label]) => label), ...guards]);
   const scripts = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
   assert.equal(scripts["check:engine"], "sh scripts/engine-env.sh node scripts/check-engine.ts");
   assert.equal(scripts["check:engine:gate"], "sh scripts/engine-env.sh node scripts/check-engine.ts --gate");
+  assert.equal(scripts["check:engine:slow"], "sh scripts/engine-env.sh node scripts/check-engine.ts --slow");
   assert.equal(scripts["check:engine:tooling"], "sh scripts/engine-env.sh node scripts/check-engine.ts --tooling");
-  assert.deepEqual(Object.keys(scripts).filter(name => name.startsWith("check:engine")).sort(), ["check:engine", "check:engine:gate", "check:engine:tooling"]);
+  assert.deepEqual(Object.keys(scripts).filter(name => name.startsWith("check:engine")).sort(), ["check:engine", "check:engine:gate", "check:engine:slow", "check:engine:tooling"]);
 });
 
 // Run the real CLI/driver/measurement wrapper inside a tiny Git repository.

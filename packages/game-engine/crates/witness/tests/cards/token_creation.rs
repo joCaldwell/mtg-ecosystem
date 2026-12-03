@@ -335,3 +335,120 @@ fn secure_the_wastes_reads_the_announced_x() {
     resolve(&mut g);
     assert_eq!(tokens(&g, P0, "Warrior Token").len(), 2);
 }
+
+/// Krenko, Mob Boss beside 256 Goblin Pikers asks for 257 Goblins, past the
+/// engine's 256 live-token capacity. That capacity is a finite engine
+/// resource, not a rule, so the finite match driver ends the game as a typed
+/// resource truncation, never a rules fault. Both match verifiers reproduce
+/// the fault from the accepted inputs at the recorded boundary, and reject a
+/// relabelled untyped fault, a boundary one step off and a wrong digest. The
+/// 41-turn Krenko mirror that reaches the same fault from an opening is the
+/// slow-tier `mtg-sim` witness.
+#[test]
+fn krenko_past_token_capacity_is_a_verified_typed_truncation() {
+    use mtg_sim::play::{Evidence, replay_live_admitted, run_prepared, verify_prepared};
+    use mtg_sim::policy::Policy;
+    const FAULT: &str = "token capacity exceeded";
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    catalog
+        .definitions
+        .extend([lowered(KRENKO_MOB_BOSS), lowered(GOBLIN_PIKER)]);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let mut board = Board::new(catalog.clone(), "r5-token-capacity-witness")
+        .step(TurnStep::PrecombatMain)
+        .permanent_or_hand("Krenko, Mob Boss", 0, 0, false);
+    for _ in 0..256 {
+        board = board.permanent_or_hand("Goblin Piker", 0, 0, false);
+    }
+    let prepared = board.libraries("Mountain", 2).seed([7; 32]).prepare();
+    let build = mtg_sim::SIM_BUILD;
+    let mut live = Vec::new();
+    let evidence = run_prepared(
+        build,
+        &catalog,
+        prepared.clone(),
+        (),
+        P0,
+        false,
+        Policy::Develop,
+        [0; 4],
+        1024,
+        None,
+        |record| {
+            serde_json::to_writer(&mut live, record).map_err(|e| e.to_string())?;
+            live.push(b'\n');
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(evidence.outcome, format!("resource_truncation: {FAULT}"));
+    assert_eq!((evidence.turns, evidence.winner), (1, None));
+    let verified = verify_prepared(prepared.clone(), &evidence).unwrap();
+    let fault = serde_json::to_value(&verified.resource_fault).unwrap();
+    assert_eq!(
+        fault,
+        serde_json::json!({"fault":"token_capacity_exceeded","capacity":256,"created":0,"requested":257})
+    );
+    assert_eq!(
+        verified.report(&evidence.final_state_sha256),
+        serde_json::json!({
+            "status": "match_replay_verified",
+            "state_sha256": evidence.final_state_sha256,
+            "outcome_verification": "resource_truncation",
+            "resource_fault": fault,
+            "losses": [],
+        })
+    );
+    let records: Vec<serde_json::Value> = live
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_slice(line).unwrap())
+        .collect();
+    let replay_live = |footer: &serde_json::Value| {
+        let mut bytes = Vec::new();
+        for record in records[..records.len() - 1].iter().chain([footer]) {
+            serde_json::to_writer(&mut bytes, record).unwrap();
+            bytes.push(b'\n');
+        }
+        replay_live_admitted(build, std::io::Cursor::new(bytes), |(): ()| {
+            Ok(prepared.clone())
+        })
+    };
+    let footer = records.last().unwrap();
+    let report = replay_live(footer).unwrap();
+    assert_eq!(report["status"], "live_journal_footer_verified");
+    assert_eq!(report["outcome_verification"], "resource_truncation");
+    assert_eq!(report["resource_fault"], fault);
+    assert_eq!(report["accepted_inputs"], evidence.decisions);
+    assert_eq!(report["rule_boundary"], evidence.rule_steps);
+    assert_eq!(report["state_sha256"], evidence.final_state_sha256);
+    // A typed fault cannot be relabelled an untyped rules fault, and a
+    // boundary one step off or a wrong digest fails, in either verifier.
+    let boundary = evidence.rule_steps;
+    for (field, value) in [
+        ("outcome", serde_json::json!(format!("fault: {FAULT}"))),
+        ("rule_boundary", serde_json::json!(boundary + 1)),
+        ("rule_boundary", serde_json::json!(boundary - 1)),
+        ("state_sha256", serde_json::json!("0".repeat(64))),
+    ] {
+        let mut claimed = serde_json::to_value(&evidence).unwrap();
+        let key = if field == "rule_boundary" {
+            "rule_steps"
+        } else if field == "state_sha256" {
+            "final_state_sha256"
+        } else {
+            field
+        };
+        claimed[key] = value.clone();
+        let claimed: Evidence<()> = serde_json::from_value(claimed).unwrap();
+        assert!(
+            verify_prepared(prepared.clone(), &claimed).is_err(),
+            "{field}"
+        );
+        let mut forged = footer.clone();
+        forged[field] = value;
+        assert!(replay_live(&forged).is_err(), "{field}");
+    }
+}

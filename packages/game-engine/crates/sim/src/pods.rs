@@ -865,6 +865,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "slow tier"]
     fn sampled_capacity_truncation_proves_its_typed_fault_through_analytics() {
         use crate::play::capacity_witness::{FAULT, drive, krenko_artifact, krenko_pod};
         let (artifact, decks) = krenko_artifact();

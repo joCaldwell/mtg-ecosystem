@@ -1113,74 +1113,74 @@ fn abort_after_counter_payment_discards_publication() {
         .seed([11; 32])
         .prepare();
 
-    for mode in MODES {
-        let mut ready = Game::with_trace(prepared.clone(), mode);
-        Driver::cast(&mut ready, CardId(0));
-        Driver::pay(&mut ready, &[2, 3, 4]);
-        settle(&mut ready);
-        let source = Driver::object(&ready, 0);
-        let korvold = Driver::object(&ready, 1);
-        Driver::action(
-            &mut ready,
-            Action::ActivateAbility {
-                object: source,
-                ability: 1,
-            },
+    // Detailed retains trace records and the verification chain, so the
+    // rollback check below compares the whole trace payload.
+    let mut ready = Game::with_trace(prepared, TraceMode::Detailed);
+    Driver::cast(&mut ready, CardId(0));
+    Driver::pay(&mut ready, &[2, 3, 4]);
+    settle(&mut ready);
+    let source = Driver::object(&ready, 0);
+    let korvold = Driver::object(&ready, 1);
+    Driver::action(
+        &mut ready,
+        Action::ActivateAbility {
+            object: source,
+            ability: 1,
+        },
+    );
+    // Announcement binds the invocation before the payment step.
+    assert!(matches!(
+        ready.advance(Budget::new(1)),
+        Advance::Suspended { .. }
+    ));
+    assert!(matches!(
+        ready.state.rules.frame,
+        Frame::Payment { order: None, .. }
+    ));
+    assert_recoverable((&ready).into());
+
+    // The next rule step alone publishes the removal, writes history
+    // and matches the trigger when the execution boundary can advance.
+    let mut committed = ready.fork();
+    open_journal(&mut committed);
+    assert!(!matches!(
+        committed.advance(Budget::new(1)),
+        Advance::Fault(_)
+    ));
+    let committed_actuals = take_journal(&mut committed);
+    let [(_, removed)] = counter_members(&committed_actuals)[..] else {
+        panic!("expected the cost's counter removal");
+    };
+    assert_eq!(removed.delta(), (-1).into());
+    assert!(turn_history(&committed, 0).any(|fact| matches!(fact, HistoryFact::Moved { to: Some(Zone::Graveyard { .. }), appearance, .. } if appearance.characteristics.has_type(CardKind::Creature))));
+    assert_eq!(triggers_from(&committed, korvold), 1);
+    assert_recoverable((&committed).into());
+
+    for quantum in [1, u64::MAX] {
+        let mut aborted = ready.fork();
+        open_journal(&mut aborted);
+        // The boundary counter is incremented after the rule routine
+        // returns, so this fault occurs after publication in the stage.
+        aborted.state.rules.rule_steps = u64::MAX;
+        assert_eq!(
+            aborted.advance(Budget::new(quantum)),
+            Advance::Fault("execution boundary resource limit".into())
         );
-        // Announcement binds the invocation before the payment step.
-        assert!(matches!(
-            ready.advance(Budget::new(1)),
-            Advance::Suspended { .. }
-        ));
-        assert!(matches!(
-            ready.state.rules.frame,
-            Frame::Payment { order: None, .. }
-        ));
-        assert_recoverable((&ready).into());
-
-        // The next rule step alone publishes the removal, writes history
-        // and matches the trigger when the execution boundary can advance.
-        let mut committed = ready.fork();
-        open_journal(&mut committed);
-        assert!(!matches!(
-            committed.advance(Budget::new(1)),
-            Advance::Fault(_)
-        ));
-        let committed_actuals = take_journal(&mut committed);
-        let [(_, removed)] = counter_members(&committed_actuals)[..] else {
-            panic!("expected the cost's counter removal");
-        };
-        assert_eq!(removed.delta(), (-1).into());
-        assert!(turn_history(&committed, 0).any(|fact| matches!(fact, HistoryFact::Moved { to: Some(Zone::Graveyard { .. }), appearance, .. } if appearance.characteristics.has_type(CardKind::Creature))));
-        assert_eq!(triggers_from(&committed, korvold), 1);
-        assert_recoverable((&committed).into());
-
-        for quantum in [1, u64::MAX] {
-            let mut aborted = ready.fork();
-            open_journal(&mut aborted);
-            // The boundary counter is incremented after the rule routine
-            // returns, so this fault occurs after publication in the stage.
-            aborted.state.rules.rule_steps = u64::MAX;
-            assert_eq!(
-                aborted.advance(Budget::new(quantum)),
-                Advance::Fault("execution boundary resource limit".into())
-            );
-            let journal = take_journal(&mut aborted);
-            assert!(journal.actuals.is_empty());
-            assert!(journal.events.is_empty());
-            assert!(journal.ledger.is_empty());
-            assert_eq!(
-                aborted.state.rules.next_batch_id,
-                ready.state.rules.next_batch_id
-            );
-            assert_eq!(
-                aborted.current(source).unwrap(),
-                ready.current(source).unwrap()
-            );
-            assert_eq!(aborted.state.rules.history, ready.state.rules.history);
-            assert!(aborted.state.rules.pending_triggers.is_empty());
-            assert_eq!(aborted.state.rules.stack, ready.state.rules.stack);
-            assert_eq!(aborted.trace(), ready.trace());
-        }
+        let journal = take_journal(&mut aborted);
+        assert!(journal.actuals.is_empty());
+        assert!(journal.events.is_empty());
+        assert!(journal.ledger.is_empty());
+        assert_eq!(
+            aborted.state.rules.next_batch_id,
+            ready.state.rules.next_batch_id
+        );
+        assert_eq!(
+            aborted.current(source).unwrap(),
+            ready.current(source).unwrap()
+        );
+        assert_eq!(aborted.state.rules.history, ready.state.rules.history);
+        assert!(aborted.state.rules.pending_triggers.is_empty());
+        assert_eq!(aborted.state.rules.stack, ready.state.rules.stack);
+        assert_eq!(aborted.trace(), ready.trace());
     }
 }

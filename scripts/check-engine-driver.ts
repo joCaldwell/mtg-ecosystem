@@ -225,6 +225,15 @@ export const engineCheckPlans = {
     coverage: "Everything in check:engine plus the parser typecheck and archive agreement, Clippy with warnings denied, every workspace unit, doc and integration test, and all verifier harness self-tests.",
     omitted: "Opt-in host witnesses that need external services; whole-archive coverage; release builds; deck benches (engine:decks).",
   },
+  // On demand only: the `#[ignore = "slow tier"]` simulator witnesses that
+  // play whole games. Other crates' ignored tests need external inputs.
+  slow: {
+    needsCargo: true,
+    phases: [cachePreflight, ...liveGuards,
+      { label: "slow-sim-tests", command: "cargo", args: ["test", "--locked", "-p", "mtg-sim", "--features", "mtg-core/testkit", "--lib", "--bins", "--", "--ignored", testThreads] }],
+    coverage: "Live guards and cache admission, then the slow-tier full-game simulator witnesses (the Krenko capacity mirror, paired arms, staged pod replay).",
+    omitted: "Everything check:engine:gate runs; other crates' ignored qualification tests that need external inputs.",
+  },
   tooling: {
     needsCargo: false,
     phases: [...harnessSelfTests, ...liveGuards],

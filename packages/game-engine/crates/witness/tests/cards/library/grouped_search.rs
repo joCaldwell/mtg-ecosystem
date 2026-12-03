@@ -21,13 +21,6 @@ const THREE_DREAMS: &str = records!("b3f9da94-c822-49b8-a1fc-be82189206af");
 const UNCAGE_THE_MENAGERIE: &str = records!("d2043685-f091-444f-9c35-d238afa24d7b");
 const DARKSTEEL_MUTATION: &str = records!("05a4f8ff-49da-42af-add5-6248c4b0644b");
 
-const TRACE_MODES: [TraceMode; 4] = [
-    TraceMode::Off,
-    TraceMode::Compact,
-    TraceMode::Stream,
-    TraceMode::Detailed,
-];
-
 fn grouped_board(raw: &str, companions: &[&str]) -> Board {
     let mut catalog = catalog(companions);
     let result = mtg_witness::compile_pinned(raw);
@@ -45,9 +38,9 @@ fn grouped_board(raw: &str, companions: &[&str]) -> Board {
         .seed(SEED)
 }
 
-fn search(game: &mut Game, quantum: u64, candidates: &[u32], selected: Option<u32>) {
+fn search(game: &mut Game, candidates: &[u32], selected: Option<u32>) {
     let request = loop {
-        let request = Driver::request(game, quantum);
+        let request = Driver::request(game, u64::MAX);
         if request.reason != Reason::Priority {
             break request;
         }
@@ -103,9 +96,9 @@ fn search(game: &mut Game, quantum: u64, candidates: &[u32], selected: Option<u3
     assert_recoverable((&*game).into());
 }
 
-fn finish(game: &mut Game, quantum: u64) {
+fn finish(game: &mut Game) {
     for _ in 0..16 {
-        let request = Driver::request(game, quantum);
+        let request = Driver::request(game, u64::MAX);
         assert_eq!(request.reason, Reason::Priority, "{request:?}");
         if game.state.rules.stack.is_empty() {
             assert_recoverable((&*game).into());
@@ -131,142 +124,130 @@ fn finish(game: &mut Game, quantum: u64) {
 /// takes green, Typhoid Rats (black) is not offered and Storm Crow is.
 #[test]
 fn grouped_search_fills_each_quality_slot_with_a_distinct_card() {
-    for mode in TRACE_MODES {
-        for quantum in [1, u64::MAX] {
-            let prepared = grouped_board(KROSAN_VERGE, &[])
-                .permanent_or_hand("Krosan Verge", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .library_card("Forest", 0)
-                .library_card("Forest", 0)
-                .library_card("Plains", 0)
-                .library_card("Mountain", 0)
-                .library_card("Forest", 1)
-                .prepare();
-            let mut game = Game::with_trace(prepared, mode);
-            let verge = Driver::object(&game, 0);
-            let request = Driver::request(&mut game, u64::MAX);
-            let abilities: Vec<_> = request
-                .candidates
-                .iter()
-                .filter_map(|candidate| match candidate {
-                    Candidate::Action {
-                        action: action @ Action::ActivateAbility { object, .. },
-                    } if *object == verge => Some(action.clone()),
-                    _ => None,
-                })
-                .collect();
-            let [activate] = abilities.as_slice() else {
-                panic!("{abilities:?}")
-            };
-            Driver::action(&mut game, activate.clone());
-            Driver::pay(&mut game, &[1, 2]);
-            search(&mut game, quantum, &[3, 4, 5], Some(3));
-            // Two Forests never fill both slots.
-            reject_forged_search_found(&game, &[3, 4]);
-            search(&mut game, quantum, &[5], Some(5));
-            finish(&mut game, quantum);
-            for card in [3, 5] {
-                let land = game.current(Driver::object(&game, card)).unwrap();
-                assert_eq!((land.zone, land.tapped), (Zone::Battlefield, true));
-            }
-            assert_eq!(library(&game, 0).len(), 2);
-            assert!(library(&game, 0).contains(&CardId(4)));
-
-            let mut board = grouped_board(LOTUSLIGHT_DANCERS, &[]).permanent_or_hand(
-                "Lotuslight Dancers",
-                0,
-                0,
-                true,
-            );
-            for land in ["Swamp", "Forest", "Island", "Forest", "Forest"] {
-                board = board.permanent_or_hand(land, 0, 0, false);
-            }
-            let prepared = board
-                .library_card("Yargle and Multani", 0)
-                .library_card("Grizzly Bears", 0)
-                .library_card("Typhoid Rats", 0)
-                .library_card("Storm Crow", 0)
-                .library_card("Mountain", 0)
-                .library_card("Forest", 1)
-                .prepare();
-            let mut game = Game::with_trace(prepared, mode);
-            Driver::cast(&mut game, CardId(0));
-            Driver::pay(&mut game, &[1, 2, 3, 4, 5]);
-            search(&mut game, quantum, &[6, 7, 8, 9], Some(6));
-            search(&mut game, quantum, &[7, 8, 9], Some(7));
-            search(&mut game, quantum, &[9], Some(9));
-            finish(&mut game, quantum);
-            for card in [6, 7, 9] {
-                assert_eq!(
-                    game.zone(Driver::object(&game, card)),
-                    Some(Zone::Graveyard { owner: PlayerId(0) })
-                );
-            }
-            let mut rest = library(&game, 0);
-            rest.sort();
-            assert_eq!(rest, [CardId(8), CardId(10)]);
-        }
+    let prepared = grouped_board(KROSAN_VERGE, &[])
+        .permanent_or_hand("Krosan Verge", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .library_card("Forest", 0)
+        .library_card("Forest", 0)
+        .library_card("Plains", 0)
+        .library_card("Mountain", 0)
+        .library_card("Forest", 1)
+        .prepare();
+    let mut game = Game::new(prepared);
+    let verge = Driver::object(&game, 0);
+    let request = Driver::request(&mut game, u64::MAX);
+    let abilities: Vec<_> = request
+        .candidates
+        .iter()
+        .filter_map(|candidate| match candidate {
+            Candidate::Action {
+                action: action @ Action::ActivateAbility { object, .. },
+            } if *object == verge => Some(action.clone()),
+            _ => None,
+        })
+        .collect();
+    let [activate] = abilities.as_slice() else {
+        panic!("{abilities:?}")
+    };
+    Driver::action(&mut game, activate.clone());
+    Driver::pay(&mut game, &[1, 2]);
+    search(&mut game, &[3, 4, 5], Some(3));
+    // Two Forests never fill both slots.
+    reject_forged_search_found(&game, &[3, 4]);
+    search(&mut game, &[5], Some(5));
+    finish(&mut game);
+    for card in [3, 5] {
+        let land = game.current(Driver::object(&game, card)).unwrap();
+        assert_eq!((land.zone, land.tapped), (Zone::Battlefield, true));
     }
+    assert_eq!(library(&game, 0).len(), 2);
+    assert!(library(&game, 0).contains(&CardId(4)));
+
+    let mut board =
+        grouped_board(LOTUSLIGHT_DANCERS, &[]).permanent_or_hand("Lotuslight Dancers", 0, 0, true);
+    for land in ["Swamp", "Forest", "Island", "Forest", "Forest"] {
+        board = board.permanent_or_hand(land, 0, 0, false);
+    }
+    let prepared = board
+        .library_card("Yargle and Multani", 0)
+        .library_card("Grizzly Bears", 0)
+        .library_card("Typhoid Rats", 0)
+        .library_card("Storm Crow", 0)
+        .library_card("Mountain", 0)
+        .library_card("Forest", 1)
+        .prepare();
+    let mut game = Game::new(prepared);
+    Driver::cast(&mut game, CardId(0));
+    Driver::pay(&mut game, &[1, 2, 3, 4, 5]);
+    search(&mut game, &[6, 7, 8, 9], Some(6));
+    search(&mut game, &[7, 8, 9], Some(7));
+    search(&mut game, &[9], Some(9));
+    finish(&mut game);
+    for card in [6, 7, 9] {
+        assert_eq!(
+            game.zone(Driver::object(&game, card)),
+            Some(Zone::Graveyard { owner: PlayerId(0) })
+        );
+    }
+    let mut rest = library(&game, 0);
+    rest.sort();
+    assert_eq!(rest, [CardId(8), CardId(10)]);
 }
 
 #[test]
 fn grouped_search_filters_duplicate_names_and_allows_stopping() {
-    for mode in TRACE_MODES {
-        for quantum in [1, u64::MAX] {
-            for (card, name, mana, first, second, companions, take_both) in [
-                (
-                    SHARED_SUMMONS,
-                    "Shared Summons",
-                    "Forest",
-                    "Grizzly Bears",
-                    "Storm Crow",
-                    &[][..],
-                    true,
-                ),
-                (
-                    THREE_DREAMS,
-                    "Three Dreams",
-                    "Plains",
-                    "Pacifism",
-                    "Darksteel Mutation",
-                    &[PACIFISM, DARKSTEEL_MUTATION][..],
-                    false,
-                ),
-            ] {
-                let mut board = grouped_board(card, companions).permanent_or_hand(name, 0, 0, true);
-                for _ in 0..5 {
-                    board = board.permanent_or_hand(mana, 0, 0, false);
-                }
-                let prepared = board
-                    .library_card(first, 0)
-                    .library_card(first, 0)
-                    .library_card(second, 0)
-                    .library_card("Mountain", 0)
-                    .library_card("Forest", 1)
-                    .prepare();
-                let mut game = Game::with_trace(prepared, mode);
-                Driver::cast(&mut game, CardId(0));
-                Driver::pay(&mut game, &[1, 2, 3, 4, 5]);
-                search(&mut game, quantum, &[6, 7, 8], Some(7));
-                if take_both {
-                    // A full Shared Summons group would have already moved.
-                    reject_forged_search_found(&game, &[7, 8]);
-                } else {
-                    // Two Pacifisms are below the Three Dreams maximum.
-                    reject_forged_search_found(&game, &[6, 7]);
-                }
-                search(&mut game, quantum, &[8], take_both.then_some(8));
-                finish(&mut game, quantum);
-                assert_eq!(
-                    game.zone(Driver::object(&game, 7)),
-                    Some(Zone::Hand { owner: PlayerId(0) })
-                );
-                assert_eq!(library(&game, 0).len(), if take_both { 2 } else { 3 });
-                assert!(library(&game, 0).contains(&CardId(6)));
-                assert_eq!(library(&game, 0).contains(&CardId(8)), !take_both);
-            }
+    for (card, name, mana, first, second, companions, take_both) in [
+        (
+            SHARED_SUMMONS,
+            "Shared Summons",
+            "Forest",
+            "Grizzly Bears",
+            "Storm Crow",
+            &[][..],
+            true,
+        ),
+        (
+            THREE_DREAMS,
+            "Three Dreams",
+            "Plains",
+            "Pacifism",
+            "Darksteel Mutation",
+            &[PACIFISM, DARKSTEEL_MUTATION][..],
+            false,
+        ),
+    ] {
+        let mut board = grouped_board(card, companions).permanent_or_hand(name, 0, 0, true);
+        for _ in 0..5 {
+            board = board.permanent_or_hand(mana, 0, 0, false);
         }
+        let prepared = board
+            .library_card(first, 0)
+            .library_card(first, 0)
+            .library_card(second, 0)
+            .library_card("Mountain", 0)
+            .library_card("Forest", 1)
+            .prepare();
+        let mut game = Game::new(prepared);
+        Driver::cast(&mut game, CardId(0));
+        Driver::pay(&mut game, &[1, 2, 3, 4, 5]);
+        search(&mut game, &[6, 7, 8], Some(7));
+        if take_both {
+            // A full Shared Summons group would have already moved.
+            reject_forged_search_found(&game, &[7, 8]);
+        } else {
+            // Two Pacifisms are below the Three Dreams maximum.
+            reject_forged_search_found(&game, &[6, 7]);
+        }
+        search(&mut game, &[8], take_both.then_some(8));
+        finish(&mut game);
+        assert_eq!(
+            game.zone(Driver::object(&game, 7)),
+            Some(Zone::Hand { owner: PlayerId(0) })
+        );
+        assert_eq!(library(&game, 0).len(), if take_both { 2 } else { 3 });
+        assert!(library(&game, 0).contains(&CardId(6)));
+        assert_eq!(library(&game, 0).contains(&CardId(8)), !take_both);
     }
 }
 
@@ -302,55 +283,51 @@ fn myriad_landscape_finds_basic_lands_that_share_a_land_type() {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    for mode in TRACE_MODES {
-        for quantum in [1, u64::MAX] {
-            for first in [3, 4] {
-                let prepared = Board::new(catalog.clone(), "grouped-search")
-                    .step(TurnStep::PrecombatMain)
-                    .seats(2)
-                    .seed(SEED)
-                    .permanent_or_hand("Myriad Landscape", 0, 0, false)
-                    .permanent_or_hand("Plains", 0, 0, false)
-                    .permanent_or_hand("Plains", 0, 0, false)
-                    .library_card("Forest", 0)
-                    .library_card("Island", 0)
-                    .library_card("Forest", 0)
-                    .library_card("Grizzly Bears", 0)
-                    .library_card("Forest", 1)
-                    .prepare();
-                let mut game = Game::with_trace(prepared, mode);
-                let landscape = Driver::object(&game, 0);
-                Driver::action(
-                    &mut game,
-                    Action::ActivateAbility {
-                        object: landscape,
-                        ability: 0,
-                    },
-                );
-                Driver::pay(&mut game, &[1, 2]);
-                assert_eq!(
-                    game.zone(Driver::object(&game, 0)),
-                    Some(Zone::Graveyard { owner: PlayerId(0) })
-                );
-                search(&mut game, quantum, &[3, 4, 5], Some(first));
-                let found: &[u32] = if first == 3 {
-                    reject_forged_search_found(&game, &[3, 4]);
-                    search(&mut game, quantum, &[5], Some(5));
-                    &[3, 5]
-                } else {
-                    search(&mut game, quantum, &[], None);
-                    &[4]
-                };
-                finish(&mut game, quantum);
-                for id in found {
-                    let land = game.current(Driver::object(&game, *id)).unwrap();
-                    assert_eq!(
-                        (land.zone, land.tapped, land.controller),
-                        (Zone::Battlefield, true, PlayerId(0))
-                    );
-                }
-                assert_eq!(library(&game, 0).len(), 4 - found.len());
-            }
+    for first in [3, 4] {
+        let prepared = Board::new(catalog.clone(), "grouped-search")
+            .step(TurnStep::PrecombatMain)
+            .seats(2)
+            .seed(SEED)
+            .permanent_or_hand("Myriad Landscape", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .library_card("Forest", 0)
+            .library_card("Island", 0)
+            .library_card("Forest", 0)
+            .library_card("Grizzly Bears", 0)
+            .library_card("Forest", 1)
+            .prepare();
+        let mut game = Game::new(prepared);
+        let landscape = Driver::object(&game, 0);
+        Driver::action(
+            &mut game,
+            Action::ActivateAbility {
+                object: landscape,
+                ability: 0,
+            },
+        );
+        Driver::pay(&mut game, &[1, 2]);
+        assert_eq!(
+            game.zone(Driver::object(&game, 0)),
+            Some(Zone::Graveyard { owner: PlayerId(0) })
+        );
+        search(&mut game, &[3, 4, 5], Some(first));
+        let found: &[u32] = if first == 3 {
+            reject_forged_search_found(&game, &[3, 4]);
+            search(&mut game, &[5], Some(5));
+            &[3, 5]
+        } else {
+            search(&mut game, &[], None);
+            &[4]
+        };
+        finish(&mut game);
+        for id in found {
+            let land = game.current(Driver::object(&game, *id)).unwrap();
+            assert_eq!(
+                (land.zone, land.tapped, land.controller),
+                (Zone::Battlefield, true, PlayerId(0))
+            );
         }
+        assert_eq!(library(&game, 0).len(), 4 - found.len());
     }
 }

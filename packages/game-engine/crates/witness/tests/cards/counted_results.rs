@@ -28,19 +28,6 @@ const CREMATE: &str =
 
 const P0: PlayerId = PlayerId(0);
 const START: i64 = 20;
-const TRACE_MODES: [TraceMode; 4] = [
-    TraceMode::Off,
-    TraceMode::Compact,
-    TraceMode::Stream,
-    TraceMode::Detailed,
-];
-
-fn runs() -> impl Iterator<Item = (TraceMode, u64)> {
-    TRACE_MODES
-        .into_iter()
-        .flat_map(|mode| [1, u64::MAX].map(|quantum| (mode, quantum)))
-}
-
 fn board(card: &str) -> Board {
     boards(&[card])
 }
@@ -82,11 +69,12 @@ fn checked(g: &Game) {
     assert_eq!(restored.snapshot().unwrap(), snapshot);
 }
 
-/// Resolve to an empty stack at `quantum`, answering each sacrifice with
-/// `sacrifice`; replay is proven at every decision.
-fn resolve(g: &mut Game, quantum: u64, sacrifice: &[ObjectId]) {
+/// Resolve to an empty stack, answering each sacrifice with `sacrifice`;
+/// replay is proven at every decision, in every trace mode and at both quanta
+/// (`assert_recoverable`).
+fn resolve(g: &mut Game, sacrifice: &[ObjectId]) {
     for _ in 0..32 {
-        let d = Driver::request(g, quantum);
+        let d = Driver::request(g, u64::MAX);
         let answer = match &d.reason {
             Reason::Priority if g.state.rules.stack.is_empty() => {
                 checked(g);
@@ -125,24 +113,22 @@ fn life(g: &Game, seat: usize) -> Quantity {
 /// three draws, and an otherwise empty hand draws none.
 #[test]
 fn tolarian_winds_draws_as_many_cards_as_it_discarded() {
-    for (mode, quantum) in runs() {
-        for held in [3u32, 0] {
-            let mut board = board(TOLARIAN_WINDS)
-                .permanent_or_hand("Tolarian Winds", 0, 0, true)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false);
-            for _ in 0..held {
-                board = board.permanent_or_hand("Grizzly Bears", 0, 0, true);
-            }
-            let mut g = Game::with_trace(board.libraries("Swamp", 6).prepare(), mode);
-            Driver::cast(&mut g, CardId(0));
-            Driver::pay(&mut g, &[1, 2]);
-            resolve(&mut g, quantum, &[]);
-            for card in 3..3 + held {
-                assert_eq!(zone(&g, card), Zone::Graveyard { owner: P0 });
-            }
-            assert_eq!(in_hand(&g), held as usize);
+    for held in [3u32, 0] {
+        let mut board = board(TOLARIAN_WINDS)
+            .permanent_or_hand("Tolarian Winds", 0, 0, true)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false);
+        for _ in 0..held {
+            board = board.permanent_or_hand("Grizzly Bears", 0, 0, true);
         }
+        let mut g = Game::new(board.libraries("Swamp", 6).prepare());
+        Driver::cast(&mut g, CardId(0));
+        Driver::pay(&mut g, &[1, 2]);
+        resolve(&mut g, &[]);
+        for card in 3..3 + held {
+            assert_eq!(zone(&g, card), Zone::Graveyard { owner: P0 });
+        }
+        assert_eq!(in_hand(&g), held as usize);
     }
 }
 
@@ -152,31 +138,29 @@ fn tolarian_winds_draws_as_many_cards_as_it_discarded() {
 /// discard, and the draw counts the two cards discarded.
 #[test]
 fn fateful_showdown_draws_the_cards_it_discarded_after_its_damage() {
-    for (mode, quantum) in runs() {
-        let mut board = board(FATEFUL_SHOWDOWN).permanent_or_hand("Fateful Showdown", 0, 0, true);
-        for _ in 0..4 {
-            board = board.permanent_or_hand("Mountain", 0, 0, false);
-        }
-        let prepared = board
-            .permanent_or_hand("Grizzly Bears", 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 0, 0, true)
-            .libraries("Swamp", 6)
-            .prepare();
-        let mut g = Game::with_trace(prepared, mode);
-        Driver::cast(&mut g, CardId(0));
-        let d = Driver::request(&mut g, u64::MAX);
-        let answer = d.entity_targets(vec![TargetEntity::Player {
-            player: PlayerId(1),
-        }]);
-        g.respond(d.player, d.id, answer).unwrap();
-        Driver::pay(&mut g, &[1, 2, 3, 4]);
-        resolve(&mut g, quantum, &[]);
-        assert_eq!(life(&g, 1), (START - 2).into());
-        for card in [5, 6] {
-            assert_eq!(zone(&g, card), Zone::Graveyard { owner: P0 });
-        }
-        assert_eq!(in_hand(&g), 2);
+    let mut board = board(FATEFUL_SHOWDOWN).permanent_or_hand("Fateful Showdown", 0, 0, true);
+    for _ in 0..4 {
+        board = board.permanent_or_hand("Mountain", 0, 0, false);
     }
+    let prepared = board
+        .permanent_or_hand("Grizzly Bears", 0, 0, true)
+        .permanent_or_hand("Grizzly Bears", 0, 0, true)
+        .libraries("Swamp", 6)
+        .prepare();
+    let mut g = Game::new(prepared);
+    Driver::cast(&mut g, CardId(0));
+    let d = Driver::request(&mut g, u64::MAX);
+    let answer = d.entity_targets(vec![TargetEntity::Player {
+        player: PlayerId(1),
+    }]);
+    g.respond(d.player, d.id, answer).unwrap();
+    Driver::pay(&mut g, &[1, 2, 3, 4]);
+    resolve(&mut g, &[]);
+    assert_eq!(life(&g, 1), (START - 2).into());
+    for card in [5, 6] {
+        assert_eq!(zone(&g, card), Zone::Graveyard { owner: P0 });
+    }
+    assert_eq!(in_hand(&g), 2);
 }
 
 /// Heartwarming Redemption: "Discard all the cards in your hand, then draw
@@ -186,28 +170,26 @@ fn fateful_showdown_draws_the_cards_it_discarded_after_its_damage() {
 /// four life.
 #[test]
 fn heartwarming_redemption_draws_one_more_than_it_discarded_then_gains_the_hand() {
-    for (mode, quantum) in runs() {
-        let prepared = board(HEARTWARMING_REDEMPTION)
-            .permanent_or_hand("Heartwarming Redemption", 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 0, 0, true)
-            .libraries("Swamp", 6)
-            .prepare();
-        let mut g = Game::with_trace(prepared, mode);
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1, 2, 3, 4]);
-        resolve(&mut g, quantum, &[]);
-        for card in [5, 6, 7] {
-            assert_eq!(zone(&g, card), Zone::Graveyard { owner: P0 });
-        }
-        assert_eq!(in_hand(&g), 4);
-        assert_eq!(life(&g, 0), (START + 4).into());
+    let prepared = board(HEARTWARMING_REDEMPTION)
+        .permanent_or_hand("Heartwarming Redemption", 0, 0, true)
+        .permanent_or_hand("Mountain", 0, 0, false)
+        .permanent_or_hand("Mountain", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 0, 0, true)
+        .permanent_or_hand("Grizzly Bears", 0, 0, true)
+        .permanent_or_hand("Grizzly Bears", 0, 0, true)
+        .libraries("Swamp", 6)
+        .prepare();
+    let mut g = Game::new(prepared);
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[1, 2, 3, 4]);
+    resolve(&mut g, &[]);
+    for card in [5, 6, 7] {
+        assert_eq!(zone(&g, card), Zone::Graveyard { owner: P0 });
     }
+    assert_eq!(in_hand(&g), 4);
+    assert_eq!(life(&g, 0), (START + 4).into());
 }
 
 /// Victimize: "Choose two target creature cards in your graveyard.
@@ -217,44 +199,42 @@ fn heartwarming_redemption_draws_one_more_than_it_discarded_then_gains_the_hand(
 /// sacrifice, nothing returns.
 #[test]
 fn victimize_returns_its_targets_only_if_a_creature_was_sacrificed() {
-    for (mode, quantum) in runs() {
-        for fodder in [true, false] {
-            let mut board = board(VICTIMIZE)
-                .permanent_or_hand("Victimize", 0, 0, true)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 })
-                .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 })
-                .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 });
+    for fodder in [true, false] {
+        let mut board = board(VICTIMIZE)
+            .permanent_or_hand("Victimize", 0, 0, true)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 })
+            .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 })
+            .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 });
+        if fodder {
+            board = board.permanent_or_hand("Grizzly Bears", 0, 0, false);
+        }
+        let mut g = Game::new(board.libraries("Swamp", 3).prepare());
+        let chosen = [Driver::object(&g, 4), Driver::object(&g, 5)];
+        Driver::cast(&mut g, CardId(0));
+        let d = Driver::request(&mut g, u64::MAX);
+        let answer = d.pick_objects(chosen.to_vec());
+        g.respond(d.player, d.id, answer).unwrap();
+        Driver::pay(&mut g, &[1, 2, 3]);
+        let sacrifice: Vec<_> = if fodder {
+            vec![Driver::object(&g, 7)]
+        } else {
+            vec![]
+        };
+        resolve(&mut g, &sacrifice);
+        assert_eq!(zone(&g, 6), Zone::Graveyard { owner: P0 });
+        for card in [4, 5] {
+            let object = g.current(Driver::object(&g, card)).unwrap();
             if fodder {
-                board = board.permanent_or_hand("Grizzly Bears", 0, 0, false);
-            }
-            let mut g = Game::with_trace(board.libraries("Swamp", 3).prepare(), mode);
-            let chosen = [Driver::object(&g, 4), Driver::object(&g, 5)];
-            Driver::cast(&mut g, CardId(0));
-            let d = Driver::request(&mut g, u64::MAX);
-            let answer = d.pick_objects(chosen.to_vec());
-            g.respond(d.player, d.id, answer).unwrap();
-            Driver::pay(&mut g, &[1, 2, 3]);
-            let sacrifice: Vec<_> = if fodder {
-                vec![Driver::object(&g, 7)]
+                assert_eq!((object.zone, object.tapped), (Zone::Battlefield, true));
             } else {
-                vec![]
-            };
-            resolve(&mut g, quantum, &sacrifice);
-            assert_eq!(zone(&g, 6), Zone::Graveyard { owner: P0 });
-            for card in [4, 5] {
-                let object = g.current(Driver::object(&g, card)).unwrap();
-                if fodder {
-                    assert_eq!((object.zone, object.tapped), (Zone::Battlefield, true));
-                } else {
-                    assert_eq!(object.zone, Zone::Graveyard { owner: P0 });
-                }
+                assert_eq!(object.zone, Zone::Graveyard { owner: P0 });
             }
-            if fodder {
-                assert_eq!(zone(&g, 7), Zone::Graveyard { owner: P0 });
-            }
+        }
+        if fodder {
+            assert_eq!(zone(&g, 7), Zone::Graveyard { owner: P0 });
         }
     }
 }
@@ -267,64 +247,62 @@ fn victimize_returns_its_targets_only_if_a_creature_was_sacrificed() {
 /// the one simultaneous move.
 #[test]
 fn reveillark_returns_only_its_chosen_legal_targets() {
-    for (mode, quantum) in runs() {
-        for exiled in [false, true] {
-            let mut board = boards(&[REVEILLARK, CREMATE])
-                .permanent_or_hand("Reveillark", 0, 0, false)
-                .permanent_or_hand("Murder", 0, 0, true);
-            for _ in 0..3 {
-                board = board.permanent_or_hand("Swamp", 0, 0, false);
-            }
-            let prepared = board
-                .permanent_or_hand("Cremate", 0, 0, true)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 })
-                .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 })
-                .libraries("Island", 3)
-                .prepare();
-            let mut g = Game::with_trace(prepared, mode);
-            Driver::cast(&mut g, CardId(1));
-            let picked = Driver::object(&g, 0);
-            Driver::pick_object(&mut g, picked);
-            Driver::pay(&mut g, &[2, 3, 4]);
-            let d = (0..8)
-                .map(|_| {
-                    let d = Driver::request(&mut g, quantum);
-                    if d.reason == Reason::Priority {
-                        g.respond(d.player, d.id, mtg_witness::temporary::pass(&d))
-                            .unwrap();
-                    }
-                    d
-                })
-                .find(|d| d.reason != Reason::Priority)
-                .expect("no Reveillark targets");
-            assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-            let chosen: &[u32] = if exiled { &[7, 8] } else { &[7] };
-            assert_recoverable((&g).into());
-            let answer = d.pick_objects(
-                chosen
-                    .iter()
-                    .map(|&card| Driver::object(&g, card))
-                    .collect(),
-            );
-            g.respond(d.player, d.id, answer).unwrap();
-            if exiled {
-                Driver::cast(&mut g, CardId(5));
-                let picked = Driver::object(&g, 8);
-                Driver::pick_object(&mut g, picked);
-                Driver::pay(&mut g, &[6]);
-            }
-            resolve(&mut g, quantum, &[]);
-            assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
-            let bear = g.current(Driver::object(&g, 7)).unwrap();
-            assert_eq!((bear.zone, bear.tapped), (Zone::Battlefield, false));
-            let other = if exiled {
-                Zone::Exile
-            } else {
-                Zone::Graveyard { owner: P0 }
-            };
-            assert_eq!(zone(&g, 8), other);
+    for exiled in [false, true] {
+        let mut board = boards(&[REVEILLARK, CREMATE])
+            .permanent_or_hand("Reveillark", 0, 0, false)
+            .permanent_or_hand("Murder", 0, 0, true);
+        for _ in 0..3 {
+            board = board.permanent_or_hand("Swamp", 0, 0, false);
         }
+        let prepared = board
+            .permanent_or_hand("Cremate", 0, 0, true)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 })
+            .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 })
+            .libraries("Island", 3)
+            .prepare();
+        let mut g = Game::new(prepared);
+        Driver::cast(&mut g, CardId(1));
+        let picked = Driver::object(&g, 0);
+        Driver::pick_object(&mut g, picked);
+        Driver::pay(&mut g, &[2, 3, 4]);
+        let d = (0..8)
+            .map(|_| {
+                let d = Driver::request(&mut g, u64::MAX);
+                if d.reason == Reason::Priority {
+                    g.respond(d.player, d.id, mtg_witness::temporary::pass(&d))
+                        .unwrap();
+                }
+                d
+            })
+            .find(|d| d.reason != Reason::Priority)
+            .expect("no Reveillark targets");
+        assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
+        let chosen: &[u32] = if exiled { &[7, 8] } else { &[7] };
+        assert_recoverable((&g).into());
+        let answer = d.pick_objects(
+            chosen
+                .iter()
+                .map(|&card| Driver::object(&g, card))
+                .collect(),
+        );
+        g.respond(d.player, d.id, answer).unwrap();
+        if exiled {
+            Driver::cast(&mut g, CardId(5));
+            let picked = Driver::object(&g, 8);
+            Driver::pick_object(&mut g, picked);
+            Driver::pay(&mut g, &[6]);
+        }
+        resolve(&mut g, &[]);
+        assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
+        let bear = g.current(Driver::object(&g, 7)).unwrap();
+        assert_eq!((bear.zone, bear.tapped), (Zone::Battlefield, false));
+        let other = if exiled {
+            Zone::Exile
+        } else {
+            Zone::Graveyard { owner: P0 }
+        };
+        assert_eq!(zone(&g, 8), other);
     }
 }
 
