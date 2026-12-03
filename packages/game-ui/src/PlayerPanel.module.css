@@ -41,7 +41,8 @@
   cursor: pointer;
 }
 .lifeStep:hover:not(:disabled), .more:hover { border-color: var(--game-control-line); color: var(--game-text); background: rgb(255 255 255 / .06); }
-.lifeStep:disabled { color: var(--game-disabled); border-color: rgb(255 255 255 / .08); cursor: default; }
+/* Inactive before the game starts: still plainly a control, plainly off. */
+.lifeStep:disabled { opacity: 1; color: rgb(255 255 255 / .42); border-style: dashed; border-color: rgb(255 255 255 / .24); cursor: not-allowed; }
 .chips { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
 .counter { box-shadow: none; background: rgb(255 255 255 / .04); border-color: rgb(255 255 255 / .14); }
 .more { inline-size: auto; min-inline-size: 1.75rem; gap: .25rem; padding-inline: .375rem; block-size: 1.5rem; font: 600 .6875rem/1 var(--game-sans); }

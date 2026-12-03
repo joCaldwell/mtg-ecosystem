@@ -29,7 +29,7 @@ export type PlayerCounterKey = (typeof PLAYER_COUNTERS)[number]["key"];
 
 /** Where each battlefield row sits: creatures in front, lands at the back with
  * other permanents beside them. */
-export const LANES: TableRow[][] = [["creatures"], ["lands", "permanents"]];
+export const LANES: TableRow[][] = [["creatures"], ["permanents"], ["lands"]];
 
 export function isPlaneswalker(card: TableCard, face = 0): boolean {
   return /\bPlaneswalker\b/.test(faceOf(card, face).type_line ?? "");
@@ -58,6 +58,27 @@ export function counterBadge(key: string, value: number, adjustable: boolean): P
   if (key === "loyalty") return { ...base, short: "", icon: "loyalty", tone: "loyalty" };
   if (key === "shield") return { ...base, short: label, icon: "shield" };
   return { ...base, short: label };
+}
+
+/** A permanent's current power/toughness when a set value or +1/+1 and
+ * -1/-1 counters change the printed one (CR 122.1a); null when unchanged or
+ * when a printed value is not a number, such as "*". */
+export function liveStats(
+  printed: { power?: string | null; toughness?: string | null },
+  obj: Pick<TableObject, "power" | "toughness" | "counters">,
+): string | null {
+  if (printed.power == null || printed.toughness == null) return null;
+  const net = (obj.counters.p1p1 ?? 0) - (obj.counters.m1m1 ?? 0);
+  if (!net && obj.power == null && obj.toughness == null) return null;
+  const side = (set: string | null | undefined, base: string) => {
+    if (set != null) return set;
+    if (!/^-?\d+$/.test(base)) return null;
+    return String(Number(base) + net);
+  };
+  const power = side(obj.power, printed.power), toughness = side(obj.toughness, printed.toughness);
+  if (power === null || toughness === null) return null;
+  const stats = `${power}/${toughness}`;
+  return stats === `${printed.power}/${printed.toughness}` ? null : stats;
 }
 
 export function taxMark(obj: TableObject): PlayBadge | null {
@@ -124,6 +145,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       counters,
       marks,
       manualStats: manual,
+      liveStats: onField ? liveStats(faceOf(tc, obj.face), obj) : null,
       facts,
       faceDown: obj.face_down,
       // Identical permanents group; anything attached, a commander, or a card

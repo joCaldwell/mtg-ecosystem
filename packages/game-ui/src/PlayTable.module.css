@@ -17,8 +17,9 @@
   --game-hand-w: 9.375rem;
   --game-hand-step: calc(var(--game-hand-w) + .375rem);
   --game-peek: max(1.5rem, calc(var(--game-card-w) * 1.396 * .13));
-  --game-mini-w: 6.25rem;
-  --game-pile-w: 5.625rem;
+  /* The rail's cards shrink on short tables so the whole column fits. */
+  --game-mini-w: clamp(4.25rem, calc((100cqh - 24rem) / 4.4), 6.25rem);
+  --game-pile-w: clamp(4rem, calc((100cqh - 24rem) / 5), 5.625rem);
   position: absolute;
   inset: 0;
   display: grid;
@@ -47,20 +48,26 @@
 /* Rows sit low, near the hand; auto margin rather than flex-end keeps overflow scrollable.
    Lanes pack from the left and carry no visible title: the cards show which lane is which. */
 .row { display: flex; flex-wrap: wrap; justify-content: flex-start; align-items: flex-end; gap: .5rem; }
-.row:first-child { margin-block-start: auto; }
+.field::before { content: ''; flex: 1 0 0; margin-block-end: -.5rem; }
+/* Empty lanes, and rows of them, take no height: a drop on the field finds the row. */
+.row:not(:has([data-play-slot])) { display: none; }
+.lane:not(:has([data-play-slot])) { display: none; }
 .lane {
   position: relative;
   display: flex;
   align-items: flex-end;
   gap: .5rem;
-  flex: none;
+  /* Each lane's band runs the full board width. */
+  flex: 1 0 auto;
   padding: .25rem;
   border: 1px dashed transparent;
   border-radius: .625rem;
   background: rgb(255 255 255 / .018);
   transition: background var(--game-fast), border-color var(--game-fast);
 }
-.lane[data-stack] { background: rgb(106 163 255 / .05); }
+.lane[data-stack] { flex: none; background: rgb(106 163 255 / .05); }
+/* A lane past its smallest cards overlaps them, keeping each card's left edge and title. */
+.lane[data-overlap] > [data-play-slot] ~ [data-play-slot] { margin-inline-start: var(--game-lane-shift); }
 /* During a drag every eligible target shows an outline; the one under the pointer fills. */
 .lane[data-eligible], .hand[data-eligible] { border-color: rgb(255 255 255 / .3); }
 .field[data-eligible] { outline-color: rgb(255 255 255 / .16); }
@@ -125,7 +132,6 @@
   scrollbar-width: none;
 }
 .piles {
-  margin-block-start: auto;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -148,7 +154,7 @@
   box-shadow: 1px 1px 0 #1b1b1b, 2px 2px 0 #151515, 3px 3px 0 #101010, 0 .5rem 1rem rgb(0 0 0 / .4);
   transition: transform var(--game-fast), box-shadow var(--game-fast);
 }
-.pile[data-empty] .pileCard { aspect-ratio: auto; inline-size: auto; min-inline-size: var(--game-pile-w); block-size: 2rem; box-shadow: none; border-style: dashed; background: transparent; }
+.pile[data-empty] .pileCard { box-shadow: none; border-style: dashed; border-color: rgb(255 255 255 / .22); background: rgb(255 255 255 / .015); }
 .pileCard:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 0 0 1px rgb(255 255 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .pileCard:disabled { cursor: default; }
 .back {
@@ -176,18 +182,16 @@
   font-variant-numeric: tabular-nums;
   box-shadow: 0 2px 6px rgb(0 0 0 / .5);
 }
-.pileChip {
-  display: inline-flex;
-  align-items: baseline;
-  justify-content: center;
-  gap: .375rem;
-  padding-inline: .625rem;
-  color: var(--game-muted);
-  font: 600 .75rem/1 var(--game-sans);
-}
 .pileLabel { color: var(--game-muted); font: 600 .75rem/1 var(--game-sans); }
-.pileCount { color: var(--game-text); font-variant-numeric: tabular-nums; }
 
+.scrim {
+  grid-column: 1;
+  grid-row: 1 / -1;
+  z-index: 14;
+  border-radius: .75rem;
+  background: rgb(0 0 0 / .5);
+  pointer-events: none;
+}
 .overlay {
   position: absolute;
   z-index: 15;
@@ -198,7 +202,7 @@
 }
 .overlay > * { pointer-events: auto; max-inline-size: 100%; max-block-size: 100%; }
 .drawer {
-  --game-drawer-w: min(24rem, calc(100% - 2rem));
+  --game-drawer-w: min(18.75rem, calc(100% - 2rem));
   position: absolute;
   inset-block: .5rem;
   inset-inline-end: .5rem;
@@ -237,9 +241,10 @@
 .close:hover { background: rgb(255 255 255 / .08); color: var(--game-text); }
 .drawerBody { flex: 1; min-block-size: 0; overflow: auto; padding: .875rem; }
 
-/* Only very wide tables make room for the drawer; others let it overlay. */
-@container (min-width: 105rem) {
-  .table[data-drawer] > .layout { inset-inline-end: calc(24rem + .5rem); }
+/* From 1280px the table reflows beside the drawer (cards fit the narrower
+   board); narrower tables let it overlay. */
+@container (min-width: 80rem) {
+  .table[data-drawer] > .layout { inset-inline-end: calc(18.75rem + .5rem); }
   .table[data-drawer] > .drawer { box-shadow: none; }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -13,9 +13,12 @@ export interface PlayToggle {
 /** A small top-layer panel of counters, each with -/+ on its row, and
  * optionally designations and a named "Other" counter. Controls the host does
  * not offer stay visible and disabled. Escape returns focus to the opener. */
-export function PlayCounterPanel({ title, anchor, rows, onStep, toggles = [], onToggle, onOther, onClose }: {
+export function PlayCounterPanel({ title, anchor, dock, rows, onStep, toggles = [], onToggle, onOther, onClose }: {
   title: string;
+  /** The opener: the panel sits beside it, and Escape returns focus to it. */
   anchor: HTMLElement;
+  /** A fixed corner instead: the panel's top right, in viewport px. */
+  dock?: { readonly right: number; readonly top: number } | undefined;
   rows: readonly PlayBadge[];
   onStep?: ((key: string, delta: number) => void) | undefined;
   toggles?: readonly PlayToggle[];
@@ -33,11 +36,12 @@ export function PlayCounterPanel({ title, anchor, rows, onStep, toggles = [], on
     const view = element.ownerDocument.defaultView, box = element.getBoundingClientRect(), at = anchor.getBoundingClientRect();
     const width = view?.innerWidth ?? box.right, height = view?.innerHeight ?? box.bottom, gap = 8;
     const right = at.right + gap, left = at.left - gap - box.width;
-    const x = right + box.width <= width - gap ? right : left >= gap ? left : Math.max(gap, width - box.width - gap);
-    const y = Math.max(gap, Math.min(at.top, height - box.height - gap));
+    const x = dock ? Math.max(gap, dock.right - box.width)
+      : right + box.width <= width - gap ? right : left >= gap ? left : Math.max(gap, width - box.width - gap);
+    const y = Math.max(gap, Math.min(dock?.top ?? at.top, height - box.height - gap));
     setPosition({ left: x, top: y });
     element.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
-  }, [anchor]);
+  }, [anchor, dock?.right, dock?.top]);
   return <div ref={root} popover="auto" className={styles.panel} role="dialog" aria-label={title}
     style={position ?? { visibility: 'hidden' }}
     onToggle={(e) => {

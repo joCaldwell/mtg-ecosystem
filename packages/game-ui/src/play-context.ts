@@ -19,6 +19,8 @@ export interface PlayContextValue {
   readonly setOver: (key: string | null) => void;
   /** Opens the counter panel for a battlefield card. */
   readonly openCounters: (id: string, element: HTMLElement) => void;
+  /** The card whose counter panel is open: it keeps an outline. */
+  readonly counting: string | null;
   readonly renderText?: ((face: PlayFace) => ReactNode) | undefined;
 }
 

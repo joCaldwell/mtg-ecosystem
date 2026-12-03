@@ -176,19 +176,15 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const required = v.computed.bottom_required;
   const prompt = !playing && (
     <TablePrompt className={styles.prompt} aria-label="Opening hand">
-      <div className={styles.openingStatus}>
-        <h2>{f.opening.mode === "practice" ? "Practice hand" : f.opening.mulligans === 0 ? "Opening hand" : `Mulligan ${f.opening.mulligans}`}</h2>
-        <span>
-          {f.opening.mode === "practice" ? "Unlimited redraws"
-            : f.opening.mulligans === 0 ? "First mulligan is free"
-              : required ? `Click cards to bottom: ${f.opening.bottom.length} of ${required}` : "Free mulligan"}
-        </span>
-      </div>
+      {f.opening.mode === "commander" && f.opening.mulligans > 0 && <div className={styles.openingStatus}>
+        <h2>{`Mulligan ${f.opening.mulligans}`}</h2>
+        <span>{required ? `Click cards to bottom: ${f.opening.bottom.length} of ${required}` : "Free mulligan"}</span>
+      </div>}
       <div className={styles.openingActions}>
         <Segmented label="Mulligan mode" value={f.opening.mode} onChange={(mode) => act({ type: "mode", mode })}
           options={[{ value: "commander", label: "Commander" }, { value: "practice", label: "Practice" }]} />
         <Button disabled={busy || !v.computed.can_mulligan} onClick={() => act({ type: "mulligan" })}>
-          {f.opening.mode === "practice" ? "Redraw seven" : "Mulligan"}
+          {f.opening.mode === "practice" ? "Redraw seven" : f.opening.mulligans === 0 ? "Mulligan (free)" : "Mulligan"}
         </Button>
         <Button variant="primary" disabled={busy || !v.computed.can_keep}
           title={v.computed.can_keep ? undefined : `Choose ${required - f.opening.bottom.length} more to bottom`}

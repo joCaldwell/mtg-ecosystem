@@ -115,31 +115,6 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     return inHand.length ? inHand : moving;
   }
 
-  function counterItems(ids: string[]): PlayMenuItem[] {
-    const single = ids.length === 1 ? f.objects[ids[0]] : null;
-    const primary: CounterKind | null = single ? primaryCounter(single.id) : null;
-    const present = [...new Set(ids.flatMap((id) => Object.keys(f.objects[id].counters)))];
-    const items: PlayMenuItem[] = (Object.keys(COUNTER_LABELS) as CounterKind[]).map((kind) => ({
-      id: `add-${kind}`, label: COUNTER_LABELS[kind], keepOpen: true,
-      hint: kind === primary ? "+" : undefined,
-      detail: single ? String(Object.hasOwn(single.counters, kind) ? single.counters[kind] : 0) : undefined,
-      onSelect: () => act({ type: "counter", ids, name: kind, delta: 1 }),
-    }));
-    present.forEach((key, i) => items.push({
-      id: `remove-${key}`, label: `Remove ${counterLabel(key)}`, keepOpen: true, separated: i === 0,
-      hint: key === primary ? "−" : undefined,
-      detail: single ? String(single.counters[key]) : undefined,
-      onSelect: () => act({ type: "counter", ids: ids.filter((id) => Object.hasOwn(f.objects[id].counters, key)), name: key, delta: -1 }),
-    }));
-    items.push(
-      { id: "custom", label: "Other counter", separated: true,
-        input: { placeholder: "Counter name", submitLabel: "Add", onSubmit: (value) => act({ type: "counter", ids, name: value, delta: 1 }) } },
-      { id: "proliferate", label: "Proliferate", disabled: !present.length,
-        onSelect: () => act({ type: "proliferate", ids: ids.filter((id) => Object.keys(f.objects[id].counters).length), player: false }) },
-    );
-    return items;
-  }
-
   function actionsFor(ids: string[], zone: Zone | undefined): PlayMenuItem[] {
     const objs = ids.map((id) => f.objects[id]);
     const single = ids.length === 1 ? objs[0] : null;
@@ -175,7 +150,10 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     );
     if (zone === "stack") items.push({ id: "resolve", label: "Resolve to battlefield", hint: "B", onSelect: () => moveTo(ids, "battlefield") });
     if (onField) {
-      items.push({ id: "counters", label: "Counters", items: counterItems(ids) });
+      // One home for counter editing: the table's stepper panel.
+      items.push({ id: "counters", label: "Counters…", opens: "counters" });
+      if (objs.some((o) => Object.keys(o.counters).length)) items.push({ id: "proliferate", label: "Proliferate",
+        onSelect: () => act({ type: "proliferate", ids: ids.filter((id) => Object.keys(f.objects[id].counters).length), player: false }) });
       if (single) {
         const manual = single.power != null || single.toughness != null;
         items.push({ id: "pt", label: "Set power/toughness", input: {
@@ -288,8 +266,9 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         const keys = [...Object.keys(COUNTER_LABELS), ...Object.keys(counters).filter((key) => !Object.hasOwn(COUNTER_LABELS, key))];
         return keys.map((key) => ({ ...counterBadge(key, counters[key] ?? 0, true), short: counterLabel(key) }));
       },
-      adjustCounter(id: string, key: string, delta: number) {
-        if (exists(id)) act({ type: "counter", ids: [id], name: key, delta });
+      adjustCounter(ids: readonly string[], key: string, delta: number) {
+        const live = ids.filter((id) => exists(id) && (delta > 0 || Object.hasOwn(f.objects[id].counters, key)));
+        if (live.length) act({ type: "counter", ids: live, name: key, delta });
       },
       adjustPlayer(key: string, delta: number) {
         act({ type: "player-counter", name: key as PlayerCounterKey, delta });

@@ -33,10 +33,25 @@
   box-shadow: 0 .75rem 2rem rgb(0 0 0 / .6);
 }
 .stats {
-  padding: .1875rem .5rem;
+  position: absolute;
+  inset-block-end: 2.5%;
+  inset-inline-end: 3.5%;
+  padding: .25rem .625rem;
   border-radius: .375rem;
   background: #f4efe2;
   color: #111;
-  font: 700 .8125rem/1 var(--game-mono, monospace);
+  font: 750 1.125rem/1 var(--game-sans, system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 2px var(--game-accent, #6aa3ff), 0 2px 8px rgb(0 0 0 / .6);
+}
+.attached {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  padding: .1875rem .5rem;
+  border: 1px solid rgb(255 255 255 / .22);
+  border-radius: 999px;
+  color: var(--game-soft, #d4d4d4);
+  font-weight: 600;
 }
 .hint { margin: .375rem 0 0; text-shadow: 0 1px 3px #000; color: var(--game-muted, #b0b0b0); font-size: .75rem; }

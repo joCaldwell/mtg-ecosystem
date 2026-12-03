@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { PlaytestAction, PlaytestView, TableCard, TableObject } from "../web/src/api/client.ts";
 import { playtestActions } from "../web/src/features/playtest/playAdapter.ts";
-import { buildModel, cardMaker } from "../web/src/features/playtest/playModel.ts";
+import { buildModel, cardMaker, liveStats } from "../web/src/features/playtest/playModel.ts";
 
 // Placeholder cards: the adapter reads only type lines and face counts.
 const cards: Record<string, TableCard> = {
@@ -108,4 +108,15 @@ test("drop targets need adapter approval: hand only before keep, companion only 
   assert.equal(playing.canDrop!(["h1"], { zone: "companion", before: null }), false);
   const companion = table([object("h1", "creature"), object("k", "creature", { role: "companion" })], { hand: ["h1"], companion: ["k"] });
   assert.equal(recorder(companion).play.adapter.canDrop!(["h1"], { zone: "companion", before: null }), true);
+});
+
+test("live power/toughness follows +1/+1 and -1/-1 counters and set values", () => {
+  const birds = { power: "0", toughness: "1" };
+  assert.equal(liveStats(birds, object("a", "creature")), null);
+  assert.equal(liveStats(birds, object("a", "creature", { counters: { p1p1: 2 } })), "2/3");
+  assert.equal(liveStats(birds, object("a", "creature", { counters: { p1p1: 1, m1m1: 1 } })), null);
+  assert.equal(liveStats(birds, object("a", "creature", { counters: { p1p1: 2 }, toughness: "5" })), "2/5");
+  assert.equal(liveStats({ power: "*", toughness: "*" }, object("a", "creature", { counters: { p1p1: 1 } })), null);
+  assert.equal(liveStats({ power: "*", toughness: "*" }, object("a", "creature", { power: "4", toughness: "4" })), "4/4");
+  assert.equal(liveStats({}, object("a", "creature", { counters: { p1p1: 1 } })), null);
 });

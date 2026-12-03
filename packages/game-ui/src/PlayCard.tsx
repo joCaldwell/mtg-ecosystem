@@ -134,6 +134,7 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
     press.current = null;
   }
   const counters = card.counters ?? [], marks = card.marks ?? [];
+  const stats = card.liveStats ?? card.manualStats;
   // Attachments tuck under their host on the battlefield, peeking out above
   // it; a chain (A on B on C) tucks every link so each keeps its handle.
   const tucked = size === 'field' ? attachmentTree(card) : [];
@@ -155,6 +156,7 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
     {children}
     {tucked.length > 0 && <span className={styles.link} aria-hidden="true"><PlayIcon name="link" /></span>}
     <div className={styles.card} data-play-card="" data-play-id={card.id} data-selected={selected || undefined} data-text={showText || undefined}
+      data-counting={play.counting === card.id || undefined}
       role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length)}
       draggable={draggable}
       onClick={click} onDoubleClick={doubleClick} onKeyDown={keyDown}
@@ -180,14 +182,14 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
       onClick={(e) => { e.stopPropagation(); play.hover(null, null); play.openCounters(card.id, e.currentTarget); }}>
       <PlayIcon name="plus" />
     </button>}
-    {/* Stack count, token, marks and counters sit together inside the card. */}
-    {(ids.length > 1 || card.token || marks.length > 0 || counters.length > 0 || card.manualStats) && <div className={styles.badges}>
+    {/* Stack count, token, marks and counters sit together over the art. */}
+    {(ids.length > 1 || card.token || marks.length > 0 || counters.length > 0) && <div className={styles.badges}>
       {ids.length > 1 && <span className={`${styles.mark} ${styles.count}`} aria-hidden="true">×{ids.length}</span>}
       {card.token && <span className={styles.mark}>Token</span>}
       {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.mark} />)}
-      {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge}
-        onAdjust={play.adapter.adjustCounter && ((delta) => play.adapter.adjustCounter!(card.id, badge.key, delta))} />)}
-      {card.manualStats && <span className={styles.stats} title="Power/toughness set on the table">{card.manualStats}</span>}
+      {/* Read-only here: counters are edited in the one counter panel. */}
+      {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
     </div>}
+    {stats && <span className={styles.stats} title={card.manualStats ? 'Power/toughness set on the table' : 'Current power/toughness'}>{stats}</span>}
   </div>;
 }

@@ -25,20 +25,12 @@
 }
 .slot[data-tapped] { inline-size: var(--game-h); }
 /* Hand cards sit side by side up to seven, then overlap (PlayTable sets the
-   step). A pointed-at or focused card lifts with an outline; the docked
-   preview shows it full size. */
+   step). A pointed-at or focused card takes an inset outline and stays in
+   place; the docked preview shows it full size. */
 .slot[data-size='hand'] { --game-w: var(--game-hand-w, var(--game-card-w, 8rem)); margin-inline-end: calc(var(--game-hand-step, calc(var(--game-w) + .375rem)) - var(--game-w)); }
 .slot[data-size='hand']:last-of-type { margin-inline-end: 0; }
 .slot[data-size='hand']:hover, .slot[data-size='hand']:focus-within { z-index: 5; }
-.slot[data-size='hand']:hover > .card, .slot[data-size='hand']:focus-within > .card {
-  transform: translateY(-.75rem);
-  outline-color: var(--game-text);
-  box-shadow: 0 1rem 2rem rgb(0 0 0 / .65);
-}
-/* A scrolling hand clips, so its cards do not lift. */
-[data-scroll] > .slot[data-size='hand']:hover > .card, [data-scroll] > .slot[data-size='hand']:focus-within > .card { transform: none; }
-/* Nothing lifts while cards are dragged. */
-[data-dragging] .slot[data-size='hand']:hover > .card, [data-dragging] .slot[data-size='hand']:focus-within > .card { transform: none; }
+.slot[data-size='hand']:hover > .card, .slot[data-size='hand']:focus-within > .card { outline: 2px solid var(--game-text); outline-offset: -2px; }
 .slot[data-tapped][data-size='tucked'] { inline-size: var(--game-h); }
 
 .card {
@@ -69,6 +61,7 @@
 .card[data-selected] { outline-color: var(--game-accent); box-shadow: 0 0 0 4px rgb(106 163 255 / .28), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .card:focus-visible { outline: 2px solid var(--game-text); outline-offset: 2px; }
 .card[data-selected]:focus-visible { outline-color: var(--game-accent); }
+.card[data-counting] { outline-color: var(--game-accent); box-shadow: 0 0 0 4px rgb(106 163 255 / .28), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 
 /* Stacked identical permanents show the cards beneath as offset edges. */
 .slot[data-stacked]::before, .slot[data-stacked]::after {
@@ -137,11 +130,12 @@
   border: 3px solid #120d08;
 }
 
-/* Badges stay upright over the slot, even on a tapped card. */
+/* Badges stay upright and keep their size at any card size. They sit over the
+   bottom of the art, clear of the rules text and collector line. */
 .badges {
   position: absolute;
   inset-inline: 0;
-  inset-block-end: .5rem;
+  inset-block-end: calc(var(--game-h) * .45);
   display: flex;
   flex-wrap: wrap-reverse;
   justify-content: center;
@@ -150,10 +144,7 @@
   z-index: 3;
   pointer-events: none;
 }
-.slot[data-tapped] > .badges { inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + .375rem); }
-.slot[data-size='hand'] > .badges, .slot[data-size='mini'] > .badges { inset-block-end: .25rem; }
-.slot[data-size='hand']:hover > .badges, .slot[data-size='hand']:focus-within > .badges { translate: 0 -.75rem; }
-[data-scroll] > .slot[data-size='hand'] > .badges, [data-dragging] .slot[data-size='hand'] > .badges { translate: none; }
+.slot[data-tapped] > .badges { inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + var(--game-w) * .4); }
 /* Counters on a battlefield card in one click: a button just outside its
    upper-right corner, clear of the mana cost, on hover or focus. */
 .corner {
@@ -179,18 +170,18 @@
 .slot[data-tapped] > .corner { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 - 1.25rem); }
 /* Only the innermost slot: a host's button stays hidden while its attachment is pointed at. */
 .slot:hover:not(:has(.slot:hover)) > .corner, .slot:focus-within:not(:has(.slot:focus-within)) > .corner { display: inline-flex; }
-/* The join between a host and what is attached to it. */
+/* The join between a host and what is attached to it: in the notch above the
+   host's top edge and left of the attachment, covering neither frame. */
 .link {
   position: absolute;
-  inset-block-start: 0;
-  inset-inline-start: 1.375rem;
-  translate: -50% -50%;
+  inset-block-start: -1.3125rem;
+  inset-inline-start: .125rem;
   z-index: 3;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  inline-size: 1.25rem;
-  block-size: 1.25rem;
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
   border: 1px solid rgb(255 255 255 / .35);
   border-radius: 999px;
   background: rgb(10 10 10 / .92);
@@ -199,7 +190,7 @@
   box-shadow: 0 2px 6px rgb(0 0 0 / .5);
   pointer-events: none;
 }
-.slot[data-tapped] > .link { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2); }
+.slot[data-tapped] > .link { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 - 1.3125rem); }
 .badge {
   display: inline-flex;
   align-items: center;
@@ -210,9 +201,9 @@
   color: var(--game-text);
   font: 650 .75rem/1 var(--game-sans);
   box-shadow: 0 2px 6px rgb(0 0 0 / .5);
-  pointer-events: auto;
   white-space: nowrap;
 }
+.badge[data-adjustable] { pointer-events: auto; }
 .badge[data-tone='good'] { border-color: var(--game-good); }
 .badge[data-tone='good'] .badgeShort, .badge[data-tone='good'] .badgeIcon { color: var(--game-good); }
 .badge[data-tone='bad'] { border-color: var(--game-bad); }
@@ -247,9 +238,14 @@
 .badge[data-persistent]:hover .step, .badge[data-persistent] .step:focus-visible { opacity: 1; }
 .badge[data-zero] .badgeBody { opacity: .55; }
 .badge[data-tone='loyalty'] .step:hover { background: rgb(0 0 0 / .12); }
+/* Current power/toughness in the card's lower-right corner, upright and fixed in size. */
 .stats {
-  pointer-events: auto;
-  padding: .1875rem .5rem;
+  position: absolute;
+  inset-block-end: .25rem;
+  inset-inline-end: .25rem;
+  z-index: 3;
+  pointer-events: none;
+  padding: .1875rem .4375rem;
   border-radius: .375rem;
   background: #f4efe2;
   color: #111;
@@ -257,6 +253,7 @@
   font-variant-numeric: tabular-nums;
   box-shadow: 0 0 0 2px var(--game-accent), 0 2px 6px rgb(0 0 0 / .5);
 }
+.slot[data-tapped] > .stats { inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + .25rem); }
 .mark { font-size: .6875rem; min-block-size: 1.125rem; }
 .mark:not(.badge) {
   display: inline-flex;

@@ -1,9 +1,11 @@
-/** Card sizes for the measured table. The hand gets its height first; the
- * battlefield then takes the largest card, up to FIT.max, that lets every row
- * fit the board area that is left, shrinking toward FIT.min only when lanes
- * overflow. The board keeps the docked preview spot clear when that costs
- * little. Lengths are CSS px at a 16px rem; they mirror PlayTable.module.css
- * and PlayCard.module.css. */
+/** Card sizes for the measured table, built for crowded Commander boards.
+ * The hand gets its height first. Battlefield cards start at a base size for
+ * the table width (about 120px at 1440, 140px at 1920) and never grow past
+ * it, so a small board leaves room; as lanes fill they shrink smoothly toward
+ * FIT.min, then a lane that still overflows overlaps its cards, keeping each
+ * card's left edge and title in view. The board keeps the docked preview spot
+ * clear when that costs little. Lengths are CSS px at a 16px rem; they mirror
+ * PlayTable.module.css and PlayCard.module.css. */
 
 export interface FitLane {
   /** Card slots after grouping identical permanents. */
@@ -32,12 +34,14 @@ export interface FitResult {
   readonly handStep: number;
   /** The hand is too long to overlap further and scrolls. */
   readonly handScroll: boolean;
+  /** Per row and lane: the gap between card slots, negative when the lane overlaps. */
+  readonly gaps: readonly (readonly number[])[];
 }
 
 export const RATIO = 1.396;
 export const FIT = {
-  min: 96,
-  max: 230,
+  min: 72,
+  overlapShown: .38, // the least of each overlapped battlefield card shown
   handMin: 64,
   pad: 12, // .layout padding and column gap
   inset: 8, // space under the hand
@@ -50,16 +54,22 @@ export const FIT = {
   slotGap: 8,
   tuck: 22, // an attachment's offset up and to the right of its host
   handGap: 6,
-  openingGap: 12,
-  promptRoom: 112, // the opening prompt under the hand
+  openingGap: 16,
+  promptRoom: 88, // the opening choice under the hand, with its 16px gap
+  openingSpan: .85, // the opening hand's share of the board width
   overlapLimit: .3, // the least of each hand card shown before the hand scrolls
   wide: 7, // hand cards shown whole, side by side
   dock: 332, // the docked preview (20rem) and its gap
   dockCost: .9, // keep the dock clear unless that shrinks cards below this share
 } as const;
 
-/** The hand's card width cap for this table: about 150px at 1440 and 170px at 1920. */
+/** The battlefield's largest card for this table: about 120px at 1440 and 140px at 1920. */
 export function baseCard(width: number): number {
+  return Math.round(Math.max(100, Math.min(150, 120 + (width - 1440) / 24)));
+}
+
+/** The hand's card width cap for this table: about 150px at 1440 and 170px at 1920. */
+export function handCard(width: number): number {
   return Math.round(Math.max(120, Math.min(180, 150 + (width - 1440) / 24)));
 }
 
@@ -85,8 +95,8 @@ function handLayout(input: FitInput): { hand: number; step: number; scroll: bool
   const gap = opening ? FIT.openingGap : FIT.handGap;
   const room = fieldWidth(input.width);
   const cap = opening
-    ? Math.min(input.width / 8.5, (input.height - FIT.pad * 2 - FIT.promptRoom) / RATIO)
-    : Math.min(baseCard(input.width), input.height * .27 / RATIO);
+    ? Math.min((room * FIT.openingSpan - gap * (shown - 1)) / shown, (input.height - FIT.pad * 2 - FIT.promptRoom) / RATIO)
+    : Math.min(handCard(input.width), input.height * .27 / RATIO);
   const hand = Math.floor(Math.max(FIT.handMin, Math.min(cap, (room - gap * (shown - 1)) / shown)));
   if (n <= FIT.wide) return { hand, step: hand + gap, scroll: false };
   const step = (room - hand) / (n - 1);
@@ -107,17 +117,31 @@ function fits(rows: FitInput['rows'], width: number, height: number, card: numbe
   return used <= height;
 }
 
-function largest(rows: FitInput['rows'], width: number, height: number): number {
-  for (let size = FIT.max; size > FIT.min; size -= 2) if (fits(rows, width, height, size)) return size;
+function largest(rows: FitInput['rows'], width: number, height: number, base: number): number {
+  for (let size = base; size > FIT.min; size -= 1) if (fits(rows, width, height, size)) return size;
   return FIT.min;
+}
+
+/** Slot gaps per lane: FIT.slotGap, or less (overlapping) where a row is
+ * still too wide at this card size, down to showing FIT.overlapShown of each card. */
+function laneGaps(rows: FitInput['rows'], width: number, card: number): number[][] {
+  return rows.map((row) => {
+    const lanes = row.filter((lane) => lane.slots > 0);
+    const across = lanes.reduce((sum, lane) => sum + laneWidth(lane, card), 0) + FIT.laneGap * Math.max(0, lanes.length - 1);
+    const joins = lanes.reduce((sum, lane) => sum + lane.slots - 1, 0);
+    if (across <= width || !joins) return row.map(() => FIT.slotGap);
+    const gap = Math.max(FIT.slotGap - (across - width) / joins, -card * (1 - FIT.overlapShown));
+    return row.map(() => Math.floor(gap));
+  });
 }
 
 export function fitCards(input: FitInput): FitResult {
   const hand = handLayout(input);
   const result = { hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
-  if (input.opening) return { card: FIT.max, ...result };
+  if (input.opening) return { card: baseCard(input.width), gaps: input.rows.map((row) => row.map(() => FIT.slotGap)), ...result };
   const height = input.height - FIT.pad - FIT.fieldTop - FIT.inset - FIT.rowGap - hand.hand * RATIO;
-  const width = fieldWidth(input.width);
-  const clear = largest(input.rows, width - FIT.dock, height), full = largest(input.rows, width, height);
-  return { card: clear >= full * FIT.dockCost ? clear : full, ...result };
+  const width = fieldWidth(input.width), base = baseCard(input.width);
+  const clear = largest(input.rows, width - FIT.dock, height, base), full = largest(input.rows, width, height, base);
+  const card = clear >= full * FIT.dockCost ? clear : full;
+  return { card, gaps: laneGaps(input.rows, width, card), ...result };
 }

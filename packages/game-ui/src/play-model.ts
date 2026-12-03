@@ -42,6 +42,8 @@ export interface PlayCard {
   readonly marks?: readonly PlayBadge[];
   /** A host-set power/toughness shown over the card. */
   readonly manualStats?: string | null;
+  /** Current power/toughness when counters or a set value change the printed one. */
+  readonly liveStats?: string | null;
   /** Current state lines for the hover preview, such as "Attached to Forest". */
   readonly facts?: readonly string[];
   /** Equal keys in one lane group into a stack. Absent means never grouped. */
@@ -115,6 +117,8 @@ export interface PlayMenuItem {
   /** Keep the menu open after choosing, for repeated adjustments. */
   readonly keepOpen?: boolean;
   readonly onSelect?: () => void;
+  /** Opens the table's counter panel for the menu's cards instead of `onSelect`. */
+  readonly opens?: 'counters';
   readonly items?: readonly PlayMenuItem[];
   /** A one-line text entry; Enter submits. */
   readonly input?: { readonly placeholder: string; readonly initial?: string; readonly submitLabel: string; readonly onSubmit: (value: string) => void };
@@ -145,7 +149,8 @@ export interface PlayAdapter {
   canDrop?(ids: readonly string[], place: PlayPlace): boolean;
   /** The counter rows the panel offers for a card, with current values. */
   counterKinds?(id: string): readonly PlayBadge[];
-  adjustCounter?(id: string, key: string, delta: number): void;
+  /** Steps a counter on each card; removing skips cards without it. */
+  adjustCounter?(ids: readonly string[], key: string, delta: number): void;
   adjustPlayer?(key: string, delta: number): void;
   toggleDesignation?(key: string): void;
   setLife?(value: number): void;
