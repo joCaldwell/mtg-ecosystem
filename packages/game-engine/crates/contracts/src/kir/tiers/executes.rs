@@ -183,6 +183,17 @@ fn is_entry_effect_move(instruction: &Instruction) -> bool {
     )
 }
 
+/// CR 111.1, 701.7a: one creation, whose actual result is the created set.
+fn is_token_creation(instruction: &Instruction) -> bool {
+    matches!(
+        instruction,
+        Instruction::Kernel {
+            node: kir::Node::Do(kir::Verb::CreateTokens { .. }),
+            ..
+        }
+    )
+}
+
 /// One ordinary instruction program of any context.
 fn program(
     p: &SpellProgram,
@@ -253,6 +264,11 @@ fn validate_program(
             "mana_value_requires_own_graveyard_and_announced_x",
         );
     }
+    // An X-sized target group needs an announced X. For an enters trigger
+    // that X is the entering spell's (CR 107.3m), read from history when the
+    // trigger is put on the stack; those trigger-time reads (core
+    // `api/decision/build.rs`, `divided_counters.rs`) have no admitted
+    // consumer yet.
     if matches!(
         p.variable_target_count(),
         Some(kir::VariableTargetCount::ExactlyX | kir::VariableTargetCount::UpToX)
@@ -300,16 +316,36 @@ fn validate_program(
         })
         .collect();
     if let [(offset, node, body, source_block)] = followups.as_slice() {
+        // CR 400.7, 603.7c: the capture names the objects the immediately
+        // preceding instruction of the same block put onto the battlefield:
+        // the source an activated entry effect returned, which only exile
+        // follows, or every token a creation made (CR 111.1, 614.16).
         if let kir::Node::Delayed {
             capture_from: Some(producer),
             ..
         } = node
-            && (!matches!(p.instructions.get(*producer as usize),
-                Some(instruction) if is_entry_effect_move(instruction)
-                    && instruction.source_block() == *source_block)
-                || (*producer as usize).checked_add(1) != Some(*offset))
         {
-            return cell("program", "delayed_capture_requires_preceding_move");
+            let producer = *producer as usize;
+            let exiles = matches!(
+                body.instructions.as_slice(),
+                [Instruction::Kernel {
+                    node: kir::Node::Do(kir::Verb::MoveCapturedPermanent {
+                        to: kir::CapturedPermanentDestination::Exile,
+                    }),
+                    ..
+                }]
+            );
+            let admitted = producer.checked_add(1) == Some(*offset)
+                && p.instructions.get(producer).is_some_and(|instruction| {
+                    instruction.source_block() == *source_block
+                        && ((is_entry_effect_move(instruction)
+                            && context == Context::Activated
+                            && exiles)
+                            || is_token_creation(instruction))
+                });
+            if !admitted {
+                return cell("program", "delayed_capture_requires_preceding_move");
+            }
         }
         if *offset + 1 != p.instructions.len()
             || body
