@@ -35,6 +35,7 @@ fn board() -> Board {
         UNIVERSAL_AUTOMATON,
         DRAGON_HATCHLING,
         TERROR,
+        crate::token_controllers::ACT_OF_AGGRESSION,
     ])
 }
 
@@ -542,6 +543,72 @@ fn each_spent_unit_triggers_once_and_a_departed_producer_still_triggers() {
     let mut expected = before;
     expected.add(&2.into());
     assert_eq!(game.state.rules.players[0].life, expected);
+}
+
+/// CR 603.3a, 603.7e, 106.6a: Scaled Nurturer's rider is a delayed
+/// triggered ability its mana ability creates, so the player who activated
+/// that ability controls it. Seat 0 pools the Nurturer's {G}. Seat 1 then
+/// takes the Nurturer with Act of Aggression, and the {G} stays in seat 0's
+/// pool. Spending it on Dragon Hatchling still triggers under seat 0, and
+/// seat 0 gains 2 life.
+#[test]
+fn a_stolen_producers_mana_spent_trigger_stays_with_the_mana_spender() {
+    for q in [1, u64::MAX] {
+        let prepared = board()
+            .seats(2)
+            .permanent_or_hand("Scaled Nurturer", 0, 0, false)
+            .permanent_or_hand("Dragon Hatchling", 0, 0, true)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Act of Aggression", 1, 1, true)
+            .permanent_or_hand("Mountain", 1, 1, false)
+            .permanent_or_hand("Mountain", 1, 1, false)
+            .permanent_or_hand("Mountain", 1, 1, false)
+            .permanent_or_hand("Mountain", 1, 1, false)
+            .permanent_or_hand("Mountain", 1, 1, false)
+            .libraries("Forest", 4)
+            .prepare();
+        let mut game = Game::with_trace(prepared, TraceMode::Detailed);
+        let nurturer = Driver::object(&game, 0);
+        tap(&mut game, q, 0, Color::G);
+        Driver::pass(&mut game);
+        crate::token_controllers::aggression(&mut game, 3, nurturer, &[4, 5, 6, 7, 8]);
+        for _ in 0..8 {
+            let request = Driver::request(&mut game, q);
+            assert_eq!(request.reason, Reason::Priority, "{request:?}");
+            if game.state.rules.stack.is_empty() {
+                break;
+            }
+            Driver::pass(&mut game);
+        }
+        assert_eq!(game.current(nurturer).unwrap().controller, PlayerId(1));
+        assert_eq!(game.state.rules.players[0].restricted_mana.len(), 1);
+        assert_recoverable((&game).into());
+        let before = game.state.rules.players[0].life.clone();
+        tap(&mut game, q, 2, Color::R);
+        Driver::cast(&mut game, CardId(1));
+        spend_all(&mut game, q, BTreeMap::from([(Color::R, 1.into())]));
+        assert_eq!(triggers_from(&game, nurturer), 1);
+        let rules = &game.state.rules;
+        let controllers: Vec<_> = rules
+            .pending_triggers
+            .iter()
+            .filter(|t| t.source == Some(nurturer))
+            .map(|t| t.controller)
+            .chain(
+                rules
+                    .stack
+                    .iter()
+                    .filter(|s| s.source == Some(nurturer))
+                    .map(|s| s.controller),
+            )
+            .collect();
+        assert_eq!(controllers, [P0]);
+        assert_recoverable((&game).into());
+        assert!(settle(&mut game).is_empty());
+        let mut expected = before;
+        expected.add(&2.into());
+        assert_eq!(game.state.rules.players[0].life, expected);
+    }
 }
 
 /// CR 106.7, 903.4f: with no commander, Path of Ancestry's identity holds no

@@ -26,7 +26,7 @@ const GENESIS_CHAMBER: &str = record!("150ab025-5cc3-4468-a724-bbba8838445d");
 const BOOMERANG: &str = record!("dc4a4996-108a-4aac-850f-2d9f76403446");
 /// "Gain control of target creature an opponent controls until end of turn.
 /// Untap that creature. It gains haste until end of turn."
-const ACT_OF_AGGRESSION: &str = record!("9d7624ea-ffff-470b-928b-bbac66ddbd1c");
+pub(crate) const ACT_OF_AGGRESSION: &str = record!("9d7624ea-ffff-470b-928b-bbac66ddbd1c");
 /// "When this creature enters, each opponent creates a 1/1 white Human
 /// creature token."
 const SLAUGHTER_SPECIALIST: &str = record!("ab431f93-73bb-49d9-9321-a0712f096ed7");
@@ -46,6 +46,9 @@ const PAIN_DISTRIBUTOR: &str = record!("435df16b-3dd4-446e-a643-f9478aaa47c0");
 const DOVESCAPE: &str = record!("d9f4af37-c85e-44ab-9fea-3c67e2f3cf27");
 const TRANSMOGRIFYING_WAND: &str = record!("921345ce-2eaf-4b95-b65d-1c27204665ed");
 
+/// "When this creature enters, draw a card."
+const ELVISH_VISIONARY: &str = record!("c6a3a882-a127-4590-93d7-679ef4313efe");
+const CARRIER_PIGEONS: &str = record!("2d30a634-43c6-4e78-ba10-7ef7ee17ac40");
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
@@ -386,9 +389,177 @@ fn genesis_chamber_gives_the_myr_to_the_creatures_current_controller() {
     }
 }
 
+/// Pass priority until `stop` holds while a player has priority.
+fn pass_until(g: &mut Game, mut stop: impl FnMut(&Game, PlayerId) -> bool) {
+    for _ in 0..48 {
+        let d = Driver::request(g, u64::MAX);
+        let answer = match d.reason {
+            Reason::Attackers => d.attack(vec![]),
+            Reason::Blockers => d.block(vec![]),
+            Reason::Priority if stop(g, d.player) => return,
+            Reason::Priority => mtg_witness::temporary::pass(&d),
+            _ => panic!("unexpected decision: {d:?}"),
+        };
+        g.respond(d.player, d.id, answer).unwrap();
+    }
+    panic!("the stop condition never held");
+}
+
+/// CR 603.3a, 608.2h: Elvish Visionary's enters trigger is controlled by
+/// seat 0, who controlled it when it triggered. Seat 1 takes the
+/// Visionary with Act of Aggression and Bolts it while the trigger waits.
+/// The trigger's source facts now name seat 1 as its last controller, but
+/// the trigger stays seat 0's, the board stays valid and recoverable, and
+/// seat 0 draws.
+#[test]
+fn a_stolen_entering_sources_trigger_keeps_its_controller() {
+    for quantum in [1, u64::MAX] {
+        let mut g = game(
+            &[ELVISH_VISIONARY, ACT_OF_AGGRESSION],
+            &[
+                ("Elvish Visionary", 0, true),
+                ("Forest", 0, false),
+                ("Forest", 0, false),
+                ("Act of Aggression", 1, true),
+                ("Mountain", 1, false),
+                ("Mountain", 1, false),
+                ("Mountain", 1, false),
+                ("Mountain", 1, false),
+                ("Mountain", 1, false),
+                ("Lightning Bolt", 1, true),
+                ("Mountain", 1, false),
+            ],
+        );
+        Driver::cast(&mut g, CardId(0));
+        Driver::pay(&mut g, &[1, 2]);
+        to_response(&mut g, 0);
+        let visionary = Driver::object(&g, 0);
+        aggression(&mut g, 3, visionary, &[4, 5, 6, 7, 8]);
+        pass_until(&mut g, |g, player| {
+            player == P1
+                && g.state.rules.stack.len() == 1
+                && g.current(visionary).unwrap().controller == P1
+        });
+        Driver::cast(&mut g, CardId(9));
+        Driver::pick_object(&mut g, visionary);
+        Driver::pay(&mut g, &[10]);
+        pass_until(&mut g, |g, _| {
+            g.current(visionary).is_err() && g.state.rules.stack.len() == 1
+        });
+        let entry = &g.state.rules.stack[0];
+        assert!(
+            matches!(entry.kind, StackKind::Triggered { .. }),
+            "{entry:?}"
+        );
+        assert_eq!(entry.controller, P0);
+        assert_eq!(entry.source_facts.as_ref().unwrap().controller, P1);
+        checked(&g);
+        // A snapshot that hands the trigger to the thief agrees with the
+        // refreshed source facts, so no stored fact can refute it. Restore
+        // replays the accepted inputs, which fix the controller at trigger
+        // time, and rejects the forged state as unreachable.
+        let forge = |controller: u8| {
+            let mut forged: serde_json::Value =
+                serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+            forged["state"]["stack"][0]["controller"] = controller.into();
+            forged["state_sha256"] = mtg_contracts::digest(&forged["state"]).unwrap().into();
+            Game::restore(g.prepared.as_ref().clone(), &forged.to_string()).map(|_| ())
+        };
+        assert_eq!(forge(0), Ok(()));
+        assert_eq!(
+            forge(1),
+            Err("snapshot is not reachable from this scenario's accepted inputs".into())
+        );
+        let hand = |g: &Game, seat| {
+            g.state
+                .rules
+                .objects
+                .values()
+                .filter(|o| o.zone == Zone::Hand { owner: seat })
+                .count()
+        };
+        let (seat0, seat1) = (hand(&g, P0), hand(&g, P1));
+        resolve(&mut g, quantum);
+        assert_eq!((hand(&g, P0), hand(&g, P1)), (seat0 + 1, seat1));
+    }
+}
+
+/// CR 603.3a, 603.7e, 608.2h: Carrier Pigeons' enters trigger creates a
+/// delayed "draw a card at the beginning of the next turn's upkeep"
+/// controlled by seat 0, who controlled the enters trigger as it resolved.
+/// Seat 1 then takes the Pigeons with Act of Aggression and Bolts them. When
+/// the delayed trigger fires, its source facts name seat 1 as the Pigeons'
+/// last controller, but seat 0 still controls it and draws.
+#[test]
+fn a_stolen_sources_delayed_trigger_keeps_its_creators_controller() {
+    for quantum in [1, u64::MAX] {
+        let mut g = game(
+            &[CARRIER_PIGEONS, ACT_OF_AGGRESSION],
+            &[
+                ("Carrier Pigeons", 0, true),
+                ("Plains", 0, false),
+                ("Plains", 0, false),
+                ("Plains", 0, false),
+                ("Plains", 0, false),
+                ("Act of Aggression", 1, true),
+                ("Mountain", 1, false),
+                ("Mountain", 1, false),
+                ("Mountain", 1, false),
+                ("Mountain", 1, false),
+                ("Mountain", 1, false),
+                ("Lightning Bolt", 1, true),
+                ("Mountain", 1, false),
+            ],
+        );
+        Driver::cast(&mut g, CardId(0));
+        Driver::pay(&mut g, &[1, 2, 3, 4]);
+        resolve(&mut g, quantum);
+        let pigeons = Driver::object(&g, 0);
+        assert_eq!(g.current(pigeons).unwrap().zone, Zone::Battlefield);
+        pass_until(&mut g, |_, player| player == P1);
+        aggression(&mut g, 5, pigeons, &[6, 7, 8, 9, 10]);
+        pass_until(&mut g, |g, player| {
+            player == P1
+                && g.state.rules.stack.is_empty()
+                && g.current(pigeons).unwrap().controller == P1
+        });
+        Driver::cast(&mut g, CardId(11));
+        Driver::pick_object(&mut g, pigeons);
+        Driver::pay(&mut g, &[12]);
+        pass_until(&mut g, |g, _| {
+            g.current(pigeons).is_err() && g.state.rules.stack.is_empty()
+        });
+        checked(&g);
+        pass_until(&mut g, |g, _| {
+            g.state.rules.turn.step == TurnStep::Upkeep && g.state.rules.stack.len() == 1
+        });
+        assert_eq!(g.state.rules.active, Some(P1));
+        let entry = &g.state.rules.stack[0];
+        assert!(
+            matches!(entry.kind, StackKind::Triggered { .. }),
+            "{entry:?}"
+        );
+        assert_eq!(entry.controller, P0);
+        assert_eq!(entry.source_facts.as_ref().unwrap().controller, P1);
+        checked(&g);
+        let (seat0, seat1) = (in_hand(&g, P0), in_hand(&g, P1));
+        resolve(&mut g, quantum);
+        assert_eq!((in_hand(&g, P0), in_hand(&g, P1)), (seat0 + 1, seat1));
+    }
+}
+
+fn in_hand(g: &Game, seat: PlayerId) -> usize {
+    g.state
+        .rules
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Hand { owner: seat })
+        .count()
+}
+
 /// Cast Act of Aggression (`card`) on `object`, paying {R} for each
-/// Phyrexian symbol with `lands`.
-fn aggression(g: &mut Game, card: u32, object: ObjectId, lands: &[u32]) {
+/// Phyrexian symbol with `lands`. Shared by the other stolen-source witnesses.
+pub(crate) fn aggression(g: &mut Game, card: u32, object: ObjectId, lands: &[u32]) {
     Driver::cast(g, CardId(card));
     loop {
         let d = Driver::request(g, u64::MAX);
