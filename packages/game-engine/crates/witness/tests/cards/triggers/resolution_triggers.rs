@@ -45,11 +45,44 @@ fn recover_pending_step_watcher(g: &Game) {
     assert_recoverable(g.into());
 }
 
-/// Liberate's "Return that card to the battlefield ... at the beginning of
-/// the next end step" creates a nested ability the block account declines.
+/// CR 110.2a, 603.7c: Liberate targets a creature you control and returns
+/// that card under its owner's control.
 #[test]
-fn resolution_created_blink_rejects_its_nested_delayed_ability() {
-    crate::account_rejects(LIBERATE, "account:scope:nested-ability");
+fn liberate_returns_a_creature_you_control_to_its_owner() {
+    let mut g = Game::new(prepare(
+        board(&[LIBERATE], TurnStep::PrecombatMain)
+            .permanent_or_hand("Liberate", 0, 0, true)
+            .permanent_or_hand("Grizzly Bears", 1, 0, false)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .permanent_or_hand("Sol Ring", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false),
+    ));
+    Driver::cast(&mut g, CardId(0));
+    let choice = Driver::request(&mut g, u64::MAX);
+    assert!(matches!(choice.reason, Reason::Targets { .. }));
+    for id in [2, 3] {
+        assert!(
+            choice
+                .pick_one(&Candidate::Object {
+                    object: Driver::object(&g, id),
+                })
+                .is_err()
+        );
+    }
+    let target = Driver::object(&g, 1);
+    Driver::pick_object(&mut g, target);
+    Driver::pay(&mut g, &[4, 5]);
+    settle(&mut g);
+    assert_eq!(g.zone(Driver::object(&g, 1)), Some(Zone::Exile));
+    assert_recoverable((&g).into());
+    drive(&mut g, &[], triggered);
+    assert_eq!(g.state.rules.turn.step, TurnStep::End);
+    settle(&mut g);
+    let returned = g.current(Driver::object(&g, 1)).unwrap();
+    assert_eq!(returned.zone, Zone::Battlefield);
+    assert_eq!(returned.controller, PlayerId(1));
+    checked(&g);
 }
 
 #[test]
