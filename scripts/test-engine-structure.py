@@ -150,9 +150,13 @@ class StructureTests(unittest.TestCase):
                 (root / structure.CRATES / directory / 'Cargo.toml').write_text(
                     f'[package]\nname="{crates[directory]}"\n' + body)
             write('core', '[features]\ntestkit = []\n')
-            write('witness', '[dependencies]\nmtg-core = {path="../core", features=["testkit"]}\n')
-            write('sim', '[dependencies]\nmtg-core = {path="../core"}\n')
+            write('witness', '[dependencies]\nmtg-core = {path="../core", features=["testkit"]}\n'
+                  '[dev-dependencies]\nmtg-sim = {path="../sim", features=["testkit"]}\n')
+            write('sim', '[dependencies]\nmtg-core = {path="../core"}\n[features]\ntestkit = []\n')
             self.assertEqual([], structure.testkit_errors(root))
+            write('core', '[features]\ntestkit = []\n[dev-dependencies]\nmtg-sim = {path="../sim", features=["testkit"]}\n')
+            self.assertIn('enables mtg-sim/testkit', structure.testkit_errors(root)[0])
+            write('core', '[features]\ntestkit = []\n')
             write('sim', '[dev-dependencies]\ncore = {package="mtg-core", path="../core", features=["testkit"]}\n')
             self.assertIn('enables mtg-core/testkit', structure.testkit_errors(root)[0])
             write('sim', "[target.'cfg(unix)'.dependencies]\nmtg-witness = {path=\"../witness\"}\n")
@@ -161,6 +165,9 @@ class StructureTests(unittest.TestCase):
             self.assertIn('feature x enables', structure.testkit_errors(root)[0])
             write('sim', '[dependencies]\nmtg-core = {path="../core"}\n')
             write('core', '[features]\ndefault = ["testkit"]\ntestkit = []\n')
+            self.assertIn('never be a default feature', structure.testkit_errors(root)[0])
+            write('core', '[features]\ntestkit = []\n')
+            write('sim', '[features]\ndefault = ["testkit"]\ntestkit = []\n')
             self.assertIn('never be a default feature', structure.testkit_errors(root)[0])
 
     def test_integration_topology_and_public_authority(self):
