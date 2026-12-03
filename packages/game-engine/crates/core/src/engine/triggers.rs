@@ -450,6 +450,9 @@ impl PaidResolutionCost {
 
     /// Whether this pays `cost` in full (CR 118.3): the fixed mana or life
     /// a reflexive payment's checker admits, or an object by its action.
+    /// An object's filter and controller are not re-read here: restore
+    /// replays the accepted inputs, which refuses a witness naming any
+    /// other object.
     pub(in crate::engine) fn pays(&self, cost: &kir::ResolutionCost) -> bool {
         use mtg_contracts::{CostTerm, ObjectCost};
         match (self, cost) {

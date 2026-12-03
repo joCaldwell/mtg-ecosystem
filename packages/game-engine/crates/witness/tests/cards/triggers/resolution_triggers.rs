@@ -465,6 +465,24 @@ fn when_you_do_restore_refuses_a_forged_payment_witness() {
     assert!(!restores(&|row| {
         row["firing"]["witness"]["player"] = 1.into();
     }));
+    // The witness names a different object (Sol Ring) everywhere the paid
+    // Soul appears in the row. `pays` reads only the action, so replay of
+    // the accepted inputs is what refuses it.
+    let soul = paid["object"].clone();
+    let mut sol_ring = soul.clone();
+    sol_ring["card"] = 4.into();
+    fn swap(value: &mut serde_json::Value, from: &serde_json::Value, to: &serde_json::Value) {
+        if value == from {
+            *value = to.clone();
+            return;
+        }
+        match value {
+            serde_json::Value::Array(items) => items.iter_mut().for_each(|v| swap(v, from, to)),
+            serde_json::Value::Object(map) => map.values_mut().for_each(|v| swap(v, from, to)),
+            _ => {}
+        }
+    }
+    assert!(!restores(&|row| swap(row, &soul, &sol_ring)));
 }
 
 /// Cornered Crook: "When this creature enters, you may sacrifice an
