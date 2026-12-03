@@ -261,8 +261,12 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn visible_trigger_ability(ability: EffectiveTriggerAbility) -> VisibleTriggerAbility {
-        visible_trigger_ability(ability)
+    fn visible_trigger_ability<O: for<'a> From<&'a publish::StoredObjectHandle>>(
+        ability: EffectiveTriggerAbility,
+        grantor: Option<&actions::GrantorFacts>,
+        viewer: PlayerId,
+    ) -> Result<VisibleTriggerAbility<O>, String> {
+        visible_trigger_ability(ability, grantor, viewer)
     }
 
     #[inline]
@@ -726,17 +730,35 @@ fn visible_pending_trigger(
             .source
             .map(|source| txn.visible_ability_oracle_id(source).map(str::to_owned))
             .transpose()?,
-        ability: RulesTxn::visible_trigger_ability(trigger.ability),
+        ability: RulesTxn::visible_trigger_ability(
+            trigger.ability,
+            trigger.grantor.as_deref(),
+            viewer,
+        )?,
     })
 }
-fn visible_trigger_ability(ability: EffectiveTriggerAbility) -> VisibleTriggerAbility {
-    match ability {
+fn visible_trigger_ability<O: for<'a> From<&'a publish::StoredObjectHandle>>(
+    ability: EffectiveTriggerAbility,
+    grantor: Option<&actions::GrantorFacts>,
+    viewer: PlayerId,
+) -> Result<VisibleTriggerAbility<O>, String> {
+    Ok(match ability {
         EffectiveTriggerAbility::Intrinsic { index } => VisibleTriggerAbility::Intrinsic { index },
+        // CR 113.7a: the grantor as announced when it triggered; it may
+        // have left since.
+        EffectiveTriggerAbility::Granted { grant, .. } => {
+            let handle = grantor
+                .and_then(|record| record.handles.get(viewer.0 as usize))
+                .ok_or("missing announced trigger grantor")?;
+            VisibleTriggerAbility::Granted {
+                grant: grant.map_handles(|_| O::from(handle)),
+            }
+        }
         EffectiveTriggerAbility::Followup { .. } => VisibleTriggerAbility::Followup {},
         EffectiveTriggerAbility::Rule { ability } => VisibleTriggerAbility::Rule {
             label: ability.label().into(),
         },
-    }
+    })
 }
 fn player_entity(
     txn: &RulesTxn,
@@ -1209,6 +1231,7 @@ fn project_stack_entry<H: for<'a> From<&'a HandleId<b's'>>, O: for<'a> From<&'a 
         StackKind::Triggered {
             ability,
             source_handles,
+            grantor,
             ..
         } => (
             None,
@@ -1231,7 +1254,7 @@ fn project_stack_entry<H: for<'a> From<&'a HandleId<b's'>>, O: for<'a> From<&'a 
                     .source
                     .map(|source| txn.visible_ability_oracle_id(source).map(str::to_owned))
                     .transpose()?,
-                ability: RulesTxn::visible_trigger_ability(*ability),
+                ability: RulesTxn::visible_trigger_ability(*ability, grantor.as_deref(), viewer)?,
             }),
         ),
         StackKind::Activated {

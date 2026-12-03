@@ -1339,21 +1339,34 @@ pub fn granted_activated_supported(
 /// CR 113.10a, 603.1-603.4: a granted trigger functions on the battlefield
 /// under an unconditional static, and its source is the holder. A limit or
 /// turn window (use rows are keyed by printed index), an intervening "if",
-/// modes, a chapter and an event that reads an attachment are not granted.
+/// modes, a chapter, an event that reads an attachment and a delayed or
+/// reflexive trigger in its program (CR 603.7, 603.12; their creators are
+/// keyed by printed ability) are not granted.
 pub fn granted_triggered_supported(condition: Option<&Cond>, a: &crate::TriggeredAbility) -> bool {
     condition.is_none()
+        && !granted_program_creates_trigger(&a.program)
         && a.chapter.is_none()
         && a.functioning_zone == crate::FunctioningZone::Battlefield
         && a.modal.is_none()
         && a.condition.intervening_if().is_none()
         && !a.condition.once_each_turn()
         && !a.condition.your_turn()
-        && !a.condition.pattern().alternatives().any(|event| {
-            matches!(
-                event,
-                super::EventPattern::ManaSpent { .. } | super::EventPattern::AttachedPlayerAttacked
-            ) || event.object().is_some_and(|pred| pred.is_ref(Ref::AttachedTo))
-        })
+        // CR 113.7a, 303.4: the source is the holder, never an Aura, so the
+        // event must check as a non-attachment source's would.
+        && super::events::check_event(a.condition.pattern(), false).is_ok()
+        && !a
+            .condition
+            .pattern()
+            .alternatives()
+            .any(|event| matches!(event, super::EventPattern::ManaSpent { .. }))
+}
+
+/// CR 603.7, 603.12: whether a program creates a delayed or reflexive
+/// trigger.
+pub fn granted_program_creates_trigger(program: &crate::SpellProgram) -> bool {
+    program.instructions.iter().any(|crate::Instruction::Kernel { node, .. }| {
+        node.any_node(&mut |node| matches!(node, Node::Delayed { .. } | Node::Reflexive { .. }))
+    })
 }
 
 /// Whether a recipient filter reads tapped status.

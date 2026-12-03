@@ -225,7 +225,7 @@ fn validate_trigger_source(
     handles: &[publish::StoredObjectHandle],
 ) -> Result<(), String> {
     let intrinsic = match ability {
-        EffectiveTriggerAbility::Intrinsic { .. } => {
+        EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. } => {
             Some(txn.effective_trigger(source, face, ability)?)
         }
         EffectiveTriggerAbility::Followup { .. } => None,
@@ -281,6 +281,31 @@ fn validate_trigger_source(
         return Err("snapshot trigger source invariant".into());
     }
     txn.validate_fact_identity(fact)
+}
+
+/// CR 113.7a, 113.10a: exactly a granted trigger records its grantor: the
+/// incarnation its grant names, from a face that incarnation can have
+/// (CR 712.18), as it was on the battlefield when the trigger triggered,
+/// with each viewer's handle. The face is the identity's alone.
+fn validate_trigger_grantor(
+    txn: &RulesTxn,
+    ability: EffectiveTriggerAbility,
+    grantor: Option<&actions::GrantorFacts>,
+) -> Result<(), String> {
+    let valid = match (ability, grantor) {
+        (EffectiveTriggerAbility::Granted { grant, face }, Some(record)) => {
+            record.facts.object == grant.grantor
+                && record.facts.zone == Zone::Battlefield
+                && record.handles.len() == 4
+                && (face == grant.grantor.face || txn.definition(grant.grantor.card)?.transforms())
+        }
+        (EffectiveTriggerAbility::Granted { .. }, None) | (_, Some(_)) => false,
+        (_, None) => true,
+    };
+    if !valid {
+        return Err("snapshot trigger grantor invariant".into());
+    }
+    grantor.map_or(Ok(()), |record| txn.validate_fact_identity(&record.facts))
 }
 
 fn valid_entry_subject(
@@ -1322,7 +1347,7 @@ fn validate_trigger_entry(
 ) -> Result<Option<TriggerId>, String> {
     let StackKind::Triggered {
         ability,
-
+        grantor,
         source_handles,
         trigger_id,
         event,
@@ -1334,6 +1359,7 @@ fn validate_trigger_entry(
         return Ok(None);
     };
     binding.validate(txn, witness)?;
+    validate_trigger_grantor(txn, *ability, grantor.as_deref())?;
     if let EffectiveTriggerAbility::Rule { ability } = *ability {
         txn.validate_rule_trigger(ability, entry.controller, witness)?;
         if entry.source.is_some()
@@ -1435,6 +1461,7 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
     let mut occurrences = TriggerOccurrences::default();
     for trigger in &txn.state.rules.pending_triggers {
         trigger.binding.validate(txn, &trigger.witness)?;
+        validate_trigger_grantor(txn, trigger.ability, trigger.grantor.as_deref())?;
         if !txn.is_live(trigger.controller)
             || trigger.id.0 >= txn.state.rules.next_trigger_id
             || !ids.insert(trigger.id)

@@ -12,6 +12,9 @@ pub(in crate::engine) struct TargetTriggerDraft {
     last_known: Option<Box<ObjectBefore>>,
     controller: PlayerId,
     ability: EffectiveTriggerAbility,
+    /// CR 113.7a, 113.10a: a granted trigger's grantor as it triggered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    grantor: Option<Box<ObjectBefore>>,
     witness: TriggerEventWitness,
 }
 
@@ -112,11 +115,7 @@ fn stage_target_triggers(txn: &mut RulesTxn) -> Result<(), String> {
             .values()
             .filter(|o| o.present_on_battlefield() && txn.is_live(o.controller))
         {
-            if txn.printed_abilities_lost(object.id)? {
-                continue;
-            }
-            let definition = txn.copiable_definition(object.id)?;
-            for (index, ability) in definition.triggered.iter().enumerate() {
+            for (effective, ability) in txn.object_triggered_abilities(object.id)? {
                 if ability.condition.your_turn()
                     && txn.state.rules.active != Some(object.controller)
                 {
@@ -141,10 +140,11 @@ fn stage_target_triggers(txn: &mut RulesTxn) -> Result<(), String> {
                         source: Box::new(txn.object_before(object.id)?),
                         last_known: None,
                         controller: object.controller,
-                        ability: EffectiveTriggerAbility::Intrinsic {
-                            index: u32::try_from(index)
-                                .map_err(|_| "trigger ability index limit")?,
-                        },
+                        ability: effective,
+                        grantor: effective
+                            .granted()
+                            .map(|grant| txn.object_before(grant.grantor).map(Box::new))
+                            .transpose()?,
                         witness: TriggerEventWitness::BecameTarget {
                             target: Box::new(target.clone()),
                             target_controller_live,
@@ -191,6 +191,7 @@ fn finish_target_triggers(txn: &mut RulesTxn, id: StackId) -> Result<(), String>
                 draft.ability,
                 draft.controller,
                 Some(*draft.source),
+                draft.grantor.map(|grantor| *grantor),
                 None,
                 None,
                 (
@@ -289,6 +290,20 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
             return Err("snapshot target announcement witness invariant".into());
         }
         txn.validate_fact_identity(&draft.source)?;
+        // CR 113.7a, 113.10a: exactly a granted draft records its grantor,
+        // as it was on the battlefield when the trigger was staged.
+        if draft.ability.granted().map(|grant| grant.grantor)
+            != draft.grantor.as_ref().map(|grantor| grantor.object)
+            || draft
+                .grantor
+                .as_ref()
+                .is_some_and(|grantor| grantor.zone != Zone::Battlefield)
+        {
+            return Err("snapshot target announcement grantor invariant".into());
+        }
+        if let Some(grantor) = &draft.grantor {
+            txn.validate_fact_identity(grantor)?;
+        }
         if let Some(last_known) = &draft.last_known {
             if last_known.object != draft.source.object
                 || last_known.owner != draft.source.owner

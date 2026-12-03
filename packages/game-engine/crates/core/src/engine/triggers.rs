@@ -44,7 +44,7 @@ pub struct PendingTrigger {
     /// CR 113.7a, 608.2h: a granted trigger's grantor as the ability
     /// triggered, last known once it leaves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) grantor: Option<Box<actions::GrantorRecord>>,
+    pub(super) grantor: Option<Box<actions::GrantorFacts>>,
 }
 impl PendingTrigger {
     /// The pending ability's intervening-condition bindings (CR 603.4).
@@ -1178,6 +1178,15 @@ pub enum EffectiveTriggerAbility {
         #[serde(default, skip_serializing_if = "CardFace::is_front")]
         face: CardFace,
     },
+}
+impl EffectiveTriggerAbility {
+    /// The grant a granted trigger names (CR 113.10a).
+    pub(in crate::engine) fn granted(self) -> Option<ability_layers::GrantKey> {
+        match self {
+            Self::Granted { grant, .. } => Some(grant),
+            Self::Intrinsic { .. } | Self::Followup { .. } | Self::Rule { .. } => None,
+        }
+    }
 }
 
 pub fn entry_history_charge(entry: &StackInstance) -> usize {

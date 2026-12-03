@@ -264,6 +264,7 @@ fn collect_designation_trigger(
         None,
         None,
         None,
+        None,
         (
             TriggerOccurrenceId::Batch(occurrence.clone()),
             witness,

@@ -103,9 +103,8 @@ impl CreatorProgram {
                     grant,
                     face: entry
                         .kind
-                        .grantor()
-                        .ok_or("granted ability without its grantor")?
-                        .face,
+                        .grantor_face()
+                        .ok_or("granted ability without its grantor")?,
                 },
             }),
             StackKind::Triggered {
@@ -732,6 +731,7 @@ fn fire_resolution_trigger(
         EffectiveTriggerAbility::Followup { creator },
         controller,
         Some(source_facts),
+        None,
         None,
         None,
         (occurrence.clone(), witness.clone(), binding),
