@@ -964,9 +964,13 @@ fn collect_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>
     let count = (count.to_u32().unwrap_or(u32::MAX) as usize).min(options.len());
     let reason = match operands {
         Evaluated::Discard { .. } => Reason::ResolveDiscard,
-        Evaluated::Sacrifice { player, .. } if player.is_group() => Reason::ForcedSacrifice {
-            previous: chosen.clone(),
-        },
+        Evaluated::Sacrifice { player, .. }
+            if player.is_group() || txn.player_action_scope(task)?.is_some() =>
+        {
+            Reason::ForcedSacrifice {
+                previous: chosen.clone(),
+            }
+        }
         _ => Reason::Sacrifice,
     };
     Ok((count != 0).then(|| txn.pick_objects(player, reason, options, count)))

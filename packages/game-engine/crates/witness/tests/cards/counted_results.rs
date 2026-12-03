@@ -7,7 +7,7 @@
 //! source; every resolution replays in all trace modes at quanta 1 and
 //! u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{CounterKind, SetExpr, Tiers, Verb, definition_tiers};
+use mtg_contracts::kir::{Amount, CounterKind, Node, SetExpr, Tiers, Verb, definition_tiers};
 use mtg_core::testkit::*;
 
 macro_rules! r7 {
@@ -502,22 +502,223 @@ fn vito_reads_the_life_gain_occurrence_at_resolution() {
     assert_eq!(life(&g, 1), (START - 1).into());
 }
 
-/// Negative neighbours stay explicit rejections: Dark Deal's "that many"
-/// follows a discard by each player, a group the count would have to split
-/// per player, and Daretti's "+2: Discard up to two cards, then draw that
-/// many cards" stops at its up-to discard count, which Kernel IR's discard
-/// cannot express.
-#[test]
-fn per_player_and_up_to_discards_stay_rejected() {
-    for (card, path, reason) in [
-        (DARK_DEAL, "account", "account:amount:quantity:per-member"),
-        (AWAKEN, "account", "account:amount:quantity:per-member"),
-        (
-            DARETTI,
-            "account",
-            "account:printed:count:/effects/0/steps/0",
-        ),
-    ] {
-        assert_eq!(rejected(card), (path.to_owned(), reason.to_owned()));
+fn group_discard_board(board: Board, name: &str, lands: u32, hands: [u32; 4]) -> Board {
+    let mut board = board.seats(4).permanent_or_hand(name, 0, 0, true);
+    for _ in 0..lands {
+        board = board.permanent_or_hand("Swamp", 0, 0, false);
     }
+    for (seat, count) in (0..4).zip(hands) {
+        for _ in 0..count {
+            board = board.permanent_or_hand("Grizzly Bears", seat, seat, true);
+        }
+    }
+    board.libraries("Swamp", 8)
+}
+
+#[test]
+fn awaken_counts_each_members_discards_before_creating_their_tokens() {
+    let prepared = group_discard_board(
+        boards(&[AWAKEN, DOUBLING_SEASON]),
+        "Awaken the Erstwhile",
+        5,
+        [2, 3, 0, 1],
+    )
+    .permanent_or_hand("Doubling Season", 1, 1, false)
+    .prepare();
+    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
+    resolve(&mut g, &[]);
+
+    for (seat, count) in (0..4).zip([2, 6, 0, 1]) {
+        let player = PlayerId(seat);
+        assert_eq!(hand(&g, player), 0);
+        let tokens = g.state.rules.objects.values().filter(|o| {
+            o.zone == Zone::Battlefield
+                && o.controller == player
+                && g.state.rules.cards[&o.id.card].owner == player
+                && g.state.rules.tokens.contains_key(&o.id.card)
+        });
+        assert_eq!(tokens.count(), count, "seat {seat}");
+    }
+    let action_batches = g
+        .trace()
+        .batches()
+        .filter_map(|batch| {
+            let discards = batch
+                .occurrences
+                .iter()
+                .filter(|row| matches!(row.proposed, ProposedEvent::DiscardCard { .. }))
+                .count();
+            let creates = batch
+                .occurrences
+                .iter()
+                .filter(|row| matches!(row.proposed, ProposedEvent::CreateTokens { .. }))
+                .count();
+            (discards + creates != 0).then_some((discards, creates))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(action_batches, [(6, 0), (0, 3)]);
+}
+
+/// Exercise the same member-scoped producer with a private choice
+/// (CR 101.4a, 608.2e). Awaken's printed all-hand discard needs no pick.
+#[test]
+fn member_discard_choices_stay_private_through_recovery() {
+    let mut awaken = lowered(AWAKEN);
+    let [
+        Instruction::Kernel {
+            node: Node::ForEach { body, .. },
+            ..
+        },
+    ] = awaken.spell.as_mut().unwrap().instructions.as_mut_slice()
+    else {
+        panic!("expected a member-scoped sequence");
+    };
+    let Node::Seq(actions) = &mut **body else {
+        panic!("expected a sequence");
+    };
+    let Node::Do(Verb::Discard { amount, .. }) = &mut actions[0] else {
+        panic!("expected discard");
+    };
+    *amount = Some(Amount::fixed(1));
+    awaken.capabilities = awaken.requirements();
+    let prepared = group_discard_board(
+        board_with([awaken]),
+        "Awaken the Erstwhile",
+        5,
+        [2, 2, 0, 1],
+    )
+    .prepare();
+    let mut left = Game::new(prepared);
+    Driver::cast(&mut left, CardId(0));
+    Driver::pay(&mut left, &[1, 2, 3, 4, 5]);
+    for _ in 0..left.live_players().len() {
+        Driver::pass(&mut left);
+    }
+    let pick = Driver::request(&mut left, 1);
+    assert_eq!((pick.player, pick.reason), (P0, Reason::ResolveDiscard));
+    let mut right = left.fork();
+    let answer = |g: &mut Game, card| Driver::pick_object(g, Driver::object(g, card));
+    answer(&mut left, 6);
+    answer(&mut right, 7);
+    let pending_left = Driver::request(&mut left, 1);
+    let pending_right = Driver::request(&mut right, 1);
+    for d in [pending_left, pending_right] {
+        assert_eq!((d.player, d.reason), (P1, Reason::ResolveDiscard));
+    }
+    let observe = |g: &Game, seat| {
+        let QueryResult::Complete(QueryValue::Observation(view)) =
+            g.observe(PlayerId(seat), Budget::unlimited())
+        else {
+            panic!("missing observation");
+        };
+        view
+    };
+    for seat in [1, 2, 3] {
+        assert_eq!(observe(&left, seat), observe(&right, seat));
+    }
+    for (g, first) in [(&mut left, 6), (&mut right, 7)] {
+        assert_eq!(zone(g, first), Zone::Hand { owner: P0 });
+        assert_eq!(zone(g, 8), Zone::Hand { owner: P1 });
+        assert_recoverable((&*g).into());
+        answer(g, 8);
+        let pick = Driver::request(g, 1);
+        assert_eq!(
+            (pick.player, pick.reason),
+            (PlayerId(3), Reason::ResolveDiscard)
+        );
+        assert_eq!(zone(g, first), Zone::Hand { owner: P0 });
+        assert_eq!(zone(g, 8), Zone::Hand { owner: P1 });
+        answer(g, 10);
+        resolve(g, &[]);
+        assert_eq!(zone(g, first), Zone::Graveyard { owner: P0 });
+        assert_eq!(zone(g, 8), Zone::Graveyard { owner: P1 });
+        assert_eq!(zone(g, 10), Zone::Graveyard { owner: PlayerId(3) });
+        assert_eq!(g.state.rules.tokens.len(), 3);
+    }
+}
+
+#[test]
+fn dark_deal_draws_for_each_member_in_apnap_order() {
+    let prepared = group_discard_board(board(DARK_DEAL), "Dark Deal", 3, [3, 2, 0, 4]).prepare();
+    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[1, 2, 3]);
+    for _ in 0..g.live_players().len() {
+        Driver::pass(&mut g);
+    }
+    let checkpoint = (0..64)
+        .find_map(|_| {
+            assert!(matches!(
+                g.advance(Budget::new(1)),
+                Advance::Suspended { .. }
+            ));
+            if !(0..4).all(|seat| hand(&g, PlayerId(seat)) == 0) {
+                return None;
+            }
+            let snapshot: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+            snapshot["state"]["frames"][1]["task"]["stage"]["results"][0][1]["amount"]
+                .is_string()
+                .then_some(snapshot)
+        })
+        .expect("no checkpoint after the discard batch");
+    assert_recoverable((&g).into());
+    for (remove_result, expected) in [
+        (false, "invalid member discard receipts"),
+        (true, "missing member discard result"),
+    ] {
+        let mut forged = checkpoint.clone();
+        let results = forged["state"]["frames"][1]["task"]["stage"]["results"]
+            .as_array_mut()
+            .unwrap();
+        if remove_result {
+            results.remove(0);
+        } else {
+            results[0][1]["amount"] = serde_json::to_value(Quantity::from(4)).unwrap();
+        }
+        forged["state_sha256"] = digest(&forged["state"]).unwrap().into();
+        let error = Game::restore(g.prepared.as_ref().clone(), &forged.to_string())
+            .err()
+            .expect("forged member count restored");
+        assert!(error.contains(expected), "{error}");
+    }
+
+    let mut departed = g.fork();
+    departed.concede(P1).unwrap();
+    resolve(&mut departed, &[]);
+    assert_eq!(hand(&departed, P1), 0);
+    assert_eq!(hand(&departed, PlayerId(3)), 3);
+    resolve(&mut g, &[]);
+
+    for (seat, count) in (0..4).zip([2, 1, 0, 3]) {
+        assert_eq!(hand(&g, PlayerId(seat)), count);
+    }
+    let draws = g
+        .trace()
+        .batches()
+        .filter_map(|batch| match batch.cause {
+            BatchCause::InstructionDraw { player, .. }
+                if batch
+                    .occurrences
+                    .iter()
+                    .any(|row| matches!(row.proposed, ProposedEvent::DrawAttempt { .. })) =>
+            {
+                Some(player.0)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(draws, [0, 0, 1, 3, 3, 3]);
+}
+
+#[test]
+fn up_to_discard_stays_a_located_rejection() {
+    assert_eq!(
+        rejected(DARETTI),
+        (
+            "account".to_owned(),
+            "account:printed:count:/effects/0/steps/0".to_owned()
+        ),
+    );
 }

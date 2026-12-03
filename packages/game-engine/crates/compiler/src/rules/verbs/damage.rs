@@ -139,7 +139,7 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
                 )?,
             },
         },
-        ast::DamageTarget::Object(to) => recipient_object(cx, &to.r#ref, None)?,
+        ast::DamageTarget::Object(to) => recipient_object(cx, &to.r#ref)?,
         ast::DamageTarget::Player(to) => match relative {
             Some(players) => kir::DamageTo::Players { players },
             None => recipient_player(cx, &to.r#ref)?,
@@ -154,7 +154,7 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
                 .iter()
                 .map(|part| match part {
                     PlayerRef(player) => recipient_player(cx, player),
-                    ObjectRef(object) => recipient_object(cx, object, None),
+                    ObjectRef(object) => recipient_object(cx, object),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             if parts.len() == 1 {
@@ -206,11 +206,10 @@ fn count_reads_recipient(amount: &ast::Amount, who: &ast::PlayerRef) -> bool {
 fn recipient_object(
     cx: &mut StepCx<'_>,
     object: &ast::ObjectRef,
-    relative_player: Option<&PlayerExpr>,
 ) -> Result<kir::DamageTo, Failure> {
     if is_set(object) {
         return Ok(kir::DamageTo::Objects {
-            set: pilot_board_set(cx, object, relative_player)?,
+            set: pilot_board_set(cx, object, None)?,
         });
     }
     let who = match object {

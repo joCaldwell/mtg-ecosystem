@@ -17,6 +17,10 @@ macro_rules! r7 {
     };
 }
 
+const CHAINWHIRLER: &str = r7!("0342b085-be20-475a-bc38-59b9cb6012e8");
+const BROODING_SAURIAN: &str = r7!("2fb7f844-edaf-43ef-9121-318baf9ec9ce");
+const HUM_OF_THE_RADIX: &str = r7!("95803a5a-9f98-4764-b6bd-6cf4cdcb740b");
+
 const HOMEWARD_PATH: &str = r7!("cb8ec2e4-8223-4172-8f2c-37c918a573fa");
 const TROSTANI: &str = r7!("9a2fdc0e-e0de-47fc-95e4-04e725ddf060");
 const DEATH_PIT_OFFERING: &str = r7!("d445032b-b243-4203-9c88-a0ac357fb9b5");
@@ -416,4 +420,72 @@ fn per_player_forms_stay_bounded() {
         .is_err()
     );
     assert!(sacrifice(&|_, greatest| *greatest = true).is_err());
+}
+
+/// CR 120.3c, 120.4: the damage uses the permanent's controller at
+/// resolution. Creatures, planeswalkers and players share one damage event.
+#[test]
+fn chainwhirler_damages_current_opponents_and_their_creatures_and_planeswalkers() {
+    let prepared = board_with(vec![
+        lowered(CHAINWHIRLER),
+        lowered(super::planeswalker::JACE),
+    ])
+    .permanent_or_hand("Goblin Chainwhirler", 0, 0, true)
+    .permanent_or_hand("Mountain", 0, 0, false)
+    .permanent_or_hand("Mountain", 0, 0, false)
+    .permanent_or_hand("Mountain", 0, 0, false)
+    .permanent_or_hand("Jace Beleren", 1, 1, false)
+    .permanent_or_hand("Grizzly Bears", 0, 1, false)
+    .permanent_or_hand("Grizzly Bears", 1, 0, false)
+    .permanent_or_hand("Sol Ring", 1, 1, false)
+    .libraries("Forest", 8)
+    .prepare();
+    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+    let mut expected_life = g.state.rules.players[1].life.clone();
+    expected_life.subtract(&1.into());
+    cast_on(&mut g, 0, &[], &[1, 2, 3]);
+
+    assert_eq!(g.state.rules.players[1].life, expected_life);
+    assert_eq!(
+        g.current(Driver::object(&g, 4)).unwrap().loyalty_counters,
+        2.into()
+    );
+    for (card, damage) in [(5, 1), (6, 0), (7, 0)] {
+        assert_eq!(
+            g.current(Driver::object(&g, card)).unwrap().marked_damage,
+            damage.into()
+        );
+    }
+    assert_eq!(
+        g.trace()
+            .batches()
+            .flat_map(|batch| &batch.occurrences)
+            .filter(|row| matches!(row.proposed, ProposedEvent::Damage { .. }))
+            .count(),
+        1
+    );
+    checked(&g);
+}
+
+#[test]
+fn brooding_saurian_returns_a_stolen_artifact_to_its_owner() {
+    let mut g = game(
+        vec![lowered(BROODING_SAURIAN)],
+        &[("Brooding Saurian", 0, 0, false), ("Sol Ring", 1, 0, false)],
+    );
+    assert_eq!(controller(&g, 1), P0);
+    to_end_step_trigger(&mut g);
+    settle(&mut g, &[]);
+    assert_eq!(controller(&g, 1), P1);
+    checked(&g);
+}
+
+#[test]
+fn hum_of_the_radix_stops_at_cost_lowering() {
+    let result = mtg_witness::compile_pinned(HUM_OF_THE_RADIX);
+    let mtg_compiler::CompileResult::Unsupported { path, reason } = result else {
+        panic!("expected an explicit rejection: {result:?}");
+    };
+    assert_eq!(path, "static");
+    assert_eq!(reason, "static:scope:operand:filter:controlled_by");
 }

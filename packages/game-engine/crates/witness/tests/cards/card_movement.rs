@@ -19,6 +19,7 @@ const GORGING_VULTURE: &str = record!("67330f45-d08c-4fe2-8ae3-8d18939c512a");
 const SIBSIG_HOST: &str = record!("11776f73-f504-4f19-b5b6-2f58279f8b15");
 const WHEEL_OF_FORTUNE: &str = record!("a8abd966-de7b-46a3-8ac7-8747ab35653a");
 const HYMN: &str = record!("992d9a72-d34d-47d7-96fb-37f0efb515ef");
+const SMALLPOX: &str = record!("7bd22c98-0782-447f-a5fa-4281585a3eab");
 const SYPHON_MIND: &str = record!("abc37d6c-6300-47b5-a679-9db5b83eb54f");
 const GERRARDS_VERDICT: &str = record!("670b5dfb-ffdf-43ed-acc3-855006e352fc");
 const GRAVE_PACT: &str = record!("6f4ac4a4-53ec-4bc9-8f5c-d4b801d867b2");
@@ -207,6 +208,78 @@ fn burglar_rat_keeps_apnap_discard_choices_private_until_the_group_moves() {
         second.zone(Driver::object(&second, 4)),
         Some(Zone::Graveyard { owner: PlayerId(1) })
     );
+}
+
+/// CR 101.4 and 608.2e–f: complete each round of choices before
+/// committing that action across the table and starting the next one.
+#[test]
+fn smallpox_finishes_each_group_action_before_the_next_one() {
+    let mut board = board(&[SMALLPOX])
+        .seats(4)
+        .permanent_or_hand("Smallpox", 0, 0, true)
+        .permanent_or_hand("Swamp", 0, 0, false)
+        .permanent_or_hand("Swamp", 0, 0, false);
+    for seat in 0..4 {
+        board = board
+            .permanent_or_hand("Forest", seat, seat, true)
+            .permanent_or_hand("Grizzly Bears", seat, seat, false)
+            .permanent_or_hand("Island", seat, seat, false);
+    }
+    let mut g = Game::new(board.prepare());
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[1, 2]);
+
+    for action in 0..3 {
+        for seat in 0..4 {
+            let choice = next_choice(&mut g);
+            assert_eq!(choice.player, PlayerId(seat));
+            match (action, &choice.reason) {
+                (0, Reason::ResolveDiscard) => {}
+                (1 | 2, Reason::ForcedSacrifice { previous }) => {
+                    assert_eq!(previous.len(), seat as usize);
+                }
+                _ => panic!("unexpected choice {choice:?} for action {action}"),
+            }
+            for checked_seat in 0..4 {
+                let discard = Driver::object(&g, 3 + u32::from(checked_seat) * 3);
+                assert_eq!(
+                    g.zone(discard),
+                    Some(if action == 0 {
+                        Zone::Hand {
+                            owner: PlayerId(checked_seat),
+                        }
+                    } else {
+                        Zone::Graveyard {
+                            owner: PlayerId(checked_seat),
+                        }
+                    }),
+                );
+                let creature = Driver::object(&g, discard.card.0 + 1);
+                assert_eq!(
+                    g.zone(creature),
+                    Some(if action < 2 {
+                        Zone::Battlefield
+                    } else {
+                        Zone::Graveyard {
+                            owner: PlayerId(checked_seat),
+                        }
+                    }),
+                );
+            }
+            assert_recoverable_pending(&g);
+            let pick = Driver::object(&g, 3 + u32::from(seat) * 3 + action);
+            Driver::pick_object(&mut g, pick);
+        }
+    }
+    settle(&mut g);
+    for seat in 0..4 {
+        assert_eq!(
+            g.zone(Driver::object(&g, 5 + u32::from(seat) * 3)),
+            Some(Zone::Graveyard {
+                owner: PlayerId(seat)
+            }),
+        );
+    }
 }
 
 #[test]

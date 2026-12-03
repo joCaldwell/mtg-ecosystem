@@ -1153,67 +1153,39 @@ fn a_suspended_set_move_restores_when_its_set_would_now_differ() {
     assert_eq!(zone(5), Zone::Hand { owner: PlayerId(1) });
 }
 
-fn each_opponent_gains(amount: i64) -> Node {
-    Node::ForEach {
-        var: 5,
-        over: Domain::Players {
-            players: PlayerExpr::opponents(mtg_contracts::kir::Context::Spell),
-        },
-        body: Box::new(Node::Optional {
-            chooser: controller(),
-            node: Box::new(gain(
-                PlayerExpr::Is {
-                    who: Ref::BoundVar { id: 5 },
-                },
-                Amount::fixed(amount),
-            )),
-        }),
-    }
-}
-
-/// CR 608.2d, 800.4a: an optional life change of a player who has left the
-/// game, or of zero life, offers no choice; live players' iterations do.
+/// CR 608.2d, 800.4a: an optional life change for a player who has left
+/// the game, or of zero life, cannot be performed.
 #[test]
 fn an_optional_life_change_needs_a_live_player_and_an_amount() {
-    let each = each_opponent_gains;
-    let mut game =
-        super::formats_tests::cast_edict(edict_with_kernel(each(1), TargetDomain::OpponentPlayer));
-    assert!(game.live_players().len() >= 4);
-    let before: Vec<_> = game
-        .state
-        .rules
-        .players
-        .iter()
-        .map(|p| p.life.clone())
-        .collect();
-    // Player 1's iteration is offered; player 2 concedes meanwhile.
-    assert_eq!(next_reason(&mut game), Reason::OptionalEffect);
-    game.concede(PlayerId(2)).unwrap();
-    let mut accepted = 0;
-    loop {
-        let Advance::AwaitingDecision(request) = game.advance(Budget::unlimited()) else {
-            panic!("expected a decision")
+    let cast = |amount| {
+        let node = Node::Optional {
+            chooser: controller(),
+            node: Box::new(gain(PlayerExpr::target(0), Amount::fixed(amount))),
         };
-        if request.reason != Reason::OptionalEffect {
-            break;
-        }
-        accepted += 1;
-        let accept = request
-            .pick_one(&Candidate::Flag { flag: Flag::Accept })
-            .unwrap();
-        game.respond(request.player, request.id, accept).unwrap();
-        game.validate_state().unwrap();
-    }
-    // Players 1 and 3 only.
-    assert_eq!(accepted, 2);
-    for seat in [1usize, 3] {
-        let mut expected = before[seat].clone();
-        expected.add(&Quantity::from(1));
-        assert_eq!(game.state.rules.players[seat].life, expected);
-    }
-    // Gaining zero life is no choice at all.
-    let mut zero =
-        super::formats_tests::cast_edict(edict_with_kernel(each(0), TargetDomain::OpponentPlayer));
+        super::formats_tests::cast_edict(edict_with_kernel(node, TargetDomain::OpponentPlayer))
+    };
+    let player = PlayerId(1);
+    let mut game = cast(1);
+    let mut expected = game.state.rules.players[1].life.clone();
+    assert_eq!(next_reason(&mut game), Reason::OptionalEffect);
+
+    let mut departed = game.fork();
+    departed.concede(player).unwrap();
+    assert_eq!(next_reason(&mut departed), Reason::Priority);
+    assert_eq!(departed.state.rules.players[1].life, expected);
+    departed.validate_state().unwrap();
+
+    let request = game.next_test_decision();
+    let accept = request
+        .pick_one(&Candidate::Flag { flag: Flag::Accept })
+        .unwrap();
+    game.respond(request.player, request.id, accept).unwrap();
+    assert_eq!(next_reason(&mut game), Reason::Priority);
+    expected.add(&1.into());
+    assert_eq!(game.state.rules.players[1].life, expected);
+    game.validate_state().unwrap();
+
+    let mut zero = cast(0);
     assert_eq!(next_reason(&mut zero), Reason::Priority);
 }
 

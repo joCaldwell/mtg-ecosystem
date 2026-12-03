@@ -1657,23 +1657,6 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
     }
 
-    /// A child node with its own step numbering.
-    /// A direct per-player leaf: audited as the instruction's own verb.
-    fn member_leaf(&mut self, verb: &Verb) -> Result<(), KirError> {
-        let steps = std::mem::take(&mut self.steps);
-        let decisions = std::mem::take(&mut self.decisions);
-        let result = self.operands(verb).and_then(|()| {
-            if !self.scan {
-                self.out.tiers = self.out.tiers.meet(self.check_verb(verb)?);
-                verb_capabilities(verb, &mut self.out.capabilities);
-            }
-            Ok(())
-        });
-        self.steps = steps;
-        self.decisions = decisions;
-        result
-    }
-
     /// The body of a single-child control node (`If`, `Optional`, `IfPays`,
     /// `UnlessPays`): it reads the steps and decisions of its enclosing
     /// sequence before its own position (CR 608.2c). A multi-node body is a
@@ -1682,6 +1665,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         self.node(node, in_control)
     }
 
+    /// A child node with its own step numbering.
     fn nested(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
         let steps = std::mem::take(&mut self.steps);
         let decisions = std::mem::take(&mut self.decisions);
@@ -1879,9 +1863,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                 };
                 self.bind(*var, bound)?;
+                let mut distributable = true;
                 let result = match (over, body.as_ref()) {
                     (Domain::Players { players }, body)
-                        if !in_control && signatures::distributes_player_actions(body) =>
+                        if !in_control && signatures::distributes_player_actions(*var, body) =>
                     {
                         if matches!(body, Node::Seq(_))
                             && !matches!(players, PlayerExpr::EachPlayer)
@@ -1899,12 +1884,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                     (Domain::Players { .. }, Node::Do(verb))
                         if !in_control && partitions_control(*var, verb) =>
                     {
-                        self.member_leaf(verb)
+                        self.nested(body, false)
                     }
-                    (Domain::Players { .. }, Node::Seq(_)) => {
-                        unaudited("a player sequence needs distributable actions")
+                    (Domain::Players { .. }, _) => {
+                        distributable = false;
+                        self.nested(body, true)
                     }
-                    _ => self.nested(body, true),
+                    (Domain::Objects { .. }, _) => self.nested(body, true),
                 };
                 self.bound.pop();
                 if result.is_ok()
@@ -1914,7 +1900,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                 {
                     return unaudited("unused player member binder");
                 }
-                result
+                result?;
+                if !self.scan && !distributable {
+                    return unaudited("player body needs distributable actions");
+                }
+                Ok(())
             }
             Node::RevealTop {
                 var,

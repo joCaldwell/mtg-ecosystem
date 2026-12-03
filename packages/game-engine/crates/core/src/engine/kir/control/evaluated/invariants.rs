@@ -117,6 +117,11 @@ fn validate_sequence(
         }
         attempts.add(&row.attempted);
     }
+    if txn.player_action_scope(task)?.is_some()
+        && txn.evaluated_amount(task, amount)? != Resolved::Present(total.clone())
+    {
+        return Err("invalid member draw quantity".into());
+    }
     if amount.as_fixed().is_some_and(|fixed| fixed != total)
         || (amount.is_announced_x()
             && txn
@@ -348,6 +353,29 @@ fn validate_step_results(txn: &RulesTxn, root: &Task) -> Result<(), String> {
         },
     };
     txn.validate_saved_step_results(root, results, *first_batch, &mut events, active)?;
+    if let Some(task) = active
+        && let [0, current] = task.path.as_slice()
+        && let Some((_, players)) = txn.player_action_scope(task)?
+    {
+        let live = txn.control_players(task, players)?;
+        let mut producer = root.clone();
+        for step in 0..*current {
+            producer.path = vec![0, step];
+            if !matches!(txn.node_at(&producer)?.0, Node::Do(Verb::Discard { .. })) {
+                continue;
+            }
+            for (ordinal, player) in txn.apnap_seats().enumerate() {
+                if txn.is_live(player)
+                    && live.contains(&player)
+                    && !results
+                        .0
+                        .contains_key(&(producer.path.clone(), vec![ordinal as u32]))
+                {
+                    return Err("missing member discard result".into());
+                }
+            }
+        }
+    }
     for (path, iterations) in decisions.0.keys() {
         let mut address = root.clone();
         address.path.clone_from(path);
@@ -398,6 +426,54 @@ fn validate_saved_step_results(
             return Err("duplicate step event".into());
         }
         txn.validate_result(result, first_batch, signature.verb)?;
+        if signature.verb == EvaluatedVerb::Discard
+            && let Some((_, domain)) = txn.player_action_scope(&address)?
+        {
+            validate_member_discard(txn, &address, domain, result)?;
+        }
+    }
+    Ok(())
+}
+
+/// CR 701.9a: the count for a member is the committed discard receipts
+/// for that seat. A restore must not turn an empty hand into an amount
+/// or substitute a different player's receipts at this iteration.
+fn validate_member_discard(
+    txn: &RulesTxn,
+    task: &Task,
+    domain: &PlayerExpr,
+    result: &StepResult,
+) -> Result<(), String> {
+    use history_query::{HistoryFact, HistoryId};
+
+    let [ordinal] = task.iterations.as_slice() else {
+        return Err("discard result has no member ordinal".into());
+    };
+    let player = txn
+        .apnap_seats()
+        .nth(*ordinal as usize)
+        .ok_or("invalid discard member")?;
+    if (txn.is_live(player) && !txn.control_players(task, domain)?.contains(&player))
+        || result.amount != Some(Quantity::from(result.events.len() as i64))
+        || result.objects.len() != result.events.len()
+        || (if result.events.is_empty() {
+            !result.players.is_empty()
+        } else {
+            result.players.as_slice() != [player]
+        })
+        || result.objects.iter().any(|object| {
+            object.controller_before != player
+                || txn.state.rules.cards[&object.prior.card].owner != player
+        })
+        || result.events.iter().any(|event| {
+            !txn.state.rules.history.records.iter().rev().any(|row| {
+                row.player == player
+                    && matches!(&row.id, HistoryId::Actual(id) if id.occurrence == *event)
+                    && matches!(row.fact, HistoryFact::Discarded { cycled: false })
+            })
+        })
+    {
+        return Err("invalid member discard receipts".into());
     }
     Ok(())
 }

@@ -485,7 +485,7 @@ fn player_action_scope<'txn>(
             var,
             over: Domain::Players { players },
             body,
-        } if mtg_contracts::kir::distributes_player_actions(body) => Some((*var, players)),
+        } if mtg_contracts::kir::distributes_player_actions(*var, body) => Some((*var, players)),
         _ => None,
     })
 }
