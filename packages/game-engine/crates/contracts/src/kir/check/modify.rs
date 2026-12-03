@@ -220,9 +220,10 @@ impl Walk<'_, '_> {
     }
 
     /// CR 611.2c, 613.1f, 514.2: admitted keywords until end of turn on the
-    /// exact source of an activated ability, one announced creature (or
-    /// haste on an announced permanent, CR 702.10), the source's host or a
-    /// checked board set.
+    /// source of an ability that functions on the battlefield (the
+    /// incarnation it names, CR 400.7), one announced creature (or haste on
+    /// an announced permanent, CR 702.10), the source's host or a checked
+    /// board set.
     fn audit_temporary_grant(
         &self,
         what: &SetExpr,
@@ -234,7 +235,7 @@ impl Walk<'_, '_> {
         match what {
             SetExpr::One {
                 object: Ref::Source,
-            } if self.env.context == Context::Activated => Ok(Tiers::EXECUTES),
+            } => self.audit_continuous_source(what).map(|()| Tiers::EXECUTES),
             SetExpr::One {
                 object: Ref::Target { slot },
             } if self.creature_target(*slot)? => Ok(Tiers::EXECUTES),

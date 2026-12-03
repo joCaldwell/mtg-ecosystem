@@ -72,17 +72,6 @@ fn as_long_as(context: Context, condition: &ast::Condition) -> Option<kir::Cond>
     crate::compose::condition::lower(&site, "duration/condition", condition).ok()
 }
 
-// CR 608.2c: the announced target a singular pronoun names, if it names one.
-pub(super) fn followup_target(cx: &StepCx<'_>, what: &ast::ObjectRef) -> Option<u32> {
-    if !matches!(what, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
-        return None;
-    }
-    match referent::permanent(cx, what) {
-        Ok(Ref::Target { slot }) => Some(slot),
-        _ => None,
-    }
-}
-
 fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
     if is_set(what) {
         return lower_board_set(what, cx.context);
@@ -93,8 +82,8 @@ fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failur
     if let Some(object) = attached_host(cx, what, false)? {
         return Ok(SetExpr::One { object });
     }
-    if let Some(slot) = followup_target(cx, what) {
-        return Ok(SetExpr::target(slot));
+    if let Some(set) = referent::pronoun(cx, what)? {
+        return Ok(set);
     }
     let slot = if is_creature_target(what) {
         let (_, selection, ..) = target_occurrence(what)?;

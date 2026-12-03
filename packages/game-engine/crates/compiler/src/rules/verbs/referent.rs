@@ -73,6 +73,10 @@ pub(super) fn resolve(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, F
 /// name (CR 400.7).
 pub(super) fn permanent(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
     let resolved = convert(cx, object, true)?;
+    // CR 110.1: a spell's source is the spell on the stack, not a permanent.
+    if resolved == Ref::Source && cx.context == Context::Spell {
+        return Err(operand("object", "pronoun:spell_source"));
+    }
     // CR 400.7: an object that left the battlefield through the trigger
     // event is gone; only a move finds the object it became ([`successor`]).
     if let Ref::EventObject { role } = resolved
