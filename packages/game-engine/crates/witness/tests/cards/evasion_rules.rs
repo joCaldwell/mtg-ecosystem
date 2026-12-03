@@ -527,7 +527,7 @@ fn toughness_assignment_survives_pending_damage_replacement() {
         if matches!(d.reason, Reason::Replacement { .. }) {
             let snapshot = g.snapshot().unwrap();
             assert!(snapshot.contains("toughness_sources"));
-            let mut restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
+            let mut restored = restore_snapshot(&g, &snapshot);
             let choice = d.select(d.candidates[0].clone());
             g.respond(d.player, d.id, choice.clone()).unwrap();
             restored.respond(d.player, d.id, choice).unwrap();

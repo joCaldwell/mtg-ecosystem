@@ -281,7 +281,7 @@ mod tests {
     fn capacity_truncation_verifies_from_evidence_and_live_journal() {
         let (artifact, decks) = krenko_artifact();
         let template = DynamicPodTemplate::admit(&artifact, &decks).unwrap();
-        mtg_core::install_build_identity(crate::BUILD).unwrap();
+        mtg_core::install_build_identity(*crate::BUILD).unwrap();
         let pod = krenko_pod(&template);
         let config = pod.normalized_config().clone();
         let admit = |c: DynamicMatchConfig| {
@@ -327,7 +327,7 @@ mod tests {
         let replay_live = |footer: &serde_json::Value| {
             let mut records = inputs.to_vec();
             records.push(footer.clone());
-            replay_live_admitted(crate::BUILD, Cursor::new(live_journal(&records)), admit)
+            replay_live_admitted(*crate::BUILD, Cursor::new(live_journal(&records)), admit)
         };
         let forged = |field: &str, value: serde_json::Value| {
             let mut evidence: Evidence<DynamicMatchConfig> =
@@ -458,7 +458,7 @@ mod tests {
                 let replay = |footer: &serde_json::Value| {
                     let mut records = prefix.to_vec();
                     records.push(footer.clone());
-                    replay_live_admitted(crate::BUILD, Cursor::new(live_journal(&records)), admit)
+                    replay_live_admitted(*crate::BUILD, Cursor::new(live_journal(&records)), admit)
                 };
                 let report = replay(&footer).unwrap();
                 assert_eq!(report["outcome_verification"], "nonterminal_stop_only");

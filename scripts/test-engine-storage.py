@@ -61,8 +61,16 @@ class StorageTests(unittest.TestCase):
         before = storage.usage(self.cache)
         (self.cache / 'link').symlink_to(outside)
         self.assertLess(storage.usage(self.cache) - before, 16384)
-        rows = storage.inventory(self.root)['rows']
-        self.assertIn(str(self.root / 'target'), [row['path'] for row in rows])
+        # A stand-in home: the real agent and evidence stores hold tens of GB.
+        home = Path(self.temp.name) / 'home'
+        state = home / '.local/share/mtg-ecosystem/agent-state'
+        state.mkdir(parents=True)
+        (state / 'handoff.md').write_text('keep')
+        with patch.object(storage.Path, 'home', return_value=home), \
+                patch.object(storage, 'store', return_value=home / 'inputs/store'):
+            rows = storage.inventory(self.root)['rows']
+        self.assertEqual({str(self.root / 'target'): 'reproducible-build', str(state): 'agent-state'},
+                         {row['path']: row['category'] for row in rows})
 
 
 if __name__ == '__main__':

@@ -1,6 +1,8 @@
 //! Integer encoding of the viewer's published knowledge. Hidden zone access
 //! follows CR 400.2 and 401.2 (pinned20260925):
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// Doctests belong to mtg-core alone; rustdoc's collection pass skips this crate.
+#![cfg(not(doctest))]
 pub mod action;
 pub mod catalog;
 mod funding;

@@ -14,18 +14,53 @@ export const digest = (bytes: string | Buffer) => createHash("sha256").update(by
 // these files. Native executable build/source introspection remains required.
 export function sourceIdentity(root: string) {
   const git = (...args: string[]) => {
-    const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+    const result = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     if (result.status !== 0) throw new Error(`git ${args[0]} failed`);
     return result.stdout;
   };
-  const names = [...new Set(git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0").filter(Boolean))].sort();
-  const inventory = names.map(name => {
+  const gitHead = git("rev-parse", "HEAD").trim();
+  const gitTree = git("rev-parse", "HEAD^{tree}").trim();
+  // Fast worktree tamper fingerprint: HEAD^{tree} commits every clean tracked
+  // file; --no-optional-locks avoids taking .git/index.lock; porcelain -z lists
+  // every staged, unstaged, deleted, renamed or untracked path, and diff
+  // --cached --raw catches index-only changes even when the working tree matches.
+  const rawStatus = git("--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all");
+  const stagedDiff = git("--no-optional-locks", "diff", "--cached", "--raw", "-z");
+  const dirty: string[] = [];
+  // Status never reports assume-unchanged (lowercase tag) or skip-worktree (S)
+  // entries, so their contents are always hashed.
+  for (const entry of git("--no-optional-locks", "ls-files", "-v", "-z").split("\0")) {
+    const tag = entry.slice(0, 1);
+    if (entry && (tag === "S" || tag !== tag.toUpperCase())) dirty.push(entry.slice(2));
+  }
+  const entries = rawStatus.split("\0");
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (!entry) continue;
+    const xy = entry.slice(0, 2);
+    const file = entry.slice(3);
+    if (file) dirty.push(file);
+    // Renames/copies emit an extra NUL-terminated original path right after.
+    if (xy.includes("R") || xy.includes("C")) {
+      const original = entries[++i];
+      if (original) dirty.push(original);
+    }
+  }
+  const uniqueDirty = [...new Set(dirty)].sort();
+  const dirtyInventory = uniqueDirty.map(name => {
     const filename = path.join(root, name);
-    if (!fs.existsSync(filename)) return [name, "missing"];
-    const stat = fs.lstatSync(filename);
-    return [name, stat.isSymbolicLink() ? "symlink" : "file", stat.mode & 0o777, digest(stat.isSymbolicLink() ? fs.readlinkSync(filename) : fs.readFileSync(filename))];
+    let stat: fs.Stats;
+    try { stat = fs.lstatSync(filename); } catch { return [name, "missing"]; }
+    if (stat.isSymbolicLink()) return [name, "symlink", stat.mode & 0o777, digest(fs.readlinkSync(filename))];
+    if (stat.isDirectory()) return [name, "dir", stat.mode & 0o777, ""];
+    return [name, "file", stat.mode & 0o777, digest(fs.readFileSync(filename))];
   });
-  return { git_head: git("rev-parse", "HEAD").trim(), git_tree: git("rev-parse", "HEAD^{tree}").trim(), worktree_inventory_sha256: digest(JSON.stringify(inventory)), files: names.length };
+  return {
+    git_head: gitHead,
+    git_tree: gitTree,
+    worktree_inventory_sha256: digest(JSON.stringify({ git_tree: gitTree, status: rawStatus, staged: stagedDiff, dirty: dirtyInventory })),
+    dirty_files: uniqueDirty.length,
+  };
 }
 
 function executableIdentity(command: string, options: { cwd: string; env?: NodeJS.ProcessEnv }) {
@@ -44,8 +79,47 @@ function executableIdentity(command: string, options: { cwd: string; env?: NodeJ
   throw new Error(`Executable not found: ${command}`);
 }
 
-const ordinaryHarnesses = ["cards", "host", "mtg_compiler", "mtg_contracts", "mtg_core", "mtg_env", "mtg_observe", "mtg_view", "mtg_server", "mtg_sim", "recovery", "rules"];
-const authorityExamples = ["engine::api::decision::model::Rules", "engine::player_session::PlayerSession"];
+export const ordinaryHarnesses = ["cards", "host", "mtg_compiler", "mtg_contracts", "mtg_core", "mtg_env", "mtg_observe", "mtg_view", "mtg_server", "mtg_sim", "recovery", "rules"] as const;
+// Every test target `cargo test --tests` builds, keyed by package: a target
+// name alone could be satisfied by another package's target of that name.
+export const expectedTestTargets = [
+  ["mtg-compiler", "mtg_compiler"], ["mtg-compiler", "printed_decoder"],
+  ["mtg-contracts", "mtg_contracts"],
+  ["mtg-core", "mtg_core"], ["mtg-core", "recovery"], ["mtg-core", "rules"],
+  ["mtg-env", "mtg_env"],
+  ["mtg-observe", "mtg_observe"],
+  ["mtg-oracle-ast", "field_inventory"],
+  ["mtg-server", "host"], ["mtg-server", "mtg_server"],
+  ["mtg-sim", "mtg-sim"], ["mtg-sim", "mtg_sim"],
+  ["mtg-view", "mtg_view"],
+  ["mtg-witness", "cards"],
+] as const;
+export const expectedTestBinaries = expectedTestTargets.map(([, target]) => target);
+export const authorityExamples = ["engine::api::decision::model::Rules", "engine::player_session::PlayerSession"] as const;
+
+const cancelSignals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+const cancelHandlers = new Set<(signal: NodeJS.Signals) => void>();
+const signalDispatchers = new Map<NodeJS.Signals, () => void>();
+
+export function onCancelSignal(handler: (signal: NodeJS.Signals) => void): () => void {
+  if (cancelHandlers.size === 0) {
+    for (const signal of cancelSignals) {
+      const dispatch = () => {
+        for (const active of [...cancelHandlers]) active(signal);
+      };
+      signalDispatchers.set(signal, dispatch);
+      process.on(signal, dispatch);
+    }
+  }
+  cancelHandlers.add(handler);
+  return () => {
+    cancelHandlers.delete(handler);
+    if (cancelHandlers.size === 0) {
+      for (const [signal, dispatch] of signalDispatchers) process.off(signal, dispatch);
+      signalDispatchers.clear();
+    }
+  };
+}
 
 class CargoTestSelection {
   readonly passed = new Map<string, number>();
@@ -75,7 +149,7 @@ class CargoTestSelection {
 
   missing(label: string): string[] {
     if (label === "doc-tests") {
-      const missing = authorityExamples.filter(name => !this.examples.has(name));
+      const missing: string[] = authorityExamples.filter(name => !this.examples.has(name));
       if ((this.passed.get("mtg_core") ?? 0) < authorityExamples.length) missing.push("two passing core doctests");
       return missing;
     }
@@ -96,7 +170,6 @@ async function child(command: string, args: string[], options: { cwd: string; en
     processChild.stdout.pipe(process.stdout, { end: false });
     createInterface({ input: processChild.stdout }).on("line", line => selection.line(line));
   }
-  const handlers = new Map<NodeJS.Signals, () => void>();
   let cancelledSignal: NodeJS.Signals | undefined;
   let escalation: NodeJS.Timeout | undefined;
   const killGroup = (signal: NodeJS.Signals) => {
@@ -104,15 +177,12 @@ async function child(command: string, args: string[], options: { cwd: string; en
       try { process.kill(-processChild.pid, signal); } catch (error: any) { if (error.code !== "ESRCH") throw error; }
     }
   };
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-    const handler = () => {
-      cancelledSignal = signal;
-      killGroup(signal);
-      // Bound cancellation even when a command ignores graceful termination.
-      escalation ??= setTimeout(() => killGroup("SIGKILL"), 5000);
-    };
-    handlers.set(signal, handler); process.on(signal, handler);
-  }
+  const detachCancel = onCancelSignal(signal => {
+    cancelledSignal = signal;
+    killGroup(signal);
+    // Bound cancellation even when a command ignores graceful termination.
+    escalation ??= setTimeout(() => killGroup("SIGKILL"), 5000);
+  });
   try {
     return await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
       processChild.once("error", reject);
@@ -121,7 +191,7 @@ async function child(command: string, args: string[], options: { cwd: string; en
   } finally {
     clearTimeout(escalation);
     if (cancelledSignal) killGroup("SIGKILL");
-    for (const [signal, handler] of handlers) process.off(signal, handler);
+    detachCancel();
   }
 }
 
@@ -131,6 +201,8 @@ export interface MeasurementOptions {
   record: (value: any) => void;
   /** The held target-lock descriptor; passed as fd 3 only to `lock` phases. */
   lockFd?: number;
+  /** Recorded as `driver_command_concurrency`; 1 means the driver ran nothing alongside. */
+  concurrency?: number | string;
 }
 
 export interface CheckPhase {
@@ -152,6 +224,7 @@ const harnessSelfTests: CheckPhase[] = [
   { label: "worktree-safety", command: "python3", args: ["-B", "scripts/test-engine-worktrees.py"] },
   { label: "structure-tests", command: "python3", args: ["-B", "scripts/test-engine-structure.py"] },
   { label: "cache-tests", command: "python3", args: ["-B", "scripts/test-engine-cache.py"] },
+  { label: "check-cached-tests", command: "python3", args: ["-B", "scripts/test-check-cached.py"] },
   { label: "deck-harness-tests", command: "python3", args: ["-B", "scripts/test-engine-decks.py"] },
   { label: "rework-sweep-tests", command: "python3", args: ["-B", "scripts/test-rework-sweep.py"] },
   { label: "archive-cut-tests", command: "python3", args: ["-B", "scripts/test-archive-cut.py"] },
@@ -162,21 +235,33 @@ const harnessSelfTests: CheckPhase[] = [
 const liveGuards: CheckPhase[] = [
   { label: "structure-guard", command: "python3", args: ["-B", "scripts/engine-structure-check.py"] },
   { label: "documentation-guard", command: "python3", args: ["-B", "scripts/check-docs.py"] },
-  // The compiler's typed archive AST is generated from the parser's TypeScript.
-  { label: "generated-ast-guard", command: "node", args: ["scripts/generate-rust-ast.ts", "--check"] },
+  // The compiler's typed archive AST is generated from the parser's TypeScript;
+  // check-cached.py reruns `node scripts/generate-rust-ast.ts --check` only when its inputs change.
+  { label: "generated-ast-guard", command: "python3", args: ["-B", "scripts/check-cached.py", "generated-ast"] },
   { label: "generated-step-visitor-guard", command: "node", args: ["scripts/generate-rust-step-visitor.ts", "--check"] },
   { label: "generated-field-inventory-guard", command: "node", args: ["scripts/generate-rust-field-inventory.ts", "--check"] },
 ];
 // Runs under the target lock this driver holds, so it may evict an over-budget target.
 export const cachePreflight: CheckPhase = { label: "cache-preflight", command: "python3", args: ["-B", "scripts/engine-cache.py", "check"], lock: true };
+// check-engine.ts runs this after the phases, pass or fail, under the same lock:
+// it drops superseded incremental sessions and units, publishes external units
+// to the shared seed and starts the idle reaper (docs/game-engine-development.md#storage-and-cleanup).
+export const cachePrune: CheckPhase = { label: "cache-prune", command: "python3", args: ["-B", "scripts/engine-cache.py", "prune"], lock: true };
 
 // Each worktree selects its own target (explicit CARGO_TARGET_DIR wins). Cargo
 // profiles own incrementality: dev/test/quick are incremental and release is
-// not, so CARGO_INCREMENTAL stays unset unless the caller chose a value.
+// not, so CARGO_INCREMENTAL stays unset unless the caller chose a value: it
+// changes Cargo's unit hashes, so only matching settings let the gate reuse what
+// check:engine built.
+// Test threads keep libtest's default 2 MiB stack, the size production threads
+// get, so an inherited RUST_MIN_STACK never hides a deeper test.
+// https://doc.rust-lang.org/std/thread/index.html#stack-size
 export function nativeEnvironment(root: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const selected = spawnSync("python3", ["-B", "scripts/engine-cache.py", "path"], { cwd: root, env: base, encoding: "utf8" });
   if (selected.status !== 0) throw new Error("Cannot select Cargo target; run engine:doctor.");
-  return { ...base, CARGO_TARGET_DIR: selected.stdout.trim() };
+  const env = { ...base, CARGO_TARGET_DIR: selected.stdout.trim() };
+  delete env.RUST_MIN_STACK;
+  return env;
 }
 
 // The advisory lock of the selected target. Worktrees with distinct targets never
@@ -199,11 +284,14 @@ export function pinnedRust(root: string) {
 // share one compiled engine. A separate metadata-only check of the host without
 // `testkit` keeps dead-code warnings visible to the production feature set.
 const SHAPE = ["--locked", "--workspace", "--features", "mtg-core/testkit"];
-const format: CheckPhase = { label: "format", command: "cargo", args: ["fmt", "--all", "--", "--check"] };
+// `cargo fmt --all -- --check`, rerun only when a Rust source, manifest or rustfmt changes.
+const format: CheckPhase = { label: "format", command: "python3", args: ["-B", "scripts/check-cached.py", "format"] };
 const productionCheck: CheckPhase = { label: "production-check", command: "cargo", args: ["check", "--locked", "-p", "mtg-server", "-p", "mtg-sim"] };
 const archiveAgreement: CheckPhase = { label: "archive-parser", command: "node", args: ["--test", "packages/oracle-parser/test/engine-archive-agreement.test.ts"] };
-// The parser's tests run under Node type stripping, which never type-checks, so tsc runs here.
-const parserTypecheck: CheckPhase = { label: "parser-typecheck", command: "node", args: ["node_modules/typescript/bin/tsc", "-p", "packages/oracle-parser", "--noEmit"] };
+// The parser's tests run under Node type stripping, which never type-checks, so
+// `tsc -p packages/oracle-parser` runs here, through check-cached.py so that
+// MTG_ENGINE_GATE_NO_CACHE=1 bypasses tsc's incremental build info.
+const parserTypecheck: CheckPhase = { label: "parser-typecheck", command: "python3", args: ["-B", "scripts/check-cached.py", "parser-typecheck"] };
 
 export const testThreads = `--test-threads=${Math.min(os.availableParallelism(), 16)}`;
 
@@ -305,7 +393,7 @@ export async function measuredCommand(label: string, command: string, args: stri
   } catch (error) { failure = error; throw error; }
   finally {
     try {
-      options.record({ kind: "command", label, command: identity.path, args, executable: identity, measurement_drivers: drivers, python, cwd: options.cwd, started_at: new Date(Date.now() - (performance.now() - started)).toISOString(), dispatch_wall_seconds: (performance.now() - started) / 1000, host, driver_command_concurrency: 1, internal_concurrency: "command_default", other_host_concurrency: "not_measured", ...result, error: failure instanceof Error ? failure.message : undefined, usage: fs.existsSync(output) ? JSON.parse(fs.readFileSync(output, "utf8")) : null });
+      options.record({ kind: "command", label, command: identity.path, args, executable: identity, measurement_drivers: drivers, python, cwd: options.cwd, started_at: new Date(Date.now() - (performance.now() - started)).toISOString(), dispatch_wall_seconds: (performance.now() - started) / 1000, host, driver_command_concurrency: options.concurrency ?? 1, internal_concurrency: "command_default", other_host_concurrency: "not_measured", ...result, error: failure instanceof Error ? failure.message : undefined, usage: fs.existsSync(output) ? JSON.parse(fs.readFileSync(output, "utf8")) : null });
     } finally { fs.rmSync(directory, { recursive: true, force: true }); }
   }
 }

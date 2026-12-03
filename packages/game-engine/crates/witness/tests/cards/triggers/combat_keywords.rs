@@ -183,7 +183,7 @@ fn cor4_exalted_keeps_a_land_that_turns_face_up_before_resolution() {
     assert_recoverable((&g).into());
 
     let snapshot = g.snapshot().unwrap();
-    let mut restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
+    let mut restored = restore_snapshot(&g, &snapshot);
     Driver::cast(&mut restored, CardId(2));
     Driver::pick_object(&mut restored, land);
     Driver::pay(&mut restored, &[9, 11]);

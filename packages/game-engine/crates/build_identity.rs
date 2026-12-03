@@ -1,5 +1,5 @@
-// Engine build identity, computed at the executable edge. Included with
-// `#[path]` by the mtg-sim and mtg-server build scripts, never compiled into
+// Engine build identity, computed once in the leaf `mtg-build-id` crate and
+// read at the executable edge (`mtg-sim`, `mtg-server`), never compiled into
 // mtg-core: core receives the value through `mtg_core::install_build_identity`
 // so compiler, simulator, host and test-only edits never rebuild it.
 //
@@ -69,6 +69,10 @@ pub fn emit(root: &Path) {
     hash.update(&rustc.stdout);
     // Cargo PROFILE alone conflates dev and optimized test builds. Capture
     // effective optimization and checks as part of the reproducible identity.
+    // These describe the unit running this script (`mtg-build-id`, built with
+    // the workspace profile), not each engine crate: committed per-package
+    // overrides reach the id through the hashed root Cargo.toml, while
+    // `CARGO_PROFILE_*`/`--config` overrides of one package do not.
     // https://doc.rust-lang.org/cargo/reference/environment-variables.html
     for key in [
         "PROFILE",

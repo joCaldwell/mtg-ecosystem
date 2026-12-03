@@ -1,4 +1,6 @@
 //! Batched four-seat Commander simulation.
+// Doctests belong to mtg-core alone; rustdoc's collection pass skips this crate.
+#![cfg(not(doctest))]
 mod buffers;
 mod ffi;
 mod game;

@@ -400,10 +400,7 @@ fn board(records: &[&str], seats: u8) -> Board {
 }
 
 fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    let snapshot = g.snapshot().unwrap();
-    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
-    assert_eq!(restored.snapshot().unwrap(), snapshot);
+    assert_restorable(g);
 }
 
 /// Pass priority until a decision other than priority, or an empty stack.
@@ -770,25 +767,30 @@ fn an_oversized_replaced_creation_allocates_nothing() {
         .libraries("Island", 6)
         .prepare();
     let mut g = Game::with_trace(p, TraceMode::Detailed);
-    // Fill the table, under the other player, so exactly three more fit.
+    // Fill the table, under the other player, so exactly three more fit. One
+    // creation's cost grows faster than its count, so the fixture fills in
+    // groups of 11 (0.46 s instead of 1.27 s for one group of 253).
     let free = g.token_capacity() as usize - g.allocated_capacity_count();
-    g.commit_batch(
-        BatchCause::Fixture,
-        EventGroup::Occurrence {
-            proposed: ProposedEvent::CreateTokens {
-                controller: PlayerId(1),
-                source: Driver::object(&g, 1),
-                count: free as u32 - 3,
-                spec: TokenCreationSpec::Recipe {
-                    token: Box::new(kir::TokenSpec::Predefined {
-                        kind: mtg_contracts::PredefinedToken::Treasure,
-                    }),
+    assert_eq!((free - 3) % 11, 0);
+    for _ in 0..(free - 3) / 11 {
+        g.commit_batch(
+            BatchCause::Fixture,
+            EventGroup::Occurrence {
+                proposed: ProposedEvent::CreateTokens {
+                    controller: PlayerId(1),
+                    source: Driver::object(&g, 1),
+                    count: 11,
+                    spec: TokenCreationSpec::Recipe {
+                        token: Box::new(kir::TokenSpec::Predefined {
+                            kind: mtg_contracts::PredefinedToken::Treasure,
+                        }),
+                    },
+                    tapped: false,
                 },
-                tapped: false,
             },
-        },
-    )
-    .unwrap();
+        )
+        .unwrap();
+    }
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2]);
     let before = g.allocated_capacity_count();
@@ -1176,7 +1178,7 @@ fn a_concession_rebuilds_a_suspended_order_and_restores() {
     assert_eq!(plus(&game, 2), Quantity::zero());
     assert_recoverable((&game).into());
     let snapshot = game.snapshot().unwrap();
-    let mut restored = Game::restore(game.prepared.as_ref().clone(), &snapshot).unwrap();
+    let mut restored = restore_snapshot(&game, &snapshot);
     for replay in [&mut game, &mut restored] {
         assert_eq!(until_choice(replay).reason, Reason::Priority);
         assert_eq!(plus(replay, 2), Quantity::from(1));

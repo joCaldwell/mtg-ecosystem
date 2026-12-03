@@ -1,4 +1,6 @@
-// Engine build identity at the executable edge; see crates/build_identity.rs.
+// Engine build identity, hashed once here for every executable (mtg-sim,
+// mtg-server) instead of in each of their build scripts. See
+// crates/build_identity.rs.
 #[path = "../build_identity.rs"]
 mod build_identity;
 

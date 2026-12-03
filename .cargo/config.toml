@@ -1,0 +1,6 @@
+# Every route, including a bare `cargo` without scripts/engine-env.sh, builds in
+# the worktree's one cache, target/engine (scripts/engine-cache.py owns it), so
+# no second target/debug tree appears. CARGO_TARGET_DIR still overrides it.
+# https://doc.rust-lang.org/cargo/reference/config.html#buildtarget-dir
+[build]
+target-dir = "target/engine"

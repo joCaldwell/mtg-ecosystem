@@ -1039,7 +1039,7 @@ mod admission_and_host_tests {
         ));
         let bytes = live_bytes(&records);
         let replay = replay_live(
-            BUILD,
+            *BUILD,
             "commander-foundations-v1",
             &catalog,
             std::io::Cursor::new(&bytes),
@@ -1057,7 +1057,7 @@ mod admission_and_host_tests {
         let mut torn = bytes;
         torn.extend_from_slice(br#"{"kind":"footer","outcome":"#);
         let replay = replay_live(
-            BUILD,
+            *BUILD,
             "commander-foundations-v1",
             &catalog,
             std::io::Cursor::new(torn),
@@ -1076,7 +1076,7 @@ mod admission_and_host_tests {
         // work. This must not be silently advanced to the next decision.
         records.push(live_footer(&game));
         let replay = replay_live(
-            BUILD,
+            *BUILD,
             "commander-foundations-v1",
             &catalog,
             std::io::Cursor::new(live_bytes(&records)),
@@ -1094,7 +1094,7 @@ mod admission_and_host_tests {
         ));
         *records.last_mut().unwrap() = live_footer(&game);
         replay_live(
-            BUILD,
+            *BUILD,
             "commander-foundations-v1",
             &catalog,
             std::io::Cursor::new(live_bytes(&records)),
@@ -1112,7 +1112,7 @@ mod admission_and_host_tests {
             bad[footer_index][field] = value;
             assert!(
                 replay_live(
-                    BUILD,
+                    *BUILD,
                     "commander-foundations-v1",
                     &catalog,
                     std::io::Cursor::new(live_bytes(&bad))
@@ -1126,7 +1126,7 @@ mod admission_and_host_tests {
             .unwrap()
             .remove("winner");
         assert!(
-            decode_live::<MatchConfig>(BUILD, std::io::Cursor::new(live_bytes(&records))).is_err()
+            decode_live::<MatchConfig>(*BUILD, std::io::Cursor::new(live_bytes(&records))).is_err()
         );
     }
     #[test]
@@ -1143,20 +1143,20 @@ mod admission_and_host_tests {
             vec![header.clone(), footer.clone(), footer.clone()],
         ] {
             assert!(
-                decode_live::<MatchConfig>(BUILD, std::io::Cursor::new(live_bytes(&invalid)))
+                decode_live::<MatchConfig>(*BUILD, std::io::Cursor::new(live_bytes(&invalid)))
                     .is_err()
             );
         }
         let mut bad_header = header.clone();
         bad_header["build_id"] = serde_json::json!("other-build");
         assert!(
-            decode_live::<MatchConfig>(BUILD, std::io::Cursor::new(live_bytes(&[bad_header])))
+            decode_live::<MatchConfig>(*BUILD, std::io::Cursor::new(live_bytes(&[bad_header])))
                 .is_err()
         );
         let mut unknown = header.clone();
         unknown["future_field"] = serde_json::json!(true);
         assert!(
-            decode_live::<MatchConfig>(BUILD, std::io::Cursor::new(live_bytes(&[unknown])))
+            decode_live::<MatchConfig>(*BUILD, std::io::Cursor::new(live_bytes(&[unknown])))
                 .is_err()
         );
         for tail in [
@@ -1166,11 +1166,11 @@ mod admission_and_host_tests {
         ] {
             let mut bytes = live_bytes(std::slice::from_ref(&header));
             bytes.extend_from_slice(tail);
-            assert!(decode_live::<MatchConfig>(BUILD, std::io::Cursor::new(bytes)).is_err());
+            assert!(decode_live::<MatchConfig>(*BUILD, std::io::Cursor::new(bytes)).is_err());
         }
         assert!(
             replay_live(
-                BUILD,
+                *BUILD,
                 "commander-foundations-v1",
                 &catalog,
                 std::io::Cursor::new(live_bytes(&[header, accepted.clone(), accepted]))
@@ -1179,7 +1179,7 @@ mod admission_and_host_tests {
         );
         assert!(
             decode_live::<MatchConfig>(
-                BUILD,
+                *BUILD,
                 std::io::Cursor::new(vec![b' '; MAX_LIVE_RECORD_BYTES + 1])
             )
             .is_err()

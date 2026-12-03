@@ -14,7 +14,8 @@ use crate::engine::{
 };
 pub use crate::{build_id, formats, query};
 pub use driver::{
-    Driver, JournalCase, assert_recoverable, assert_recoverable_pending, full_recovery,
+    Driver, JournalCase, assert_recoverable, assert_recoverable_pending, assert_restorable,
+    full_recovery, restore_snapshot,
 };
 pub use mtg_contracts::kir::{Amount, Context, EventPlayerRole, PlayerExpr, Ref, SetExpr, Verb};
 pub use mtg_contracts::*;
