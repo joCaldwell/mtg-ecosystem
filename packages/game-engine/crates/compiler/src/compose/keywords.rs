@@ -876,9 +876,10 @@ pub(super) fn equip(
     let filter = equip_filter(keyword, text)?;
     let cost = costs::lower(keyword.cost.as_deref().unwrap_or_default())?;
     let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
-    program
-        .targets
-        .push(target(TargetDomain::ControlledBattlefieldCreature, filter));
+    program.targets.push(target(
+        TargetDomain::ControlledBattlefieldPermanent,
+        Some(filter),
+    ));
     program.instructions.push(Instruction::Kernel {
         source_block: block,
         node: kir::Node::Do(kir::Verb::Attach {
@@ -1016,10 +1017,7 @@ pub(super) fn token_equipment(
 }
 
 // CR 702.6c: the quality constrains the activation's target alone.
-fn equip_filter(
-    keyword: &ast::KeywordInstance,
-    text: &str,
-) -> Result<Option<PermanentFilter>, Failure> {
+fn equip_filter(keyword: &ast::KeywordInstance, text: &str) -> Result<PermanentFilter, Failure> {
     let costs = keyword.cost.as_deref().unwrap_or_default();
     let [ast::Cost::Mana(mana)] = costs else {
         return Err(unsupported("keyword", "keyword:equip:cost"));
@@ -1063,15 +1061,10 @@ fn equip_filter(
     if text != format!("{phrase} {}", printed_mana(symbols)) {
         return Err(reject());
     }
-    Ok(atom.map(|atom| PermanentFilter {
-        types: vec![],
-        non_types: vec![],
-        non_colors: vec![],
-        opponent: false,
-        tapped: false,
-        power: None,
-        predicate: Some(kir::Pred(vec![atom])),
-    }))
+    Ok(PermanentFilter {
+        predicate: atom.map(|atom| kir::Pred(vec![atom])),
+        ..PermanentFilter::any().with_types([CardKind::Creature])
+    })
 }
 
 /// The printed mana symbols of a keyword cost, as written.
@@ -1653,9 +1646,6 @@ pub(super) fn enchant(keyword: &ast::KeywordInstance, text: &str) -> Result<Targ
         }
         types
     };
-    if types == [CardKind::Creature] {
-        return Ok(target(TargetDomain::BattlefieldCreature, None));
-    }
     Ok(target(
         TargetDomain::BattlefieldPermanent,
         Some(PermanentFilter {
@@ -2683,8 +2673,8 @@ mod tests {
             (
                 "Enchant creature",
                 json!({"types":["creature"]}),
-                TargetDomain::BattlefieldCreature,
-                None,
+                TargetDomain::BattlefieldPermanent,
+                Some(vec![CardKind::Creature]),
             ),
             (
                 "Enchant artifact",

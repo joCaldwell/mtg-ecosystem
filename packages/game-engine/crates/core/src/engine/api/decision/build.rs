@@ -615,9 +615,7 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
                 .into_iter()
                 .map(|stack| candidate_index(&mut candidates, Candidate::Stack { stack }))
                 .collect(),
-            TargetDomain::ControlledBattlefieldCreature
-            | TargetDomain::ControlledBattlefieldPermanent
-            | TargetDomain::BattlefieldCreature
+            TargetDomain::ControlledBattlefieldPermanent
             | TargetDomain::BattlefieldPermanent
             | TargetDomain::GraveyardCard { .. }
             | TargetDomain::OwnGraveyardCard

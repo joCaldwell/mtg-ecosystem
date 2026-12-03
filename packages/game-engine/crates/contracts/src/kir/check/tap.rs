@@ -6,9 +6,7 @@ impl Walk<'_, '_> {
         for slot in slots {
             if !matches!(
                 self.domain(*slot)?,
-                TargetDomain::BattlefieldPermanent
-                    | TargetDomain::ControlledBattlefieldPermanent
-                    | TargetDomain::BattlefieldCreature
+                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
             ) {
                 return unaudited("simultaneous battlefield target domain");
             }

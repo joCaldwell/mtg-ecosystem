@@ -295,10 +295,7 @@ impl Walk<'_, '_> {
                 object: Ref::Target { slot },
             } if matches!(
                 self.domain(*slot)?,
-                TargetDomain::BattlefieldCreature
-                    | TargetDomain::ControlledBattlefieldCreature
-                    | TargetDomain::BattlefieldPermanent
-                    | TargetDomain::ControlledBattlefieldPermanent
+                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
             ) =>
             {
                 Ok(())
@@ -363,10 +360,8 @@ impl Walk<'_, '_> {
             (PreventionShield::Next { amount }, Some(Ref::Target { slot }), None)
                 if prevention.kind == DamageKindFilter::All
                     && *amount > Quantity::zero()
-                    && matches!(
-                        self.domain(*slot)?,
-                        TargetDomain::AnyDamageTarget | TargetDomain::BattlefieldCreature
-                    ) =>
+                    && (self.domain(*slot)? == &TargetDomain::AnyDamageTarget
+                        || self.unqualified_creature_target(*slot)?) =>
             {
                 Ok(())
             }
@@ -390,7 +385,7 @@ impl Walk<'_, '_> {
                     target: Ref::Target { slot },
                 },
                 R::CantAttack | R::CantBlock | R::CantAttackOrBlock | R::CantBeBlocked,
-            ) if self.domain(*slot)? == &TargetDomain::BattlefieldCreature => Ok(()),
+            ) if self.unqualified_creature_target(*slot)? => Ok(()),
             // CR 508.1d, 609.4: "attacks this turn if able" and "can attack
             // this turn as though it didn't have defender" on one announced
             // creature or the ability's own source.
@@ -399,7 +394,7 @@ impl Walk<'_, '_> {
                     target: Ref::Target { slot },
                 },
                 R::AttackEachCombat,
-            ) if self.domain(*slot)? == &TargetDomain::BattlefieldCreature => Ok(()),
+            ) if self.unqualified_creature_target(*slot)? => Ok(()),
             (
                 CombatProhibitionScope::Target {
                     target: Ref::Target { slot },
@@ -429,14 +424,6 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// An announced creature a fixed P/T change can name.
-    fn pump_target(&self, slot: u32) -> Result<bool, KirError> {
-        Ok(matches!(
-            self.domain(slot)?,
-            TargetDomain::BlockingBattlefieldCreature | TargetDomain::ControlledBattlefieldCreature
-        ) || self.creature_target(slot)?)
-    }
-
     /// CR 611.2c, 613.4c, 514.2: a signed P/T change until end of turn.
     fn audit_pump(
         &self,
@@ -462,7 +449,7 @@ impl Walk<'_, '_> {
                 } => Ok(Tiers::EXECUTES),
                 SetExpr::One {
                     object: Ref::Target { slot },
-                } => match self.pump_target(*slot)? {
+                } => match self.creature_target(*slot)? {
                     true => Ok(Tiers::ALL),
                     false => unaudited("pump target domain"),
                 },
@@ -470,7 +457,7 @@ impl Walk<'_, '_> {
                 // effect begins ("they each get").
                 SetExpr::Targets { slots } => {
                     for slot in slots {
-                        if !self.pump_target(*slot)? {
+                        if !self.creature_target(*slot)? {
                             return unaudited("pump target domain");
                         }
                     }

@@ -436,13 +436,13 @@ mod tests {
     #[test]
     fn target_spec_new_is_an_unfiltered_controller_announcement() {
         same(
-            TargetSpec::new(2, "line:0:1", TargetDomain::BattlefieldCreature),
+            TargetSpec::new(2, "line:0:1", TargetDomain::AnyPlayer),
             TargetSpec {
                 slot: 2,
                 selection_id: "line:0:1".into(),
                 chooser: Chooser::Controller,
                 stage: EvaluationStage::Announcement,
-                domain: TargetDomain::BattlefieldCreature,
+                domain: TargetDomain::AnyPlayer,
                 announcement: Default::default(),
                 filter: None,
             },

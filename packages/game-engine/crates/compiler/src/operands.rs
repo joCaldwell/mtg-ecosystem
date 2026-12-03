@@ -507,9 +507,7 @@ pub(crate) fn bind_target(
     let battlefield_creature_route = |domain: &TargetDomain| {
         matches!(
             domain,
-            TargetDomain::BattlefieldCreature
-                | TargetDomain::BattlefieldPermanent
-                | TargetDomain::ControlledBattlefieldPermanent
+            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
         )
     };
     // Fight's separate creature slots share the object announcement frame
@@ -2350,17 +2348,7 @@ pub(crate) fn bind_creature_target(
     slots: &mut BTreeMap<String, u32>,
     what: &ast::ObjectRef,
 ) -> Result<u32, Failure> {
-    if let Ok((selection, optional)) = creature_target(what) {
-        return bind_object_target(
-            program,
-            slots,
-            selection,
-            TargetDomain::BattlefieldCreature,
-            optional,
-        );
-    }
-    // CR 601.2c, 608.2b: a qualified "target creature" is a permanent
-    // target whose criteria prove a creature.
+    // CR 601.2c, 608.2b: the permanent filter supplies the creature requirement.
     let (filter, selection, optional) = target_occurrence(what)?;
     let (filter, distinct_from) = other_target_filter(what, slots, filter)?;
     let (domain, mut lowered) = lower_target_filter(&filter)?;

@@ -68,10 +68,7 @@ impl Walk<'_, '_> {
                 object: Ref::Target { slot },
             } if matches!(
                 self.domain(*slot)?,
-                TargetDomain::BattlefieldCreature
-                    | TargetDomain::BattlefieldPermanent
-                    | TargetDomain::ControlledBattlefieldPermanent
-                    | TargetDomain::ControlledBattlefieldCreature
+                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
             ) =>
             {
                 Ok(())

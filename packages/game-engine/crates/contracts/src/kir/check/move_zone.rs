@@ -171,9 +171,7 @@ impl Walk<'_, '_> {
         match (to, self.domain(slot)?) {
             (
                 Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource,
-                TargetDomain::BattlefieldPermanent
-                | TargetDomain::ControlledBattlefieldPermanent
-                | TargetDomain::BattlefieldCreature,
+                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
             ) if self.env.context == Context::Triggered
                 && self
                     .env
@@ -211,20 +209,18 @@ impl Walk<'_, '_> {
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
             ) => Ok(Tiers::EXECUTES),
             // The reviewed higher-tier shapes keep their tier labels.
-            (
-                Destination::OwnerHand,
-                TargetDomain::BattlefieldCreature | TargetDomain::CreatureOrPlaneswalker,
-            ) => Ok(Tiers::SEARCH_HOSTING),
+            (Destination::OwnerHand | Destination::OwnerLibraryTop, _)
+                if self.creature_target(slot)? =>
+            {
+                Ok(Tiers::SEARCH_HOSTING)
+            }
             (
                 Destination::OwnerHand,
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
             ) => Ok(Tiers::EXECUTES),
-            (Destination::OwnerLibraryTop, _) if self.creature_target(slot)? => {
-                Ok(Tiers::SEARCH_HOSTING)
-            }
             (
                 Destination::OwnerLibraryTop | Destination::OwnerLibraryBottom,
-                TargetDomain::BattlefieldPermanent | TargetDomain::BattlefieldCreature,
+                TargetDomain::BattlefieldPermanent,
             ) => Ok(Tiers::EXECUTES),
             (Destination::OwnerLibraryShuffled, TargetDomain::BattlefieldPermanent)
                 if self.env.context == Context::Spell && self.env.targets.len() == 1 =>

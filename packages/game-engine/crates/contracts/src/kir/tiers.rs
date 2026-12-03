@@ -212,7 +212,6 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::TypedNonbasicIntrinsicManaV1
         | C::FlashV1
         | C::EnterAsCopyOfPermanentEnteredThisTurnV1
-        | C::BlockingCreatureTargetV1
         | C::TappedPermanentTargetV1
         | C::PowerFilteredRemovalV1
         | C::UntapPermanentV1
@@ -241,7 +240,6 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::CountedTargetGroupV1
         | C::EntryGraveyardExileV1
         | C::ControlledLandEntryV1
-        | C::CreatureOrPlaneswalkerTargetV1
         | C::IndestructibleV1
         | C::ActivatedSourceKeywordGrantV1
         | C::FightV1

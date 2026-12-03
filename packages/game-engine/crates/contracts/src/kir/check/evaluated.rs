@@ -220,12 +220,7 @@ impl Walk<'_, '_> {
                 counter,
             } if matches!(
                 self.domain(*slot)?,
-                TargetDomain::BattlefieldPermanent
-                    | TargetDomain::ControlledBattlefieldPermanent
-                    | TargetDomain::BattlefieldCreature
-                    | TargetDomain::ControlledBattlefieldCreature
-                    | TargetDomain::BlockingBattlefieldCreature
-                    | TargetDomain::CreatureOrPlaneswalker
+                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
             ) && counter.as_ref().is_none_or(CounterKind::admitted) =>
             {
                 Ok(())
@@ -405,8 +400,6 @@ impl Walk<'_, '_> {
         match source {
             Ref::Source | Ref::BoundVar { .. } => {}
             Ref::Target { slot } if self.creature_target(*slot)? => {}
-            Ref::Target { slot }
-                if self.domain(*slot)? == &TargetDomain::ControlledBattlefieldCreature => {}
             // CR 120.1: any permanent can deal damage ("Destroy target
             // artifact. That artifact deals damage ..."). CR 208.3: a
             // noncreature has no power or toughness, so only a creature
@@ -540,14 +533,8 @@ impl Walk<'_, '_> {
         match who {
             Ref::Target { slot } => {
                 if self.reviewed_damage_target(*slot)?
-                    || matches!(
-                        self.domain(*slot)?,
-                        TargetDomain::AnyPlayer
-                            | TargetDomain::BattlefieldCreature
-                            | TargetDomain::ControlledBattlefieldCreature
-                            | TargetDomain::BlockingBattlefieldCreature
-                            | TargetDomain::CreatureOrPlaneswalker
-                    )
+                    || self.creature_target(*slot)?
+                    || self.domain(*slot)? == &TargetDomain::AnyPlayer
                 {
                     Ok(())
                 } else {
@@ -593,10 +580,6 @@ impl Walk<'_, '_> {
                 | Ref::BoundVar { .. }
                 | Ref::CostResult { .. } => {}
                 Ref::Target { slot } => match self.domain(*slot)? {
-                    TargetDomain::ControlledBattlefieldCreature
-                    | TargetDomain::BattlefieldCreature
-                    | TargetDomain::BlockingBattlefieldCreature => {}
-                    _ if self.creature_target(*slot)? => {}
                     // CR 122.1: every kind goes on any permanent the target
                     // domain admits; P/T and keyword kinds act only while
                     // their meaning applies (CR 122.1a-b, 208.3).
@@ -621,12 +604,7 @@ impl Walk<'_, '_> {
             // counted creature occurrence.
             SetExpr::Targets { slots } => {
                 for slot in slots {
-                    if !(matches!(
-                        self.domain(*slot)?,
-                        TargetDomain::ControlledBattlefieldCreature
-                            | TargetDomain::BattlefieldCreature
-                    ) || self.creature_target(*slot)?)
-                    {
+                    if !self.creature_target(*slot)? {
                         return unaudited("counter target domain");
                     }
                 }
@@ -641,8 +619,7 @@ impl Walk<'_, '_> {
             if let SetExpr::One {
                 object: Ref::Target { slot },
             } = on
-                && (self.domain(*slot)? == &TargetDomain::ControlledBattlefieldCreature
-                    || self.creature_target(*slot)?)
+                && self.creature_target(*slot)?
             {
                 return Ok(Tiers::HOSTING);
             }

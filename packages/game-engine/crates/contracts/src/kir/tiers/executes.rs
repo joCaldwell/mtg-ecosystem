@@ -55,9 +55,9 @@ enum Route {
 /// (CR 115.1, 603.3d, 608.2b).
 fn domain(domain: &TargetDomain) -> Option<(Route, u8)> {
     Some(match domain {
-        TargetDomain::BattlefieldPermanent
-        | TargetDomain::ControlledBattlefieldPermanent
-        | TargetDomain::BattlefieldCreature => (Route::Object, ANY),
+        TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent => {
+            (Route::Object, ANY)
+        }
         TargetDomain::AnyDamageTarget => (Route::Entity, ANY),
         TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => (Route::Player, ANY),
         TargetDomain::GraveyardCard { .. }
@@ -65,10 +65,7 @@ fn domain(domain: &TargetDomain) -> Option<(Route, u8)> {
         | TargetDomain::OwnGraveyardCard => (Route::Object, ANY),
         TargetDomain::Stack { .. } => (Route::Stack, ANY),
         TargetDomain::PlayerOrPlaneswalker => (Route::Entity, ANY),
-        TargetDomain::ControlledBattlefieldCreature => (Route::Object, ACTIVATED),
-        TargetDomain::CreatureOrPlaneswalker
-        | TargetDomain::PlayerGraveyardCards { .. }
-        | TargetDomain::BlockingBattlefieldCreature => return None,
+        TargetDomain::PlayerGraveyardCards { .. } => return None,
     })
 }
 
@@ -645,8 +642,7 @@ fn validate_target_bindings(
                 });
         if !matches!(p.targets.as_slice(), [spec] if matches!(
             spec.domain,
-            TargetDomain::BattlefieldCreature
-                | TargetDomain::BattlefieldPermanent
+                TargetDomain::BattlefieldPermanent
                 | TargetDomain::ControlledBattlefieldPermanent
         )) || p.has_optional_targets()
             || !matches!(targeted.next().and_then(kir::Node::verb), Some(verb) if batch_group_verb(verb, 1))
@@ -672,9 +668,7 @@ fn validate_target_bindings(
             .collect();
         let battlefield = matches!(
             p.targets[0].domain,
-            TargetDomain::BattlefieldCreature
-                | TargetDomain::BattlefieldPermanent
-                | TargetDomain::ControlledBattlefieldPermanent
+            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
         );
         let graveyard = matches!(
             p.targets[0].domain,
@@ -861,7 +855,6 @@ fn validate_target_bindings(
                 t.domain,
                 TargetDomain::BattlefieldPermanent
                     | TargetDomain::ControlledBattlefieldPermanent
-                    | TargetDomain::ControlledBattlefieldCreature
                     | TargetDomain::GraveyardCard { .. }
                     | TargetDomain::OwnGraveyardCard
                     | TargetDomain::OwnGraveyardCreatureCard
@@ -1146,14 +1139,25 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     {
         return cell("activated", "restriction");
     }
-    if a.programs()
-        .flat_map(|p| &p.targets)
-        .any(|t| t.domain == TargetDomain::ControlledBattlefieldCreature)
+    let attaches_source = a.programs().any(|p| {
+        p.instructions
+            .iter()
+            .any(|Instruction::Kernel { node, .. }| {
+                let mut attaches = false;
+                kir::visit_verbs(node, &mut |verb| {
+                    attaches |= matches!(verb, kir::Verb::Attach { .. });
+                });
+                attaches
+            })
+    });
+    if attaches_source
         && !(a.modal.is_none()
             && d.characteristics.subtypes == ["Equipment"]
             && a.cost.mana_only().is_some()
             && a.program.timing == SpellTiming::MainPhase
-            && matches!(a.program.targets.as_slice(), [t] if equip_filter(t.filter.as_ref()))
+            && matches!(a.program.targets.as_slice(), [t]
+                if t.domain == TargetDomain::ControlledBattlefieldPermanent
+                    && t.filter.as_ref().is_some_and(equip_filter))
             && matches!(
                 a.program.instructions.as_slice(),
                 [Instruction::Kernel {
@@ -1184,23 +1188,21 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
 }
 
 /// CR 702.6c: additional equip restrictions apply only while targeting.
-fn equip_filter(filter: Option<&PermanentFilter>) -> bool {
-    filter.is_none_or(|filter| {
-        filter.types.is_empty()
-            && filter.non_types.is_empty()
-            && filter.non_colors.is_empty()
-            && !filter.opponent
-            && !filter.tapped
-            && filter.power.is_none()
-            && filter
-                .predicate
-                .as_ref()
-                .is_some_and(|pred| match pred.0.as_slice() {
-                    [kir::Atom::Legendary] => true,
-                    [kir::Atom::Subtype { subtype }] => kir::is_creature_subtype(subtype),
-                    _ => false,
-                })
-    })
+fn equip_filter(filter: &PermanentFilter) -> bool {
+    filter.requires_creature()
+        && filter.non_types.is_empty()
+        && filter.non_colors.is_empty()
+        && !filter.opponent
+        && !filter.tapped
+        && filter.power.is_none()
+        && filter
+            .predicate
+            .as_ref()
+            .is_none_or(|pred| match pred.0.as_slice() {
+                [kir::Atom::Legendary] => true,
+                [kir::Atom::Subtype { subtype }] => kir::is_creature_subtype(subtype),
+                _ => false,
+            })
 }
 
 /// CR 303.4a: the Aura's one announced target encodes the enchant predicate.
@@ -1214,7 +1216,7 @@ fn enchant_target(targets: &[TargetSpec]) -> bool {
         return false;
     }
     match t.domain {
-        TargetDomain::BattlefieldCreature | TargetDomain::AnyPlayer => t.filter.is_none(),
+        TargetDomain::AnyPlayer => t.filter.is_none(),
         TargetDomain::BattlefieldPermanent => t.filter.as_ref().is_some_and(|f| {
             f.types
                 .iter()
@@ -3032,7 +3034,10 @@ mod tests {
         let leaf = |verb: fn(u32) -> Verb, n: u32| -> Vec<Instruction> {
             (0..n).map(|slot| Instruction::act(verb(slot), 0)).collect()
         };
-        let creatures = group(TargetDomain::BattlefieldCreature, 2);
+        let creatures: Vec<_> = group(TargetDomain::BattlefieldPermanent, 2)
+            .into_iter()
+            .map(|t| t.with_filter(PermanentFilter::any().with_types([CardKind::Creature])))
+            .collect();
         let batch = Instruction::act(
             Verb::Destroy {
                 what: kir::SetExpr::Targets { slots: vec![0, 1] },

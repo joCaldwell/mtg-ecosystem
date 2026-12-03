@@ -1445,7 +1445,7 @@ fn stack_target_and_shields() -> Game {
     for (name, domain, verb) in [
         (
             "Unsummon",
-            TargetDomain::BattlefieldCreature,
+            TargetDomain::BattlefieldPermanent,
             Verb::InstallReplacement {
                 rule: mtg_contracts::kir::ReplacementRule::Destruction {
                     what: SetExpr::target(0),
@@ -1468,6 +1468,8 @@ fn stack_target_and_shields() -> Game {
             .unwrap();
         spell.source_labels = None;
         let program = spell.spell.as_mut().unwrap();
+        program.targets[0].filter = (domain == TargetDomain::BattlefieldPermanent)
+            .then(|| PermanentFilter::any().with_types([CardKind::Creature]));
         program.targets[0].domain = domain;
         program.instructions = vec![Instruction::act(verb, 0)];
         spell.capabilities = spell.requirements();

@@ -55,11 +55,10 @@ fn player_target() -> Vec<TargetSpec> {
     vec![TargetSpec::new(0, "line:0:1", TargetDomain::AnyPlayer)]
 }
 fn creature_target() -> Vec<TargetSpec> {
-    vec![TargetSpec::new(
-        0,
-        "line:0:1",
-        TargetDomain::BattlefieldCreature,
-    )]
+    vec![
+        TargetSpec::new(0, "line:0:1", TargetDomain::BattlefieldPermanent)
+            .with_filter(PermanentFilter::any().with_types([CardKind::Creature])),
+    ]
 }
 
 #[test]
@@ -2710,7 +2709,7 @@ fn resolving_object_reads_admit_permanent_and_graveyard_card_facts() {
     for (filter, domain) in [
         (creature.clone(), TargetDomain::OwnGraveyardCard),
         (creature.clone(), TargetDomain::BattlefieldPermanent),
-        (cheap.clone(), TargetDomain::CreatureOrPlaneswalker),
+        (cheap.clone(), TargetDomain::ControlledBattlefieldPermanent),
     ] {
         let requirements =
             check(&program(filter.clone()), &spell(&targets(domain.clone()))).unwrap();
@@ -2719,15 +2718,15 @@ fn resolving_object_reads_admit_permanent_and_graveyard_card_facts() {
     for (filter, domain) in [
         (
             Pred(vec![Atom::Attacking]),
-            TargetDomain::BattlefieldCreature,
+            TargetDomain::BattlefieldPermanent,
         ),
         (
             Pred(vec![Atom::AnyOf {
                 alternatives: vec![Pred(vec![Atom::Blocking]), cheap.clone()],
             }]),
-            TargetDomain::BattlefieldCreature,
+            TargetDomain::BattlefieldPermanent,
         ),
-        (Pred::default(), TargetDomain::BattlefieldCreature),
+        (Pred::default(), TargetDomain::BattlefieldPermanent),
         (creature.clone(), TargetDomain::AnyPlayer),
     ] {
         assert!(
