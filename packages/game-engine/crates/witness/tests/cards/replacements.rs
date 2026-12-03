@@ -767,25 +767,30 @@ fn an_oversized_replaced_creation_allocates_nothing() {
         .libraries("Island", 6)
         .prepare();
     let mut g = Game::with_trace(p, TraceMode::Detailed);
-    // Fill the table, under the other player, so exactly three more fit.
+    // Fill the table, under the other player, so exactly three more fit. One
+    // creation's cost grows faster than its count, so the fixture fills in
+    // groups of 11 (0.46 s instead of 1.27 s for one group of 253).
     let free = g.token_capacity() as usize - g.allocated_capacity_count();
-    g.commit_batch(
-        BatchCause::Fixture,
-        EventGroup::Occurrence {
-            proposed: ProposedEvent::CreateTokens {
-                controller: PlayerId(1),
-                source: Driver::object(&g, 1),
-                count: free as u32 - 3,
-                spec: TokenCreationSpec::Recipe {
-                    token: Box::new(kir::TokenSpec::Predefined {
-                        kind: mtg_contracts::PredefinedToken::Treasure,
-                    }),
+    assert_eq!((free - 3) % 11, 0);
+    for _ in 0..(free - 3) / 11 {
+        g.commit_batch(
+            BatchCause::Fixture,
+            EventGroup::Occurrence {
+                proposed: ProposedEvent::CreateTokens {
+                    controller: PlayerId(1),
+                    source: Driver::object(&g, 1),
+                    count: 11,
+                    spec: TokenCreationSpec::Recipe {
+                        token: Box::new(kir::TokenSpec::Predefined {
+                            kind: mtg_contracts::PredefinedToken::Treasure,
+                        }),
+                    },
+                    tapped: false,
                 },
-                tapped: false,
             },
-        },
-    )
-    .unwrap();
+        )
+        .unwrap();
+    }
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2]);
     let before = g.allocated_capacity_count();
