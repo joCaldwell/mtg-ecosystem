@@ -1,22 +1,9 @@
-//! The movements outside the evaluated zone change: a resolution choice's
-//! object to hand and the resolving spell's own shuffle (CR 400.3, 608.2n).
+//! The movement outside the evaluated zone change: the resolving spell's
+//! own shuffle (CR 400.3, 608.2n).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::super::*;
 
 impl RulesTxn {
-    /// CR 400.3, 608.2c, 903.9b: the object a resolution choice selected
-    /// returns to its owner's hand; a commander's owner may choose the
-    /// command zone instead.
-    #[inline]
-    pub(in crate::engine) fn return_chosen_to_owner_hand(
-        &mut self,
-        frame: Resolving,
-        target: ObjectId,
-        source_block: u32,
-    ) -> Result<(), String> {
-        return_chosen_to_owner_hand(self, frame, target, source_block)
-    }
-
     /// CR 701.24c: the movement and shuffle are ordered in one transaction.
     /// The object's owner shuffles even if a replacement diverted the move.
     #[inline]
@@ -41,29 +28,6 @@ impl RulesTxn {
     }
 }
 
-fn return_chosen_to_owner_hand(
-    txn: &mut RulesTxn,
-    frame: Resolving,
-    target: ObjectId,
-    source_block: u32,
-) -> Result<(), String> {
-    let owner = txn.state.rules.cards[&target.card].owner;
-    let destination = Zone::Hand { owner };
-    if txn.state.rules.commanders.history(target.card).is_some() {
-        txn.rules_mut().frame = Frame::CommanderReturn {
-            object: target,
-            destination,
-            continuation: CommanderContinuation::SpellMove {
-                frame,
-                source_block,
-            },
-        };
-        return Ok(());
-    }
-    let cause = txn.instruction_cause(&frame, source_block)?;
-    let movement = txn.move_instruction_object(target, destination, cause)?;
-    txn.finish_instruction(frame, InstructionOutcome::Moved { movement })
-}
 fn move_and_shuffle_owner_library(
     txn: &mut RulesTxn,
     object: ObjectId,

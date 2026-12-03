@@ -196,6 +196,9 @@ fn chosen_commander_uses_its_owners_replacement_choice() {
     assert_eq!(replacement.player, PlayerId(1));
     assert!(matches!(replacement.reason, Reason::CommanderReturn { .. }));
     checked(&g);
+    // CR 903.9a: the redirect question waits inside the evaluated move;
+    // the saved move progress restores (commander and move invariants).
+    assert_recoverable((&g).into());
     g.respond(
         replacement.player,
         replacement.id,
