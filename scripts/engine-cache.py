@@ -386,6 +386,10 @@ def check(root=ROOT, environ=None):
                 report['errors'].append('target lock is busy or the inherited MTG_ENGINE_LOCK_FD does not hold it; nothing evicted')
             return report
         try:
+            report['seed'] = seed_fresh_target(root, env, report['target_dir'], lock)
+        except (OSError, ValueError, KeyError, Refused) as error:
+            report['seed'] = f'not seeded: {error}'
+        try:
             target = open_owned_target(root, report['target_dir'], lock)
         except Refused as error:
             if report['allocated_bytes'] > maximum:
@@ -686,7 +690,10 @@ def prune(root=ROOT, environ=None, now_ns=None):
                                     report['errors'].append(f"{'/'.join(path)}/.fingerprint/{row['unit']}: {error}")
                                 dropped.add(row['unit'])
                                 report['removed'].append({'path': '/'.join((*path, '.fingerprint', row['unit'])), 'reason': reason})
-                            arm_usage(build, [row for row in rows if row['unit'] not in dropped])
+                            kept = [row for row in rows if row['unit'] not in dropped]
+                            arm_usage(build, kept)
+                            if path == (GATE_PROFILE,):
+                                report['seed'] = seed_after_build(root, env, target, build, kept, outputs, now_ns)
                         incremental = incremental or has_directory(build, 'incremental')
                 finally:
                     os.close(build)
@@ -695,6 +702,26 @@ def prune(root=ROOT, environ=None, now_ns=None):
     if incremental:
         report['reaper'] = spawn_reaper(root, env)
     return report
+
+
+def seed_after_build(root, env, target, build, rows, outputs, now_ns):
+    """Publish this build's external units to the seed; failures only report."""
+    root_path = seed_root(env)
+    if root_path is None:
+        return 'disabled'
+    try:
+        checkout = toplevel(root)
+        key = seed_key(checkout, env)
+        seed = open_seed(root_path, target, create=True)
+        try:
+            added = publish_seed(build, rows, outputs, workspace_packages(checkout), seed, key)
+            keep = int(number_setting(env, 'ENGINE_CACHE_SEED_KEEP', DEFAULT_SEED_KEEP))
+            retired = retire_seed_generations(seed, max(keep, 1), now_ns)
+        finally:
+            os.close(seed)
+        return {'key': key, 'published_units': added, 'retired_generations': retired}
+    except (OSError, ValueError, KeyError, Refused, subprocess.CalledProcessError) as error:
+        return f'not published: {error}'
 
 
 def incremental_activity_at(build):
@@ -839,6 +866,349 @@ def reap(root=ROOT, environ=None, limit_s=7 * 24 * HOUR):
     return 'time limit'
 
 
+# A shared read-only seed of external (registry) units, so a fresh target
+# starts with them as hard links instead of compiling and storing its own copy.
+# Measured on Cargo/rustc 1.99: rustc and lld replace .rlib, .rmeta, .so and
+# executables by rename, so a rebuild breaks the link and never writes a shared
+# inode; .d dep-info, fingerprints and build-script directories are rewritten
+# in place, so those are copied. Linked files are made read-only as well, so an
+# unexpected in-place writer fails instead of changing other worktrees' files.
+
+DEFAULT_SEED_KEEP = '3'
+SEED_TAG = 'MTG-ENGINE-SEED.TAG'
+SEED_KEY = re.compile(r'^[0-9a-f]{16}$')
+SEED_LINKED = ('.rlib', '.rmeta', '.so')
+# Cargo's own tag text: a target created here must look like one Cargo created.
+CARGO_TAG_TEXT = (CARGO_TAG + b'\n# This file is a cache directory tag created by cargo.\n'
+                  b'# For information about cache directory tags see https://bford.info/cachedir/\n')
+KEY_FILES = ('Cargo.lock', 'rust-toolchain.toml', 'Cargo.toml', '.cargo/config.toml')
+KEY_ENVIRONMENT = ('RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'RUSTC_WRAPPER')
+
+
+def seed_root(env):
+    """The seed root, or None when ENGINE_CACHE_SEED=0."""
+    if env.get('ENGINE_CACHE_SEED', '1') == '0':
+        return None
+    if env.get('ENGINE_CACHE_SEED_DIR'):
+        return Path(os.path.abspath(Path(env['ENGINE_CACHE_SEED_DIR']).expanduser()))
+    return Path(env.get('XDG_CACHE_HOME') or Path.home() / '.cache').expanduser() / 'mtg-ecosystem/engine-seed'
+
+
+def workspace_manifests(checkout):
+    import tomllib
+    members = tomllib.loads((checkout / 'Cargo.toml').read_text()).get('workspace', {}).get('members', [])
+    return sorted({path / 'Cargo.toml' for member in members for path in checkout.glob(member)
+                   if (path / 'Cargo.toml').is_file()})
+
+
+def workspace_packages(checkout):
+    import tomllib
+    return {tomllib.loads(manifest.read_text())['package']['name'] for manifest in workspace_manifests(checkout)}
+
+
+def seed_key(checkout, env):
+    """Generation key: lockfile, toolchain pin, manifests (features select
+    external units), Cargo config and the environment that changes unit
+    hashes. A unit is still used only when its own hash matches, so a key
+    that misses an input costs disk in the seed, never correctness."""
+    content = hashlib.sha256()
+    for path in [checkout / name for name in KEY_FILES] + workspace_manifests(checkout):
+        content.update(str(path.relative_to(checkout)).encode() + b'\0')
+        content.update(path.read_bytes() if path.is_file() else b'<absent>')
+        content.update(b'\0')
+    for key in sorted(env):
+        if key in KEY_ENVIRONMENT or key.startswith('CARGO_PROFILE_'):
+            content.update(f'{key}={env[key]}\0'.encode())
+    return content.hexdigest()[:16]
+
+
+def ensure_directory(parent, name):
+    with contextlib.suppress(FileExistsError):
+        os.mkdir(name, 0o755, dir_fd=parent)
+    return os.open(name, DIRECTORY, dir_fd=parent)
+
+
+def copy_file(source, source_name, destination, destination_name, mode=None):
+    """Copy a regular file between directory descriptors, keeping its times."""
+    reader = os.open(source_name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=source)
+    try:
+        info = os.fstat(reader)
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(f'{source_name} is not a regular file')
+        writer = os.open(destination_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                         stat.S_IMODE(info.st_mode) if mode is None else mode, dir_fd=destination)
+        try:
+            while os.copy_file_range(reader, writer, 1 << 30):
+                pass
+        finally:
+            os.close(writer)
+        os.utime(destination_name, ns=(info.st_atime_ns, info.st_mtime_ns), dir_fd=destination, follow_symlinks=False)
+    finally:
+        os.close(reader)
+
+
+def copy_tree(source, name, destination, copy_name=None):
+    """Copy source/name to destination/copy_name; anything but files and directories refuses."""
+    copy_name = name if copy_name is None else copy_name
+    info = os.stat(name, dir_fd=source, follow_symlinks=False)
+    if stat.S_ISREG(info.st_mode):
+        return copy_file(source, name, destination, copy_name)
+    if not stat.S_ISDIR(info.st_mode):
+        raise OSError(f'{name} is neither a file nor a directory')
+    child = os.open(name, DIRECTORY, dir_fd=source)
+    try:
+        os.mkdir(copy_name, stat.S_IMODE(info.st_mode), dir_fd=destination)
+        copy = os.open(copy_name, DIRECTORY, dir_fd=destination)
+        try:
+            for entry, _ in entries(child):
+                copy_tree(child, entry, copy)
+        finally:
+            os.close(copy)
+        os.utime(copy_name, ns=(info.st_atime_ns, info.st_mtime_ns), dir_fd=destination, follow_symlinks=False)
+    finally:
+        os.close(child)
+
+
+def link_file(source, name, destination):
+    """Hard-link a rename-replaced output into destination, read-only."""
+    descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=source)
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(f'{name} is not a regular file')
+        os.fchmod(descriptor, stat.S_IMODE(info.st_mode) & ~0o222)
+    finally:
+        os.close(descriptor)
+    os.link(name, name, src_dir_fd=source, dst_dir_fd=destination, follow_symlinks=False)
+
+
+def open_seed(root_path, target, create):
+    """Pin the seed root: a tagged directory on the target's filesystem."""
+    if create:
+        os.makedirs(root_path, exist_ok=True)
+    descriptor = os.open(root_path, DIRECTORY)
+    try:
+        if os.fstat(descriptor).st_dev != os.fstat(target).st_dev:
+            raise Refused('the seed root is on another filesystem; hard links are impossible')
+        if create:
+            with contextlib.suppress(FileExistsError):
+                os.close(os.open(SEED_TAG, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=descriptor))
+        if not stat.S_ISREG(os.stat(SEED_TAG, dir_fd=descriptor, follow_symlinks=False).st_mode):
+            raise Refused(f'{SEED_TAG} is not a regular file')
+        return descriptor
+    except FileNotFoundError as error:
+        os.close(descriptor)
+        raise Refused(f'the seed root has no {SEED_TAG}') from error
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+def publish_seed(build, rows, outputs, packages, seed, key):
+    """Add this build directory's external units missing from the seed
+    generation; each unit appears atomically (rename of a finished copy).
+    Returns the number added. Never deletes anything in the target."""
+    generation = ensure_directory(seed, key)
+    try:
+        units_directory = ensure_directory(generation, GATE_PROFILE)
+        os.utime(key, dir_fd=seed)
+    finally:
+        os.close(generation)
+    added = 0
+    fingerprints = os.open('.fingerprint', DIRECTORY, dir_fd=build)
+    try:
+        present = {name for name, _ in entries(units_directory)}
+        for row in rows:
+            if row['unit'].rpartition('-')[0] in packages or row['unit'] in present:
+                continue
+            temporary = f".tmp-{os.getpid()}-{row['unit']}"
+            try:
+                unit = ensure_directory(units_directory, temporary)
+                try:
+                    copy_tree(fingerprints, row['unit'], unit, 'fingerprint')
+                    for folder, name in outputs.get(row['hash'], []):
+                        source = os.open(folder, DIRECTORY, dir_fd=build)
+                        copy = ensure_directory(unit, folder)
+                        try:
+                            if folder == 'build':
+                                copy_tree(source, name, copy)
+                            elif (UNIT_FILE.match(name)['extension'] or '') in SEED_LINKED:
+                                link_file(source, name, copy)
+                            else:
+                                copy_file(source, name, copy, name)
+                        finally:
+                            os.close(source)
+                            os.close(copy)
+                finally:
+                    os.close(unit)
+                os.rename(temporary, row['unit'], src_dir_fd=units_directory, dst_dir_fd=units_directory)
+                added += 1
+            except OSError:
+                with contextlib.suppress(OSError):
+                    remove_at(units_directory, temporary)
+    finally:
+        os.close(fingerprints)
+        os.close(units_directory)
+    return added
+
+
+def retire_seed_generations(seed, keep, now_ns):
+    """Drop all but the `keep` most recently used generations and stale
+    temporaries. Worktrees keep their own links: only seed names go."""
+    generations = sorted(((os.stat(name, dir_fd=seed, follow_symlinks=False).st_mtime_ns, name)
+                          for name, is_directory in entries(seed) if is_directory and SEED_KEY.match(name)), reverse=True)
+    removed = []
+    for _, name in generations[keep:]:
+        remove_at(seed, name)
+        removed.append(name)
+    for _, name in generations[:keep]:
+        directory = os.open(name, DIRECTORY, dir_fd=seed)
+        try:
+            for profile, is_directory in entries(directory):
+                if not is_directory:
+                    continue
+                units_directory = os.open(profile, DIRECTORY, dir_fd=directory)
+                try:
+                    for entry, _ in entries(units_directory):
+                        if entry.startswith('.tmp-') and now_ns - os.stat(entry, dir_fd=units_directory, follow_symlinks=False).st_mtime_ns > HOUR * SECOND_NS:
+                            remove_at(units_directory, entry)
+                finally:
+                    os.close(units_directory)
+        finally:
+            os.close(directory)
+    return removed
+
+
+def ensure_owned_target(root, target):
+    """Create this checkout's target/engine (and Cargo's tag) when missing,
+    one O_NOFOLLOW step at a time, so a fresh target can be seeded."""
+    top = Path(os.path.abspath(toplevel(root)))
+    if Path(os.path.abspath(Path(target))) != top / DEFAULT_TARGET:
+        raise Refused("target is not this checkout's own target/engine")
+    descriptor = os.open('/', DIRECTORY)
+    try:
+        for part in top.parts[1:]:
+            child = os.open(part, DIRECTORY, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+        for part in DEFAULT_TARGET.parts:
+            child = ensure_directory(descriptor, part)
+            os.close(descriptor)
+            descriptor = child
+        with contextlib.suppress(FileExistsError):
+            tag = os.open('CACHEDIR.TAG', os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644,
+                          dir_fd=descriptor)
+            try:
+                os.write(tag, CARGO_TAG_TEXT)
+            finally:
+                os.close(tag)
+    finally:
+        os.close(descriptor)
+
+
+def seed_fresh_target(root, env, target_path, lock, now_ns=None):
+    """Before a build: a target whose gate build directory has no fingerprints
+    yet receives the current seed generation's external units."""
+    root_path = seed_root(env)
+    if root_path is None:
+        return 'disabled'
+    checkout = toplevel(root)
+    key = seed_key(checkout, env)
+    if not (root_path / key / GATE_PROFILE).is_dir():
+        return f'no generation {key} yet'
+    ensure_owned_target(root, target_path)
+    target = open_owned_target(root, target_path, lock)
+    try:
+        if has_directory(target, GATE_PROFILE, '.fingerprint'):
+            return 'target already built'
+        seed = open_seed(root_path, target, create=False)
+        try:
+            build = ensure_directory(target, GATE_PROFILE)
+            try:
+                with cargo_locks(build) as free:
+                    if not free:
+                        return 'Cargo is running'
+                    return f'seeded {populate(build, seed, key, now_ns)} units from generation {key}'
+            finally:
+                os.close(build)
+        finally:
+            os.close(seed)
+    finally:
+        os.close(target)
+
+
+def populate(build, seed, key, now_ns=None):
+    """Copy fingerprints and build-script directories, link outputs. The
+    fingerprint goes last, so an interrupted unit is simply rebuilt."""
+    now_ns = time.time_ns() if now_ns is None else now_ns
+    os.utime(key, dir_fd=seed)
+    units_directory = open_relative(seed, (key, GATE_PROFILE))
+    placed = 0
+    try:
+        fingerprints = ensure_directory(build, '.fingerprint')
+        try:
+            for name, is_directory in entries(units_directory):
+                if not is_directory or not UNIT_DIRECTORY.match(name):
+                    continue
+                unit = os.open(name, DIRECTORY, dir_fd=units_directory)
+                try:
+                    for folder, is_folder in entries(unit):
+                        if not is_folder or folder not in ('deps', 'examples', 'build'):
+                            continue
+                        source = os.open(folder, DIRECTORY, dir_fd=unit)
+                        copy = ensure_directory(build, folder)
+                        try:
+                            for output, _ in entries(source):
+                                with contextlib.suppress(FileExistsError):
+                                    if folder == 'build':
+                                        copy_tree(source, output, copy)
+                                    elif (UNIT_FILE.match(output)['extension'] or '') in SEED_LINKED:
+                                        os.link(output, output, src_dir_fd=source, dst_dir_fd=copy, follow_symlinks=False)
+                                    else:
+                                        copy_file(source, output, copy, output)
+                        finally:
+                            os.close(source)
+                            os.close(copy)
+                    if has_directory(fingerprints, name):
+                        continue
+                    temporary = f'.seed-{os.getpid()}-{name}'
+                    with contextlib.suppress(FileNotFoundError):
+                        remove_at(fingerprints, temporary)
+                    copy_tree(unit, 'fingerprint', fingerprints, temporary)
+                    os.rename(temporary, name, src_dir_fd=fingerprints, dst_dir_fd=fingerprints)
+                    # Placed units count as just used, so prune keeps them until superseded.
+                    copied = os.open(name, DIRECTORY, dir_fd=fingerprints)
+                    try:
+                        files = {entry for entry, is_child in entries(copied) if not is_child}
+                        for entry in files:
+                            if entry + '.json' in files:
+                                info = os.stat(entry, dir_fd=copied, follow_symlinks=False)
+                                os.utime(entry, ns=(now_ns, info.st_mtime_ns), dir_fd=copied, follow_symlinks=False)
+                    finally:
+                        os.close(copied)
+                    placed += 1
+                finally:
+                    os.close(unit)
+        finally:
+            os.close(fingerprints)
+    finally:
+        os.close(units_directory)
+    return placed
+
+
+def seed_report(environ=None):
+    env = os.environ if environ is None else environ
+    root_path = seed_root(env)
+    if root_path is None or not root_path.is_dir():
+        return {'seed_root': str(root_path), 'generations': []}
+    storage = storage_module()
+    return {'seed_root': str(root_path), 'allocated_bytes': storage.usage(root_path),
+            'generations': [{'key': path.name, 'units': sum(1 for _ in (path / GATE_PROFILE).iterdir()) if (path / GATE_PROFILE).is_dir() else 0,
+                             'allocated_bytes': storage.usage(path)}
+                            for path in sorted(root_path.iterdir()) if SEED_KEY.match(path.name) and path.is_dir()],
+            'note': 'Allocated bytes count each inode once here; worktrees that link the same files share them.'}
+
+
 def listing(root=ROOT, environ=None):
     """Read-only per-worktree visibility: default target size and lock state."""
     env = {key: value for key, value in (os.environ if environ is None else environ).items() if key != 'CARGO_TARGET_DIR'}
@@ -863,7 +1233,7 @@ def listing(root=ROOT, environ=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['path', 'lock', 'status', 'check', 'list', 'prune', 'idle', 'reap'])
+    parser.add_argument('command', choices=['path', 'lock', 'status', 'check', 'list', 'prune', 'idle', 'reap', 'seed'])
     parser.add_argument('--now', action='store_true', help='idle: evict incremental/ without waiting')
     args = parser.parse_args()
     try:
@@ -873,6 +1243,9 @@ def main():
             return bool(report['errors'])
         if args.command == 'reap':
             print(reap())
+            return 0
+        if args.command == 'seed':
+            print(json.dumps(seed_report(), indent=2))
             return 0
         if args.command == 'path':
             print(cache_path())

@@ -126,7 +126,7 @@ class CacheTests(unittest.TestCase):
         evidence.parent.mkdir(parents=True)
         evidence.write_text('keep')
         env = {'CARGO_TARGET_DIR': str(target), 'ENGINE_CACHE_MIN_FREE_GIB': '0',
-               'MTG_ENGINE_LOCK_DIR': str(root / 'locks')}
+               'MTG_ENGINE_LOCK_DIR': str(root / 'locks'), 'ENGINE_CACHE_SEED': '0'}
         return repo, target, evidence, env
 
     def test_over_budget_check_evicts_in_stages_inside_the_owned_target_only(self):
@@ -471,6 +471,82 @@ class CacheTests(unittest.TestCase):
             self.assertFalse((target / 'release/incremental').exists())
             self.assertTrue((target / 'debug/deps/mtg-sim').exists())
             self.assertTrue(sleep.called)
+
+    def seeded_checkout(self, tmp, name):
+        repo = Path(tmp) / name
+        git('init', '-q', str(repo))
+        (repo / 'crates/core').mkdir(parents=True)
+        (repo / 'Cargo.toml').write_text('[workspace]\nmembers = ["crates/core"]\n')
+        (repo / 'crates/core/Cargo.toml').write_text('[package]\nname = "mtg-core"\n')
+        (repo / 'Cargo.lock').write_text('# lock\n')
+        (repo / 'rust-toolchain.toml').write_text('[toolchain]\nchannel = "1.99.0"\n')
+        env = {'ENGINE_CACHE_MIN_FREE_GIB': '0', 'ENGINE_CACHE_IDLE_MINUTES': '0', 'HOME': tmp,
+               'MTG_ENGINE_LOCK_DIR': str(Path(tmp) / 'locks'), 'ENGINE_CACHE_SEED_DIR': str(Path(tmp) / 'seed')}
+        return repo, repo / 'target/engine', env
+
+    def test_seed_links_rename_replaced_outputs_and_copies_files_cargo_rewrites(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, target, env = self.seeded_checkout(tmp, 'first')
+            build, now, hour = target / 'debug', cache.time.time_ns(), self.HOUR_NS
+            (target / 'debug').mkdir(parents=True)
+            (target / 'CACHEDIR.TAG').write_bytes(cache.CARGO_TAG_TEXT)
+            lib = ['deps/libserde-{h}.rlib', 'deps/libserde-{h}.rmeta', 'deps/libserde-{h}.d']
+            serde = self.unit(build, 'serde', 'a' * 16, 'lib-serde', lib, now - hour)
+            (serde / 'dep-lib-serde').write_text('dep-info')
+            os.utime(serde / 'dep-lib-serde', ns=(now - 3 * hour,) * 2)
+            self.unit(build, 'serde', 'b' * 16, 'run-build-script-build-script-build', ['build/serde-{h}/'], now - hour)
+            core = self.unit(build, 'mtg-core', 'c' * 16, 'lib-mtg_core', ['deps/libmtg_core-{h}.rlib'], now - hour)
+            report = cache.prune(repo, env, now_ns=now)
+            self.assertEqual(2, report['seed']['published_units'], report['seed'])
+            generation = Path(tmp) / 'seed' / report['seed']['key'] / 'debug'
+            self.assertEqual(sorted([f'serde-{"a" * 16}', f'serde-{"b" * 16}']), sorted(p.name for p in generation.iterdir()))
+            rlib = build / f'deps/libserde-{"a" * 16}.rlib'
+            seeded = generation / f'serde-{"a" * 16}/deps/libserde-{"a" * 16}.rlib'
+            self.assertTrue(os.path.samefile(rlib, seeded))
+            self.assertEqual(0, os.stat(rlib).st_mode & 0o222, 'linked outputs are read-only')
+            # Files Cargo or rustc rewrite in place are private copies.
+            self.assertFalse(os.path.samefile(build / f'deps/libserde-{"a" * 16}.d',
+                                              generation / f'serde-{"a" * 16}/deps/libserde-{"a" * 16}.d'))
+            self.assertFalse(os.path.samefile(serde / 'lib-serde', generation / f'serde-{"a" * 16}/fingerprint/lib-serde'))
+            self.assertTrue((generation / f'serde-{"b" * 16}/build/serde-{"b" * 16}/out/generated.rs').is_file())
+            self.assertTrue(core.exists())
+            # A fresh checkout with the same inputs is seeded before its first build.
+            other, fresh, other_env = self.seeded_checkout(tmp, 'second')
+            report = cache.check(other, other_env)
+            self.assertEqual([], report['errors'])
+            self.assertIn('seeded 2 units', report['seed'])
+            self.assertEqual(cache.CARGO_TAG_TEXT, (fresh / 'CACHEDIR.TAG').read_bytes())
+            copy = fresh / f'debug/deps/libserde-{"a" * 16}.rlib'
+            self.assertTrue(os.path.samefile(copy, seeded))
+            dep_info = fresh / f'debug/.fingerprint/serde-{"a" * 16}/dep-lib-serde'
+            self.assertEqual(now - 3 * hour, os.stat(dep_info).st_mtime_ns, 'Cargo compares dep-info mtimes')
+            self.assertGreaterEqual(os.stat(fresh / f'debug/.fingerprint/serde-{"a" * 16}/lib-serde').st_atime_ns, now)
+            self.assertTrue((fresh / f'debug/build/serde-{"b" * 16}/out/generated.rs').is_file())
+            self.assertFalse((fresh / f'debug/.fingerprint/mtg-core-{"c" * 16}').exists())
+            self.assertEqual('target already built', cache.check(other, other_env)['seed'])
+            # A rebuild replaces the output by rename: the shared seed file is untouched.
+            replacement = fresh / 'debug/deps/new.rlib'
+            replacement.write_bytes(b'rebuilt')
+            replacement.rename(copy)
+            self.assertEqual(b'x' * 4096, seeded.read_bytes())
+            # Other inputs select another generation; only the newest `keep` survive.
+            (repo / 'Cargo.lock').write_text('# changed\n')
+            report = cache.prune(repo, {**env, 'ENGINE_CACHE_SEED_KEEP': '1'}, now_ns=now)
+            self.assertEqual(2, report['seed']['published_units'])
+            self.assertEqual([generation.parent.name], report['seed']['retired_generations'])
+            self.assertFalse(generation.exists())
+            self.assertTrue(os.path.samefile(copy.with_name(f'libserde-{"a" * 16}.rmeta'),
+                                             build / f'deps/libserde-{"a" * 16}.rmeta'), 'worktree links outlive their generation')
+            self.assertEqual(1, len(cache.seed_report({**env})['generations']))
+            self.assertEqual('disabled', cache.prune(repo, {**env, 'ENGINE_CACHE_SEED': '0'}, now_ns=now)['seed'])
+            # A seed root without its tag is never written or deleted in.
+            (Path(tmp) / 'seed' / cache.SEED_TAG).unlink()
+            descriptor = os.open(target, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                with self.assertRaises(cache.Refused):
+                    cache.open_seed(Path(tmp) / 'seed', descriptor, create=False)
+            finally:
+                os.close(descriptor)
 
 
 if __name__ == '__main__':
