@@ -233,7 +233,7 @@ export const engineCheckPlans = {
   slow: {
     needsCargo: true,
     phases: [cachePreflight, ...liveGuards,
-      { label: "slow-sim-tests", command: "cargo", args: ["test", "--locked", "-p", "mtg-sim", "--features", "mtg-core/testkit", "--lib", "--bins", "--", "--ignored", testThreads] },
+      { label: "slow-sim-tests", command: "cargo", args: ["test", "--locked", "-p", "mtg-sim", "--features", "testkit,mtg-core/testkit", "--lib", "--bins", "--", "--ignored", testThreads] },
       { label: "full-recovery-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads], env: { MTG_RECOVERY: "full" } }],
     coverage: "Live guards and cache admission, the slow-tier full-game simulator witnesses (the Krenko capacity mirror, paired arms, staged pod replay, live seat facts, Foundations stream delivery, search schedule equivalence), then every workspace unit and integration test with MTG_RECOVERY=full (every trace mode at both quanta at every recovery checkpoint).",
     omitted: "Clippy, doc tests, parser checks and harness self-tests (run check:engine:gate); other crates' ignored qualification tests that need external inputs.",

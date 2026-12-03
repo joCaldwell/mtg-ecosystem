@@ -54,12 +54,12 @@ failure. Confirm the selector executed; skipped and unrun checks are omissions.
 
 Recovery has two tiers (Josh, 2026-12-02). Per PR, `assert_recoverable` replays
 to the boundary in Off and Detailed, recovers the journal once in Detailed at
-quantum 1 and restores and forks it; a scenario proves recovery at its end and at
-most one pending decision (`assert_recoverable_pending`). On demand,
-`MTG_RECOVERY=full` runs every trace mode at both quanta at every checkpoint;
-`check:engine:slow` runs it with the slow-tier simulator games. There is no
-nightly run: run the slow tier when changing core recovery, snapshot or trace
-code or `sim/src/play`.
+quantum 1 and restores and forks it; `assert_recoverable_pending` proves only the
+first pending decision, once per test. On demand, `MTG_RECOVERY=full` runs every
+trace mode at both quanta at every checkpoint; `check:engine:slow` runs it with
+the slow-tier simulator games. There is no nightly run: run the slow tier when
+changing core recovery, snapshot or trace code, or `mtg-sim`'s `play`, `pods`,
+`analytics`, `paired`, `search_jobs` or `pod_cli` code.
 
 Choose a witness for the changed boundary: exact frozen source for rules and
 compiler changes (synthetic AST/KIR witnesses for groundwork until real cards

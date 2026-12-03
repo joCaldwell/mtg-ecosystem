@@ -25,7 +25,7 @@ test("one feature shape, a production-only dead-code check and no release build 
     ["test", ...shape, "--doc", "--", testThreads],
   ]);
   assert.deepEqual(cargo("slow"), [
-    ["test", "--locked", "-p", "mtg-sim", "--features", "mtg-core/testkit", "--lib", "--bins", "--", "--ignored", testThreads],
+    ["test", "--locked", "-p", "mtg-sim", "--features", "testkit,mtg-core/testkit", "--lib", "--bins", "--", "--ignored", testThreads],
     ["test", ...shape, "--tests", "--", testThreads],
   ]);
   // Only the slow tier's full-recovery run selects the full matrix.

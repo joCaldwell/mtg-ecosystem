@@ -16,6 +16,8 @@ use std::collections::BTreeMap;
 use std::{fs, time::Instant};
 
 pub mod bulk_input;
+#[cfg(feature = "testkit")]
+pub mod testkit;
 use crate::analytics::{self, AnalyticsDeck, AnalyticsProfile, PodOutcome};
 use mtg_core::{DYNAMIC_PROFILE, DynamicPodTemplate, MatchProfile};
 use std::{
@@ -288,7 +290,7 @@ fn timed<T>(sum: &mut u128, f: impl FnOnce() -> T) -> T {
     result
 }
 
-#[derive(Serialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, PartialEq, Eq)]
 struct ResultRow {
     case: Case,
     starting_seat: u8,
