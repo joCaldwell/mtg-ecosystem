@@ -1,0 +1,837 @@
+use super::*;
+
+impl RulesTxn {
+    // CR 608.2b / 611.2c: creation rechecks current control; the captured
+    // effect subsequently follows only the exact incarnation, never control.
+    #[inline]
+    pub(in crate::engine) fn validate_combat_player_members<'a>(
+        members: impl Iterator<Item = (ObjectId, &'a DamageRecipient)>,
+    ) -> Result<(), String> {
+        validate_combat_player_members(members)
+    }
+
+    #[inline]
+    pub(crate) fn prepare_combat_damage(
+        &mut self,
+        damage: Vec<DamageOccurrence>,
+    ) -> Result<(), String> {
+        prepare_combat_damage(self, damage)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn recipient_chooser(
+        &self,
+        recipient: &DamageRecipient,
+    ) -> Result<Option<PlayerId>, String> {
+        recipient_chooser(self, recipient)
+    }
+
+    /// CR 608.2h/609.7c/702.2e/702.15b-c: damage-time properties use the
+    /// exact source's current public-zone appearance or its LKI when it has
+    /// left or phased out (702.26b). Assignment facts preserve quantities and legality.
+    #[inline]
+    pub(in crate::engine) fn damage_source_appearance(
+        &self,
+        damage: &PreparedDamage,
+    ) -> Result<ObjectBefore, String> {
+        damage_source_appearance(self, damage)
+    }
+
+    // CR 800.4m: if the controller left, the effect ends at the boundary
+    // where their seat would have taken a turn.
+    // Seat distance assumes turns pass only in seat order (`next_turn_state`
+    // via `next_live`). Extra turns (CR 500.7) would end every player's
+    // effect here; supporting them must first track, per controller, whether
+    // their next turn has begun.
+    #[inline]
+    pub(in crate::engine) fn expire_characteristics_at_turn_start(
+        &mut self,
+        previous: PlayerId,
+        next: PlayerId,
+    ) {
+        expire_characteristics_at_turn_start(self, previous, next)
+    }
+
+    /// CR 611.2b: end each started "as long as" effect whose bound is false
+    /// and start each pending one whose bound holds. Every bound is read from
+    /// the same state, after an event batch and outside layer application,
+    /// before any effect is removed or started, so one ending cannot reorder
+    /// another. An ended effect is removed and never starts again. Whether
+    /// anything ended or started.
+    #[inline]
+    pub(in crate::engine) fn end_durations(&mut self) -> Result<bool, String> {
+        end_durations(self)
+    }
+
+    // CR 702.16e,h/616.1: the existing each-color grant is represented
+    // by one candidate for matching prepared damage. Printed named-color
+    // protection uses separate identities and consumed damage-time facts.
+    /// CR 702.16e, 616.1: a resolved grant of protection from each color
+    /// to the damaged permanent, from a colored source.
+    #[inline]
+    pub(super) fn grant_prevents_damage(
+        kind: &ResolvedEffectKind,
+        damage: &PreparedDamage,
+    ) -> bool {
+        grant_prevents_damage(kind, damage)
+    }
+
+    // CR 702.16e,g and 616.1: separate printed qualities have separate
+    // candidate identities even when a multicolored source matches both.
+    #[inline]
+    pub(super) fn intrinsic_protection_keys(
+        &self,
+        recipient: &DamageRecipient,
+    ) -> Result<Vec<EffectKey>, String> {
+        intrinsic_protection_keys(self, recipient)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn damage_application(
+        &self,
+        tx: &DamageGroup,
+        pair: &DamageEffectCandidate,
+    ) -> Result<DamageApplication, String> {
+        damage_application(self, tx, pair)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn damage_offer(
+        &self,
+        tx: &DamageGroup,
+    ) -> Result<Option<(PlayerId, TargetEntity, Vec<DamageEffectCandidate>)>, String> {
+        damage_offer(self, tx)
+    }
+
+    /// One effect applies without a choice, except that a CR 615.7 shield
+    /// offered for several simultaneous events lets the recipient choose
+    /// which damage it prevents.
+    #[inline]
+    pub(in crate::engine) fn automatic_damage_pair(&self, pairs: &[DamageEffectCandidate]) -> bool {
+        automatic_damage_pair(self, pairs)
+    }
+
+    #[inline]
+    pub(super) fn reserve_effect_slot(&mut self) -> Result<(), String> {
+        reserve_effect_slot(self)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn apply_effect_event(
+        &mut self,
+        event: &ProposedEvent,
+        common: Option<&Self>,
+    ) -> Result<EventFacts, String> {
+        apply_effect_event(self, event, common)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn write_damage(
+        &mut self,
+        tx: &DamageGroup,
+    ) -> Result<EventFacts, String> {
+        write_damage(self, tx)
+    }
+}
+
+fn validate_combat_player_members<'a>(
+    members: impl Iterator<Item = (ObjectId, &'a DamageRecipient)>,
+) -> Result<(), String> {
+    let mut pairs = BTreeSet::new();
+    for (source, recipient) in members {
+        if let DamageRecipient::Player { player } = recipient
+            && !pairs.insert((source, *player))
+        {
+            return Err("duplicate combat source/player occurrence".into());
+        }
+    }
+    Ok(())
+}
+
+fn prepare_combat_damage(txn: &mut RulesTxn, damage: Vec<DamageOccurrence>) -> Result<(), String> {
+    // Keep the existing typed capacity fault ahead of semantic validation,
+    // including oversized vectors that also contain duplicate player edges.
+    if damage.len() > txn.damage_limit() {
+        return Err(txn.capacity_error(RuleFault::DamageCapacityExceeded {
+            capacity: txn.damage_limit(),
+            requested: damage.len(),
+        }));
+    }
+    // CR 510.1b-c/510.2/603.2c: one player edge per source incarnation
+    // in this combat damage step. Arbitrary vector splitting must not mint
+    // extra occurrences. First/double strike use separate transactions.
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    RulesTxn::validate_combat_player_members(damage.iter().map(|d| (d.source, &d.recipient)))?;
+    let sources = damage.iter().map(|d| d.source).collect::<BTreeSet<_>>();
+    let mut toughness_sources = BTreeSet::new();
+    for source in sources {
+        if txn.assigns_with_toughness(source)? {
+            toughness_sources.insert(source);
+        }
+    }
+    let entries = damage
+        .into_iter()
+        .enumerate()
+        .map(|(i, d)| {
+            Ok(PreparedDamage {
+                source_appearance: None,
+                source_handles: txn.capture_trigger_source_handles(d.source)?,
+                id: DamageId(i as u32),
+                source: txn.object_before(d.source)?,
+                controller: d.controller,
+                recipient: d.recipient,
+                original_amount: d.amount.clone(),
+                amount: d.amount,
+                applied: vec![],
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    txn.rules_mut().damage_choices.clear();
+    txn.rules_mut().defender_damage_choices.clear();
+    txn.propose_damage(
+        DamageKind::Combat,
+        entries,
+        BatchCause::Combat,
+        BatchCompletion::Combat { toughness_sources },
+    )
+}
+
+fn recipient_chooser(
+    txn: &RulesTxn,
+    recipient: &DamageRecipient,
+) -> Result<Option<PlayerId>, String> {
+    Ok(match recipient {
+        DamageRecipient::Player { player } => txn.is_live(*player).then_some(*player),
+        DamageRecipient::Permanent { object } => txn
+            .is_permanent_damage_recipient(*object)?
+            .then(|| txn.current(*object).ok().map(|o| o.controller))
+            .flatten(),
+    })
+}
+
+fn damage_source_appearance(
+    txn: &RulesTxn,
+    damage: &PreparedDamage,
+) -> Result<ObjectBefore, String> {
+    let appearance = if let Ok(current) = txn.current_source_facts(damage.source.object)
+        && current.zone == damage.source.zone
+    {
+        current
+    } else {
+        damage
+            .source_appearance
+            .as_deref()
+            .unwrap_or(&damage.source)
+            .clone()
+    };
+    if appearance.controller.0 >= 4 {
+        return Err("invalid damage-time source controller".into());
+    }
+    Ok(appearance)
+}
+
+fn expire_characteristics_at_turn_start(txn: &mut RulesTxn, previous: PlayerId, next: PlayerId) {
+    let seats = txn.state.rules.players.len() as u8;
+    let distance = |p: PlayerId| (p.0 + seats - previous.0 + seats - 1) % seats;
+    let boundary = distance(next);
+    txn.rules_mut().effects.retain(|effect| {
+        effect.duration.until != Until::ControllerNextTurn
+            || distance(effect.origin.controller) > boundary
+    });
+}
+
+fn end_durations(txn: &mut RulesTxn) -> Result<bool, String> {
+    let holds = |effect: &ResolvedEffect| -> Result<Option<bool>, String> {
+        let Until::AsLongAs { cond } = &effect.duration.until else {
+            return Ok(None);
+        };
+        let ctx = CondCtx::Effect {
+            source: effect.origin.source,
+            controller: effect.origin.controller,
+        };
+        txn.evaluate_condition(&ctx, cond).map(Some)
+    };
+    let mut ended = BTreeSet::new();
+    for effect in txn.state.rules.effects.iter() {
+        if holds(effect)? == Some(false) {
+            ended.insert(effect.id);
+        }
+    }
+    let mut started = BTreeSet::new();
+    for effect in &txn.state.rules.pending_effects {
+        match holds(effect)? {
+            Some(true) => {
+                started.insert(effect.id);
+            }
+            Some(false) => {}
+            None => return Err("pending effect without a bound".into()),
+        }
+    }
+    if ended.is_empty() && started.is_empty() {
+        return Ok(false);
+    }
+    let rules = txn.rules_mut();
+    rules.effects.retain(|effect| !ended.contains(&effect.id));
+    let (starting, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut rules.pending_effects)
+        .into_iter()
+        .partition(|effect| started.contains(&effect.id));
+    rules.pending_effects = waiting;
+    for effect in starting {
+        // Effects stay in creation order (CR 613.7).
+        let at = rules.effects.partition_point(|e| e.id < effect.id);
+        rules.effects.insert(at, effect);
+    }
+    Ok(true)
+}
+
+fn grant_prevents_damage(kind: &ResolvedEffectKind, damage: &PreparedDamage) -> bool {
+    let ResolvedEffectKind::Continuous {
+        targets, changes, ..
+    } = kind
+    else {
+        return false;
+    };
+    matches!(damage.recipient, DamageRecipient::Permanent { object } if targets.contains(&object))
+        && changes.iter().any(|change| {
+            matches!(change, ResolvedChange::AddKeywords { keywords }
+                    if keywords.contains(&KeywordAbility::ProtectionFromEachColor))
+        })
+        && RulesTxn::has_color(&damage.source.characteristics)
+}
+
+fn intrinsic_protection_keys(
+    txn: &RulesTxn,
+    recipient: &DamageRecipient,
+) -> Result<Vec<EffectKey>, String> {
+    let DamageRecipient::Permanent { object } = *recipient else {
+        return Ok(vec![]);
+    };
+    if !txn
+        .current(object)
+        .is_ok_and(|o| o.present_on_battlefield())
+    {
+        return Ok(vec![]);
+    }
+    let mut keys: Vec<_> = txn
+        .effective_protection_colors(object)?
+        .map(|color| EffectKey::IntrinsicProtectionFromColor {
+            source: object,
+            color,
+        })
+        .collect();
+    if txn.printed_protection_from_everything(object)? {
+        keys.push(EffectKey::IntrinsicProtectionFromEverything { source: object });
+    }
+    Ok(keys)
+}
+
+fn damage_application(
+    txn: &RulesTxn,
+    tx: &DamageGroup,
+    pair: &DamageEffectCandidate,
+) -> Result<DamageApplication, String> {
+    let d = tx
+        .entries
+        .iter()
+        .find(|d| d.id == pair.damage)
+        .ok_or("unknown original damage occurrence")?;
+    if d.amount <= Quantity::zero()
+        || d.applied.contains(&pair.effect)
+        || txn.recipient_chooser(&d.recipient)?.is_none()
+    {
+        return Err("damage effect no longer applicable".into());
+    }
+    let mut qualification = None;
+    let (after, prevented) = match &pair.effect {
+        EffectKey::IntrinsicProtectionFromEverything { source } => {
+            if d.recipient != (DamageRecipient::Permanent { object: *source })
+                || !txn
+                    .current(*source)
+                    .is_ok_and(|o| o.present_on_battlefield())
+                || !txn.printed_protection_from_everything(*source)?
+            {
+                return Err("wrong intrinsic protection source".into());
+            }
+            (Quantity::zero(), d.amount.clone())
+        }
+        EffectKey::IntrinsicProtectionFromColor { source, color } => {
+            if d.recipient != (DamageRecipient::Permanent { object: *source })
+                || !txn
+                    .current(*source)
+                    .is_ok_and(|o| o.present_on_battlefield())
+                || !txn
+                    .effective_protection_colors(*source)?
+                    .any(|printed| printed == *color)
+            {
+                return Err("wrong fixed-color protection source".into());
+            }
+            let damage_source = txn.damage_source_appearance(d)?;
+            if !damage_source.characteristics.colors.contains(color) {
+                return Err("damage source outside fixed-color protection".into());
+            }
+            qualification = Some(Box::new(DamageReplacementQualification {
+                effect_source: txn.object_before(*source)?,
+                damage_source,
+            }));
+            (Quantity::zero(), d.amount.clone())
+        }
+        EffectKey::Resolved { id } => {
+            let effect = txn
+                .state
+                .rules
+                .effects
+                .iter()
+                .find(|e| e.id == *id)
+                .ok_or("missing resolved effect")?;
+            match &effect.kind {
+                kind if RulesTxn::grant_prevents_damage(kind, d) => {
+                    (Quantity::zero(), d.amount.clone())
+                }
+                ResolvedEffectKind::PreventDamage { .. } => {
+                    txn.resolved_prevention_application(tx, d, effect)?
+                }
+
+                _ => return Err("resolved effect not applicable".into()),
+            }
+        }
+        EffectKey::StaticAbility { source, ability } => {
+            qualification = Some(Box::new(DamageReplacementQualification {
+                effect_source: txn.object_before(*source)?,
+                damage_source: txn.damage_source_appearance(d)?,
+            }));
+            txn.static_damage_application(tx.kind, d, *source, *ability)?
+        }
+    };
+    // CR 615.12: no prevention effect, protection included, prevents
+    // damage that can't be prevented; replacements still apply.
+    if prevented > Quantity::zero() && txn.damage_unpreventable(tx.kind, d)? {
+        return Err("damage can't be prevented".into());
+    }
+    Ok(DamageApplication {
+        qualification,
+        damage: d.id,
+        effect: pair.effect.clone(),
+        before: d.amount.clone(),
+        after,
+        prevented,
+    })
+}
+
+fn damage_offer(
+    txn: &RulesTxn,
+    tx: &DamageGroup,
+) -> Result<Option<(PlayerId, TargetEntity, Vec<DamageEffectCandidate>)>, String> {
+    let mut order = txn.state.rules.original_seating.clone();
+    let anchor = order
+        .iter()
+        .position(|p| *p == txn.state.rules.turn_owner)
+        .ok_or("missing APNAP anchor")?;
+    order.rotate_left(anchor);
+    let mut recipients: Vec<_> = vec![];
+    for d in &tx.entries {
+        if let Some(p) = txn.recipient_chooser(&d.recipient)? {
+            recipients.push((p, d.recipient));
+        }
+    }
+    recipients.sort_by_key(|(p, r)| {
+        (
+            order.iter().position(|q| q == p).unwrap_or(4),
+            match r {
+                DamageRecipient::Player { player } => (0, u32::from(player.0), 0),
+                DamageRecipient::Permanent { object } => (1, object.card.0, object.incarnation),
+            },
+        )
+    });
+    recipients.dedup();
+    let mut keys = txn.live_effect_keys();
+    keys.extend(txn.static_damage_keys()?);
+    for (player, recipient) in recipients {
+        let intrinsic = txn.intrinsic_protection_keys(&recipient)?;
+        let pairs = tx
+            .entries
+            .iter()
+            .filter(|d| d.recipient == recipient)
+            .flat_map(|d| {
+                keys.iter()
+                    .chain(intrinsic.iter())
+                    .map(move |k| DamageEffectCandidate {
+                        effect: k.clone(),
+                        damage: d.id,
+                    })
+            })
+            .filter(|p| txn.damage_application(tx, p).is_ok())
+            .collect::<Vec<_>>();
+        if !pairs.is_empty() {
+            return Ok(Some((player, recipient.entity(), pairs)));
+        }
+    }
+    Ok(None)
+}
+
+fn automatic_damage_pair(txn: &RulesTxn, pairs: &[DamageEffectCandidate]) -> bool {
+    let Some(first) = pairs.first() else {
+        return false;
+    };
+    let shield = match first.effect {
+        EffectKey::Resolved { id } => txn.state.rules.effects.iter().any(|e| {
+            e.id == id
+                && matches!(
+                    e.kind,
+                    ResolvedEffectKind::PreventDamage {
+                        remaining: Some(_),
+                        ..
+                    }
+                )
+        }),
+        _ => false,
+    };
+    pairs.iter().all(|pair| pair.effect == first.effect) && (pairs.len() == 1 || !shield)
+}
+
+fn reserve_effect_slot(txn: &mut RulesTxn) -> Result<(), String> {
+    let requested = txn.state.rules.effects.len() + 1;
+    let capacity = txn.effect_limit();
+    if requested > capacity {
+        return Err(txn.capacity_error(RuleFault::EffectCapacityExceeded {
+            capacity,
+            requested,
+        }));
+    }
+    Ok(())
+}
+
+fn apply_effect_event(
+    txn: &mut RulesTxn,
+    event: &ProposedEvent,
+    common: Option<&RulesTxn>,
+) -> Result<EventFacts, String> {
+    match event {
+        ProposedEvent::CreateEffect { effect } => {
+            txn.reserve_effect_slot()?;
+            let timestamp = common.unwrap_or(txn).state.rules.timestamps.next();
+            if effect.id != EffectId(txn.state.rules.next_effect_id)
+                || effect.timestamp != timestamp
+                || effect.duration.turn != txn.state.rules.turn.number
+                || effect.origin.controller.0 >= 4
+                || effect.origin.source_handles.len() != 4
+            {
+                return Err("invalid effect creation identity".into());
+            }
+            // A play permission may follow an earlier step of its own
+            // kernel instruction, and a control change may be one
+            // member of a `ForEach`; each is created from the node at
+            // the task's address.
+            let (frame, nested, member) = match (&txn.state.rules.frame, &effect.kind) {
+                (Frame::Resolve { frame }, _) => (frame, None, None),
+                (Frame::Kernel { task }, ResolvedEffectKind::PlayPermission { .. }) => {
+                    (txn.kernel_root()?, Some(txn.node_at(task)?), None)
+                }
+                (Frame::Kernel { task }, ResolvedEffectKind::Continuous { .. }) => (
+                    txn.kernel_root()?,
+                    Some(txn.node_at(task)?),
+                    Some(task.as_ref()),
+                ),
+                _ => return Err("effect outside resolving instruction".into()),
+            };
+            let entry = txn.entry(frame.stack_id)?;
+            if entry.kind.activated_index() != effect.origin.activated_ability
+                || entry.source_id()? != effect.origin.source
+                || entry.program_face() != effect.origin.source_face
+                || frame.stack_id != effect.origin.stack_id
+                || entry.controller != effect.origin.controller
+                || frame.cursor != effect.origin.cursor
+            {
+                return Err("unbound continuous effect".into());
+            }
+            let instruction = txn
+                .program_for(entry)?
+                .instructions
+                .get(frame.cursor as usize)
+                .ok_or("effect instruction absent")?;
+            let nested = nested.map(|(node, source_block)| Instruction::Kernel {
+                node: node.clone(),
+                source_block,
+            });
+            let instruction = nested.as_ref().unwrap_or(instruction);
+            if effect.duration.until != instruction_until(instruction) {
+                return Err("invalid continuous effect facts".into());
+            }
+            let valid = match (instruction, &effect.kind) {
+                (
+                    Instruction::Kernel {
+                        node: Node::Do(verb),
+                        source_block,
+                    },
+                    kind @ ResolvedEffectKind::Continuous { .. },
+                ) if let Some(task) = member => {
+                    *source_block == effect.origin.source_block
+                        && txn.nested_continuous_kind(task, verb)?.as_ref() == Some(kind)
+                }
+                (
+                    kernel!(InstallReplacement { rule, until: Until::EndOfTurn } @ source_block),
+                    kind @ (ResolvedEffectKind::RegenerationShield { .. }
+                    | ResolvedEffectKind::PreventDamage { .. }),
+                ) => {
+                    *source_block == effect.origin.source_block
+                        && txn.instruction_replacement(frame, rule)?.as_ref() == Some(kind)
+                }
+                (
+                    Instruction::Kernel {
+                        node: Node::Do(verb),
+                        source_block,
+                    },
+                    kind @ ResolvedEffectKind::Continuous { .. },
+                ) => {
+                    *source_block == effect.origin.source_block
+                        && txn.continuous_kind(frame, verb)?.as_ref() == Some(kind)
+                }
+                (
+                    kernel!(GrantPlay { what, action, until } @ source_block),
+                    ResolvedEffectKind::PlayPermission {
+                        zone,
+                        objects,
+                        filter,
+                        action: granted,
+                    },
+                ) => {
+                    txn.is_live(effect.origin.controller)
+                        && *source_block == effect.origin.source_block
+                        && action == granted
+                        && *until == effect.duration.until
+                        && txn.valid_play_scope(
+                            what,
+                            effect.origin.controller,
+                            *zone,
+                            objects,
+                            filter.as_ref(),
+                            true,
+                        )
+                }
+                (
+                    kernel!(AdditionalLandPlays { amount, .. } @ source_block),
+                    ResolvedEffectKind::AdditionalLandPlays { count },
+                ) => {
+                    txn.is_live(effect.origin.controller)
+                        && *source_block == effect.origin.source_block
+                        && amount.as_fixed() == Some(count)
+                        && *count > Quantity::zero()
+                }
+                (
+                    kernel!(RestrictCombat { affects, restriction, .. } @ source_block),
+                    kind @ ResolvedEffectKind::CombatProhibition { .. },
+                ) => {
+                    *source_block == effect.origin.source_block
+                        && txn
+                            .combat_prohibition_kind(frame, affects, *restriction)?
+                            .as_ref()
+                            == Some(kind)
+                }
+                _ => false,
+            };
+            let valid_handles = match &txn.entry(frame.stack_id)?.kind {
+                StackKind::Activated { source_handles, .. }
+                | StackKind::Triggered { source_handles, .. } => {
+                    *source_handles == effect.origin.source_handles
+                }
+                StackKind::Spell => {
+                    txn.entry(frame.stack_id)?.effect_source_handles == effect.origin.source_handles
+                }
+            };
+            let valid_target_handles = match &effect.kind {
+                ResolvedEffectKind::Continuous { targets, .. }
+                | ResolvedEffectKind::PlayPermission {
+                    objects: targets, ..
+                } => {
+                    targets.len() <= txn.event_group_limit()
+                        && effect.target_handles.len() == targets.len() * 4
+                        && targets.iter().enumerate().all(|(i, o)| {
+                            (0..4).all(|v| {
+                                txn.object_handle_id(PlayerId(v), *o)
+                                    == Ok(&effect.target_handles[i * 4 + v as usize])
+                            })
+                        })
+                }
+                ResolvedEffectKind::RegenerationShield { target }
+                | ResolvedEffectKind::CombatProhibition {
+                    affects: CombatProhibitionScope::Target { target },
+                    ..
+                } => {
+                    effect.target_handles.len() == 4
+                        && (0..4).all(|v| {
+                            txn.object_handle_id(PlayerId(v), *target)
+                                == Ok(&effect.target_handles[v as usize])
+                        })
+                }
+                kind @ ResolvedEffectKind::PreventDamage { .. } => {
+                    match RulesTxn::prevention_object(kind) {
+                        Some(target) => {
+                            effect.target_handles.len() == 4
+                                && (0..4).all(|v| {
+                                    txn.object_handle_id(PlayerId(v), target)
+                                        == Ok(&effect.target_handles[v as usize])
+                                })
+                        }
+                        None => effect.target_handles.is_empty(),
+                    }
+                }
+
+                _ => effect.target_handles.is_empty(),
+            };
+            if !valid || !valid_handles || !valid_target_handles {
+                return Err("invalid continuous effect facts".into());
+            }
+            txn.rules_mut().next_effect_id = txn
+                .state
+                .rules
+                .next_effect_id
+                .checked_add(1)
+                .ok_or("effect identity limit")?;
+            txn.allocate_timestamp(common)?;
+            // CR 611.2b: an "as long as" effect waits until the end of
+            // this batch reads its bound (`end_durations`).
+            if let Until::AsLongAs { .. } = effect.duration.until {
+                txn.rules_mut().pending_effects.push(*effect.clone());
+            } else {
+                txn.rules_mut().effects.push(*effect.clone());
+            }
+            Ok(EventFacts {
+                effect: Some(effect.clone()),
+                ..Default::default()
+            })
+        }
+        ProposedEvent::CleanupEffects => {
+            let (active, turn) = (txn.active_player(), txn.state.rules.turn.number);
+            let expired = txn
+                .state
+                .rules
+                .effects
+                .iter()
+                .filter(|e| !e.survives_cleanup(active, turn))
+                .map(|e| e.id)
+                .collect();
+            txn.rules_mut()
+                .effects
+                .retain(|e| e.survives_cleanup(active, turn));
+            let previous = txn
+                .rules_mut()
+                .objects
+                .values_mut()
+                .filter_map(|o| o.clear_damage(true).map(|amount| (o.id, amount)))
+                .collect();
+            Ok(EventFacts {
+                expired_effects: expired,
+                cleared_damage: previous,
+                ..Default::default()
+            })
+        }
+        _ => Err("not an effects event".into()),
+    }
+}
+
+fn write_damage(txn: &mut RulesTxn, tx: &DamageGroup) -> Result<EventFacts, String> {
+    let mut actual = vec![];
+    let mut source_appearances = BTreeMap::new();
+    let mut cancelled = vec![];
+    let mut totals: BTreeMap<(u8, u32), Quantity> = BTreeMap::new();
+    let mut commanders: BTreeMap<(CardId, PlayerId), Quantity> = BTreeMap::new();
+    for d in &tx.entries {
+        if d.amount.is_negative() || d.original_amount <= Quantity::zero() {
+            return Err("invalid final damage quantity".into());
+        }
+        if txn.recipient_chooser(&d.recipient)?.is_none() {
+            cancelled.push(d.id);
+            continue;
+        }
+        if d.amount == Quantity::zero() {
+            continue;
+        }
+        let key = match d.recipient {
+            DamageRecipient::Player { player } => {
+                if tx.kind == DamageKind::Combat
+                    && txn
+                        .state
+                        .rules
+                        .commanders
+                        .history(d.source.object.card)
+                        .is_some()
+                {
+                    commanders
+                        .entry((d.source.object.card, player))
+                        .or_default()
+                        .add(&d.amount)
+                }
+                (0, u32::from(player.0))
+            }
+            DamageRecipient::Permanent { object } => (1, object.card.0),
+        };
+        totals.entry(key).or_default().add(&d.amount);
+        source_appearances.insert(d.id, txn.damage_source_appearance(d)?);
+        actual.push(ActualDamage {
+            id: d.id,
+            source: d.source.clone(),
+            controller: d.controller,
+            recipient: d.recipient,
+            amount: d.amount.clone(),
+        });
+    }
+    // The entire group was validated above, before any recipient/history write.
+    let gain_prior = txn.fork();
+    let mut results = vec![];
+    for ((kind, id), amount) in totals {
+        if kind == 0 {
+            let player = PlayerId(id as u8);
+            let (previous, current) = txn.rules_mut().players[player.0 as usize].lose_life(&amount);
+            results.push(DamageResult {
+                recipient: DamageRecipient::Player { player },
+                previous,
+                current,
+            });
+        } else {
+            let object = txn
+                .state
+                .rules
+                .objects
+                .get(&CardId(id))
+                .ok_or("missing final damage object")?
+                .id;
+            if let Some(result) = txn.apply_permanent_damage(object, &amount)? {
+                results.push(result);
+            }
+        }
+    }
+    // Freeze the balances for the native trace. Publication writes the
+    // commander ledger from the same positive combat damage members.
+    let mut commander_damage = vec![];
+    for ((commander, recipient), amount) in commanders {
+        let previous = txn
+            .state
+            .rules
+            .commanders
+            .history(commander)
+            .and_then(|h| h.combat_damage.get(&recipient))
+            .cloned()
+            .unwrap_or_default();
+        let mut current = previous.clone();
+        current.add(&amount);
+        commander_damage.push(CommanderDamageResult {
+            commander,
+            recipient,
+            amount,
+            previous,
+            current,
+        });
+    }
+    let life_gains = txn.damage_keywords(&actual, &source_appearances, &gain_prior)?;
+    txn.consume_prevention_shields(tx)?;
+    Ok(EventFacts {
+        damage: Some(DamageSettlement {
+            transaction: tx.id,
+            hits: actual,
+            results,
+            commander_damage,
+            cancelled,
+            life_gains,
+        }),
+        ..Default::default()
+    })
+}

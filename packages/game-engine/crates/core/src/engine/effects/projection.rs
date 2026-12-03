@@ -1,0 +1,540 @@
+use super::*;
+
+impl RulesTxn {
+    /// Returns the live keys it published handles for. They depend on rules
+    /// state alone, so one publication reuses them for every viewer.
+    #[inline]
+    pub(crate) fn refresh_effect_handles(&mut self) -> Result<Vec<EffectKey>, String> {
+        refresh_effect_handles(self)
+    }
+
+    #[inline]
+    pub(crate) fn effect_handle(
+        &self,
+        viewer: PlayerId,
+        key: &EffectKey,
+    ) -> Result<EffectHandle, String> {
+        effect_handle(self, viewer, key)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn effect_handle_id(
+        &self,
+        viewer: PlayerId,
+        key: &EffectKey,
+    ) -> Result<&publish::HandleId<b'e'>, String> {
+        effect_handle_id(self, viewer, key)
+    }
+
+    #[inline]
+    pub(super) fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
+        &self,
+        viewer: PlayerId,
+        key: &EffectKey,
+    ) -> Result<VisibleEffectSource<O>, String> {
+        effect_origin_view::<O>(self, viewer, key)
+    }
+
+    #[inline]
+    pub(crate) fn visible_effect(
+        &self,
+        viewer: PlayerId,
+        key: &EffectKey,
+    ) -> Result<VisibleEffect, String> {
+        visible_effect(self, viewer, key)
+    }
+
+    #[inline]
+    pub(super) fn project_effect<
+        H: for<'a> From<&'a publish::HandleId<b'e'>>,
+        O: for<'a> From<&'a publish::StoredObjectHandle>,
+    >(
+        &self,
+        viewer: PlayerId,
+        key: &EffectKey,
+    ) -> Result<VisibleEffect<H, O>, String> {
+        project_effect::<H, O>(self, viewer, key)
+    }
+
+    #[cfg(feature = "testkit")]
+    #[inline]
+    pub(crate) fn visible_effects(&self, viewer: PlayerId) -> Result<Vec<VisibleEffect>, String> {
+        visible_effects(self, viewer)
+    }
+
+    /// `keys` are `published_effect_keys()` of this unchanged rules state.
+    #[inline]
+    pub(in crate::engine) fn visible_effects_from<
+        H: for<'a> From<&'a publish::HandleId<b'e'>>,
+        O: for<'a> From<&'a publish::StoredObjectHandle>,
+    >(
+        &self,
+        viewer: PlayerId,
+        keys: &[EffectKey],
+    ) -> Result<Vec<VisibleEffect<H, O>>, String> {
+        visible_effects_from::<H, O>(self, viewer, keys)
+    }
+
+    #[inline]
+    pub(crate) fn visible_damage_effect_candidate(
+        &self,
+        viewer: PlayerId,
+        pair: &DamageEffectCandidate,
+    ) -> Result<VisibleDamageEffectCandidate, String> {
+        visible_damage_effect_candidate(self, viewer, pair)
+    }
+
+    #[inline]
+    pub(crate) fn resolve_damage_effect_pair(
+        &self,
+        viewer: PlayerId,
+        effect: &EffectHandle,
+        damage: &DamageHandle,
+    ) -> Result<(EffectKey, DamageId), String> {
+        resolve_damage_effect_pair(self, viewer, effect, damage)
+    }
+}
+
+fn refresh_effect_handles(txn: &mut RulesTxn) -> Result<Vec<EffectKey>, String> {
+    let keys = txn.published_effect_keys();
+    // A printed keyword is already on the public creature. Only a pending
+    // damage occurrence needs a command handle for the affected controller.
+    let mut intrinsic: [Vec<EffectKey>; 4] = Default::default();
+    if let Ok(tx) = txn.pending_damage() {
+        let statics = txn.static_damage_keys()?;
+        for d in &tx.entries {
+            let Some(controller) = txn.recipient_chooser(&d.recipient)? else {
+                continue;
+            };
+            if d.amount <= Quantity::zero() {
+                continue;
+            }
+            let handles = intrinsic
+                .get_mut(controller.0 as usize)
+                .ok_or("invalid protection controller")?;
+            for key in txn
+                .intrinsic_protection_keys(&d.recipient)?
+                .into_iter()
+                .chain(statics.iter().cloned())
+            {
+                let candidate = DamageEffectCandidate {
+                    effect: key.clone(),
+                    damage: d.id,
+                };
+                if !handles.contains(&key) && txn.damage_application(tx, &candidate).is_ok() {
+                    handles.push(key);
+                }
+            }
+        }
+    }
+    let damages = txn
+        .pending_damage()
+        .ok()
+        .map(|tx| tx.entries.iter().map(|d| (tx.id, d.id)).collect::<Vec<_>>())
+        .unwrap_or_default();
+    for (v, intrinsic) in intrinsic.iter().enumerate() {
+        let k = &mut txn.state.knowledge.visibility[v];
+        k.effect_handles
+            .retain(|(key, _)| keys.contains(key) || intrinsic.contains(key));
+        k.damage_handles.retain(|(key, _)| damages.contains(key));
+        for key in keys.iter().chain(intrinsic) {
+            if !k.effect_handles.iter().any(|(id, _)| id == key) {
+                let handle =
+                    publish::HandleId::new(v as u8, k.next_effect_handle, k.namespace.as_deref());
+                k.next_effect_handle = k
+                    .next_effect_handle
+                    .checked_add(1)
+                    .ok_or("effect handle limit")?;
+                k.effect_handles.push((key.clone(), handle));
+            }
+        }
+        for key in &damages {
+            if !k.damage_handles.iter().any(|(id, _)| id == key) {
+                let handle = DamageHandle(k.scoped(format!("v{v}-d{}", k.next_damage_handle)));
+                k.next_damage_handle = k
+                    .next_damage_handle
+                    .checked_add(1)
+                    .ok_or("damage handle limit")?;
+                k.damage_handles.push((*key, handle));
+            }
+        }
+    }
+    Ok(keys)
+}
+
+fn effect_handle(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    key: &EffectKey,
+) -> Result<EffectHandle, String> {
+    txn.effect_handle_id(viewer, key).map(EffectHandle::from)
+}
+
+fn effect_handle_id<'txn>(
+    txn: &'txn RulesTxn,
+    viewer: PlayerId,
+    key: &EffectKey,
+) -> Result<&'txn publish::HandleId<b'e'>, String> {
+    txn.state
+        .knowledge
+        .visibility
+        .get(viewer.0 as usize)
+        .and_then(|k| {
+            k.effect_handles
+                .iter()
+                .find(|(id, _)| id == key)
+                .map(|(_, h)| h)
+        })
+        .ok_or_else(|| "unknown visible effect".into())
+}
+
+fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    key: &EffectKey,
+) -> Result<VisibleEffectSource<O>, String> {
+    let (source, controller, announced) = match key {
+        EffectKey::IntrinsicProtectionFromEverything { source }
+        | EffectKey::IntrinsicProtectionFromColor { source, .. }
+        | EffectKey::StaticAbility { source, .. } => (
+            *source,
+            txn.current(*source)?.controller,
+            txn.object_handle_id(viewer, *source).map(O::from)?,
+        ),
+        EffectKey::Resolved { id } => {
+            let (e, _) = txn.effect_row(*id).ok_or("missing visible effect")?;
+            (
+                e.origin.source,
+                e.origin.controller,
+                e.origin
+                    .source_handles
+                    .get(viewer.0 as usize)
+                    .ok_or("missing effect source reference")?
+                    .into(),
+            )
+        }
+    };
+    Ok(VisibleEffectSource {
+        source: VisibleTarget {
+            announced,
+            current: txn.object_handle_id(viewer, source).map(O::from).ok(),
+        },
+        oracle_id: if matches!(key, EffectKey::IntrinsicProtectionFromColor { .. }) {
+            txn.visible_ability_oracle_id(source)?.into()
+        } else {
+            txn.state
+                .rules
+                .cards
+                .get(&source.card)
+                .ok_or("missing physical effect source")?
+                .oracle_id
+                .clone()
+        },
+        controller,
+    })
+}
+
+fn visible_effect(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    key: &EffectKey,
+) -> Result<VisibleEffect, String> {
+    txn.project_effect(viewer, key)
+}
+
+fn project_effect<
+    H: for<'a> From<&'a publish::HandleId<b'e'>>,
+    O: for<'a> From<&'a publish::StoredObjectHandle>,
+>(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    key: &EffectKey,
+) -> Result<VisibleEffect<H, O>, String> {
+    let handle = H::from(txn.effect_handle_id(viewer, key)?);
+    let origin = txn.effect_origin_view(viewer, key)?;
+    let EffectKey::Resolved { id } = key else {
+        return Err("intrinsic prevention is visible on the damage occurrence".into());
+    };
+    let (e, pending) = txn.effect_row(*id).ok_or("missing effect row")?;
+    let duration = {
+        let turn = e.duration.turn;
+        let player = e.origin.controller;
+        match &e.duration.until {
+            Until::EndOfTurn => VisibleDuration::EndOfTurn { turn },
+            Until::EndOfCombat => VisibleDuration::EndOfCombat { turn },
+            Until::ControllerNextTurn => VisibleDuration::UntilTurnOf { player },
+            Until::EndOfControllerNextTurn => VisibleDuration::ThroughTurnOf { player },
+            Until::AsLongAs { cond } => VisibleDuration::AsLongAs {
+                cond: cond.clone(),
+                pending,
+            },
+            Until::Indefinite => VisibleDuration::Indefinite {},
+        }
+    };
+    let target_view = |object| -> Result<VisibleTarget<O>, String> {
+        Ok(VisibleTarget {
+            announced: e
+                .target_handles
+                .get(viewer.0 as usize)
+                .ok_or("missing historical effect target")?
+                .into(),
+            current: txn.object_handle_id(viewer, object).map(O::from).ok(),
+        })
+    };
+    let set_views = |targets: &[ObjectId]| -> Result<Vec<VisibleTarget<O>>, String> {
+        targets
+            .iter()
+            .enumerate()
+            .map(|(i, o)| {
+                Ok(VisibleTarget {
+                    announced: e
+                        .target_handles
+                        .get(i * 4 + viewer.0 as usize)
+                        .ok_or("missing set historical handle")?
+                        .into(),
+                    current: txn.object_handle_id(viewer, *o).map(O::from).ok(),
+                })
+            })
+            .collect()
+    };
+    Ok(match &e.kind {
+        ResolvedEffectKind::Continuous {
+            targets, changes, ..
+        } => VisibleEffect::Continuous {
+            handle,
+            origin,
+            targets: set_views(targets)?,
+            changes: changes.clone(),
+            duration,
+        },
+        ResolvedEffectKind::CombatProhibition {
+            affects,
+            restriction,
+        } => {
+            use CombatProhibitionScope as S;
+            VisibleEffect::CombatProhibition {
+                handle,
+                origin,
+                affects: match affects {
+                    S::Target { target } => S::Target {
+                        target: target_view(*target)?,
+                    },
+                    S::Creatures {} => S::Creatures {},
+                    S::CreaturesWithoutFlying {} => S::CreaturesWithoutFlying {},
+                },
+                restriction: *restriction,
+                duration,
+            }
+        }
+        ResolvedEffectKind::RegenerationShield { target } => VisibleEffect::RegenerationShield {
+            handle,
+            origin,
+            target: target_view(*target)?,
+            duration,
+        },
+
+        ResolvedEffectKind::PreventDamage {
+            kind,
+            to,
+            by,
+            remaining,
+        } => VisibleEffect::PreventDamage {
+            handle,
+            origin,
+            kind: *kind,
+            to_player: match to {
+                Some(TargetEntity::Player { player }) => Some(*player),
+                _ => None,
+            },
+            to_object: match to {
+                Some(TargetEntity::Object { object }) => Some(target_view(*object)?),
+                _ => None,
+            },
+            by_object: match by {
+                Some(damage_rules::PreventedSources::One { object }) => Some(target_view(*object)?),
+                _ => None,
+            },
+            by_filter: match by {
+                Some(damage_rules::PreventedSources::Matching { filter }) => Some(filter.clone()),
+                _ => None,
+            },
+            remaining: remaining.clone(),
+            duration,
+        },
+        ResolvedEffectKind::AdditionalLandPlays { count } => VisibleEffect::AdditionalLandPlays {
+            handle,
+            origin,
+            count: count.clone(),
+            duration,
+        },
+        ResolvedEffectKind::PlayPermission {
+            zone,
+            objects,
+            filter,
+            action,
+        } => VisibleEffect::PlayPermission {
+            handle,
+            origin,
+            targets: set_views(objects)?,
+            zone: *zone,
+            filter: filter.clone(),
+            action: *action,
+            duration,
+        },
+    })
+}
+
+#[cfg(feature = "testkit")]
+fn visible_effects(txn: &RulesTxn, viewer: PlayerId) -> Result<Vec<VisibleEffect>, String> {
+    txn.visible_effects_from(viewer, &txn.published_effect_keys())
+}
+
+fn visible_effects_from<
+    H: for<'a> From<&'a publish::HandleId<b'e'>>,
+    O: for<'a> From<&'a publish::StoredObjectHandle>,
+>(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    keys: &[EffectKey],
+) -> Result<Vec<VisibleEffect<H, O>>, String> {
+    keys.iter()
+        .map(|key| txn.project_effect(viewer, key))
+        .collect()
+}
+
+fn visible_damage_effect_candidate(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    pair: &DamageEffectCandidate,
+) -> Result<VisibleDamageEffectCandidate, String> {
+    let tx = txn.pending_damage()?;
+    let a = txn.damage_application(tx, pair)?;
+    let d = tx
+        .entries
+        .iter()
+        .find(|d| d.id == pair.damage)
+        .ok_or("missing damage occurrence")?;
+    let kind = match pair.effect {
+        EffectKey::IntrinsicProtectionFromEverything { .. } => {
+            DamageEffectKind::ProtectionFromEverything
+        }
+        EffectKey::IntrinsicProtectionFromColor { .. } => DamageEffectKind::ProtectionFromColor,
+        EffectKey::StaticAbility { source, ability } => match txn
+            .live_damage_rule(source, ability)?
+            .ok_or("missing static damage rule")?
+            .1
+        {
+            mtg_contracts::kir::StaticRule::ModifyDamage { .. } => DamageEffectKind::ModifyDamage,
+            _ => DamageEffectKind::PreventDamage,
+        },
+        EffectKey::Resolved { id } => match txn
+            .state
+            .rules
+            .effects
+            .iter()
+            .find(|e| e.id == id)
+            .ok_or("missing applicable effect")?
+            .kind
+        {
+            ResolvedEffectKind::Continuous { .. } => DamageEffectKind::ProtectionFromEachColor,
+            ResolvedEffectKind::PreventDamage { .. } => DamageEffectKind::PreventDamage,
+
+            _ => return Err("non-damage effect in choice".into()),
+        },
+    };
+    // The grant supplies the durable effect handle. The creature that
+    // actually has protection is the source of this prevention ability.
+    let origin = if kind == DamageEffectKind::ProtectionFromEachColor {
+        let DamageRecipient::Permanent { object } = d.recipient else {
+            return Err("protection requires a creature recipient".into());
+        };
+        let handle = txn.handle_for(viewer, object)?;
+        VisibleEffectSource {
+            source: VisibleTarget {
+                announced: handle.clone(),
+                current: Some(handle),
+            },
+            // CR 708.5: a face-down creature's identity stays hidden.
+            oracle_id: txn.visible_ability_oracle_id(object)?.to_owned(),
+            controller: txn.current(object)?.controller,
+        }
+    } else {
+        txn.effect_origin_view(viewer, &pair.effect)?
+    };
+
+    let label = match pair.effect {
+        EffectKey::IntrinsicProtectionFromColor { color, .. } => {
+            fixed_color_protection::color_name(color).map(|name| format!("Protection from {name}"))
+        }
+        _ => txn
+            .effect_decision_context(viewer, &pair.effect)
+            .and_then(|c| c.instruction.map(|i| i.text)),
+    };
+    Ok(VisibleDamageEffectCandidate {
+        label,
+        effect: txn.effect_handle(viewer, &pair.effect)?,
+        damage: txn
+            .state
+            .knowledge
+            .visibility
+            .get(viewer.0 as usize)
+            .and_then(|k| {
+                k.damage_handles
+                    .iter()
+                    .find(|(id, _)| *id == (tx.id, pair.damage))
+                    .map(|(_, h)| h.clone())
+            })
+            .ok_or("missing damage handle")?,
+        kind,
+        effect_source: origin.source,
+        effect_oracle_id: origin.oracle_id,
+        effect_controller: origin.controller,
+        damage_source: VisibleTarget {
+            announced: d
+                .source_handles
+                .get(viewer.0 as usize)
+                .ok_or("missing damage source reference")?
+                .into(),
+            current: txn.handle_for(viewer, d.source.object).ok(),
+        },
+        damage_oracle_id: txn
+            .state
+            .rules
+            .cards
+            .get(&d.source.object.card)
+            .ok_or("missing physical damage source")?
+            .oracle_id
+            .clone(),
+        amount_before: a.before.clone(),
+        amount_after: a.after,
+    })
+}
+
+fn resolve_damage_effect_pair(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    effect: &EffectHandle,
+    damage: &DamageHandle,
+) -> Result<(EffectKey, DamageId), String> {
+    let k = txn
+        .state
+        .knowledge
+        .visibility
+        .get(viewer.0 as usize)
+        .ok_or("invalid viewer")?;
+    let handle = publish::HandleId::parse(&effect.0);
+    let effect = k
+        .effect_handles
+        .iter()
+        .find(|(_, h)| *h == handle)
+        .map(|(k, _)| k.clone())
+        .ok_or("invalid effect handle")?;
+    let tx = txn.pending_damage()?;
+    let damage = k
+        .damage_handles
+        .iter()
+        .find(|((id, _), h)| *id == tx.id && h == damage)
+        .map(|((_, d), _)| *d)
+        .ok_or("invalid damage handle")?;
+    Ok((effect, damage))
+}

@@ -22,120 +22,49 @@ enum CostOutcome {
 }
 
 impl RulesTxn {
+    #[inline]
     pub(super) fn chosen_cost_frame(cast: Casting) -> Frame {
-        Frame::ChosenObjectCost {
-            cast,
-            selected: vec![],
-        }
+        chosen_cost_frame(cast)
     }
 
+    #[inline]
     pub(super) fn invocation_chosen_cost(
         &self,
         entry: &StackInstance,
     ) -> Result<Option<ChosenObjectCost>, String> {
-        let Some(index) = entry.kind.activated_index() else {
-            // CR 702.81a, 601.2h: a retrace cast discards one land card
-            // after its mana window.
-            if entry.kind.is_spell()
-                && !self.is_spell_copy(entry)
-                && entry.uses_printed_graveyard_route()
-            {
-                let definition = self.stack_definition(entry)?;
-                // CR 702.138a: escape exiles other graveyard cards.
-                if let Some(escape) = &definition.escape {
-                    return Ok(Some(ChosenObjectCost {
-                        minimum_power: None,
-                        action: ExileFromGraveyard,
-                        filter: Pred::default(),
-                        count: escape.exile_other,
-                        another: true,
-                    }));
-                }
-                if definition.retrace {
-                    return Ok(Some(ChosenObjectCost {
-                        minimum_power: None,
-                        action: Discard,
-                        filter: Pred(vec![Atom::Type {
-                            kind: CardKind::Land,
-                        }]),
-                        count: 1,
-                        another: false,
-                    }));
-                }
-            }
-            if entry.kind.is_spell() && !self.is_spell_copy(entry) {
-                return Ok(self
-                    .spell_cost_terms(entry)?
-                    .into_iter()
-                    .filter_map(CostTerm::chosen_object)
-                    .find(|cost| cost.action != Sacrifice)
-                    .cloned());
-            }
-            return Ok(None);
-        };
-        let activation = self
-            .stack_definition(entry)?
-            .activated
-            .get(index as usize)
-            .ok_or("missing activation cost")?;
-        Ok(activation
-            .cost
-            .chosen()
-            .filter(|cost| cost.action != Sacrifice)
-            .cloned())
+        invocation_chosen_cost(self, entry)
     }
 
+    #[inline]
     pub(super) fn stack_cost_terms(&self, entry: &StackInstance) -> Option<&ActivationCost> {
-        let index = entry.kind.activated_index()?;
-        Some(
-            &self
-                .stack_definition(entry)
-                .ok()?
-                .activated
-                .get(index as usize)?
-                .cost,
-        )
+        stack_cost_terms(self, entry)
     }
 
     /// CR 601.2f–h: mandatory printed spell terms apply on top of the
     /// locked mana cost. A zone permission only adds its own route's terms.
+    #[inline]
     pub(super) fn spell_cost_terms<'a>(
         &'a self,
         entry: &'a StackInstance,
     ) -> Result<Vec<&'a CostTerm>, String> {
-        let mut terms = self
-            .program_for(entry)?
-            .additional_costs
-            .iter()
-            .collect::<Vec<_>>();
-        if entry.uses_printed_graveyard_route() && !self.is_spell_copy(entry) {
-            terms.extend(&self.stack_definition(entry)?.graveyard_costs);
-        }
-        Ok(terms)
+        spell_cost_terms(self, entry)
     }
 
+    #[inline]
     fn chosen_tap_reservation(&self, entry: &StackInstance) -> bool {
-        self.stack_cost_terms(entry)
-            .is_some_and(ActivationCost::taps_source)
+        chosen_tap_reservation(self, entry)
     }
 
+    #[inline]
     pub(super) fn source_tap_payable(
         &self,
         player: PlayerId,
         source: ObjectId,
     ) -> Result<bool, String> {
-        // CR 302.6 applies to the source's {T} symbol only.
-        let Ok(o) = self.current(source) else {
-            return Ok(false);
-        };
-        Ok(o.present_on_battlefield()
-            && o.controller == player
-            && !o.tapped
-            && (o.attack_ready
-                || !self.is_battlefield_creature(source)?
-                || self.has_keyword(source, KeywordAbility::Haste)?))
+        source_tap_payable(self, player, source)
     }
 
+    #[inline]
     pub(super) fn eligible_cost_objects(
         &self,
         player: PlayerId,
@@ -143,102 +72,28 @@ impl RulesTxn {
         cost: &ChosenObjectCost,
         reserve_source_tap: bool,
     ) -> Result<Vec<ObjectId>, String> {
-        if reserve_source_tap && !self.source_tap_payable(player, source)? {
-            return Ok(vec![]);
-        }
-        if cost.action == Sacrifice {
-            return Ok(self.sacrifice_cost_candidates(
-                player,
-                &cost.filter,
-                cost.another.then_some(source),
-            ));
-        }
-        let mut eligible = vec![];
-        for object in self.state.rules.objects.values() {
-            if (cost.another || cost.action == Tap && reserve_source_tap) && object.id == source {
-                continue;
-            }
-            let matches_zone = match cost.action {
-                Discard => object.zone == (Zone::Hand { owner: player }),
-                ExileFromGraveyard => object.zone == (Zone::Graveyard { owner: player }),
-                Tap | Sacrifice => {
-                    object.present_on_battlefield()
-                        && object.controller == player
-                        && (cost.action == Sacrifice || !object.tapped)
-                }
-            };
-            if matches_zone
-                && (matches!(cost.action, Tap | Sacrifice)
-                    || !self.state.rules.tokens.contains_key(&object.id.card))
-                && {
-                    let facts = self.object_facts(object);
-                    if cost.action == Tap {
-                        crate::query::matches_battlefield_pred(&facts, player, &cost.filter)
-                    } else {
-                        crate::query::matches_pred(&facts, player, &cost.filter)
-                    }
-                    .is_yes()
-                }
-            {
-                eligible.push(object.id);
-            }
-        }
-        Ok(eligible)
+        eligible_cost_objects(self, player, source, cost, reserve_source_tap)
     }
 
+    #[inline]
     fn crew_power(&self, object: ObjectId) -> Result<Quantity, String> {
-        self.characteristics(object)?
-            .power
-            .ok_or("crew member has no power".into())
+        crew_power(self, object)
     }
 
     /// CR 702.122a: each next pick must admit a completion. Using all
     /// remaining positive contributors as the upper bound lets players pick
     /// in any order without exposing private identities of face-down objects.
+    #[inline]
     pub(super) fn crew_choices(
         &self,
         eligible: &[ObjectId],
         prefix: &[ObjectId],
         minimum: u32,
     ) -> Result<(Vec<ObjectId>, bool), String> {
-        let selected: BTreeSet<_> = prefix.iter().copied().collect();
-        if selected.len() != prefix.len()
-            || selected
-                .iter()
-                .any(|id| eligible.binary_search(id).is_err())
-        {
-            return Ok((vec![], false));
-        }
-        let required = Quantity::from(i64::from(minimum));
-        let mut selected_power = Quantity::zero();
-        let mut possible_power = Quantity::zero();
-        let mut remaining = vec![];
-        for &object in eligible {
-            let power = self.crew_power(object)?;
-            if selected.contains(&object) {
-                selected_power.add(&power);
-            } else {
-                if power > Quantity::zero() {
-                    possible_power.add(&power);
-                }
-                remaining.push((object, power));
-            }
-        }
-        let complete = selected_power >= required;
-        possible_power.add(&selected_power);
-        let choices = remaining
-            .into_iter()
-            .filter_map(|(object, power)| {
-                let mut maximum = possible_power.clone();
-                if power.is_negative() {
-                    maximum.add(&power);
-                }
-                (maximum >= required).then_some(object)
-            })
-            .collect();
-        Ok((choices, complete))
+        crew_choices(self, eligible, prefix, minimum)
     }
 
+    #[inline]
     pub(super) fn can_choose_cost(
         &self,
         player: PlayerId,
@@ -246,169 +101,37 @@ impl RulesTxn {
         terms: &ActivationCost,
         cost: &ChosenObjectCost,
     ) -> Result<bool, String> {
-        let eligible = self.eligible_cost_objects(player, source, cost, terms.taps_source())?;
-        if let Some(minimum) = cost.minimum_power {
-            let (choices, complete) = self.crew_choices(&eligible, &[], minimum)?;
-            return Ok(complete || !choices.is_empty());
-        }
-        let Ok(count) = usize::try_from(cost.count) else {
-            return Ok(false);
-        };
-        if eligible.len() < count {
-            return Ok(false);
-        }
-        if let Some(mana) = terms.mana().filter(|_| cost.action != Sacrifice) {
-            self.can_fund_chosen_cost(player, source, cost, terms.taps_source(), mana, &eligible)
-        } else {
-            Ok(true)
-        }
+        can_choose_cost(self, player, source, terms, cost)
     }
 
+    #[inline]
     fn next_chosen_objects(
         &self,
         entry: &StackInstance,
         cost: &ChosenObjectCost,
         prefix: &[ObjectId],
     ) -> Result<Vec<ObjectId>, String> {
-        let mut eligible = self.eligible_cost_objects(
-            entry.controller,
-            entry.source_id()?,
-            cost,
-            self.chosen_tap_reservation(entry),
-        )?;
-        let Ok(count) = usize::try_from(cost.count) else {
-            return Ok(vec![]);
-        };
-        if count > eligible.len()
-            || prefix.len() >= count
-            || !valid_selection_prefix(prefix, &eligible)
-        {
-            return Ok(vec![]);
-        }
-        // Each set is reachable in one order. Offer an object only if enough
-        // higher identities remain to complete the fixed count.
-        if let Some(last) = prefix.last() {
-            eligible.retain(|id| id > last);
-        }
-        eligible.truncate(eligible.len().saturating_sub(count - prefix.len() - 1));
-        Ok(eligible)
+        next_chosen_objects(self, entry, cost, prefix)
     }
 
+    #[inline]
     pub(super) fn chosen_cost_request(
         &self,
         selected: &[ObjectId],
     ) -> Result<Option<Decision<Rules>>, String> {
-        let entry = self.top()?;
-        let cost = self
-            .invocation_chosen_cost(entry)?
-            .ok_or("missing chosen-object cost")?;
-        if let Some(minimum) = cost.minimum_power {
-            let eligible = self.eligible_cost_objects(
-                entry.controller,
-                entry.source_id()?,
-                &cost,
-                self.chosen_tap_reservation(entry),
-            )?;
-            let (choices, complete) = self.crew_choices(&eligible, selected, minimum)?;
-            return Ok((complete || !choices.is_empty()).then(|| {
-                self.pick(
-                    entry.controller,
-                    Reason::ChosenObjectCost { action: Tap },
-                    choices
-                        .into_iter()
-                        .map(|object| Candidate::Object { object })
-                        .collect(),
-                    u32::from(!complete),
-                    1,
-                )
-            }));
-        }
-        let eligible = self.next_chosen_objects(entry, &cost, selected)?;
-        Ok((!eligible.is_empty()).then(|| {
-            self.pick_objects(
-                entry.controller,
-                Reason::ChosenObjectCost {
-                    action: cost.action,
-                },
-                eligible,
-                1,
-            )
-        }))
+        chosen_cost_request(self, selected)
     }
 
+    #[inline]
     pub(super) fn chosen_cost_step(
         &mut self,
         cast: Casting,
-        mut selected: Vec<ObjectId>,
+        selected: Vec<ObjectId>,
     ) -> Result<(), String> {
-        let entry = self.top()?;
-        let cost = self
-            .invocation_chosen_cost(entry)?
-            .ok_or("missing chosen-object cost")?;
-        if let Some(minimum) = cost.minimum_power {
-            let eligible = self.eligible_cost_objects(
-                entry.controller,
-                entry.source_id()?,
-                &cost,
-                self.chosen_tap_reservation(entry),
-            )?;
-            let (choices, complete) = self.crew_choices(&eligible, &selected, minimum)?;
-            if choices.is_empty() && !complete {
-                let undo = cast.undo_mana;
-                let resumes = cast.resume.is_some();
-                self.reverse_cast(cast, "crew cost no longer payable", undo)?;
-                if resumes {
-                    return Ok(());
-                }
-                return Ok(self.stabilize()?);
-            }
-            let picked = self
-                .rules_mut()
-                .pending
-                .take()
-                .ok_or("missing crew selection")?
-                .objects()?;
-            if let [object] = picked.as_slice()
-                && choices.binary_search(object).is_ok()
-            {
-                selected.push(*object);
-                self.rules_mut().frame = Frame::ChosenObjectCost { cast, selected };
-                return Ok(());
-            }
-            if picked.is_empty() && complete {
-                return self.payment_step_with_objects(cast, &selected);
-            }
-            self.rules_mut().frame = Frame::ChosenObjectCost { cast, selected };
-            return Ok(());
-        }
-        let eligible = self.next_chosen_objects(entry, &cost, &selected)?;
-        if eligible.is_empty() {
-            let undo = cast.undo_mana;
-            let resumes = cast.resume.is_some();
-            self.reverse_cast(cast, "chosen-object cost no longer payable", undo)?;
-            if resumes {
-                return Ok(());
-            }
-            return Ok(self.stabilize()?);
-        }
-        let object = self
-            .rules_mut()
-            .pending
-            .take()
-            .ok_or("missing cost selection")?
-            .object()?;
-        if eligible.binary_search(&object).is_err() {
-            return Err("ineligible cost selection".into());
-        }
-        selected.push(object);
-        if u32::try_from(selected.len()) == Ok(cost.count) {
-            self.payment_step_with_objects(cast, &selected)
-        } else {
-            self.rules_mut().frame = Frame::ChosenObjectCost { cast, selected };
-            Ok(())
-        }
+        chosen_cost_step(self, cast, selected)
     }
 
+    #[inline]
     pub(super) fn chosen_cost_payable(
         &self,
         player: PlayerId,
@@ -416,283 +139,695 @@ impl RulesTxn {
         cost: &ChosenObjectCost,
         selected: &[ObjectId],
     ) -> Result<bool, String> {
-        let eligible = self.eligible_cost_objects(player, source, cost, false)?;
-        Ok(if let Some(minimum) = cost.minimum_power {
-            self.crew_choices(&eligible, selected, minimum)?.1
-        } else {
-            u32::try_from(selected.len()) == Ok(cost.count)
-                && valid_selection_prefix(selected, &eligible)
-        })
+        chosen_cost_payable(self, player, source, cost, selected)
     }
 
+    #[inline]
     pub(super) fn record_chosen_payment(
         &mut self,
         occurrences: Vec<OccurrenceResult>,
-        mut tap_facts: Vec<ObjectBefore>,
+        tap_facts: Vec<ObjectBefore>,
     ) -> Result<(), String> {
-        let paid = occurrences
-            .into_iter()
-            .map(|event| {
-                let (id, outcome) = match event.actual {
-                    EventFacts {
-                        movements,
-                        action: Some(ZoneAction::Discard { .. }),
-                        ..
-                    } => {
-                        let [movement] =
-                            movements.try_into().map_err(|_| "missing discarded card")?;
-                        (movement.previous, CostOutcome::Moved(movement))
-                    }
-                    EventFacts {
-                        movement: Some(movement),
-                        ..
-                    } => (movement.previous, CostOutcome::Moved(movement)),
-                    EventFacts {
-                        object: Some(object),
-                        tapped: Some(true),
-                        ..
-                    } => (
-                        object,
-                        CostOutcome::Tapped {
-                            later_untapped: false,
-                        },
-                    ),
-                    _ => return Err("unexpected chosen-object payment outcome"),
-                };
-                let before = tap_facts
-                    .iter()
-                    .position(|facts| facts.object == id)
-                    .map(|index| tap_facts.swap_remove(index))
-                    .or_else(|| event.before.objects.into_iter().find(|o| o.object == id))
-                    .ok_or("missing chosen-object payment facts")?;
-                Ok(PaidObject { before, outcome })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        self.rules_mut()
-            .stack
-            .last_mut()
-            .ok_or("missing chosen-cost activation")?
-            .chosen_payment = paid;
-        Ok(())
+        record_chosen_payment(self, occurrences, tap_facts)
     }
 
+    #[inline]
     pub(super) fn mark_chosen_cost_untapped(&mut self, object: ObjectId) {
-        let matches = |p: &PaidObject| {
-            p.before.object == object
-                && matches!(
-                    p.outcome,
-                    CostOutcome::Tapped {
-                        later_untapped: false
-                    }
-                )
-        };
-        let rules = &self.state.rules;
-        if rules
-            .stack
-            .iter()
-            .chain(rules.detached.values())
-            .any(|e| e.chosen_payment.iter().any(matches))
-        {
-            let rules = self.rules_mut();
-            for receipt in rules
-                .stack
-                .iter_mut()
-                .chain(rules.detached.values_mut())
-                .flat_map(|e| &mut e.chosen_payment)
-            {
-                if matches(receipt) {
-                    receipt.outcome = CostOutcome::Tapped {
-                        later_untapped: true,
-                    };
-                }
-            }
-        }
+        mark_chosen_cost_untapped(self, object)
     }
 
+    #[inline]
     pub(super) fn revalidate_chosen_cost_departure(&mut self) -> Result<(), String> {
-        let Frame::ChosenObjectCost { cast, selected } = &self.state.rules.frame else {
-            return Ok(());
-        };
-        if !selected.is_empty() && self.chosen_cost_request(selected)?.is_none() {
-            let cast = cast.clone();
-            self.rules_mut().frame = Self::chosen_cost_frame(cast);
-            self.rules_mut().pending = None;
-        }
-        Ok(())
+        revalidate_chosen_cost_departure(self)
     }
 
+    #[inline]
     pub(super) fn validate_chosen_cost_frame(
         &self,
         entry: &StackInstance,
         cast: &Casting,
         prefix: &[ObjectId],
     ) -> Result<(), String> {
-        self.invocation_chosen_cost(entry)?
-            .ok_or("snapshot lacks chosen-object cost")?;
-        let spending = cast
-            .spending
-            .as_ref()
-            .ok_or("snapshot lacks chosen-cost mana selection")?;
-        self.validate_announced_allocation(
-            entry,
-            &self.mana_due(entry, cast)?,
-            spending,
-            &cast.spending_restricted,
-        )?;
-        if (!prefix.is_empty() && self.chosen_cost_request(prefix)?.is_none())
-            || (self
-                .stack_cost_terms(entry)
-                .is_some_and(|terms| terms.mana().is_none())
-                && (!cast.mana_activations.is_empty() || cast.undo_mana))
-        {
-            return Err("snapshot chosen-object cost progress invariant".into());
-        }
-        Ok(())
+        validate_chosen_cost_frame(self, entry, cast, prefix)
     }
 
+    #[inline]
     pub(super) fn validate_paid_chosen_cost(&self, entry: &StackInstance) -> Result<(), String> {
-        let paid = &entry.chosen_payment;
-        let Some(cost) = self
-            .invocation_chosen_cost(entry)?
-            .filter(|_| entry.paid.is_some())
-        else {
-            return if paid.is_empty() {
-                Ok(())
-            } else {
-                Err("snapshot unexpected chosen-object cost payment".into())
-            };
-        };
-        let reserve_source_tap = self.chosen_tap_reservation(entry);
-        let chosen = if reserve_source_tap {
-            let Some((source, rest)) = paid.split_first() else {
-                return Err("snapshot missing source tap payment".into());
-            };
-            if source.before.object != entry.source_id()?
-                || source.before.characteristics.has_type(CardKind::Creature)
-                    && !source.before.attack_ready
-                    && !source.before.keywords.contains(&KeywordAbility::Haste)
-            {
-                return Err("snapshot chosen-object source tap invariant".into());
-            }
-            self.validate_paid_object(entry.controller, source, Tap)?;
-            rest
-        } else {
-            paid.as_slice()
-        };
-        let payable = if let Some(minimum) = cost.minimum_power {
-            let mut total = Quantity::zero();
-            for object in chosen {
-                total.add(
-                    object
-                        .before
-                        .characteristics
-                        .power
-                        .as_ref()
-                        .ok_or("snapshot crew member lacks power")?,
-                );
-            }
-            total >= Quantity::from(i64::from(minimum))
-                && chosen
-                    .iter()
-                    .map(|p| p.before.object.card)
-                    .collect::<BTreeSet<_>>()
-                    .len()
-                    == chosen.len()
-        } else {
-            u32::try_from(chosen.len()) == Ok(cost.count)
-                && chosen
-                    .windows(2)
-                    .all(|w| w[0].before.object.card < w[1].before.object.card)
-        };
-        if !payable {
-            return Err("snapshot chosen-object cost count or order invariant".into());
-        }
-        for object in chosen {
-            let facts = super::triggers::Frozen {
-                facts: &object.before,
-                token: self
-                    .state
-                    .rules
-                    .tokens
-                    .contains_key(&object.before.object.card),
-                commander: None,
-                live: true,
-            };
-            if ((cost.another || reserve_source_tap && cost.action == Tap)
-                && object.before.object == entry.source_id()?)
-                || !crate::query::matches_pred(&facts, entry.controller, &cost.filter).is_yes()
-            {
-                return Err("snapshot chosen-object filter invariant".into());
-            }
-            self.validate_paid_object(entry.controller, object, cost.action)?;
-        }
-        Ok(())
+        validate_paid_chosen_cost(self, entry)
     }
 
+    #[inline]
     fn validate_paid_object(
         &self,
         player: PlayerId,
         paid: &PaidObject,
         action: ChosenCostAction,
     ) -> Result<(), String> {
-        let id = paid.before.object;
-        let live = self.state.rules.objects.get(&id.card);
-        if self
-            .state
-            .rules
-            .cards
-            .get(&id.card)
-            .is_none_or(|c| c.owner != paid.before.owner)
-            || live.is_some_and(|o| o.id.incarnation < id.incarnation)
+        validate_paid_object(self, player, paid, action)
+    }
+}
+
+fn chosen_cost_frame(cast: Casting) -> Frame {
+    Frame::ChosenObjectCost {
+        cast,
+        selected: vec![],
+    }
+}
+fn invocation_chosen_cost(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Option<ChosenObjectCost>, String> {
+    let Some(index) = entry.kind.activated_index() else {
+        // CR 702.81a, 601.2h: a retrace cast discards one land card
+        // after its mana window.
+        if entry.kind.is_spell()
+            && !txn.is_spell_copy(entry)
+            && entry.uses_printed_graveyard_route()
         {
-            return Err("snapshot chosen-object payment identity invariant".into());
-        }
-        if paid.before.phased_out.is_some() {
-            return Err("snapshot phased-out chosen-object payment".into());
-        }
-        self.validate_fact_identity(&paid.before)?;
-        let valid = match (&paid.outcome, action) {
-            (CostOutcome::Tapped { later_untapped }, Tap) => {
-                paid.before.zone == Zone::Battlefield
-                    && paid.before.controller == player
-                    && !paid.before.tapped
-                    && (live.is_none_or(|o| {
-                        o.id != id || (o.zone == Zone::Battlefield && (o.tapped || *later_untapped))
-                    }))
+            let definition = txn.stack_definition(entry)?;
+            // CR 702.138a: escape exiles other graveyard cards.
+            if let Some(escape) = &definition.escape {
+                return Ok(Some(ChosenObjectCost {
+                    minimum_power: None,
+                    action: ExileFromGraveyard,
+                    filter: Pred::default(),
+                    count: escape.exile_other,
+                    another: true,
+                }));
             }
-            (CostOutcome::Moved(movement), Discard | ExileFromGraveyard) => {
-                let (from, to) = if action == Discard {
-                    (
-                        Zone::Hand { owner: player },
-                        Zone::Graveyard { owner: player },
-                    )
-                } else {
-                    (Zone::Graveyard { owner: player }, Zone::Exile)
-                };
-                paid.before.owner == player
-                    && paid.before.zone == from
-                    && movement.previous == id
-                    && movement.from == from
-                    && movement.destination == to
-                    && movement.successor.card == id.card
-                    && id.incarnation.checked_add(1) == Some(movement.successor.incarnation)
-                    && match live {
-                        Some(o) => {
-                            o.id.incarnation > movement.successor.incarnation
-                                || (o.id == movement.successor && o.zone == to)
-                        }
-                        // A resolving ability can retain its receipt after
-                        // its controller and all cards they own have left.
-                        None => !self.is_live(player),
-                    }
+            if definition.retrace {
+                return Ok(Some(ChosenObjectCost {
+                    minimum_power: None,
+                    action: Discard,
+                    filter: Pred(vec![Atom::Type {
+                        kind: CardKind::Land,
+                    }]),
+                    count: 1,
+                    another: false,
+                }));
             }
-            _ => false,
+        }
+        if entry.kind.is_spell() && !txn.is_spell_copy(entry) {
+            return Ok(txn
+                .spell_cost_terms(entry)?
+                .into_iter()
+                .filter_map(CostTerm::chosen_object)
+                .find(|cost| cost.action != Sacrifice)
+                .cloned());
+        }
+        return Ok(None);
+    };
+    let activation = txn
+        .stack_definition(entry)?
+        .activated
+        .get(index as usize)
+        .ok_or("missing activation cost")?;
+    Ok(activation
+        .cost
+        .chosen()
+        .filter(|cost| cost.action != Sacrifice)
+        .cloned())
+}
+fn stack_cost_terms<'txn>(
+    txn: &'txn RulesTxn,
+    entry: &StackInstance,
+) -> Option<&'txn ActivationCost> {
+    let index = entry.kind.activated_index()?;
+    Some(
+        &txn.stack_definition(entry)
+            .ok()?
+            .activated
+            .get(index as usize)?
+            .cost,
+    )
+}
+fn spell_cost_terms<'a>(
+    txn: &'a RulesTxn,
+    entry: &'a StackInstance,
+) -> Result<Vec<&'a CostTerm>, String> {
+    let mut terms = txn
+        .program_for(entry)?
+        .additional_costs
+        .iter()
+        .collect::<Vec<_>>();
+    if entry.uses_printed_graveyard_route() && !txn.is_spell_copy(entry) {
+        terms.extend(&txn.stack_definition(entry)?.graveyard_costs);
+    }
+    Ok(terms)
+}
+fn chosen_tap_reservation(txn: &RulesTxn, entry: &StackInstance) -> bool {
+    txn.stack_cost_terms(entry)
+        .is_some_and(ActivationCost::taps_source)
+}
+fn source_tap_payable(txn: &RulesTxn, player: PlayerId, source: ObjectId) -> Result<bool, String> {
+    // CR 302.6 applies to the source's {T} symbol only.
+    let Ok(o) = txn.current(source) else {
+        return Ok(false);
+    };
+    Ok(o.present_on_battlefield()
+        && o.controller == player
+        && !o.tapped
+        && (o.attack_ready
+            || !txn.is_battlefield_creature(source)?
+            || txn.has_keyword(source, KeywordAbility::Haste)?))
+}
+fn eligible_cost_objects(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    cost: &ChosenObjectCost,
+    reserve_source_tap: bool,
+) -> Result<Vec<ObjectId>, String> {
+    if reserve_source_tap && !txn.source_tap_payable(player, source)? {
+        return Ok(vec![]);
+    }
+    if cost.action == Sacrifice {
+        return Ok(txn.sacrifice_cost_candidates(
+            player,
+            &cost.filter,
+            cost.another.then_some(source),
+        ));
+    }
+    let mut eligible = vec![];
+    for object in txn.state.rules.objects.values() {
+        if (cost.another || cost.action == Tap && reserve_source_tap) && object.id == source {
+            continue;
+        }
+        let matches_zone = match cost.action {
+            Discard => object.zone == (Zone::Hand { owner: player }),
+            ExileFromGraveyard => object.zone == (Zone::Graveyard { owner: player }),
+            Tap | Sacrifice => {
+                object.present_on_battlefield()
+                    && object.controller == player
+                    && (cost.action == Sacrifice || !object.tapped)
+            }
         };
-        if !valid {
-            return Err("snapshot chosen-object cost outcome invariant".into());
+        if matches_zone
+            && (matches!(cost.action, Tap | Sacrifice)
+                || !txn.state.rules.tokens.contains_key(&object.id.card))
+            && {
+                let facts = txn.object_facts(object);
+                if cost.action == Tap {
+                    crate::query::matches_battlefield_pred(&facts, player, &cost.filter)
+                } else {
+                    crate::query::matches_pred(&facts, player, &cost.filter)
+                }
+                .is_yes()
+            }
+        {
+            eligible.push(object.id);
         }
+    }
+    Ok(eligible)
+}
+fn crew_power(txn: &RulesTxn, object: ObjectId) -> Result<Quantity, String> {
+    txn.characteristics(object)?
+        .power
+        .ok_or("crew member has no power".into())
+}
+fn crew_choices(
+    txn: &RulesTxn,
+    eligible: &[ObjectId],
+    prefix: &[ObjectId],
+    minimum: u32,
+) -> Result<(Vec<ObjectId>, bool), String> {
+    let selected: BTreeSet<_> = prefix.iter().copied().collect();
+    if selected.len() != prefix.len()
+        || selected
+            .iter()
+            .any(|id| eligible.binary_search(id).is_err())
+    {
+        return Ok((vec![], false));
+    }
+    let required = Quantity::from(i64::from(minimum));
+    let mut selected_power = Quantity::zero();
+    let mut possible_power = Quantity::zero();
+    let mut remaining = vec![];
+    for &object in eligible {
+        let power = txn.crew_power(object)?;
+        if selected.contains(&object) {
+            selected_power.add(&power);
+        } else {
+            if power > Quantity::zero() {
+                possible_power.add(&power);
+            }
+            remaining.push((object, power));
+        }
+    }
+    let complete = selected_power >= required;
+    possible_power.add(&selected_power);
+    let choices = remaining
+        .into_iter()
+        .filter_map(|(object, power)| {
+            let mut maximum = possible_power.clone();
+            if power.is_negative() {
+                maximum.add(&power);
+            }
+            (maximum >= required).then_some(object)
+        })
+        .collect();
+    Ok((choices, complete))
+}
+fn can_choose_cost(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    terms: &ActivationCost,
+    cost: &ChosenObjectCost,
+) -> Result<bool, String> {
+    let eligible = txn.eligible_cost_objects(player, source, cost, terms.taps_source())?;
+    if let Some(minimum) = cost.minimum_power {
+        let (choices, complete) = txn.crew_choices(&eligible, &[], minimum)?;
+        return Ok(complete || !choices.is_empty());
+    }
+    let Ok(count) = usize::try_from(cost.count) else {
+        return Ok(false);
+    };
+    if eligible.len() < count {
+        return Ok(false);
+    }
+    if let Some(mana) = terms.mana().filter(|_| cost.action != Sacrifice) {
+        txn.can_fund_chosen_cost(player, source, cost, terms.taps_source(), mana, &eligible)
+    } else {
+        Ok(true)
+    }
+}
+fn next_chosen_objects(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    cost: &ChosenObjectCost,
+    prefix: &[ObjectId],
+) -> Result<Vec<ObjectId>, String> {
+    let mut eligible = txn.eligible_cost_objects(
+        entry.controller,
+        entry.source_id()?,
+        cost,
+        txn.chosen_tap_reservation(entry),
+    )?;
+    let Ok(count) = usize::try_from(cost.count) else {
+        return Ok(vec![]);
+    };
+    if count > eligible.len() || prefix.len() >= count || !valid_selection_prefix(prefix, &eligible)
+    {
+        return Ok(vec![]);
+    }
+    // Each set is reachable in one order. Offer an object only if enough
+    // higher identities remain to complete the fixed count.
+    if let Some(last) = prefix.last() {
+        eligible.retain(|id| id > last);
+    }
+    eligible.truncate(eligible.len().saturating_sub(count - prefix.len() - 1));
+    Ok(eligible)
+}
+fn chosen_cost_request(
+    txn: &RulesTxn,
+    selected: &[ObjectId],
+) -> Result<Option<Decision<Rules>>, String> {
+    let entry = txn.top()?;
+    let cost = txn
+        .invocation_chosen_cost(entry)?
+        .ok_or("missing chosen-object cost")?;
+    if let Some(minimum) = cost.minimum_power {
+        let eligible = txn.eligible_cost_objects(
+            entry.controller,
+            entry.source_id()?,
+            &cost,
+            txn.chosen_tap_reservation(entry),
+        )?;
+        let (choices, complete) = txn.crew_choices(&eligible, selected, minimum)?;
+        return Ok((complete || !choices.is_empty()).then(|| {
+            txn.pick(
+                entry.controller,
+                Reason::ChosenObjectCost { action: Tap },
+                choices
+                    .into_iter()
+                    .map(|object| Candidate::Object { object })
+                    .collect(),
+                u32::from(!complete),
+                1,
+            )
+        }));
+    }
+    let eligible = txn.next_chosen_objects(entry, &cost, selected)?;
+    Ok((!eligible.is_empty()).then(|| {
+        txn.pick_objects(
+            entry.controller,
+            Reason::ChosenObjectCost {
+                action: cost.action,
+            },
+            eligible,
+            1,
+        )
+    }))
+}
+fn chosen_cost_step(
+    txn: &mut RulesTxn,
+    cast: Casting,
+    mut selected: Vec<ObjectId>,
+) -> Result<(), String> {
+    let entry = txn.top()?;
+    let cost = txn
+        .invocation_chosen_cost(entry)?
+        .ok_or("missing chosen-object cost")?;
+    if let Some(minimum) = cost.minimum_power {
+        let eligible = txn.eligible_cost_objects(
+            entry.controller,
+            entry.source_id()?,
+            &cost,
+            txn.chosen_tap_reservation(entry),
+        )?;
+        let (choices, complete) = txn.crew_choices(&eligible, &selected, minimum)?;
+        if choices.is_empty() && !complete {
+            let undo = cast.undo_mana;
+            let resumes = cast.resume.is_some();
+            txn.reverse_cast(cast, "crew cost no longer payable", undo)?;
+            if resumes {
+                return Ok(());
+            }
+            return Ok(txn.stabilize()?);
+        }
+        let picked = txn
+            .rules_mut()
+            .pending
+            .take()
+            .ok_or("missing crew selection")?
+            .objects()?;
+        if let [object] = picked.as_slice()
+            && choices.binary_search(object).is_ok()
+        {
+            selected.push(*object);
+            txn.rules_mut().frame = Frame::ChosenObjectCost { cast, selected };
+            return Ok(());
+        }
+        if picked.is_empty() && complete {
+            return txn.payment_step_with_objects(cast, &selected);
+        }
+        txn.rules_mut().frame = Frame::ChosenObjectCost { cast, selected };
+        return Ok(());
+    }
+    let eligible = txn.next_chosen_objects(entry, &cost, &selected)?;
+    if eligible.is_empty() {
+        let undo = cast.undo_mana;
+        let resumes = cast.resume.is_some();
+        txn.reverse_cast(cast, "chosen-object cost no longer payable", undo)?;
+        if resumes {
+            return Ok(());
+        }
+        return Ok(txn.stabilize()?);
+    }
+    let object = txn
+        .rules_mut()
+        .pending
+        .take()
+        .ok_or("missing cost selection")?
+        .object()?;
+    if eligible.binary_search(&object).is_err() {
+        return Err("ineligible cost selection".into());
+    }
+    selected.push(object);
+    if u32::try_from(selected.len()) == Ok(cost.count) {
+        txn.payment_step_with_objects(cast, &selected)
+    } else {
+        txn.rules_mut().frame = Frame::ChosenObjectCost { cast, selected };
         Ok(())
     }
+}
+fn chosen_cost_payable(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    cost: &ChosenObjectCost,
+    selected: &[ObjectId],
+) -> Result<bool, String> {
+    let eligible = txn.eligible_cost_objects(player, source, cost, false)?;
+    Ok(if let Some(minimum) = cost.minimum_power {
+        txn.crew_choices(&eligible, selected, minimum)?.1
+    } else {
+        u32::try_from(selected.len()) == Ok(cost.count)
+            && valid_selection_prefix(selected, &eligible)
+    })
+}
+fn record_chosen_payment(
+    txn: &mut RulesTxn,
+    occurrences: Vec<OccurrenceResult>,
+    mut tap_facts: Vec<ObjectBefore>,
+) -> Result<(), String> {
+    let paid = occurrences
+        .into_iter()
+        .map(|event| {
+            let (id, outcome) = match event.actual {
+                EventFacts {
+                    movements,
+                    action: Some(ZoneAction::Discard { .. }),
+                    ..
+                } => {
+                    let [movement] = movements.try_into().map_err(|_| "missing discarded card")?;
+                    (movement.previous, CostOutcome::Moved(movement))
+                }
+                EventFacts {
+                    movement: Some(movement),
+                    ..
+                } => (movement.previous, CostOutcome::Moved(movement)),
+                EventFacts {
+                    object: Some(object),
+                    tapped: Some(true),
+                    ..
+                } => (
+                    object,
+                    CostOutcome::Tapped {
+                        later_untapped: false,
+                    },
+                ),
+                _ => return Err("unexpected chosen-object payment outcome"),
+            };
+            let before = tap_facts
+                .iter()
+                .position(|facts| facts.object == id)
+                .map(|index| tap_facts.swap_remove(index))
+                .or_else(|| event.before.objects.into_iter().find(|o| o.object == id))
+                .ok_or("missing chosen-object payment facts")?;
+            Ok(PaidObject { before, outcome })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    txn.rules_mut()
+        .stack
+        .last_mut()
+        .ok_or("missing chosen-cost activation")?
+        .chosen_payment = paid;
+    Ok(())
+}
+fn mark_chosen_cost_untapped(txn: &mut RulesTxn, object: ObjectId) {
+    let matches = |p: &PaidObject| {
+        p.before.object == object
+            && matches!(
+                p.outcome,
+                CostOutcome::Tapped {
+                    later_untapped: false
+                }
+            )
+    };
+    let rules = &txn.state.rules;
+    if rules
+        .stack
+        .iter()
+        .chain(rules.detached.values())
+        .any(|e| e.chosen_payment.iter().any(matches))
+    {
+        let rules = txn.rules_mut();
+        for receipt in rules
+            .stack
+            .iter_mut()
+            .chain(rules.detached.values_mut())
+            .flat_map(|e| &mut e.chosen_payment)
+        {
+            if matches(receipt) {
+                receipt.outcome = CostOutcome::Tapped {
+                    later_untapped: true,
+                };
+            }
+        }
+    }
+}
+fn revalidate_chosen_cost_departure(txn: &mut RulesTxn) -> Result<(), String> {
+    let Frame::ChosenObjectCost { cast, selected } = &txn.state.rules.frame else {
+        return Ok(());
+    };
+    if !selected.is_empty() && txn.chosen_cost_request(selected)?.is_none() {
+        let cast = cast.clone();
+        txn.rules_mut().frame = RulesTxn::chosen_cost_frame(cast);
+        txn.rules_mut().pending = None;
+    }
+    Ok(())
+}
+fn validate_chosen_cost_frame(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    cast: &Casting,
+    prefix: &[ObjectId],
+) -> Result<(), String> {
+    txn.invocation_chosen_cost(entry)?
+        .ok_or("snapshot lacks chosen-object cost")?;
+    let spending = cast
+        .spending
+        .as_ref()
+        .ok_or("snapshot lacks chosen-cost mana selection")?;
+    txn.validate_announced_allocation(
+        entry,
+        &txn.mana_due(entry, cast)?,
+        spending,
+        &cast.spending_restricted,
+    )?;
+    if (!prefix.is_empty() && txn.chosen_cost_request(prefix)?.is_none())
+        || (txn
+            .stack_cost_terms(entry)
+            .is_some_and(|terms| terms.mana().is_none())
+            && (!cast.mana_activations.is_empty() || cast.undo_mana))
+    {
+        return Err("snapshot chosen-object cost progress invariant".into());
+    }
+    Ok(())
+}
+fn validate_paid_chosen_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
+    let paid = &entry.chosen_payment;
+    let Some(cost) = txn
+        .invocation_chosen_cost(entry)?
+        .filter(|_| entry.paid.is_some())
+    else {
+        return if paid.is_empty() {
+            Ok(())
+        } else {
+            Err("snapshot unexpected chosen-object cost payment".into())
+        };
+    };
+    let reserve_source_tap = txn.chosen_tap_reservation(entry);
+    let chosen = if reserve_source_tap {
+        let Some((source, rest)) = paid.split_first() else {
+            return Err("snapshot missing source tap payment".into());
+        };
+        if source.before.object != entry.source_id()?
+            || source.before.characteristics.has_type(CardKind::Creature)
+                && !source.before.attack_ready
+                && !source.before.keywords.contains(&KeywordAbility::Haste)
+        {
+            return Err("snapshot chosen-object source tap invariant".into());
+        }
+        txn.validate_paid_object(entry.controller, source, Tap)?;
+        rest
+    } else {
+        paid.as_slice()
+    };
+    let payable = if let Some(minimum) = cost.minimum_power {
+        let mut total = Quantity::zero();
+        for object in chosen {
+            total.add(
+                object
+                    .before
+                    .characteristics
+                    .power
+                    .as_ref()
+                    .ok_or("snapshot crew member lacks power")?,
+            );
+        }
+        total >= Quantity::from(i64::from(minimum))
+            && chosen
+                .iter()
+                .map(|p| p.before.object.card)
+                .collect::<BTreeSet<_>>()
+                .len()
+                == chosen.len()
+    } else {
+        u32::try_from(chosen.len()) == Ok(cost.count)
+            && chosen
+                .windows(2)
+                .all(|w| w[0].before.object.card < w[1].before.object.card)
+    };
+    if !payable {
+        return Err("snapshot chosen-object cost count or order invariant".into());
+    }
+    for object in chosen {
+        let facts = super::triggers::Frozen {
+            facts: &object.before,
+            token: txn
+                .state
+                .rules
+                .tokens
+                .contains_key(&object.before.object.card),
+            commander: None,
+            live: true,
+        };
+        if ((cost.another || reserve_source_tap && cost.action == Tap)
+            && object.before.object == entry.source_id()?)
+            || !crate::query::matches_pred(&facts, entry.controller, &cost.filter).is_yes()
+        {
+            return Err("snapshot chosen-object filter invariant".into());
+        }
+        txn.validate_paid_object(entry.controller, object, cost.action)?;
+    }
+    Ok(())
+}
+fn validate_paid_object(
+    txn: &RulesTxn,
+    player: PlayerId,
+    paid: &PaidObject,
+    action: ChosenCostAction,
+) -> Result<(), String> {
+    let id = paid.before.object;
+    let live = txn.state.rules.objects.get(&id.card);
+    if txn
+        .state
+        .rules
+        .cards
+        .get(&id.card)
+        .is_none_or(|c| c.owner != paid.before.owner)
+        || live.is_some_and(|o| o.id.incarnation < id.incarnation)
+    {
+        return Err("snapshot chosen-object payment identity invariant".into());
+    }
+    if paid.before.phased_out.is_some() {
+        return Err("snapshot phased-out chosen-object payment".into());
+    }
+    txn.validate_fact_identity(&paid.before)?;
+    let valid = match (&paid.outcome, action) {
+        (CostOutcome::Tapped { later_untapped }, Tap) => {
+            paid.before.zone == Zone::Battlefield
+                && paid.before.controller == player
+                && !paid.before.tapped
+                && (live.is_none_or(|o| {
+                    o.id != id || (o.zone == Zone::Battlefield && (o.tapped || *later_untapped))
+                }))
+        }
+        (CostOutcome::Moved(movement), Discard | ExileFromGraveyard) => {
+            let (from, to) = if action == Discard {
+                (
+                    Zone::Hand { owner: player },
+                    Zone::Graveyard { owner: player },
+                )
+            } else {
+                (Zone::Graveyard { owner: player }, Zone::Exile)
+            };
+            paid.before.owner == player
+                && paid.before.zone == from
+                && movement.previous == id
+                && movement.from == from
+                && movement.destination == to
+                && movement.successor.card == id.card
+                && id.incarnation.checked_add(1) == Some(movement.successor.incarnation)
+                && match live {
+                    Some(o) => {
+                        o.id.incarnation > movement.successor.incarnation
+                            || (o.id == movement.successor && o.zone == to)
+                    }
+                    // A resolving ability can retain its receipt after
+                    // its controller and all cards they own have left.
+                    None => !txn.is_live(player),
+                }
+        }
+        _ => false,
+    };
+    if !valid {
+        return Err("snapshot chosen-object cost outcome invariant".into());
+    }
+    Ok(())
 }
 
 pub(super) fn valid_selection_prefix(prefix: &[ObjectId], eligible: &[ObjectId]) -> bool {

@@ -3,109 +3,155 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 impl RulesTxn {
+    #[inline]
     pub(super) fn intrinsic_mana_colors(&self, source: ObjectId) -> Result<Vec<Color>, String> {
-        let object = self.current(source)?;
-        if !object.present_on_battlefield() {
-            return Ok(vec![]);
-        }
-        // CR 305.6-7: the intrinsic ability follows the current land types;
-        // only a layer-6 removal takes it away (CR 613.1f).
-        let c = self.characteristics(source)?;
-        if !c.has_type(CardKind::Land) || self.intrinsic_mana_lost(source)? {
-            return Ok(vec![]);
-        }
-        Ok(c.subtypes
-            .iter()
-            .filter_map(|s| basic_land_color(s))
-            .collect())
+        intrinsic_mana_colors(self, source)
     }
+
+    #[inline]
     pub(super) fn intrinsic_choice_colors(
         &self,
         player: PlayerId,
         source: ObjectId,
     ) -> Result<Vec<Color>, String> {
-        self.validate_simple_tap_mana(player, source)?;
-        let colors = self.intrinsic_mana_colors(source)?;
-        if colors.is_empty() {
-            return Err("missing unpaid intrinsic mana colors".into());
-        }
-        Ok(colors)
+        intrinsic_choice_colors(self, player, source)
     }
 
+    #[inline]
     pub(super) fn validate_simple_tap_mana(
         &self,
         player: PlayerId,
         source: ObjectId,
     ) -> Result<(), String> {
-        let o = self.current(source)?;
-        if !self.is_live(player)
-            || !o.present_on_battlefield()
-            || o.controller != player
-            || o.tapped
-            || (self.characteristics(source)?.has_type(CardKind::Creature)
-                && !o.attack_ready
-                && !self.has_keyword(source, KeywordAbility::Haste)?)
-        {
-            return Err("invalid unpaid tap mana source".into());
-        }
-        Ok(())
+        validate_simple_tap_mana(self, player, source)
     }
+
+    #[inline]
     pub(super) fn validate_intrinsic_choice(
         &self,
         player: PlayerId,
         source: ObjectId,
         color: Color,
     ) -> Result<(), String> {
-        if !self
-            .intrinsic_choice_colors(player, source)?
-            .contains(&color)
-        {
-            return Err("invalid intrinsic mana color".into());
-        }
-        Ok(())
+        validate_intrinsic_choice(self, player, source, color)
     }
+
+    #[inline]
     pub(super) fn mana_resume_player(&self, resume: &Frame, player: PlayerId) -> bool {
-        match resume {
-            Frame::Priority => self.state.rules.priority == player,
-            Frame::ResolutionPayment { payment, .. } => {
-                payment.stage == ResolutionPaymentStage::Mana && payment.payer == player
-            }
-            Frame::TurnFaceUp { payment } => {
-                payment.stage == face_down::FaceUpStage::Mana && payment.player == player
-            }
-            Frame::AttackPayment { payment } => {
-                payment.stage == attack_cost::AttackPaymentStage::Mana && payment.player == player
-            }
-            Frame::Mana { .. } => self.top().is_ok_and(|s| s.controller == player),
-            Frame::ManaAbility { activation } => {
-                activation.player == player
-                    && activation.stage == mana_permanents::ManaStage::Payment
-            }
-            _ => false,
-        }
+        mana_resume_player(self, resume, player)
     }
+
+    #[inline]
     pub(super) fn begin_intrinsic_mana(
         &mut self,
         input: &AcceptedInput,
         source: ObjectId,
         resume: Frame,
     ) -> Result<(), String> {
-        self.validate_mana_activation(input.player, source)?;
-        let colors = self.intrinsic_choice_colors(input.player, source)?;
-        if !self.mana_resume_player(&resume, input.player) {
-            return Err("invalid intrinsic mana continuation".into());
+        begin_intrinsic_mana(self, input, source, resume)
+    }
+}
+
+fn intrinsic_mana_colors(txn: &RulesTxn, source: ObjectId) -> Result<Vec<Color>, String> {
+    let object = txn.current(source)?;
+    if !object.present_on_battlefield() {
+        return Ok(vec![]);
+    }
+    // CR 305.6-7: the intrinsic ability follows the current land types;
+    // only a layer-6 removal takes it away (CR 613.1f).
+    let c = txn.characteristics(source)?;
+    if !c.has_type(CardKind::Land) || txn.intrinsic_mana_lost(source)? {
+        return Ok(vec![]);
+    }
+    Ok(c.subtypes
+        .iter()
+        .filter_map(|s| basic_land_color(s))
+        .collect())
+}
+fn intrinsic_choice_colors(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+) -> Result<Vec<Color>, String> {
+    txn.validate_simple_tap_mana(player, source)?;
+    let colors = txn.intrinsic_mana_colors(source)?;
+    if colors.is_empty() {
+        return Err("missing unpaid intrinsic mana colors".into());
+    }
+    Ok(colors)
+}
+fn validate_simple_tap_mana(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+) -> Result<(), String> {
+    let o = txn.current(source)?;
+    if !txn.is_live(player)
+        || !o.present_on_battlefield()
+        || o.controller != player
+        || o.tapped
+        || (txn.characteristics(source)?.has_type(CardKind::Creature)
+            && !o.attack_ready
+            && !txn.has_keyword(source, KeywordAbility::Haste)?)
+    {
+        return Err("invalid unpaid tap mana source".into());
+    }
+    Ok(())
+}
+fn validate_intrinsic_choice(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    color: Color,
+) -> Result<(), String> {
+    if !txn
+        .intrinsic_choice_colors(player, source)?
+        .contains(&color)
+    {
+        return Err("invalid intrinsic mana color".into());
+    }
+    Ok(())
+}
+fn mana_resume_player(txn: &RulesTxn, resume: &Frame, player: PlayerId) -> bool {
+    match resume {
+        Frame::Priority => txn.state.rules.priority == player,
+        Frame::ResolutionPayment { payment, .. } => {
+            payment.stage == ResolutionPaymentStage::Mana && payment.payer == player
         }
-        if let [color] = colors.as_slice() {
-            let receipt = self.activate_selected_intrinsic_mana(input, source, *color)?;
-            self.resume_mana(resume, vec![receipt])
-        } else {
-            self.rules_mut().frame = Frame::ManaSourceChoice {
-                player: input.player,
-                source,
-                scope: ManaSourceScope::Intrinsic,
-                resume: self.save_frame(resume),
-            };
-            Ok(())
+        Frame::TurnFaceUp { payment } => {
+            payment.stage == face_down::FaceUpStage::Mana && payment.player == player
         }
+        Frame::AttackPayment { payment } => {
+            payment.stage == attack_cost::AttackPaymentStage::Mana && payment.player == player
+        }
+        Frame::Mana { .. } => txn.top().is_ok_and(|s| s.controller == player),
+        Frame::ManaAbility { activation } => {
+            activation.player == player && activation.stage == mana_permanents::ManaStage::Payment
+        }
+        _ => false,
+    }
+}
+fn begin_intrinsic_mana(
+    txn: &mut RulesTxn,
+    input: &AcceptedInput,
+    source: ObjectId,
+    resume: Frame,
+) -> Result<(), String> {
+    txn.validate_mana_activation(input.player, source)?;
+    let colors = txn.intrinsic_choice_colors(input.player, source)?;
+    if !txn.mana_resume_player(&resume, input.player) {
+        return Err("invalid intrinsic mana continuation".into());
+    }
+    if let [color] = colors.as_slice() {
+        let receipt = txn.activate_selected_intrinsic_mana(input, source, *color)?;
+        txn.resume_mana(resume, vec![receipt])
+    } else {
+        txn.rules_mut().frame = Frame::ManaSourceChoice {
+            player: input.player,
+            source,
+            scope: ManaSourceScope::Intrinsic,
+            resume: txn.save_frame(resume),
+        };
+        Ok(())
     }
 }

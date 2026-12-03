@@ -25,53 +25,62 @@ impl HideawayLink {
 }
 
 impl RulesTxn {
+    #[inline]
     pub(super) fn grant_hideaway_looks(&mut self, controllers: &BTreeMap<ObjectId, PlayerId>) {
-        let live = std::array::from_fn::<_, 4, _>(|seat| self.is_live(PlayerId(seat as u8)));
-        for o in self.rules_mut().objects.values_mut() {
-            if let Some(link) = &mut o.hideaway
-                && let Some(p) = controllers.get(&link.source)
-                && live[p.0 as usize]
-            {
-                link.lookers[p.0 as usize] = true;
-            }
-        }
+        grant_hideaway_looks(self, controllers)
     }
 
+    #[inline]
     pub(super) fn validate_hideaway_links(&self) -> Result<(), String> {
-        for o in self.state.rules.objects.values() {
-            let Some(link) = &o.hideaway else { continue };
-            let owner = self
-                .state
-                .rules
-                .cards
-                .get(&o.id.card)
-                .ok_or("missing hideaway card owner")?
-                .owner;
-            let producer = false;
-            let mut controller_permitted = true;
-            if let Some(current) = self.state.rules.objects.get(&link.source.card) {
-                if link.source.incarnation > current.id.incarnation
-                    || (current.id == link.source && current.zone != Zone::Battlefield)
-                {
-                    return Err("invalid hideaway source incarnation".into());
-                }
-                if current.id == link.source
-                    && current.present_on_battlefield()
-                    && self.is_live(current.controller)
-                {
-                    controller_permitted = link.may_look(current.controller);
-                }
-            }
-            if o.id != link.card
-                || o.zone != Zone::Exile
-                || o.controller != owner
-                || !link.may_look(owner)
-                || !producer
-                || !controller_permitted
+        validate_hideaway_links(self)
+    }
+}
+
+fn grant_hideaway_looks(txn: &mut RulesTxn, controllers: &BTreeMap<ObjectId, PlayerId>) {
+    let live = std::array::from_fn::<_, 4, _>(|seat| txn.is_live(PlayerId(seat as u8)));
+    for o in txn.rules_mut().objects.values_mut() {
+        if let Some(link) = &mut o.hideaway
+            && let Some(p) = controllers.get(&link.source)
+            && live[p.0 as usize]
+        {
+            link.lookers[p.0 as usize] = true;
+        }
+    }
+}
+fn validate_hideaway_links(txn: &RulesTxn) -> Result<(), String> {
+    for o in txn.state.rules.objects.values() {
+        let Some(link) = &o.hideaway else { continue };
+        let owner = txn
+            .state
+            .rules
+            .cards
+            .get(&o.id.card)
+            .ok_or("missing hideaway card owner")?
+            .owner;
+        let producer = false;
+        let mut controller_permitted = true;
+        if let Some(current) = txn.state.rules.objects.get(&link.source.card) {
+            if link.source.incarnation > current.id.incarnation
+                || (current.id == link.source && current.zone != Zone::Battlefield)
             {
-                return Err("invalid face-down exile link".into());
+                return Err("invalid hideaway source incarnation".into());
+            }
+            if current.id == link.source
+                && current.present_on_battlefield()
+                && txn.is_live(current.controller)
+            {
+                controller_permitted = link.may_look(current.controller);
             }
         }
-        Ok(())
+        if o.id != link.card
+            || o.zone != Zone::Exile
+            || o.controller != owner
+            || !link.may_look(owner)
+            || !producer
+            || !controller_permitted
+        {
+            return Err("invalid face-down exile link".into());
+        }
     }
+    Ok(())
 }

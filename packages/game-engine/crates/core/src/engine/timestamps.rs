@@ -53,13 +53,18 @@ impl RulesTxn {
     /// An ordered occurrence gets its own timestamp. Members of the same
     /// simultaneous occurrence share a time, with object ties further ordered
     /// by the APNAP rank recorded at that time (CR 613.7m).
+    #[inline]
     pub(super) fn allocate_timestamp(&mut self, common: Option<&Self>) -> Result<u64, String> {
-        if let Some(common) = common {
-            let timestamp = common.state.rules.timestamps.next();
-            if self.state.rules.timestamps.contains(timestamp) {
-                return Ok(timestamp);
-            }
-        }
-        self.rules_mut().timestamps.allocate()
+        allocate_timestamp(self, common)
     }
+}
+
+fn allocate_timestamp(txn: &mut RulesTxn, common: Option<&RulesTxn>) -> Result<u64, String> {
+    if let Some(common) = common {
+        let timestamp = common.state.rules.timestamps.next();
+        if txn.state.rules.timestamps.contains(timestamp) {
+            return Ok(timestamp);
+        }
+    }
+    txn.rules_mut().timestamps.allocate()
 }
