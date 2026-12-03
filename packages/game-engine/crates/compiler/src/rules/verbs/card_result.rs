@@ -146,6 +146,91 @@ pub(super) fn step_result(
     Ok(Some((set, produced.slot)))
 }
 
+/// CR 611.2c, 608.2c: a grant's "they" ("They gain haste until end of
+/// turn") names the objects of the step the block account resolved it to:
+/// the set a continuous effect captured, or the objects a step recorded.
+/// That step is the instruction lowered just before, in the same block, or
+/// a member of the sequence lowered just before that earlier readers of it
+/// were joined into ("Untap them. They gain haste"). `None` when the
+/// account resolved it to anything else.
+pub(super) fn recipient_result(
+    cx: &mut StepCx<'_>,
+    what: &ast::EffectGainAbilitiesWhat,
+) -> Result<Option<SetExpr>, Failure> {
+    use crate::resolution::vocabulary::{RefEntry, ResolvedRef, StepResultRole};
+
+    let Some(resolved) = crate::references::recipient(what) else {
+        return Ok(None);
+    };
+    let RefEntry::Ref(entry) = &resolved.entry else {
+        return Ok(None);
+    };
+    let ResolvedRef::StepResult(result) = &*entry.r#ref else {
+        return Ok(None);
+    };
+    let instructions = &cx.program.instructions;
+    let Some((index, last)) = instructions.iter().enumerate().next_back() else {
+        return Ok(None);
+    };
+    if index < cx.floor.instructions || last.source_block() != cx.source_block {
+        return Ok(None);
+    }
+    let (verb, member) =
+        if let Some((joined, member)) = crate::references::member_enclosing(&result.step) {
+            let Instruction::Kernel {
+                node: kir::Node::Seq(nodes),
+                ..
+            } = last
+            else {
+                return Ok(None);
+            };
+            if joined != index {
+                return Ok(None);
+            }
+            let Some(verb) = nodes.get(member).and_then(kir::Node::verb) else {
+                return Ok(None);
+            };
+            (verb, member)
+        } else {
+            let own = match result.role {
+                StepResultRole::Objects => crate::references::instruction_of(&result.step),
+                StepResultRole::Selection => crate::references::instruction_enclosing(&result.step),
+                _ => None,
+            };
+            if own != Some(index) {
+                return Ok(None);
+            }
+            let Some(verb) = last.verb() else {
+                return Ok(None);
+            };
+            (verb, 0)
+        };
+    let Some(produced) = Produced::of(verb) else {
+        return Ok(None);
+    };
+    let role_matches = match result.role {
+        StepResultRole::Objects => true,
+        StepResultRole::Selection => produced.selected,
+        _ => false,
+    };
+    if !role_matches || !matches!(produced.read, Read::Recorded) {
+        return Ok(None);
+    }
+    if produced.single {
+        return Err(operand("result", "movement_cardinality"));
+    }
+    if cx.result_from.is_some_and(|prior| prior != index) {
+        return Err(operand("result", "multiple_projections"));
+    }
+    cx.result_from = Some(index);
+    Ok(Some(SetExpr::Pool {
+        pool: Ref::StepResult {
+            step: u32::try_from(member).map_err(|_| operand("result", "member_index"))?,
+            role: kir::StepRole::Objects,
+        },
+    }))
+}
+
 /// CR 608.2c, 611.2c: "them" after the continuous instruction lowered just
 /// before names the set its effect captured; `None` for any other producer.
 pub(super) fn continuous_result(
@@ -640,6 +725,19 @@ pub(super) fn players_who_drew(
 
 pub(super) fn join_instructions(program: &mut SpellProgram, from: usize, instruction: Instruction) {
     let Instruction::Kernel { node, source_block } = instruction;
+    // CR 608.2c: a further reader of a joined member reads it in the same
+    // sequence, after the readers before it.
+    if crate::references::is_joined(from)
+        && let [
+            Instruction::Kernel {
+                node: kir::Node::Seq(nodes),
+                ..
+            },
+        ] = &mut program.instructions[from..]
+    {
+        nodes.push(node);
+        return;
+    }
     let mut nodes: Vec<_> = program
         .instructions
         .drain(from..)
