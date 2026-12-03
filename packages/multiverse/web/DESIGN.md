@@ -206,6 +206,6 @@ hero folds to a compact title without timed easing
 ([header scroll](ARCHITECTURE.md#deck-workflows)); archived notices offer switch
 lifecycle or fork.
 
-Art stays out of Inbox, Activity, Memories, Settings, dialogs and solo playtester
-content. Tables share game-ui chrome; preview/live art follows the
+Art stays out of Inbox, Activity, Memories, Settings and dialogs. Play tables are
+image-first ([play table plan](../../../docs/play-table.md)); live art follows the
 [client presentation contract](../../../docs/game-client.md#package-privacy-and-presentation-boundaries).
