@@ -16,8 +16,10 @@ const GIFT: &str = record!("1bd70be6-752c-4ecb-a3e8-2bacec4b94fc");
 const FATED: &str = record!("6f85342b-b55b-461b-a3dc-17815e02d04d");
 const GLADEMUSE: &str = record!("028f2c1d-9c1d-4ac3-adf4-644b5166502b");
 const IMPACT: &str = record!("2bf65e7d-6d31-4ad6-93cd-623612d3175d");
+const MAIDEN: &str = record!("e0351638-9224-4779-8f7c-f2b11d134a5f");
 const MUSE: &str = record!("68d7f338-c6e7-4372-b41c-901e39e08bde");
 const MOUTH: &str = record!("49e3396a-a125-4cca-b02a-4a96102bcb16");
+const STONE: &str = record!("d0f06250-25a5-4003-8f3a-6d85ef32ea10");
 
 fn lowered(raw: &str) -> Definition {
     match mtg_witness::compile_pinned(raw) {
@@ -337,6 +339,58 @@ fn dreamborn_muse_reads_the_upkeep_players_hand() {
     assert_eq!(zone_size(&g, Zone::Graveyard { owner: PlayerId(1) }), 2);
     assert_eq!(zone_size(&g, Zone::Graveyard { owner: PlayerId(0) }), 0);
     assert_eq!(zone_size(&g, Zone::Graveyard { owner: PlayerId(3) }), 0);
+}
+
+#[test]
+fn iron_maiden_reads_the_opponents_hand_in_arithmetic() {
+    // CR 107.1b, 402.3, 608.2h: even with only three cards in hand,
+    // the opponent is the damage recipient and the amount is zero.
+    for (cards, life) in [(3, 20), (6, 18)] {
+        let mut b = board([lowered(MAIDEN)])
+            .step(TurnStep::End)
+            .permanent_or_hand("Iron Maiden", 3, 3, false)
+            .permanent_or_hand("Island", 3, 3, true)
+            .life(PlayerId(1), 20.into());
+        for _ in 0..cards {
+            b = b.permanent_or_hand("Forest", 1, 1, true);
+        }
+        let mut g = Game::new(b.prepare());
+        advance_from_end_step(&mut g, PlayerId(1));
+        resolve(&mut g, no_choice);
+        assert_eq!(g.state.rules.players[1].life, life.into());
+    }
+}
+
+#[test]
+fn keening_stone_counts_the_target_graveyard_at_resolution() {
+    // CR 404.1, 608.2h: the Bolt cast in response joins the target's
+    // graveyard before the artifact ability reads the number of cards.
+    let target = PlayerId(2);
+    let graveyard = Zone::Graveyard { owner: target };
+    let mut g = Game::new(
+        board([lowered(STONE)])
+            .permanent_or_hand("Keening Stone", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Lightning Bolt", 2, 2, true)
+            .permanent_or_hand("Mountain", 2, 2, false)
+            .card("Forest", 2, 2, graveyard)
+            .libraries("Plains", 3)
+            .prepare(),
+    );
+    let object = Driver::object(&g, 0);
+    Driver::action(&mut g, Action::ActivateAbility { object, ability: 0 });
+    pick_player(&mut g, target);
+    Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
+    priority(&mut g, target);
+    Driver::cast(&mut g, CardId(6));
+    pick_player(&mut g, PlayerId(3));
+    Driver::pay(&mut g, &[7]);
+    resolve(&mut g, no_choice);
+    assert_eq!(zone_size(&g, graveyard), 4);
 }
 
 #[test]

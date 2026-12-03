@@ -611,9 +611,16 @@ mod tests {
         };
         let owner = "/effects/0/bindings/0/value/of/zone/owner";
         let non_operand = "/effects/0/bindings/0/value/of/zone";
+        let along_with_target = |path| {
+            let mut account = block(path, None);
+            account
+                .refs
+                .extend(block("/effects/0/steps/0/who", None).refs);
+            account
+        };
         assert!(
             verify(
-                &block(owner, None),
+                &along_with_target(owner),
                 &spell,
                 std::slice::from_ref(&slot),
                 None
@@ -622,7 +629,16 @@ mod tests {
         );
         assert!(
             verify(
-                &block(non_operand, None),
+                &along_with_target(non_operand),
+                &spell,
+                std::slice::from_ref(&slot),
+                None
+            )
+            .is_err()
+        );
+        assert!(
+            verify(
+                &block(owner, None),
                 &spell,
                 std::slice::from_ref(&slot),
                 None
