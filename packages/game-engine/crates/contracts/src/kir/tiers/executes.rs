@@ -2824,15 +2824,51 @@ mod tests {
             [Mana(Color::W), PayTwoGeneric],
             [Mana(Color::G), Mana(Color::U)],
         ] {
-            assert!(!kir::granted_mana_supported(
-                &scope,
-                None,
-                &[ability(colors)]
-            ));
+            assert!(!kir::granted_mana_supported(&scope, None, &ability(colors)));
         }
         let mut plain = ability([Mana(Color::G), Mana(Color::U)]);
         plain.hybrid_mana.clear();
-        assert!(kir::granted_mana_supported(&scope, None, &[plain]));
+        assert!(kir::granted_mana_supported(&scope, None, &plain));
+    }
+
+    /// CR 613.1f, 613.8: a layer-6 grant fixes its recipients before
+    /// abilities are known, so a scope that reads a keyword ("creatures with
+    /// first strike") is not admitted by `predicate_in_layer`; a subtype
+    /// scope is.
+    #[test]
+    fn a_mana_grant_whose_scope_reads_a_keyword_rejects() {
+        let grant = |atom| {
+            with(|d| {
+                d.static_abilities.push(crate::StaticAbility {
+                    functioning_zone: FunctioningZone::Battlefield,
+                    effect: kir::StaticEffect::continuous(
+                        kir::Scope::matching(kir::Pred(vec![atom])),
+                        vec![kir::Change::GrantAbility {
+                            ability: kir::GrantedAbility::Mana(ManaAbility {
+                                restriction: None,
+                                condition: None,
+                                costs: ActivationCost(vec![CostTerm::TapSource]),
+                                hybrid_mana: vec![],
+                                production: ManaProduction::AnyColor,
+                                spend_restriction: None,
+                                riders: vec![],
+                                source_block: 0,
+                            }),
+                        }],
+                    ),
+                });
+            })
+            .validate()
+        };
+        grant(kir::Atom::Subtype {
+            subtype: "Sliver".into(),
+        })
+        .unwrap();
+        let error = grant(kir::Atom::Keyword {
+            keyword: crate::KeywordAbility::FirstStrike,
+        })
+        .unwrap_err();
+        assert_eq!(error, "cell:static:continuous-scope");
     }
 
     /// CR 119.4, 601.2h: a Phyrexian symbol beside a printed "Pay N life"

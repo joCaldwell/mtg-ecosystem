@@ -156,8 +156,8 @@ export type CardTypeName =
   "artifact" | "battle" | "creature" | "enchantment" | "instant" | "kindred" | "land" | "planeswalker" | "sorcery";
 /**
  * The intrinsic ability for a basic land type, an index into this source's
- * printed mana abilities, or an index into the mana abilities battlefield
- * statics grant it now (`VisibleObject::granted_mana`, CR 113.10a).
+ * printed mana abilities, or a mana ability a battlefield static grants it
+ * now, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a).
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "ManaAbilityIdentity".
@@ -173,7 +173,7 @@ export type ManaAbilityIdentity =
     }
   | {
       ability: "granted";
-      index: number;
+      grant: GrantedAbilityId;
     };
 /**
  * This interface was referenced by `undefined`'s JSON-Schema definition
@@ -1666,6 +1666,16 @@ export type EntrySelection =
  */
 export type FaceLayout = "single" | "modal_double_faced" | "transforming" | "adventurer" | "split";
 /**
+ * A quoted ability a layer-6 effect grants (CR 113.10, 613.1f).
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "GrantedAbility".
+ */
+export type GrantedAbility = {
+  ability: ManaAbility;
+  kind: "mana";
+};
+/**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "CostTerm".
  */
@@ -2263,8 +2273,8 @@ export type Change =
       keywords: KeywordAbility[];
     }
   | {
-      abilities: ManaAbility[];
-      change: "add_mana_abilities";
+      ability: GrantedAbility;
+      change: "grant_ability";
     }
   | {
       change: "set_colors";
@@ -2936,6 +2946,21 @@ export interface Decision {
   token: string;
 }
 /**
+ * CR 113.10a, 613.1f: a granted ability named by its grant: the granting
+ * object, the index of its printed static ability and that static's
+ * change. It is not a position in the recipient's current list, so
+ * another grant leaving never renames it; once the grantor leaves, its
+ * handle no longer resolves.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "GrantedAbilityId".
+ */
+export interface GrantedAbilityId {
+  change: number;
+  grantor: string;
+  static_ability: number;
+}
+/**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "ManaCost".
  */
@@ -3304,10 +3329,11 @@ export interface VisibleObject {
   face_down?: boolean;
   faces?: VisibleFaces | null;
   /**
-   * CR 113.10a, 613.1f: mana abilities battlefield statics grant this
-   * permanent now, in timestamp order; public like its keywords.
+   * CR 113.10a, 613.1f: abilities battlefield statics grant this
+   * permanent now, in timestamp order; public like its keywords. Each
+   * names its grant and carries the granted ability.
    */
-  granted_mana?: ManaAbility[];
+  granted_abilities?: VisibleGrantedAbility[];
   handle: string;
   keywords?: KeywordAbility[];
   loyalty_counters?: ExactQuantity;
@@ -3408,6 +3434,19 @@ export interface VisibleFaces {
    * CR 715.3d: exiled as a resolving Adventure; its controller may play it.
    */
   on_adventure?: boolean;
+}
+/**
+ * One ability a battlefield static grants an object (CR 113.10a, 613.1f):
+ * its grant and the ability itself. The ability is published because a
+ * grantor need not have a catalog Oracle ID: a token copy (CR 111.1,
+ * 707.2) publishes none.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "VisibleGrantedAbility".
+ */
+export interface VisibleGrantedAbility {
+  ability: GrantedAbility;
+  id: GrantedAbilityId;
 }
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema

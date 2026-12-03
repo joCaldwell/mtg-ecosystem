@@ -885,7 +885,10 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
                 return Err("snapshot mana tap evidence invariant".into());
             }
             if a.ability.condition.is_some()
-                != paid.condition.as_ref().is_some_and(|e| e.index == a.index)
+                != paid
+                    .condition
+                    .as_ref()
+                    .is_some_and(|e| Some(e.index) == a.printed_index())
             {
                 return Err("snapshot activation condition evidence invariant".into());
             }

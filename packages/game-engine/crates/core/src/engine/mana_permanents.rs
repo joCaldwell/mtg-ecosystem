@@ -53,13 +53,9 @@ struct ManaOrder {
 pub struct ManaActivation {
     pub(super) player: PlayerId,
     pub source: ObjectId,
-    /// CR 605.3a: which of the source's printed (or, when `granted`,
-    /// granted) mana abilities this is.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    index: u32,
-    /// CR 113.10a: the ability is one a battlefield static grants the source.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    granted: bool,
+    /// CR 605.3a: which of the source's mana abilities this is.
+    #[serde(default, skip_serializing_if = "ManaSlot::is_first_printed")]
+    slot: ManaSlot,
     pub(super) ability: ManaAbility,
     /// CR 608.2c: the next rider to perform once the mana is added.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -109,14 +105,10 @@ impl ManaActivation {
 
     /// The printed ability's index; none for a granted one.
     pub(crate) fn printed_index(&self) -> Option<u32> {
-        (!self.granted).then_some(self.index)
+        self.slot.printed()
     }
     fn slot(&self) -> ManaSlot {
-        if self.granted {
-            ManaSlot::Granted(self.index)
-        } else {
-            ManaSlot::Printed(self.index)
-        }
+        self.slot
     }
 
     /// CR 733.1: a player may reverse a legal mana ability, so reversal is
@@ -141,18 +133,32 @@ impl ManaActivation {
 }
 
 /// CR 113.10a, 605.3a: one of an object's current mana abilities: printed on
-/// it, or granted by a battlefield static (in the granting effects'
-/// timestamp order, CR 613.7a).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ManaSlot {
+/// it, or granted by a battlefield static and named by its grant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ManaSlot {
     Printed(u32),
-    Granted(u32),
+    Granted(mtg_view::GrantedAbilityId<ObjectId>),
+}
+impl Default for ManaSlot {
+    fn default() -> Self {
+        Self::Printed(0)
+    }
 }
 impl ManaSlot {
-    pub(crate) fn identity(self) -> ManaAbilityIdentity {
+    pub(crate) fn identity(self) -> ManaAbilityIdentity<ObjectId> {
         match self {
             Self::Printed(index) => ManaAbilityIdentity::Printed { index },
-            Self::Granted(index) => ManaAbilityIdentity::Granted { index },
+            Self::Granted(grant) => ManaAbilityIdentity::Granted { grant },
+        }
+    }
+    fn is_first_printed(&self) -> bool {
+        *self == Self::Printed(0)
+    }
+    pub(crate) fn printed(self) -> Option<u32> {
+        match self {
+            Self::Printed(index) => Some(index),
+            Self::Granted(_) => None,
         }
     }
 }
@@ -205,6 +211,13 @@ testkit_fields! {
         /// before the activation, and a reversal never follows its successor.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub tapped_other: Option<ObjectId>,
+        /// CR 602.2b, 605.3a: another permanent the written tap used, as
+        /// the activation began; restore tests the cost's filter against it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub tapped_other_before: Option<Box<ObjectBefore>>,
+        /// CR 605.3a: the ability this receipt's activation used.
+        #[serde(default, skip_serializing_if = "ManaSlot::is_first_printed")]
+        pub slot: ManaSlot,
         /// CR 733.1: every actual its costs published. A reversal removes
         /// the triggers and watcher firings of exactly these occurrences.
         pub cost_events: Vec<EventId>,
@@ -235,4 +248,72 @@ pub(super) fn reversible_receipts(receipts: &[ManaActivationUndo]) -> bool {
     receipts
         .iter()
         .all(|r| r.permanent.as_ref().is_none_or(|p| !p.kept))
+}
+
+impl RulesTxn {
+    /// The printed ability the receipt names, read from the source's facts
+    /// as the activation began; none for a granted one, or a source whose
+    /// definition is gone.
+    #[inline]
+    fn mana_receipt_printed_ability(&self, receipt: &PermanentManaUndo) -> Option<ManaAbility> {
+        mana_receipt_printed_ability(self, receipt)
+    }
+
+    /// CR 605.3a, 733.1: the receipt names exactly the ability it used:
+    /// that ability's tap evidence and condition evidence hold. A granted
+    /// ability has no written tap (`granted_mana_supported`).
+    #[inline]
+    fn validate_mana_receipt_ability(&self, receipt: &PermanentManaUndo) -> Result<(), String> {
+        validate_mana_receipt_ability(self, receipt)
+    }
+}
+
+fn mana_receipt_printed_ability(
+    txn: &RulesTxn,
+    receipt: &PermanentManaUndo,
+) -> Option<ManaAbility> {
+    let before = &receipt.source;
+    let index = receipt.slot.printed()?;
+    txn.fact_definition(before.object, before.transforms, before.face_down)
+        .ok()?
+        .mana_abilities
+        .get(index as usize)
+        .cloned()
+}
+fn validate_mana_receipt_ability(
+    txn: &RulesTxn,
+    receipt: &PermanentManaUndo,
+) -> Result<(), String> {
+    let named = match receipt.slot {
+        ManaSlot::Granted(_) => {
+            receipt.tapped_other.is_none() && receipt.tapped_other_before.is_none()
+        }
+        ManaSlot::Printed(index) => {
+            let before = &receipt.source;
+            match txn.fact_definition(before.object, before.transforms, before.face_down) {
+                Ok(definition) => definition
+                    .mana_abilities
+                    .get(index as usize)
+                    .is_some_and(|ability| txn.mana_receipt_tap_matches(ability, receipt)),
+                // A ceased token keeps no definition to compare with.
+                Err(_) => txn.current(before.object).is_err(),
+            }
+        }
+    };
+    // A use row and condition evidence name a printed ability only: no
+    // admitted grant has an activation restriction or condition, so a
+    // granted activation records neither.
+    if !named
+        || receipt
+            .condition
+            .as_ref()
+            .is_some_and(|e| Some(e.index) != receipt.slot.printed())
+        || receipt
+            .ability_use
+            .is_some_and(|k| Some(k.index) != receipt.slot.printed())
+        || (receipt.previously_used && receipt.slot.printed().is_none())
+    {
+        return Err("mana receipt ability evidence".into());
+    }
+    Ok(())
 }

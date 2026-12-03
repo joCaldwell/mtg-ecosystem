@@ -112,7 +112,7 @@ fn fixed_resolved_change(change: &Change) -> Result<Option<ResolvedChange>, Stri
         Change::Controller { .. } => return Ok(None),
         Change::RemoveKeywords { .. }
         | Change::ForbidKeywords { .. }
-        | Change::AddManaAbilities { .. }
+        | Change::GrantAbility { .. }
         | Change::SetCardTypes { .. }
         | Change::RemoveCardTypes { .. } => {
             return Err("resolving continuous change has no audited executor".into());
