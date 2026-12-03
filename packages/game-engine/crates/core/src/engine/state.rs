@@ -115,10 +115,15 @@ impl std::ops::DerefMut for RulesState {
 }
 impl RulesTxn {
     /// Exclusive access to the rules tables: the single write path.
+    #[inline]
     pub(in crate::engine) fn rules_mut(&mut self) -> &mut RulesTables {
-        self.priority_cache.take();
-        self.state.rules.tables_mut()
+        rules_mut(self)
     }
+}
+
+fn rules_mut(txn: &mut RulesTxn) -> &mut RulesTables {
+    txn.priority_cache.take();
+    txn.state.rules.tables_mut()
 }
 
 // Private ownership only: staged forks share tables that change only when a

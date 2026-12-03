@@ -132,29 +132,38 @@ impl RulesTxn {
     /// CR 707.10g, 708.2: double-faced permanent spells keep both printed
     /// faces and the face that was up. A face-down spell supplies only its
     /// anonymous characteristics, which the copy itself has face up.
+    #[inline]
     pub(super) fn spell_copy_definition(
         &self,
         original: ObjectId,
         original_face_down: bool,
     ) -> Result<(&Definition, CardFace), String> {
-        if original_face_down {
-            return Ok((face_down::face_down_definition(), CardFace::Front));
-        }
-        let root = self.definition(original.card)?;
-        let selected = self.face_definition(original.card, original.face)?;
-        let keeps_faces = matches!(
-            root.layout,
-            FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
-        ) && selected
-            .spell
-            .as_ref()
-            .is_some_and(|spell| spell.resolution == SpellResolution::Permanent);
-        Ok(if keeps_faces {
-            (root, original.face)
-        } else {
-            (selected, CardFace::Front)
-        })
+        spell_copy_definition(self, original, original_face_down)
     }
+}
+
+fn spell_copy_definition(
+    txn: &RulesTxn,
+    original: ObjectId,
+    original_face_down: bool,
+) -> Result<(&Definition, CardFace), String> {
+    if original_face_down {
+        return Ok((face_down::face_down_definition(), CardFace::Front));
+    }
+    let root = txn.definition(original.card)?;
+    let selected = txn.face_definition(original.card, original.face)?;
+    let keeps_faces = matches!(
+        root.layout,
+        FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
+    ) && selected
+        .spell
+        .as_ref()
+        .is_some_and(|spell| spell.resolution == SpellResolution::Permanent);
+    Ok(if keeps_faces {
+        (root, original.face)
+    } else {
+        (selected, CardFace::Front)
+    })
 }
 
 fn token_definition(source: &Definition, id: CardId, token: &CreatureToken) -> Definition {
@@ -181,189 +190,97 @@ fn token_definition(source: &Definition, id: CardId, token: &CreatureToken) -> D
 impl RulesTxn {
     /// CR 701.36a: populate copies a creature token its player controls,
     /// the only token copy the engine creates.
+    #[inline]
     pub(in crate::engine) fn is_controlled_creature_token(
         &self,
         player: PlayerId,
         object: ObjectId,
     ) -> Result<bool, String> {
-        Ok(self.is_battlefield_creature(object)?
-            && self.current(object).is_ok_and(|o| {
-                o.controller == player
-                    && self
-                        .state
-                        .rules
-                        .tokens
-                        .get(&object.card)
-                        .is_some_and(|t| t.is_token(o))
-            }))
+        is_controlled_creature_token(self, player, object)
     }
 
+    #[inline]
     pub fn typed_fault(&self) -> Option<&RuleFault> {
-        self.state.rules.typed_fault.as_ref()
+        typed_fault(self)
     }
 
+    #[inline]
     pub(super) fn capacity_error(&mut self, fault: RuleFault) -> String {
-        let reason = match fault {
-            RuleFault::TriggerIdCapacityExceeded { .. } => "trigger ID resource limit",
-            RuleFault::StackIdCapacityExceeded { .. } => "stack ID resource limit",
-            RuleFault::HistoryCapacityExceeded { .. } => "history capacity exceeded",
-            RuleFault::TokenHistoryCapacityExceeded { .. } => "token history capacity exceeded",
-            RuleFault::EventGroupDepthCapacityExceeded { .. } => {
-                "event group depth capacity exceeded"
-            }
-            RuleFault::EffectCapacityExceeded { .. } => "effect capacity exceeded",
-            RuleFault::TokenCapacityExceeded { .. } => "token capacity exceeded",
-            RuleFault::DamageCapacityExceeded { .. } => "damage capacity exceeded",
-            RuleFault::StackCapacityExceeded { .. } => "stack capacity exceeded",
-            RuleFault::RestrictedManaBucketCapacityExceeded { .. } => {
-                "restricted mana bucket capacity exceeded"
-            }
-            RuleFault::EventGroupCapacityExceeded { .. } => "event group capacity exceeded",
-        };
-        self.rules_mut().typed_fault = Some(fault);
-        reason.into()
+        capacity_error(self, fault)
     }
+
+    #[inline]
     fn occupied_stack_slots(&self) -> usize {
-        self.state
-            .rules
-            .stack
-            .len()
-            .saturating_add(self.state.rules.pending_triggers.len())
+        occupied_stack_slots(self)
     }
 
+    #[inline]
     pub(super) fn remaining_stack_slots(&self) -> usize {
-        self.stack_limit()
-            .saturating_sub(self.occupied_stack_slots())
+        remaining_stack_slots(self)
     }
 
+    #[inline]
     pub(crate) fn check_stack_capacity(&mut self, additional: usize) -> Result<(), String> {
-        let requested = self.occupied_stack_slots().saturating_add(additional);
-        if requested > self.stack_limit() {
-            return Err(self.capacity_error(RuleFault::StackCapacityExceeded {
-                capacity: self.stack_limit(),
-                requested,
-            }));
-        }
-        Ok(())
+        check_stack_capacity(self, additional)
     }
+
+    #[inline]
     pub(crate) fn token_capacity(&self) -> u32 {
-        capacities::TOKEN_CAPACITY
+        token_capacity(self)
     }
+
+    #[inline]
     pub(crate) fn allocated_capacity_count(&self) -> usize {
-        {
-            self.state
-                .rules
-                .objects
-                .keys()
-                .filter(|id| self.state.rules.tokens.contains_key(id))
-                .count()
-        }
+        allocated_capacity_count(self)
     }
+
+    #[inline]
     pub(crate) fn event_group_limit(&self) -> usize {
-        capacities::EVENT_GROUP_LIMIT
+        event_group_limit(self)
     }
+
+    #[inline]
     pub(super) fn check_token_capacity(&mut self, requested: u32) -> Result<(), String> {
-        let created =
-            u32::try_from(self.allocated_capacity_count()).map_err(|_| "token count overflow")?;
-        let capacity = self.token_capacity();
-        if requested > capacity.saturating_sub(created) {
-            return Err(self.capacity_error(RuleFault::TokenCapacityExceeded {
-                capacity,
-                created,
-                requested,
-            }));
-        }
-        if requested as usize
-            > capacities::TOKEN_HISTORY_LIMIT.saturating_sub(self.state.rules.tokens.len())
-        {
-            return Err(
-                self.capacity_error(RuleFault::TokenHistoryCapacityExceeded {
-                    capacity: capacities::TOKEN_HISTORY_LIMIT,
-                    created: self.state.rules.tokens.len(),
-                    requested,
-                }),
-            );
-        }
-        Ok(())
+        check_token_capacity(self, requested)
     }
+
+    #[inline]
     pub(super) fn next_token_card(&self) -> Result<CardId, String> {
-        let offset =
-            u32::try_from(self.state.rules.tokens.len()).map_err(|_| "token identity overflow")?;
-        let card = CardId(
-            TOKEN_ID_START
-                .checked_add(offset)
-                .ok_or("token identity overflow")?,
-        );
-        if self.state.rules.cards.contains_key(&card) {
-            return Err("token/card identity collision".into());
-        }
-        Ok(card)
+        next_token_card(self)
     }
+
+    #[inline]
     pub(super) fn insert_token_definition(
         &mut self,
         card: CardId,
         controller: PlayerId,
         identity: TokenIdentity,
     ) {
-        Arc::make_mut(&mut self.rules_mut().cards).insert(
-            card,
-            Card {
-                owner: controller,
-                oracle_id: identity.definition.oracle_id.clone(),
-            },
-        );
-        Arc::make_mut(&mut self.rules_mut().tokens).insert(card, identity);
+        insert_token_definition(self, card, controller, identity)
     }
 
+    #[inline]
     fn enter_token(
         &mut self,
-        (prior, timestamp): (&Self, u64),
+        arg0: (&Self, u64),
         card: CardId,
         controller: PlayerId,
         identity: TokenIdentity,
         tapped: bool,
     ) -> Result<ObjectId, String> {
-        let id = ObjectId {
-            face: CardFace::Front,
-            card,
-            incarnation: 0,
-        };
-        let modifiers = battlefield_entry::EntryModifiers {
-            tapped,
-            ..Default::default()
-        };
-        let mut entrant = prior.new_zone_object(
-            id,
-            controller,
-            Zone::Battlefield,
-            false,
-            Some(timestamp),
-            &modifiers,
-        );
-        let replacements =
-            prior.apply_entry_replacements(id, &mut entrant, &modifiers, Some(&identity));
-        for placed in self.defer_replacement(replacements)? {
-            self.record_quantity(placed);
-        }
-        self.insert_token_definition(card, controller, identity);
-        self.rules_mut().objects.insert(card, entrant);
-        Ok(id)
+        enter_token(self, arg0, card, controller, identity, tapped)
     }
+
     // CR 111.7, 704.5d/e: a permanent spell copy is still a spell on the
     // stack. Off it, only its resolved battlefield incarnation survives.
+    #[inline]
     pub(super) fn cessation(&self, object: &Object) -> Option<ProposedEvent> {
-        let identity = self.state.rules.tokens.get(&object.id.card)?;
-        if matches!(object.zone, Zone::Stack | Zone::Battlefield) {
-            return None;
-        }
-        Some(if identity.is_token(object) {
-            ProposedEvent::CeaseToken { object: object.id }
-        } else {
-            ProposedEvent::CeaseSpellCopy { object: object.id }
-        })
+        cessation(self, object)
     }
+
     /// CR 111.1–2, 608.2h: an evaluated recipe has one count and one creator.
     /// Zero tokens or an absent creator leaves no creation occurrence.
+    #[inline]
     pub(super) fn create_evaluated_tokens(
         &mut self,
         controller: PlayerId,
@@ -372,32 +289,13 @@ impl RulesTxn {
         tapped: bool,
         cause: BatchCause,
     ) -> Result<Option<EventFacts>, String> {
-        if *count <= Quantity::zero() || !self.is_live(controller) {
-            return Ok(None);
-        }
-        let count = count.to_u32().unwrap_or(u32::MAX);
-        self.check_token_capacity(count)?;
-        let BatchCause::Instruction { source, .. } = cause else {
-            return Err("token creation outside an instruction".into());
-        };
-        self.commit(
-            ProposedEvent::CreateTokens {
-                controller,
-                source,
-                count,
-                spec: TokenCreationSpec::Recipe {
-                    token: Box::new(token.clone()),
-                },
-                tapped,
-            },
-            cause,
-        )
-        .map(Some)
+        create_evaluated_tokens(self, controller, count, token, tapped, cause)
     }
 
     /// CR 111.1–3, 614.1, 614.16: replace the creation as a whole before
     /// allocating any identities. All entrants read the same prior and share
     /// one timestamp. The creating player owns and controls them.
+    #[inline]
     pub(super) fn apply_token_creation(
         &mut self,
         controller: PlayerId,
@@ -407,179 +305,401 @@ impl RulesTxn {
         tapped: bool,
         common: Option<&Self>,
     ) -> Result<EventFacts, String> {
-        if !self.is_live(controller) || count == 0 {
-            return Err("invalid token creator or count".into());
-        }
-        let (original, token, predefined) = match spec {
-            TokenCreationSpec::Copy { original } => {
-                if !self.is_controlled_creature_token(controller, *original)? {
-                    return Err("invalid token copy source".into());
-                }
-                (Some(*original), None, None)
-            }
-            TokenCreationSpec::Recipe { token } => match token.as_ref() {
-                TokenSpec::Creature { spec } => {
-                    spec.validate()?;
-                    (None, Some(Box::new(spec.clone())), None)
-                }
-                TokenSpec::Predefined { kind } => (None, None, Some(*kind)),
-            },
-        };
-        let timestamp = self.allocate_timestamp(common)?;
-        let local;
-        let prior = match common {
-            Some(prior) => prior,
-            None => {
-                local = self.fork();
-                &local
-            }
-        };
-        let placed = prior.replace_quantity(
-            replacement::QuantityMember::Tokens { controller },
-            &Quantity::from(i64::from(count)),
-            true,
-        );
-        let placed = self.defer_replacement(placed)?;
-        let total = placed.amount.to_u32().unwrap_or(u32::MAX);
-        self.check_token_capacity(total)?;
-        self.record_quantity(placed);
-
-        let base = self
-            .copiable_definition(original.unwrap_or(source))?
-            .clone();
-        let mut objects = Vec::new();
-        for _ in 0..total {
-            let card = self.next_token_card()?;
-            let (spec, definition) = match spec {
-                TokenCreationSpec::Copy { original } => (
-                    TokenTemplate::TokenCopy {
-                        original: *original,
-                    },
-                    token_copy_definition(&base, card),
-                ),
-                TokenCreationSpec::Recipe { token } => match token.as_ref() {
-                    TokenSpec::Creature { spec } => (
-                        TokenTemplate::Created(spec.clone()),
-                        token_definition(&base, card, spec),
-                    ),
-                    TokenSpec::Predefined { kind } => (
-                        TokenTemplate::Predefined { kind: *kind },
-                        predefined_token_templates::definition(&base, card, *kind),
-                    ),
-                },
-            };
-            objects.push(self.enter_token(
-                (prior, timestamp),
-                card,
-                controller,
-                TokenIdentity {
-                    source,
-                    spec,
-                    definition,
-                },
-                tapped,
-            )?);
-        }
-        Ok(EventFacts {
-            creation: Some(TokenCreation {
-                objects,
-                controller,
-                original,
-                token,
-                predefined,
-                attacking: vec![],
-            }),
-            ..Default::default()
-        })
+        apply_token_creation(self, controller, source, count, spec, tapped, common)
     }
 
+    #[inline]
     pub(super) fn apply_token_cessation(
         &mut self,
         object: ObjectId,
         event: &ProposedEvent,
     ) -> Result<EventFacts, String> {
-        if self.cessation(self.current(object)?).as_ref() != Some(event) {
-            return Err("invalid token cessation".into());
-        }
-        self.retain_source_lki(object)?;
-        self.rules_mut().objects.remove(&object.card);
-        for library in self.rules_mut().libraries.values_mut() {
-            library.retain(|c| *c != object.card);
-        }
-        Ok(EventFacts {
-            object: Some(object),
-            ..Default::default()
-        })
+        apply_token_cessation(self, object, event)
     }
+
+    #[inline]
     pub(crate) fn validate_tokens_state(&self) -> Result<(), String> {
-        if self.allocated_capacity_count() > self.token_capacity() as usize
-            || self.state.rules.tokens.len() > capacities::TOKEN_HISTORY_LIMIT
-        {
-            return Err("snapshot token capacity invariant".into());
+        validate_tokens_state(self)
+    }
+}
+
+fn is_controlled_creature_token(
+    txn: &RulesTxn,
+    player: PlayerId,
+    object: ObjectId,
+) -> Result<bool, String> {
+    Ok(txn.is_battlefield_creature(object)?
+        && txn.current(object).is_ok_and(|o| {
+            o.controller == player
+                && txn
+                    .state
+                    .rules
+                    .tokens
+                    .get(&object.card)
+                    .is_some_and(|t| t.is_token(o))
+        }))
+}
+fn typed_fault(txn: &RulesTxn) -> Option<&RuleFault> {
+    txn.state.rules.typed_fault.as_ref()
+}
+fn capacity_error(txn: &mut RulesTxn, fault: RuleFault) -> String {
+    let reason = match fault {
+        RuleFault::TriggerIdCapacityExceeded { .. } => "trigger ID resource limit",
+        RuleFault::StackIdCapacityExceeded { .. } => "stack ID resource limit",
+        RuleFault::HistoryCapacityExceeded { .. } => "history capacity exceeded",
+        RuleFault::TokenHistoryCapacityExceeded { .. } => "token history capacity exceeded",
+        RuleFault::EventGroupDepthCapacityExceeded { .. } => "event group depth capacity exceeded",
+        RuleFault::EffectCapacityExceeded { .. } => "effect capacity exceeded",
+        RuleFault::TokenCapacityExceeded { .. } => "token capacity exceeded",
+        RuleFault::DamageCapacityExceeded { .. } => "damage capacity exceeded",
+        RuleFault::StackCapacityExceeded { .. } => "stack capacity exceeded",
+        RuleFault::RestrictedManaBucketCapacityExceeded { .. } => {
+            "restricted mana bucket capacity exceeded"
         }
-        for (i, (id, t)) in self.state.rules.tokens.iter().enumerate() {
-            if Some(id.0)
-                != u32::try_from(i)
-                    .ok()
-                    .and_then(|i| TOKEN_ID_START.checked_add(i))
-                || self.prepared.config.cards.iter().any(|c| c.id == *id)
-                || self.state.rules.commanders.history(*id).is_some()
-            {
-                return Err("snapshot token physical identity invariant".into());
+        RuleFault::EventGroupCapacityExceeded { .. } => "event group capacity exceeded",
+    };
+    txn.rules_mut().typed_fault = Some(fault);
+    reason.into()
+}
+fn occupied_stack_slots(txn: &RulesTxn) -> usize {
+    txn.state
+        .rules
+        .stack
+        .len()
+        .saturating_add(txn.state.rules.pending_triggers.len())
+}
+fn remaining_stack_slots(txn: &RulesTxn) -> usize {
+    txn.stack_limit().saturating_sub(txn.occupied_stack_slots())
+}
+fn check_stack_capacity(txn: &mut RulesTxn, additional: usize) -> Result<(), String> {
+    let requested = txn.occupied_stack_slots().saturating_add(additional);
+    if requested > txn.stack_limit() {
+        return Err(txn.capacity_error(RuleFault::StackCapacityExceeded {
+            capacity: txn.stack_limit(),
+            requested,
+        }));
+    }
+    Ok(())
+}
+fn token_capacity(_txn: &RulesTxn) -> u32 {
+    capacities::TOKEN_CAPACITY
+}
+fn allocated_capacity_count(txn: &RulesTxn) -> usize {
+    {
+        txn.state
+            .rules
+            .objects
+            .keys()
+            .filter(|id| txn.state.rules.tokens.contains_key(id))
+            .count()
+    }
+}
+fn event_group_limit(_txn: &RulesTxn) -> usize {
+    capacities::EVENT_GROUP_LIMIT
+}
+fn check_token_capacity(txn: &mut RulesTxn, requested: u32) -> Result<(), String> {
+    let created =
+        u32::try_from(txn.allocated_capacity_count()).map_err(|_| "token count overflow")?;
+    let capacity = txn.token_capacity();
+    if requested > capacity.saturating_sub(created) {
+        return Err(txn.capacity_error(RuleFault::TokenCapacityExceeded {
+            capacity,
+            created,
+            requested,
+        }));
+    }
+    if requested as usize
+        > capacities::TOKEN_HISTORY_LIMIT.saturating_sub(txn.state.rules.tokens.len())
+    {
+        return Err(txn.capacity_error(RuleFault::TokenHistoryCapacityExceeded {
+            capacity: capacities::TOKEN_HISTORY_LIMIT,
+            created: txn.state.rules.tokens.len(),
+            requested,
+        }));
+    }
+    Ok(())
+}
+fn next_token_card(txn: &RulesTxn) -> Result<CardId, String> {
+    let offset =
+        u32::try_from(txn.state.rules.tokens.len()).map_err(|_| "token identity overflow")?;
+    let card = CardId(
+        TOKEN_ID_START
+            .checked_add(offset)
+            .ok_or("token identity overflow")?,
+    );
+    if txn.state.rules.cards.contains_key(&card) {
+        return Err("token/card identity collision".into());
+    }
+    Ok(card)
+}
+fn insert_token_definition(
+    txn: &mut RulesTxn,
+    card: CardId,
+    controller: PlayerId,
+    identity: TokenIdentity,
+) {
+    Arc::make_mut(&mut txn.rules_mut().cards).insert(
+        card,
+        Card {
+            owner: controller,
+            oracle_id: identity.definition.oracle_id.clone(),
+        },
+    );
+    Arc::make_mut(&mut txn.rules_mut().tokens).insert(card, identity);
+}
+fn enter_token(
+    txn: &mut RulesTxn,
+    (prior, timestamp): (&RulesTxn, u64),
+    card: CardId,
+    controller: PlayerId,
+    identity: TokenIdentity,
+    tapped: bool,
+) -> Result<ObjectId, String> {
+    let id = ObjectId {
+        face: CardFace::Front,
+        card,
+        incarnation: 0,
+    };
+    let modifiers = battlefield_entry::EntryModifiers {
+        tapped,
+        ..Default::default()
+    };
+    let mut entrant = prior.new_zone_object(
+        id,
+        controller,
+        Zone::Battlefield,
+        false,
+        Some(timestamp),
+        &modifiers,
+    );
+    let replacements =
+        prior.apply_entry_replacements(id, &mut entrant, &modifiers, Some(&identity));
+    for placed in txn.defer_replacement(replacements)? {
+        txn.record_quantity(placed);
+    }
+    txn.insert_token_definition(card, controller, identity);
+    txn.rules_mut().objects.insert(card, entrant);
+    Ok(id)
+}
+fn cessation(txn: &RulesTxn, object: &Object) -> Option<ProposedEvent> {
+    let identity = txn.state.rules.tokens.get(&object.id.card)?;
+    if matches!(object.zone, Zone::Stack | Zone::Battlefield) {
+        return None;
+    }
+    Some(if identity.is_token(object) {
+        ProposedEvent::CeaseToken { object: object.id }
+    } else {
+        ProposedEvent::CeaseSpellCopy { object: object.id }
+    })
+}
+fn create_evaluated_tokens(
+    txn: &mut RulesTxn,
+    controller: PlayerId,
+    count: &Quantity,
+    token: &TokenSpec,
+    tapped: bool,
+    cause: BatchCause,
+) -> Result<Option<EventFacts>, String> {
+    if *count <= Quantity::zero() || !txn.is_live(controller) {
+        return Ok(None);
+    }
+    let count = count.to_u32().unwrap_or(u32::MAX);
+    txn.check_token_capacity(count)?;
+    let BatchCause::Instruction { source, .. } = cause else {
+        return Err("token creation outside an instruction".into());
+    };
+    txn.commit(
+        ProposedEvent::CreateTokens {
+            controller,
+            source,
+            count,
+            spec: TokenCreationSpec::Recipe {
+                token: Box::new(token.clone()),
+            },
+            tapped,
+        },
+        cause,
+    )
+    .map(Some)
+}
+fn apply_token_creation(
+    txn: &mut RulesTxn,
+    controller: PlayerId,
+    source: ObjectId,
+    count: u32,
+    spec: &TokenCreationSpec,
+    tapped: bool,
+    common: Option<&RulesTxn>,
+) -> Result<EventFacts, String> {
+    if !txn.is_live(controller) || count == 0 {
+        return Err("invalid token creator or count".into());
+    }
+    let (original, token, predefined) = match spec {
+        TokenCreationSpec::Copy { original } => {
+            if !txn.is_controlled_creature_token(controller, *original)? {
+                return Err("invalid token copy source".into());
             }
-            fn creates(p: &SpellProgram, spec: &CreatureToken) -> bool {
-                p.instructions.iter().any(|instruction| {
+            (Some(*original), None, None)
+        }
+        TokenCreationSpec::Recipe { token } => match token.as_ref() {
+            TokenSpec::Creature { spec } => {
+                spec.validate()?;
+                (None, Some(Box::new(spec.clone())), None)
+            }
+            TokenSpec::Predefined { kind } => (None, None, Some(*kind)),
+        },
+    };
+    let timestamp = txn.allocate_timestamp(common)?;
+    let local;
+    let prior = match common {
+        Some(prior) => prior,
+        None => {
+            local = txn.fork();
+            &local
+        }
+    };
+    let placed = prior.replace_quantity(
+        replacement::QuantityMember::Tokens { controller },
+        &Quantity::from(i64::from(count)),
+        true,
+    );
+    let placed = txn.defer_replacement(placed)?;
+    let total = placed.amount.to_u32().unwrap_or(u32::MAX);
+    txn.check_token_capacity(total)?;
+    txn.record_quantity(placed);
+
+    let base = txn.copiable_definition(original.unwrap_or(source))?.clone();
+    let mut objects = Vec::new();
+    for _ in 0..total {
+        let card = txn.next_token_card()?;
+        let (spec, definition) = match spec {
+            TokenCreationSpec::Copy { original } => (
+                TokenTemplate::TokenCopy {
+                    original: *original,
+                },
+                token_copy_definition(&base, card),
+            ),
+            TokenCreationSpec::Recipe { token } => match token.as_ref() {
+                TokenSpec::Creature { spec } => (
+                    TokenTemplate::Created(spec.clone()),
+                    token_definition(&base, card, spec),
+                ),
+                TokenSpec::Predefined { kind } => (
+                    TokenTemplate::Predefined { kind: *kind },
+                    predefined_token_templates::definition(&base, card, *kind),
+                ),
+            },
+        };
+        objects.push(txn.enter_token(
+            (prior, timestamp),
+            card,
+            controller,
+            TokenIdentity {
+                source,
+                spec,
+                definition,
+            },
+            tapped,
+        )?);
+    }
+    Ok(EventFacts {
+        creation: Some(TokenCreation {
+            objects,
+            controller,
+            original,
+            token,
+            predefined,
+            attacking: vec![],
+        }),
+        ..Default::default()
+    })
+}
+fn apply_token_cessation(
+    txn: &mut RulesTxn,
+    object: ObjectId,
+    event: &ProposedEvent,
+) -> Result<EventFacts, String> {
+    if txn.cessation(txn.current(object)?).as_ref() != Some(event) {
+        return Err("invalid token cessation".into());
+    }
+    txn.retain_source_lki(object)?;
+    txn.rules_mut().objects.remove(&object.card);
+    for library in txn.rules_mut().libraries.values_mut() {
+        library.retain(|c| *c != object.card);
+    }
+    Ok(EventFacts {
+        object: Some(object),
+        ..Default::default()
+    })
+}
+fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
+    if txn.allocated_capacity_count() > txn.token_capacity() as usize
+        || txn.state.rules.tokens.len() > capacities::TOKEN_HISTORY_LIMIT
+    {
+        return Err("snapshot token capacity invariant".into());
+    }
+    for (i, (id, t)) in txn.state.rules.tokens.iter().enumerate() {
+        if Some(id.0)
+            != u32::try_from(i)
+                .ok()
+                .and_then(|i| TOKEN_ID_START.checked_add(i))
+            || txn.prepared.config.cards.iter().any(|c| c.id == *id)
+            || txn.state.rules.commanders.history(*id).is_some()
+        {
+            return Err("snapshot token physical identity invariant".into());
+        }
+        fn creates(p: &SpellProgram, spec: &CreatureToken) -> bool {
+            p.instructions.iter().any(|instruction| {
                     matches!(creating_token_recipe(instruction),
                         Some(mtg_contracts::kir::TokenSpec::Creature { spec: token }) if token == spec)
                 })
-            }
-            let expected_for = |source: &Definition| -> Result<Definition, String> {
-                Ok(match &t.spec {
-                    TokenTemplate::Created(spec) => {
-                        spec.validate()?;
-                        // CR 111.1: any of the source's spell, activated or
-                        // triggered programs may be the creating recipe.
-                        if !source.spell_programs().any(|p| creates(p, spec))
-                            && !source
-                                .triggered
-                                .iter()
-                                .flat_map(|a| a.programs())
-                                .any(|p| creates(p, spec))
-                            && !source
-                                .activated
-                                .iter()
-                                .flat_map(|a| a.programs())
-                                .any(|p| creates(p, spec))
-                            && !self.resolution_trigger_created_token(t.source, &t.spec)?
-                        {
-                            return Err("snapshot token differs from creating instruction".into());
-                        }
-                        token_definition(source, *id, spec)
+        }
+        let expected_for = |source: &Definition| -> Result<Definition, String> {
+            Ok(match &t.spec {
+                TokenTemplate::Created(spec) => {
+                    spec.validate()?;
+                    // CR 111.1: any of the source's spell, activated or
+                    // triggered programs may be the creating recipe.
+                    if !source.spell_programs().any(|p| creates(p, spec))
+                        && !source
+                            .triggered
+                            .iter()
+                            .flat_map(|a| a.programs())
+                            .any(|p| creates(p, spec))
+                        && !source
+                            .activated
+                            .iter()
+                            .flat_map(|a| a.programs())
+                            .any(|p| creates(p, spec))
+                        && !txn.resolution_trigger_created_token(t.source, &t.spec)?
+                    {
+                        return Err("snapshot token differs from creating instruction".into());
                     }
-                    TokenTemplate::Predefined { kind } => {
-                        if !predefined_token_templates::can_create(source, *kind)
-                            && !self.resolution_trigger_created_token(t.source, &t.spec)?
-                        {
-                            return Err(
-                                "snapshot predefined token differs from creating instruction"
-                                    .into(),
-                            );
-                        }
-                        predefined_token_templates::definition(source, *id, *kind)
+                    token_definition(source, *id, spec)
+                }
+                TokenTemplate::Predefined { kind } => {
+                    if !predefined_token_templates::can_create(source, *kind)
+                        && !txn.resolution_trigger_created_token(t.source, &t.spec)?
+                    {
+                        return Err(
+                            "snapshot predefined token differs from creating instruction".into(),
+                        );
                     }
-                    TokenTemplate::TokenCopy { original } => {
-                        let prior = self
-                            .state
-                            .rules
-                            .tokens
-                            .get(&original.card)
-                            .ok_or("snapshot copied token has no original")?;
-                        // CR 701.36a: the populated original was a creature.
-                        if original.card.0 >= id.0
+                    predefined_token_templates::definition(source, *id, *kind)
+                }
+                TokenTemplate::TokenCopy { original } => {
+                    let prior = txn
+                        .state
+                        .rules
+                        .tokens
+                        .get(&original.card)
+                        .ok_or("snapshot copied token has no original")?;
+                    // CR 701.36a: the populated original was a creature.
+                    if original.card.0 >= id.0
                             || original.face != CardFace::Front
                             || original.incarnation != u32::from(prior.is_copy())
-                            || !self.historical_creature_possible(&prior.definition.characteristics)
-                            || self.state.rules.tokens.contains_key(&t.source.card)
+                            || !txn.historical_creature_possible(&prior.definition.characteristics)
+                            || txn.state.rules.tokens.contains_key(&t.source.card)
                                 && t.source.card.0 >= id.0
                             || !source
                                 .spell_programs()
@@ -612,193 +732,190 @@ impl RulesTxn {
                         {
                             return Err("snapshot token copy provenance invariant".into());
                         }
-                        token_copy_definition(&prior.definition, *id)
-                    }
-                    TokenTemplate::SpellCopy {
-                        original,
-                        stack_id,
-                        original_face_down,
-                    } => {
-                        if *original != t.source
-                            || original.card >= *id
-                            || stack_id.0 >= self.state.rules.next_stack_id
-                            || (*original_face_down
-                                && (original.face != CardFace::Front
-                                    || self.state.rules.tokens.contains_key(&original.card)
-                                    || self.definition(original.card)?.face_down.is_none()))
-                            || self.current(*original).is_ok_and(|object| {
-                                object.zone == Zone::Stack
-                                    && object.face_down != *original_face_down
-                            })
-                            || self.state.rules.history.records.iter().any(|row| {
-                                matches!(&row.fact, history_query::HistoryFact::Cast { cast }
+                    token_copy_definition(&prior.definition, *id)
+                }
+                TokenTemplate::SpellCopy {
+                    original,
+                    stack_id,
+                    original_face_down,
+                } => {
+                    if *original != t.source
+                        || original.card >= *id
+                        || stack_id.0 >= txn.state.rules.next_stack_id
+                        || (*original_face_down
+                            && (original.face != CardFace::Front
+                                || txn.state.rules.tokens.contains_key(&original.card)
+                                || txn.definition(original.card)?.face_down.is_none()))
+                        || txn.current(*original).is_ok_and(|object| {
+                            object.zone == Zone::Stack && object.face_down != *original_face_down
+                        })
+                        || txn.state.rules.history.records.iter().any(|row| {
+                            matches!(&row.fact, history_query::HistoryFact::Cast { cast }
                                     if cast.spell.object == Some(*original)
                                         && cast.spell.face_down != *original_face_down)
-                            })
-                        {
-                            return Err("snapshot spell copy provenance invariant".into());
-                        }
-                        let (definition, face) =
-                            self.spell_copy_definition(*original, *original_face_down)?;
-                        if self.state.rules.objects.get(id).is_some_and(|object| {
-                            object.zone == Zone::Stack
-                                && (object.id.face != face
-                                    || object.face_down
-                                    || !self.state.rules.stack.iter().any(|entry| {
-                                        entry.source == Some(object.id) && entry.id == *stack_id
-                                    }))
-                        }) {
-                            return Err("snapshot spell copy stack appearance invariant".into());
-                        }
-                        token_copy_definition(definition, *id)
+                        })
+                    {
+                        return Err("snapshot spell copy provenance invariant".into());
                     }
-                })
-            };
-            // CR 712.18: a transforming creator may have turned over since it
-            // created the token; either face's program may be its recipe.
-            let creator = self.definition(t.source.card)?;
-            let faces: Vec<&Definition> = if creator.transforms() {
-                [CardFace::Front, CardFace::Back]
-                    .into_iter()
-                    .filter_map(|face| creator.face(face))
-                    .collect()
-            } else {
-                vec![self.copiable_definition(t.source)?]
-            };
-            let mut expected = Err(String::from("snapshot token has no creating face"));
-            for source in faces {
-                expected = expected_for(source);
-                if expected.as_ref().is_ok_and(|e| *e == t.definition) {
-                    break;
+                    let (definition, face) =
+                        txn.spell_copy_definition(*original, *original_face_down)?;
+                    if txn.state.rules.objects.get(id).is_some_and(|object| {
+                        object.zone == Zone::Stack
+                            && (object.id.face != face
+                                || object.face_down
+                                || !txn.state.rules.stack.iter().any(|entry| {
+                                    entry.source == Some(object.id) && entry.id == *stack_id
+                                }))
+                    }) {
+                        return Err("snapshot spell copy stack appearance invariant".into());
+                    }
+                    token_copy_definition(definition, *id)
                 }
-            }
-            let expected = expected?;
-            if t.definition != expected
-                || self
-                    .state
-                    .rules
-                    .cards
-                    .get(id)
-                    .is_none_or(|c| c.owner.0 >= 4 || c.oracle_id != t.definition.oracle_id)
-            {
-                return Err("snapshot token characteristic identity invariant".into());
-            }
-        }
-        for (id, o) in &self.state.rules.objects {
-            // CR 122.1a, 122.2: counters remain on a permanent after a
-            // layer-4 animation ends. Replay proves the original placement.
-            if o.plus_one_counters.is_negative()
-                || (o.plus_one_counters > Quantity::zero() && o.zone != Zone::Battlefield)
-            {
-                return Err("snapshot counter invariant".into());
-            }
-            // CR 122.1, 122.2: other kinds are positive, in kind order, and
-            // exist only on the battlefield; P/T counters need a creature.
-            if !counter_kinds_admitted(&o.counters) {
-                return Err("snapshot counter kind admission".into());
-            }
-            if !counter_stacks_valid(&o.counters)
-                || o.counters.iter().any(|stack| {
-                    o.zone != Zone::Battlefield
-                        || !self.state.rules.timestamps.contains(stack.timestamp)
-                })
-            {
-                return Err("snapshot counter invariant".into());
-            }
-            if self.state.rules.tokens.contains_key(&id)
-                && (o.id.card != id
-                    || o.controller.0 >= 4
-                    || o.default_controller.0 >= 4
-                    || !self.is_live(o.controller)
-                    || !self.is_live(self.state.rules.cards[&id].owner)
-                    || !self.state.rules.tokens[&id].valid_incarnation(o)
-                    || (o.zone != Zone::Battlefield
-                        && (o.tapped || o.attack_ready || o.deathtouch_damage)))
-            {
-                return Err("snapshot token object invariant".into());
+            })
+        };
+        // CR 712.18: a transforming creator may have turned over since it
+        // created the token; either face's program may be its recipe.
+        let creator = txn.definition(t.source.card)?;
+        let faces: Vec<&Definition> = if creator.transforms() {
+            [CardFace::Front, CardFace::Back]
+                .into_iter()
+                .filter_map(|face| creator.face(face))
+                .collect()
+        } else {
+            vec![txn.copiable_definition(t.source)?]
+        };
+        let mut expected = Err(String::from("snapshot token has no creating face"));
+        for source in faces {
+            expected = expected_for(source);
+            if expected.as_ref().is_ok_and(|e| *e == t.definition) {
+                break;
             }
         }
-        if let Some(fault) = self.typed_fault() {
-            let expected = match fault {
-                RuleFault::TriggerIdCapacityExceeded { next, additional }
-                    if *next >= self.state.rules.next_trigger_id
-                        && next.checked_add(*additional).is_none() =>
-                {
-                    "trigger ID resource limit"
-                }
-                RuleFault::StackIdCapacityExceeded { next, additional }
-                    if *next >= self.state.rules.next_stack_id
-                        && u64::from(*next)
-                            .checked_add(*additional)
-                            .is_none_or(|end| end > u64::from(u32::MAX)) =>
-                {
-                    "stack ID resource limit"
-                }
-                RuleFault::HistoryCapacityExceeded {
-                    capacity,
-                    requested,
-                } if *capacity == capacities::HISTORY_LIMIT && requested > capacity => {
-                    "history capacity exceeded"
-                }
-                RuleFault::TokenHistoryCapacityExceeded {
-                    capacity,
-                    created,
-                    requested,
-                } if *capacity == capacities::TOKEN_HISTORY_LIMIT
-                    && *created == self.state.rules.tokens.len()
-                    && *requested as usize > capacity - created =>
-                {
-                    "token history capacity exceeded"
-                }
-                RuleFault::EventGroupDepthCapacityExceeded {
-                    capacity,
-                    requested,
-                } if *capacity == capacities::EVENT_GROUP_DEPTH && requested > capacity => {
-                    "event group depth capacity exceeded"
-                }
-
-                RuleFault::EffectCapacityExceeded {
-                    capacity,
-                    requested,
-                } if *capacity == self.effect_limit() && *requested > *capacity => {
-                    "effect capacity exceeded"
-                }
-                RuleFault::TokenCapacityExceeded {
-                    capacity,
-                    created,
-                    requested,
-                } if *capacity == self.token_capacity()
-                    && *created == self.allocated_capacity_count() as u32
-                    && *requested > capacity - created =>
-                {
-                    "token capacity exceeded"
-                }
-                RuleFault::DamageCapacityExceeded {
-                    capacity,
-                    requested,
-                } if *capacity == self.damage_limit() && *requested > *capacity => {
-                    "damage capacity exceeded"
-                }
-                RuleFault::StackCapacityExceeded {
-                    capacity,
-                    requested,
-                } if *capacity == self.stack_limit() && *requested > *capacity => {
-                    "stack capacity exceeded"
-                }
-                RuleFault::EventGroupCapacityExceeded {
-                    capacity,
-                    requested,
-                } if *capacity == self.event_group_limit() && *requested > *capacity => {
-                    "event group capacity exceeded"
-                }
-                _ => return Err("snapshot typed capacity fault invariant".into()),
-            };
-            if !matches!(&self.state.rules.frame,Frame::Fault {reason} if reason==expected) {
-                return Err("snapshot typed fault frame invariant".into());
-            }
+        let expected = expected?;
+        if t.definition != expected
+            || txn
+                .state
+                .rules
+                .cards
+                .get(id)
+                .is_none_or(|c| c.owner.0 >= 4 || c.oracle_id != t.definition.oracle_id)
+        {
+            return Err("snapshot token characteristic identity invariant".into());
         }
-        Ok(())
     }
+    for (id, o) in &txn.state.rules.objects {
+        // CR 122.1a, 122.2: counters remain on a permanent after a
+        // layer-4 animation ends. Replay proves the original placement.
+        if o.plus_one_counters.is_negative()
+            || (o.plus_one_counters > Quantity::zero() && o.zone != Zone::Battlefield)
+        {
+            return Err("snapshot counter invariant".into());
+        }
+        // CR 122.1, 122.2: other kinds are positive, in kind order, and
+        // exist only on the battlefield; P/T counters need a creature.
+        if !counter_kinds_admitted(&o.counters) {
+            return Err("snapshot counter kind admission".into());
+        }
+        if !counter_stacks_valid(&o.counters)
+            || o.counters.iter().any(|stack| {
+                o.zone != Zone::Battlefield || !txn.state.rules.timestamps.contains(stack.timestamp)
+            })
+        {
+            return Err("snapshot counter invariant".into());
+        }
+        if txn.state.rules.tokens.contains_key(&id)
+            && (o.id.card != id
+                || o.controller.0 >= 4
+                || o.default_controller.0 >= 4
+                || !txn.is_live(o.controller)
+                || !txn.is_live(txn.state.rules.cards[&id].owner)
+                || !txn.state.rules.tokens[&id].valid_incarnation(o)
+                || (o.zone != Zone::Battlefield
+                    && (o.tapped || o.attack_ready || o.deathtouch_damage)))
+        {
+            return Err("snapshot token object invariant".into());
+        }
+    }
+    if let Some(fault) = txn.typed_fault() {
+        let expected = match fault {
+            RuleFault::TriggerIdCapacityExceeded { next, additional }
+                if *next >= txn.state.rules.next_trigger_id
+                    && next.checked_add(*additional).is_none() =>
+            {
+                "trigger ID resource limit"
+            }
+            RuleFault::StackIdCapacityExceeded { next, additional }
+                if *next >= txn.state.rules.next_stack_id
+                    && u64::from(*next)
+                        .checked_add(*additional)
+                        .is_none_or(|end| end > u64::from(u32::MAX)) =>
+            {
+                "stack ID resource limit"
+            }
+            RuleFault::HistoryCapacityExceeded {
+                capacity,
+                requested,
+            } if *capacity == capacities::HISTORY_LIMIT && requested > capacity => {
+                "history capacity exceeded"
+            }
+            RuleFault::TokenHistoryCapacityExceeded {
+                capacity,
+                created,
+                requested,
+            } if *capacity == capacities::TOKEN_HISTORY_LIMIT
+                && *created == txn.state.rules.tokens.len()
+                && *requested as usize > capacity - created =>
+            {
+                "token history capacity exceeded"
+            }
+            RuleFault::EventGroupDepthCapacityExceeded {
+                capacity,
+                requested,
+            } if *capacity == capacities::EVENT_GROUP_DEPTH && requested > capacity => {
+                "event group depth capacity exceeded"
+            }
+
+            RuleFault::EffectCapacityExceeded {
+                capacity,
+                requested,
+            } if *capacity == txn.effect_limit() && *requested > *capacity => {
+                "effect capacity exceeded"
+            }
+            RuleFault::TokenCapacityExceeded {
+                capacity,
+                created,
+                requested,
+            } if *capacity == txn.token_capacity()
+                && *created == txn.allocated_capacity_count() as u32
+                && *requested > capacity - created =>
+            {
+                "token capacity exceeded"
+            }
+            RuleFault::DamageCapacityExceeded {
+                capacity,
+                requested,
+            } if *capacity == txn.damage_limit() && *requested > *capacity => {
+                "damage capacity exceeded"
+            }
+            RuleFault::StackCapacityExceeded {
+                capacity,
+                requested,
+            } if *capacity == txn.stack_limit() && *requested > *capacity => {
+                "stack capacity exceeded"
+            }
+            RuleFault::EventGroupCapacityExceeded {
+                capacity,
+                requested,
+            } if *capacity == txn.event_group_limit() && *requested > *capacity => {
+                "event group capacity exceeded"
+            }
+            _ => return Err("snapshot typed capacity fault invariant".into()),
+        };
+        if !matches!(&txn.state.rules.frame,Frame::Fault {reason} if reason==expected) {
+            return Err("snapshot typed fault frame invariant".into());
+        }
+    }
+    Ok(())
 }
 
 /// CR 122.1: every stack is an admitted kind other than +1/+1, which

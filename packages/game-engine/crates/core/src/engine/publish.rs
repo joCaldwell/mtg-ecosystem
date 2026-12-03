@@ -24,90 +24,113 @@ pub use reuse::Published;
 
 impl RulesTxn {
     /// Publishes the current rules state to all four viewers.
+    #[inline]
     pub(crate) fn refresh_visibility(&mut self) -> Result<(), String> {
-        #[cfg(debug_assertions)]
-        let reference = self.complete_publication();
-        let published = self.publish();
-        #[cfg(debug_assertions)]
-        self.assert_matches_complete_publication(reference, &published);
-        published
+        refresh_visibility(self)
     }
 
+    #[inline]
     fn publish(&mut self) -> Result<(), String> {
-        if self.setup_automatic() {
-            return Ok(());
-        }
-        let decider = self.state.rules.frame.decider(self)?;
-        let cache = if self.republish_rows(decider.as_ref())? {
-            self.published
-                .as_ref()
-                .expect("reused a published view")
-                .cache
-                .clone()
-        } else {
-            self.publish_full(decider, false)?
-        };
-        self.published = Some(Arc::new(Published::of(&self.state, cache)));
-        Ok(())
+        publish(self)
     }
 
     /// The prior state, to be published by the complete projection alone.
     #[cfg(debug_assertions)]
+    #[inline]
     fn complete_publication(&self) -> RulesTxn {
-        let mut reference = self.fork();
-        reference.published = None;
-        reference
+        complete_publication(self)
     }
 
     /// Proves this publication against the complete projection of the same
     /// prior state: the same outcome, and on success the same knowledge and
     /// history retention charge for every viewer.
     #[cfg(debug_assertions)]
+    #[inline]
     fn assert_matches_complete_publication(
         &self,
-        mut reference: RulesTxn,
+        reference: RulesTxn,
         published: &Result<(), String>,
     ) {
-        // The reference publishes nothing incrementally and builds each view
-        // row by row in table order.
-        let complete = if reference.setup_automatic() {
-            Ok(())
-        } else {
-            reference
-                .state
-                .rules
-                .frame
-                .decider(&reference)
-                .map_err(String::from)
-                .and_then(|decider| reference.publish_full(decider, true).map(|_| ()))
-        };
-        assert_eq!(
-            *published, complete,
-            "incremental publication outcome differs from the complete projection"
-        );
-        if complete.is_err() {
-            return;
-        }
-        for (v, (incremental, complete)) in self
+        assert_matches_complete_publication(self, reference, published)
+    }
+}
+
+fn refresh_visibility(_txn: &mut RulesTxn) -> Result<(), String> {
+    #[cfg(debug_assertions)]
+    let reference = _txn.complete_publication();
+    let published = _txn.publish();
+    #[cfg(debug_assertions)]
+    _txn.assert_matches_complete_publication(reference, &published);
+    published
+}
+fn publish(txn: &mut RulesTxn) -> Result<(), String> {
+    if txn.setup_automatic() {
+        return Ok(());
+    }
+    let decider = txn.state.rules.frame.decider(txn)?;
+    let cache = if txn.republish_rows(decider.as_ref())? {
+        txn.published
+            .as_ref()
+            .expect("reused a published view")
+            .cache
+            .clone()
+    } else {
+        txn.publish_full(decider, false)?
+    };
+    txn.published = Some(Arc::new(Published::of(&txn.state, cache)));
+    Ok(())
+}
+#[cfg(debug_assertions)]
+fn complete_publication(txn: &RulesTxn) -> RulesTxn {
+    let mut reference = txn.fork();
+    reference.published = None;
+    reference
+}
+#[cfg(debug_assertions)]
+fn assert_matches_complete_publication(
+    txn: &RulesTxn,
+    mut reference: RulesTxn,
+    published: &Result<(), String>,
+) {
+    // The reference publishes nothing incrementally and builds each view
+    // row by row in table order.
+    let complete = if reference.setup_automatic() {
+        Ok(())
+    } else {
+        reference
             .state
-            .knowledge
-            .visibility
-            .iter()
-            .zip(&reference.state.knowledge.visibility)
-            .enumerate()
-        {
-            assert!(
-                incremental == complete,
-                "incremental publication differs from the complete projection for viewer {v}\n\
+            .rules
+            .frame
+            .decider(&reference)
+            .map_err(String::from)
+            .and_then(|decider| reference.publish_full(decider, true).map(|_| ()))
+    };
+    assert_eq!(
+        *published, complete,
+        "incremental publication outcome differs from the complete projection"
+    );
+    if complete.is_err() {
+        return;
+    }
+    for (v, (incremental, complete)) in txn
+        .state
+        .knowledge
+        .visibility
+        .iter()
+        .zip(&reference.state.knowledge.visibility)
+        .enumerate()
+    {
+        assert!(
+            incremental == complete,
+            "incremental publication differs from the complete projection for viewer {v}\n\
                  incremental: {:?}\ncomplete: {:?}",
-                incremental.history.last(),
-                complete.history.last(),
-            );
-            assert_eq!(
-                incremental.history.retention_charge(),
-                complete.history.retention_charge(),
-                "history retention charge differs from the complete projection for viewer {v}"
-            );
-        }
+            incremental.history.last(),
+            complete.history.last(),
+        );
+        assert_eq!(
+            incremental.history.retention_charge(),
+            complete.history.retention_charge(),
+            "history retention charge differs from the complete projection for viewer {v}"
+        );
     }
 }

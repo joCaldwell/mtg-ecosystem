@@ -79,77 +79,103 @@ impl TraceEvidence {
     }
 }
 impl RulesTxn {
+    #[inline]
     pub(in crate::engine) fn with_trace(prepared: Prepared, mode: TraceMode) -> Self {
-        let mut game = Self::new(prepared);
-        game.trace = TraceEvidence::new(mode);
-        game
+        with_trace(prepared, mode)
     }
+
+    #[inline]
     pub fn trace(&self) -> &TraceEvidence {
-        &self.trace
+        trace(self)
     }
+
+    #[inline]
     pub(super) fn initial_trace() -> TraceEvidence {
-        TraceEvidence::new(TraceMode::Detailed)
+        initial_trace()
     }
+
+    #[inline]
     pub(super) fn record_event(&mut self, event: Event) -> Result<(), String> {
-        let reversed = matches!(event, Event::CastReversed { .. });
-        self.record_evidence(EvidenceRecord::Event {
-            event: Box::new(event),
-        })?;
-        if reversed {
-            self.cast_reversals = self.cast_reversals.saturating_add(1);
-        }
-        Ok(())
+        record_event(self, event)
     }
+
+    #[inline]
     pub(super) fn record_evidence(&mut self, record: EvidenceRecord) -> Result<(), String> {
-        let sequence = self.state.rules.next_event_sequence;
-        self.rules_mut().next_event_sequence = sequence
-            .checked_add(1)
-            .ok_or("event sequence resource limit")?;
-        let entry = TraceRecord {
-            sequence,
-            boundary: self.state.rules.rule_steps,
-            decisions_seen: u64::try_from(self.state.audit.journal.len())
-                .map_err(|_| "trace input count resource limit")?,
-            concessions_seen: u64::try_from(self.state.audit.external_inputs.len())
-                .map_err(|_| "trace input count resource limit")?,
-            record,
-        };
-        // Charge Detailed's retained payload in every trace mode so trace
-        // configuration cannot move the deterministic fault boundary.
-        // Trace v2 hashes the compact, typed serde encoding. Struct field
-        // order belongs to this build and all map keys are deterministic.
-        // Use the same encoding for the charge and the chain, without
-        // constructing a JSON Value or serializing the full record twice.
-        let charge = if self.trace.mode == TraceMode::Off {
-            stored_history::payload_charge(&entry)
-        } else {
-            let verification = self
-                .trace
-                .verification
-                .as_mut()
-                .ok_or("trace verification invariant")?;
-            let mut bytes = std::mem::take(&mut verification.sha256).into_bytes();
-            bytes.push(0);
-            let start = bytes.len();
-            serde_json::to_writer(&mut bytes, &entry).map_err(|e| e.to_string())?;
-            verification.sha256 = sha256(&bytes);
-            verification.records = self.state.rules.next_event_sequence;
-            bytes.len() - start
-        };
-        self.rules_mut().retained_auxiliary_charge = self
-            .state
-            .rules
-            .retained_auxiliary_charge
-            .saturating_add(charge);
-        self.check_history_capacity()?;
-        if self.trace.mode == TraceMode::Stream {
-            self.stream_buffer.push(entry);
-        } else if self.trace.mode == TraceMode::Detailed {
-            self.trace.records.push(entry);
-        }
-        Ok(())
+        record_evidence(self, record)
     }
 }
+
+fn with_trace(prepared: Prepared, mode: TraceMode) -> RulesTxn {
+    let mut game = RulesTxn::new(prepared);
+    game.trace = TraceEvidence::new(mode);
+    game
+}
+fn trace(txn: &RulesTxn) -> &TraceEvidence {
+    &txn.trace
+}
+fn initial_trace() -> TraceEvidence {
+    TraceEvidence::new(TraceMode::Detailed)
+}
+fn record_event(txn: &mut RulesTxn, event: Event) -> Result<(), String> {
+    let reversed = matches!(event, Event::CastReversed { .. });
+    txn.record_evidence(EvidenceRecord::Event {
+        event: Box::new(event),
+    })?;
+    if reversed {
+        txn.cast_reversals = txn.cast_reversals.saturating_add(1);
+    }
+    Ok(())
+}
+fn record_evidence(txn: &mut RulesTxn, record: EvidenceRecord) -> Result<(), String> {
+    let sequence = txn.state.rules.next_event_sequence;
+    txn.rules_mut().next_event_sequence = sequence
+        .checked_add(1)
+        .ok_or("event sequence resource limit")?;
+    let entry = TraceRecord {
+        sequence,
+        boundary: txn.state.rules.rule_steps,
+        decisions_seen: u64::try_from(txn.state.audit.journal.len())
+            .map_err(|_| "trace input count resource limit")?,
+        concessions_seen: u64::try_from(txn.state.audit.external_inputs.len())
+            .map_err(|_| "trace input count resource limit")?,
+        record,
+    };
+    // Charge Detailed's retained payload in every trace mode so trace
+    // configuration cannot move the deterministic fault boundary.
+    // Trace v2 hashes the compact, typed serde encoding. Struct field
+    // order belongs to this build and all map keys are deterministic.
+    // Use the same encoding for the charge and the chain, without
+    // constructing a JSON Value or serializing the full record twice.
+    let charge = if txn.trace.mode == TraceMode::Off {
+        stored_history::payload_charge(&entry)
+    } else {
+        let verification = txn
+            .trace
+            .verification
+            .as_mut()
+            .ok_or("trace verification invariant")?;
+        let mut bytes = std::mem::take(&mut verification.sha256).into_bytes();
+        bytes.push(0);
+        let start = bytes.len();
+        serde_json::to_writer(&mut bytes, &entry).map_err(|e| e.to_string())?;
+        verification.sha256 = sha256(&bytes);
+        verification.records = txn.state.rules.next_event_sequence;
+        bytes.len() - start
+    };
+    txn.rules_mut().retained_auxiliary_charge = txn
+        .state
+        .rules
+        .retained_auxiliary_charge
+        .saturating_add(charge);
+    txn.check_history_capacity()?;
+    if txn.trace.mode == TraceMode::Stream {
+        txn.stream_buffer.push(entry);
+    } else if txn.trace.mode == TraceMode::Detailed {
+        txn.trace.records.push(entry);
+    }
+    Ok(())
+}
+
 impl Game {
     pub fn replay_with_trace(
         prepared: Prepared,

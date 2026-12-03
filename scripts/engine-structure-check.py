@@ -186,6 +186,51 @@ def decision_validator_errors(root):
     return errors
 
 
+RUST_CODE = re.compile(r"//[^\n]*|/\*.*?\*/|r(#+)\".*?\"\1|\"(?:\\.|[^\"\\])*\"|'(?:\\u\{[0-9a-fA-F]+\}|\\.|[^'\\\n])'", re.S)
+RULESTXN_IMPL = re.compile(r'\bimpl\s+RulesTxn\s*\{')
+WRAPPER_BODY = re.compile(r'\{\s*(\w+)\s*(?:::\s*<[^{};]*>\s*)?\(\s*((?:\w+\s*,\s*)*(?:\w+\s*)?)\)\s*\}$')
+
+
+def matching_brace(code, start):
+    depth = 0
+    for i in range(start, len(code)):
+        depth += {'{': 1, '}': -1}.get(code[i], 0)
+        if depth == 0:
+            return i
+    raise ValueError('unbalanced braces')
+
+
+def rulestxn_wrapper_errors(root):
+    """Core engine RulesTxn methods outside the defining module stay
+    #[inline] wrappers over same-module free functions, so each method body
+    is codegened with its own module (scripts/rulestxn-split.sh)."""
+    engine = root / CRATES / 'core/src/engine'
+    errors = []
+    for path in sorted(engine.rglob('*.rs')):
+        if path == engine / 'api/game.rs':
+            continue
+        # Blank literals and comments in place, keeping offsets for line numbers.
+        code = RUST_CODE.sub(lambda m: re.sub(r'[^\n]', ' ', m.group(0)), path.read_text())
+        for block in RULESTXN_IMPL.finditer(code):
+            body_end = matching_brace(code, block.end() - 1)
+            at = block.end()
+            while (fn := re.compile(r'\bfn\s+(\w+)').search(code, at, body_end)):
+                open_brace = code.index('{', fn.end())
+                close = matching_brace(code, open_brace)
+                head, body = code[at:fn.start()], code[open_brace:close + 1]
+                wrapper = WRAPPER_BODY.match(body)
+                receiver = re.search(r'\bself\b', code[fn.end():open_brace])
+                args = wrapper and [a.strip() for a in wrapper.group(2).split(',') if a.strip()]
+                if not (wrapper and re.search(r'#\[\s*inline\s*\]', head)
+                        and (not receiver or args[:1] == ['self'])
+                        and re.search(rf'\bfn\s+{wrapper.group(1)}\b', code[:block.start()] + code[body_end:])):
+                    line = code.count('\n', 0, fn.start()) + 1
+                    errors.append(f'{path.relative_to(root)}:{line}: RulesTxn::{fn.group(1)} must be an #[inline] wrapper '
+                                  'over a same-module free function; run sh scripts/rulestxn-split.sh')
+                at = close + 1
+    return errors
+
+
 def testkit_private_fields(src):
     """Fields made public only by core's testkit_fields! macro."""
     fields = set()
@@ -302,11 +347,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
     args = parser.parse_args()
-    errors = unsafe_errors(args.root) + dependency_errors(args.root) + testkit_errors(args.root) + test_module_errors(args.root) + decision_validator_errors(args.root) + topology_errors(args.root) + artifact_errors(args.root)
+    errors = unsafe_errors(args.root) + dependency_errors(args.root) + testkit_errors(args.root) + test_module_errors(args.root) + decision_validator_errors(args.root) + rulestxn_wrapper_errors(args.root) + topology_errors(args.root) + artifact_errors(args.root)
     for error in errors:
         print(error, file=sys.stderr)
     if not errors:
-        print('Engine structure: dependency boundaries, testkit confinement, test-only modules and staged artifacts passed')
+        print('Engine structure: dependency boundaries, testkit confinement, test-only modules, RulesTxn wrappers and staged artifacts passed')
     return bool(errors)
 
 
