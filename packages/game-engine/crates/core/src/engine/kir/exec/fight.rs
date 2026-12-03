@@ -81,6 +81,7 @@ fn execute_fight(
     second: &Ref,
     block: u32,
 ) -> Result<(), String> {
+    // CR 701.14b: a fighter that left the battlefield or isn't a creature stops the fight.
     let current_creature = |fighter| {
         Ok::<_, String>(match txn.fight_participant(&frame, fighter)? {
             Some(object) if txn.is_battlefield_creature(object)? => Some(object),
@@ -133,6 +134,7 @@ fn validate_fight_damage(
         .as_ref()
         .ok_or("missing frozen fight participants")?;
     for (reference, frozen) in [first, second].into_iter().zip(fighters.iter()) {
+        // CR 701.14a-b: each fighter is a creature on the battlefield.
         if txn.fight_participant(frame, reference)? != Some(frozen.object)
             || frozen.zone != Zone::Battlefield
             || !frozen.characteristics.has_type(CardKind::Creature)

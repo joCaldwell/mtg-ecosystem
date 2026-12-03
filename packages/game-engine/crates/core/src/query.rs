@@ -206,6 +206,7 @@ pub(crate) fn matches_permanent_filter_with_source<E>(
         (CreaturePowerFilter::LessThanSource {}, None) => return Ok(typed.and(Tri::Unknown)),
         (_, source) => source.and_then(|source| source.power),
     };
+    // CR 208.3: a noncreature permanent has no power, so a power bound matches only creatures.
     Ok(typed.and(known(object.derived(), |c| {
         c.has_type(CardKind::Creature)
             && c.power.as_ref().is_some_and(|power| match bound {
@@ -453,10 +454,12 @@ pub fn matches_target_domain(
             _ => Tri::No,
         },
         TargetDomain::OwnGraveyardCard => own_graveyard_card(),
+        // CR 109.2a: "creature card in your graveyard" is a card of that type in that zone.
         TargetDomain::OwnGraveyardCreatureCard => {
             own_graveyard_card().and(known(object.copiable(), |c| c.kind == CardKind::Creature))
         }
         TargetDomain::BattlefieldCreature => battlefield_creature(),
+        // CR 115.4: damage targets may be creatures, players, planeswalkers or battles.
         TargetDomain::AnyDamageTarget | TargetDomain::CreatureOrPlaneswalker => {
             if present(object) {
                 known(object.structural(), |c| {

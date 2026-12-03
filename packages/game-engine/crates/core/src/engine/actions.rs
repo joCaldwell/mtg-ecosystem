@@ -382,7 +382,8 @@ fn announced_target_legality(txn: &RulesTxn, entry: &StackInstance) -> Result<Ve
         entry
             .entity_targets
             .iter()
-            .map(|t| txn.entity_target_legal(*t, entry))
+            .enumerate()
+            .map(|(slot, t)| txn.entity_target_legal(*t, entry, slot))
             .collect()
     } else if !entry.stack_targets.is_empty() {
         let program = txn.program_for(entry)?;

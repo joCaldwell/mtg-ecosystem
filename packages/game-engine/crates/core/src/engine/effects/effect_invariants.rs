@@ -55,6 +55,7 @@ impl RulesTxn {
         captured_by_sibling(self, effect, targets)
     }
 
+    // CR 110.4: a permanent capture admits printed permanent types only.
     #[inline]
     pub(super) fn valid_permanent_capture(
         &self,
