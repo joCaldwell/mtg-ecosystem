@@ -1,0 +1,239 @@
+/* A card slot reserves the card's footprint: its width is the card's width,
+   or its height when tapped, so rotated cards never overlap their neighbours. */
+.slot {
+  --game-w: var(--game-card-w, 8rem);
+  --game-h: calc(var(--game-w) * 1.396);
+  position: relative;
+  flex: 0 1 var(--game-w);
+  min-inline-size: 1.75rem;
+  block-size: var(--game-h);
+  margin-block-start: calc(var(--game-tucked, 0) * var(--game-peek, 1.375rem));
+  transition: flex-basis var(--game-fast) ease-out;
+}
+.slot[data-size='mini'] { --game-w: var(--game-mini-w, 4.25rem); flex: none; inline-size: var(--game-w); }
+.slot[data-size='grid'] { --game-w: 100%; flex: none; inline-size: 100%; block-size: auto; aspect-ratio: 5 / 7; }
+.slot[data-size='tucked'] {
+  position: absolute;
+  inset-block-start: calc(var(--game-tuck, 1) * var(--game-peek, 1.375rem) * -1);
+  inset-inline-start: calc(var(--game-tuck, 1) * .375rem);
+  inline-size: var(--game-w);
+  margin: 0;
+  z-index: 0;
+}
+.slot[data-tapped] { flex-basis: var(--game-h); }
+/* Hand cards overlap a little and rise when pointed at or focused. */
+.slot[data-size='hand'] { margin-inline-end: calc(var(--game-w) * -.12); }
+.slot[data-size='hand']:hover, .slot[data-size='hand']:focus-within { z-index: 5; }
+.slot[data-size='hand']:hover > .card, .slot[data-size='hand']:focus-within > .card { transform: translateY(-26%); }
+.slot[data-tapped][data-size='tucked'] { inline-size: var(--game-h); }
+
+.card {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  inline-size: var(--game-w);
+  block-size: var(--game-h);
+  border-radius: calc(var(--game-w) * .048);
+  background: var(--game-card);
+  box-shadow: 0 1px 0 rgb(255 255 255 / .06) inset, 0 .375rem 1rem rgb(0 0 0 / .45);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  transform-origin: center;
+  transition: transform 160ms cubic-bezier(.2, .7, .3, 1), box-shadow var(--game-fast), outline-color var(--game-fast);
+  outline: 2px solid transparent;
+  outline-offset: 1px;
+  z-index: 1;
+}
+.slot[data-size='grid'] > .card { block-size: 100%; }
+.slot[data-tapped] > .card {
+  inset-inline-start: calc((var(--game-h) - var(--game-w)) / 2);
+  transform: rotate(90deg);
+}
+.card:hover { box-shadow: 0 0 0 1px rgb(255 255 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+.card[data-selected] { outline-color: var(--game-accent); box-shadow: 0 0 0 4px rgb(106 163 255 / .28), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+.card:focus-visible { outline: 2px solid var(--game-text); outline-offset: 2px; }
+.card[data-selected]:focus-visible { outline-color: var(--game-accent); }
+
+/* Stacked identical permanents show the cards beneath as offset edges. */
+.slot[data-stacked]::before, .slot[data-stacked]::after {
+  content: '';
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  inline-size: var(--game-w);
+  block-size: var(--game-h);
+  border-radius: calc(var(--game-w) * .048);
+  background: #1c1c1c;
+  border: 1px solid rgb(255 255 255 / .14);
+  transform: translate(.375rem, -.375rem);
+}
+.slot[data-stacked]::after { transform: translate(.1875rem, -.1875rem); background: #222; }
+.slot[data-stacked][data-tapped]::before, .slot[data-stacked][data-tapped]::after {
+  inset-inline-start: calc((var(--game-h) - var(--game-w)) / 2);
+  transform: rotate(90deg) translate(-.375rem, -.375rem);
+}
+.slot[data-stacked][data-tapped]::after { transform: rotate(90deg) translate(-.1875rem, -.1875rem); }
+
+.face {
+  position: absolute;
+  inset: 0;
+  display: block;
+  overflow: hidden;
+  border-radius: inherit;
+  background: linear-gradient(170deg, #202020, #121212 60%);
+  border: 1px solid var(--game-card-edge);
+}
+.image {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 200ms ease-out;
+}
+.image[data-ready] { opacity: 1; }
+.text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: .25em;
+  padding: .5em .55em;
+  font-size: calc(var(--game-w) * .085);
+  line-height: 1.25;
+  color: var(--game-text);
+  overflow: hidden;
+}
+.slot[data-size='mini'] .text { font-size: .5625rem; }
+.textName { display: flex; justify-content: space-between; gap: .4em; font-weight: 650; }
+.textCost { font: .9em var(--game-mono); color: var(--game-muted); white-space: nowrap; }
+.textType { color: var(--game-muted); font-size: .9em; border-block-end: 1px solid var(--game-line); padding-block-end: .25em; }
+.textRules { color: var(--game-soft); white-space: pre-line; overflow: hidden; flex: 1; mask-image: linear-gradient(180deg, #000 70%, transparent); }
+.textStats { align-self: flex-end; font: 650 1em var(--game-mono); padding: .05em .4em; border: 1px solid var(--game-control-line); border-radius: .3em; }
+.back {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(circle at 50% 50%, rgb(140 110 60 / .35), transparent 55%),
+    repeating-linear-gradient(45deg, #2a2016 0 6px, #241b12 6px 12px);
+  border: 3px solid #120d08;
+}
+
+/* Badges stay upright over the slot, even on a tapped card. */
+.badges {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: .5rem;
+  display: flex;
+  flex-wrap: wrap-reverse;
+  justify-content: center;
+  gap: .25rem;
+  padding-inline: .25rem;
+  z-index: 3;
+  pointer-events: none;
+}
+.slot[data-tapped] > .badges { inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + .375rem); }
+.marks {
+  position: absolute;
+  inset-block-start: .375rem;
+  inset-inline-start: .375rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem;
+  z-index: 3;
+  pointer-events: none;
+}
+.slot[data-tapped] > .marks { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + .375rem); }
+.badge {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 1.375rem;
+  border-radius: 999px;
+  background: rgb(10 10 10 / .92);
+  border: 1px solid rgb(255 255 255 / .22);
+  color: var(--game-text);
+  font: 650 .75rem/1 var(--game-sans);
+  box-shadow: 0 2px 6px rgb(0 0 0 / .5);
+  pointer-events: auto;
+  white-space: nowrap;
+}
+.badge[data-tone='good'] { border-color: var(--game-good); }
+.badge[data-tone='good'] .badgeShort, .badge[data-tone='good'] .badgeIcon { color: var(--game-good); }
+.badge[data-tone='bad'] { border-color: var(--game-bad); }
+.badge[data-tone='bad'] .badgeShort, .badge[data-tone='bad'] .badgeIcon { color: var(--game-bad); }
+.badge[data-tone='loyalty'] { background: #e9e4d8; color: #111; border-color: #fff; }
+.badge[data-tone='accent'] { border-color: var(--game-accent); }
+.badge[data-tone='accent'] .badgeIcon { color: var(--game-accent); }
+.badgeBody { display: inline-flex; align-items: center; gap: .25rem; padding: .1875rem .5rem; }
+.badgeIcon { font-size: .875rem; flex: none; }
+.badgeShort { font-weight: 600; color: var(--game-soft); }
+.badge[data-tone='loyalty'] .badgeShort { color: #333; }
+.badgeValue { font-family: var(--game-mono); font-variant-numeric: tabular-nums; }
+.step {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: 1.375rem;
+  block-size: 1.375rem;
+  min-block-size: 0;
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: .75rem;
+}
+.step:hover { background: rgb(255 255 255 / .16); }
+.slot:hover > .badges .step, .slot:focus-within > .badges .step { display: inline-flex; }
+.badge[data-persistent] .step { display: inline-flex; opacity: .45; }
+.badge[data-persistent]:hover .step, .badge[data-persistent] .step:focus-visible { opacity: 1; }
+.badge[data-zero] .badgeBody { opacity: .55; }
+.badge[data-tone='loyalty'] .step:hover { background: rgb(0 0 0 / .12); }
+.stats {
+  pointer-events: auto;
+  padding: .1875rem .5rem;
+  border-radius: .375rem;
+  background: #f4efe2;
+  color: #111;
+  font: 700 .8125rem/1 var(--game-mono);
+  box-shadow: 0 0 0 2px var(--game-accent), 0 2px 6px rgb(0 0 0 / .5);
+}
+.mark { font-size: .6875rem; min-block-size: 1.125rem; }
+.marks > .mark:not(.badge) {
+  display: inline-flex;
+  align-items: center;
+  padding: .125rem .4375rem;
+  border-radius: 999px;
+  background: rgb(10 10 10 / .88);
+  border: 1px solid rgb(255 255 255 / .22);
+  color: var(--game-soft);
+  font-weight: 650;
+}
+.mark .badgeBody { padding: .125rem .4375rem; }
+.count {
+  position: absolute;
+  inset-block-start: -.5rem;
+  inset-inline-end: -.25rem;
+  z-index: 4;
+  padding: .1875rem .4375rem;
+  border-radius: 999px;
+  background: var(--game-accent);
+  color: var(--game-ink);
+  font: 750 .75rem/1 var(--game-mono);
+  box-shadow: 0 2px 6px rgb(0 0 0 / .5);
+}
+.slot[data-tapped] > .count { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 - .5rem); }
+.hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  .card, .slot, .image { transition: none; }
+}
+@media (forced-colors: active) {
+  .card[data-selected] { outline-color: Highlight; }
+}
