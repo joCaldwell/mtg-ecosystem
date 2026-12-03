@@ -104,8 +104,9 @@ sh scripts/engine-env.sh npm run check:engine:gate
 
 Prefix with `sh scripts/engine-env.sh`; `--plan` prints commands and omissions.
 The archive agreement and `scripts/check-cached.py` guards reuse an earlier pass
-while a key over every input byte and tool version holds; the record lives in
-the deletable top-level cache. Debug commands share one feature shape (`--workspace --features
+from the deletable top-level cache (a key over every input byte and tool version,
+or tsc's build info); `MTG_ENGINE_GATE_NO_CACHE=1` runs them fresh, reading and
+writing no record. Debug commands share one feature shape (`--workspace --features
 mtg-core/testkit`) and keep assertions and overflow checks. Whole-archive
 `engine:decks coverage --all` is an optional diagnostic, never a required check.
 Python suites need explicit filenames.

@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
-"""Content-keyed engine guards: python3 -B scripts/check-cached.py format|generated-ast
+"""Engine guards that reuse a stored pass:
+python3 -B scripts/check-cached.py format|generated-ast|parser-typecheck
 
-Each guard's verdict depends only on the bytes it reads and its tool versions.
-The key hashes all of them before the check and again after it; a pass is
-recorded under the deletable generated/check-cache/ only when both agree (an
-edit during the check, later reverted, must not stamp a state the check never
-saw), and an unchanged key reuses it. Failures are never recorded. A miss runs the same check the engine driver ran before:
-`cargo fmt --all -- --check` (one `cargo fmt -p` per workspace member, run
-concurrently) or `node scripts/generate-rust-ast.ts --check`.
+A keyed guard's verdict depends only on the bytes it reads and its tool
+versions. The key hashes all of them before the check and again after it; a
+pass is recorded under the deletable generated/check-cache/ only when both agree
+(an edit during the check, later reverted, must not stamp a state the check
+never saw), and an unchanged key reuses it. Failures are never recorded. A miss
+runs the same check the engine driver ran before: `cargo fmt --all -- --check`
+(one `cargo fmt -p` per workspace member, run concurrently) or
+`node scripts/generate-rust-ast.ts --check`. parser-typecheck's stored pass is
+tsc's incremental build info under generated/typescript/.
+
+The final pre-merge gate sets MTG_ENGINE_GATE_NO_CACHE=1 (the switch the gate's
+own stamps honour): every guard then runs its full check and no record is read
+or written.
 """
 
 import hashlib
@@ -16,6 +23,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -26,6 +34,10 @@ CACHE = ROOT / 'generated/check-cache'
 # Rust module stays keyed. node_modules is skipped at any depth: npm trees hold
 # no workspace Rust and installed application trees are large.
 TOP_LEVEL_SKIP = {'.git', 'target', 'generated'}
+
+
+def no_cache():
+    return os.environ.get('MTG_ENGINE_GATE_NO_CACHE') == '1'
 
 
 def tool(*command):
@@ -98,11 +110,26 @@ def generated_ast_check():
     return subprocess.run(['node', 'scripts/generate-rust-ast.ts', '--check'], cwd=ROOT).returncode
 
 
-GUARDS = {'format': (format_inputs, format_check), 'generated-ast': (generated_ast_inputs, generated_ast_check)}
+def parser_typecheck():
+    # The parser's tests run under Node type stripping, which never type-checks.
+    # Uncached, a fresh program emits its declarations (their diagnostics are
+    # part of the check) into a scratch directory and keeps no build info.
+    tsc = ['node', 'node_modules/typescript/bin/tsc', '-p', 'packages/oracle-parser']
+    if not no_cache():
+        return subprocess.run(tsc, cwd=ROOT).returncode
+    with tempfile.TemporaryDirectory(prefix='parser-typecheck-') as scratch:
+        return subprocess.run([*tsc, '--incremental', 'false', '--outDir', scratch], cwd=ROOT).returncode
+
+
+# A guard without inputs keeps its own record (tsc's build info).
+GUARDS = {'format': (format_inputs, format_check), 'generated-ast': (generated_ast_inputs, generated_ast_check),
+          'parser-typecheck': (None, parser_typecheck)}
 
 
 def main(name, cache=CACHE):
     inputs, check = GUARDS[name]
+    if inputs is None or no_cache():
+        return check()
     expected = key(*inputs())
     record = cache / f'{name}.json'
     try:

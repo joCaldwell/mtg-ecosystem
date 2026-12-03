@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -49,8 +49,11 @@ function inputKey(fixture: (name: string) => string) {
 
 // Runs `check` unless `record` holds `key`; records a pass only when `rehash`
 // still yields `key`, so an edit made during the run (and later reverted)
-// cannot stamp a state the check never saw.
+// cannot stamp a state the check never saw. The final pre-merge gate sets
+// MTG_ENGINE_GATE_NO_CACHE=1: then it always checks and reads and writes no record.
+const NO_CACHE = 'MTG_ENGINE_GATE_NO_CACHE';
 async function passOnce(t: TestContext, record: URL, key: string, rehash: () => string, check: () => Promise<void>) {
+  if (process.env[NO_CACHE] === '1') return check();
   try {
     if (JSON.parse(readFileSync(record, 'utf8')).key === key) {
       t.diagnostic(`unchanged inputs ${key} passed before; reused`);
@@ -81,7 +84,16 @@ async function reparse(jobs: ReparseJob[]) {
   return jobs.map((_, index) => results[index % shards][Math.floor(index / shards)]);
 }
 
+// Sets the switch for one test, whatever the gate running these tests set.
+function cacheSwitch(t: TestContext, value: string | undefined) {
+  const saved = process.env[NO_CACHE];
+  const set = (to: string | undefined) => to === undefined ? delete process.env[NO_CACHE] : (process.env[NO_CACHE] = to);
+  set(value);
+  t.after(() => set(saved));
+}
+
 test('a pass is recorded only for inputs unchanged across the run', async t => {
+  cacheSwitch(t, undefined);
   const directory = mkdtempSync(join(tmpdir(), 'archive-pass-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const input = join(directory, 'input');
@@ -96,6 +108,22 @@ test('a pass is recorded only for inputs unchanged across the run', async t => {
   assert.equal(checks, 2, 'the reverted state is checked again, not reused');
   await passOnce(t, record, inputHash(), inputHash, async () => { checks++; });
   assert.equal(checks, 2, 'a pass on unchanged inputs is reused');
+});
+
+test('MTG_ENGINE_GATE_NO_CACHE=1 always checks and reads and writes no record', async t => {
+  cacheSwitch(t, '1');
+  const directory = mkdtempSync(join(tmpdir(), 'archive-pass-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const record = pathToFileURL(join(directory, 'record.json'));
+  const key = sha('state');
+  let checks = 0;
+  writeFileSync(record, `${JSON.stringify({ key })}\n`);
+  await passOnce(t, record, key, () => key, async () => { checks++; });
+  assert.equal(checks, 1, 'a matching record is not reused');
+  rmSync(record);
+  await passOnce(t, record, key, () => key, async () => { checks++; });
+  assert.equal(checks, 2);
+  assert.ok(!existsSync(record), 'a pass is not recorded');
 });
 
 test('retained archive hashes agree with JavaScript and source parser', t =>

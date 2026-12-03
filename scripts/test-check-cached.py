@@ -1,5 +1,7 @@
 import importlib.util
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -16,6 +18,11 @@ class CachedGuardTests(unittest.TestCase):
         self.cache = Path(self.temp.name) / 'cache'
         self.input = Path(self.temp.name) / 'input'
         self.checks = []
+        # Each test sets the switch itself, whatever the gate running it set.
+        environment = patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop('MTG_ENGINE_GATE_NO_CACHE', None)
 
     def guard(self, check):
         def run():
@@ -49,6 +56,38 @@ class CachedGuardTests(unittest.TestCase):
         with self.guard(lambda: 0):
             self.assertEqual(cached.main('probe', self.cache), 0)
         self.assertEqual(len(self.checks), 3)
+
+    def test_no_cache_switch_always_checks_and_never_reads_or_writes_a_record(self):
+        self.input.write_text('state')
+        record = self.cache / 'probe.json'
+        with self.guard(lambda: 0):
+            self.assertEqual(cached.main('probe', self.cache), 0)
+            os.environ['MTG_ENGINE_GATE_NO_CACHE'] = '0'
+            self.assertEqual(cached.main('probe', self.cache), 0)
+            self.assertEqual(len(self.checks), 1, 'only 1 disables reuse')
+            os.environ['MTG_ENGINE_GATE_NO_CACHE'] = '1'
+            self.assertEqual(cached.main('probe', self.cache), 0)
+            self.assertEqual(len(self.checks), 2, 'a matching record is not reused')
+            record.unlink()
+            self.assertEqual(cached.main('probe', self.cache), 0)
+        self.assertEqual(len(self.checks), 3)
+        self.assertFalse(record.exists(), 'a pass is not recorded')
+
+    def test_parser_typecheck_uncached_builds_fresh_and_keeps_no_build_info(self):
+        runs = []
+
+        def run(command, **options):
+            runs.append(command)
+            return subprocess.CompletedProcess(command, 0)
+        with patch.object(cached.subprocess, 'run', run):
+            self.assertEqual(cached.main('parser-typecheck', self.cache), 0)
+            os.environ['MTG_ENGINE_GATE_NO_CACHE'] = '1'
+            self.assertEqual(cached.main('parser-typecheck', self.cache), 0)
+        tsc = ['node', 'node_modules/typescript/bin/tsc', '-p', 'packages/oracle-parser']
+        self.assertEqual(runs[0], tsc, 'cached, tsc reuses its incremental build info')
+        self.assertEqual(runs[1][:-1], tsc + ['--incremental', 'false', '--outDir'])
+        self.assertFalse(Path(runs[1][-1]).exists(), 'the scratch declarations are removed')
+        self.assertFalse(self.cache.exists())
 
     def test_format_key_needs_the_root_rustfmt_config(self):
         # Without it rustfmt reads ancestor and home configs the key omits.
