@@ -215,6 +215,12 @@ impl Walk<'_, '_> {
                     | Ref::BoundVar { .. },
                 counter,
             } if counter.as_ref().is_none_or(CounterKind::admitted) => Ok(()),
+            // CR 113.7a, 608.2h: a granted ability's grantor, read as it is
+            // now or from the facts its stack entry recorded.
+            Amount::CountersOn {
+                object: Ref::Grantor,
+                counter,
+            } if self.env.granted && counter.as_ref().is_none_or(CounterKind::admitted) => Ok(()),
             Amount::CountersOn {
                 object: Ref::Target { slot },
                 counter,

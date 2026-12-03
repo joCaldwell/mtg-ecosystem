@@ -1,6 +1,6 @@
 //! Quoted activated abilities granted by Auras: Hold for Ransom, Spawning
-//! Grounds, Hermetic Study and Compulsory Rest from exact current-cut
-//! source. The recipient
+//! Grounds, Hermetic Study, Compulsory Rest and (tier audit only) Archery
+//! Training from exact current-cut source. The recipient
 //! has the ability and its controller activates it (CR 113.10a, 602.1a);
 //! inside the quotation the card's name is the grantor (CR 201.5a), read
 //! as it is now or as last known (CR 113.7a, 608.2h), and "this creature"
@@ -29,6 +29,11 @@ const HERMETIC_STUDY: &str =
 /// Sacrifice this creature: You gain 2 life.\""
 const COMPULSORY_REST: &str =
     include_str!("../../../../tests/fixtures/cards/020225db-5623-49c2-8cdf-1ec2a05b8b0a.json");
+/// "Enchanted creature has \"{T}: This creature deals X damage to target
+/// attacking or blocking creature, where X is the number of arrow counters on
+/// Archery Training.\""
+const ARCHERY_TRAINING: &str =
+    include_str!("../../../../tests/fixtures/cards/acab4fa9-d9ab-4a89-a50f-0cee9d7ca0c3.json");
 /// "All Forests are 1/1 creatures that are still lands."
 const LIVING_LANDS: &str =
     include_str!("../../../../tests/fixtures/cards/8f0179fe-6d7d-49cc-ab06-d3b402c6fc8d.json");
@@ -218,6 +223,8 @@ fn ransomed(extra: &[(&str, u8, bool)]) -> (Game, ObjectId) {
 /// The whole-archive tier audit reads each grant's program: "Hold for
 /// Ransom's controller" is the grantor's controller, read from its
 /// recorded facts once it has left (CR 113.7a, 608.2h), so it executes.
+/// Archery Training's "the number of arrow counters on Archery Training"
+/// counts the grantor's counters the same way.
 #[test]
 fn granted_activations_earn_the_executes_tier() {
     for raw in [
@@ -225,6 +232,7 @@ fn granted_activations_earn_the_executes_tier() {
         SPAWNING_GROUNDS,
         HERMETIC_STUDY,
         COMPULSORY_REST,
+        ARCHERY_TRAINING,
     ] {
         let definition = lowered(raw);
         assert_eq!(
