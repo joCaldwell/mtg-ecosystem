@@ -24,6 +24,9 @@ const GALADHRIM_AMBUSH: &str = record!("3b22d21f-e19a-40df-840b-a2b7f11f79c2");
 const VODALIAN_ZOMBIE: &str = record!("58e4f299-bb32-4727-8498-a364166adc38");
 const KING_TCHALLA: &str = record!("fe00278d-4385-4e3f-919c-12a794fd86f5");
 const JACE_BELEREN: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
+const ARGIVIAN_BLACKSMITH: &str = record!("80240b6b-d20d-4dfb-a2c5-c272c3b43a70");
+const JUGGERNAUT: &str = record!("4ac9116f-36bc-4d71-b696-d6ee064e1d58");
+const SKILLED_ANIMATOR: &str = record!("6e51a0b2-e07f-4c9d-b055-dd1dcd2e29d4");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -62,6 +65,10 @@ fn seated(seats: u8, cards: &[(&str, u8, Zone)]) -> Game {
     ] {
         catalog.definitions.push(lowered(raw));
     }
+    with_catalog(catalog, seats, cards)
+}
+
+fn with_catalog(mut catalog: Catalog, seats: u8, cards: &[(&str, u8, Zone)]) -> Game {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
@@ -108,16 +115,26 @@ fn zone(g: &Game, id: u32) -> Zone {
 fn cast(g: &mut Game, id: u32, targets: Vec<TargetEntity>) {
     Driver::cast(g, CardId(id));
     mtg_witness::equipped::pay_to_priority(g, u64::MAX, targets);
-    for _ in 0..8 {
-        if g.state.rules.stack.is_empty() {
-            return checked(g);
-        }
+    resolve(g, None);
+}
+
+fn resolve(g: &mut Game, mut trigger_target: Option<ObjectId>) {
+    for _ in 0..40 {
         let r = Driver::request(g, u64::MAX);
-        assert_eq!(r.reason, Reason::Priority);
-        g.respond(r.player, r.id, mtg_witness::temporary::pass(&r))
-            .unwrap();
+        let answer = match r.reason {
+            Reason::Priority if g.state.rules.stack.is_empty() => {
+                assert!(trigger_target.is_none());
+                return checked(g);
+            }
+            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Targets { .. } => r.entity_targets(vec![TargetEntity::Object {
+                object: trigger_target.take().expect("trigger target"),
+            }]),
+            ref reason => panic!("resolution request {reason:?}"),
+        };
+        g.respond(r.player, r.id, answer).unwrap();
     }
-    panic!("spell did not resolve");
+    panic!("stack did not resolve");
 }
 
 /// Seat 0 attacks seat 1 with `attackers`; seat 1 declares `blocks`
@@ -317,6 +334,135 @@ fn replacement_prevention_shield_keeps_remainder_and_rejects_forgery() {
     assert!(
         error.contains("effect definition/provenance invariant"),
         "{error}"
+    );
+}
+
+/// CR 601.2c, 608.2b, 615.7: Argivian Blacksmith's recipient must be an
+/// artifact creature. Its shield absorbs two of Lightning Bolt's three damage.
+#[test]
+fn replacement_prevention_qualified_shield_absorbs_two_damage() {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    catalog
+        .definitions
+        .extend([ARGIVIAN_BLACKSMITH, JUGGERNAUT].map(lowered));
+    let mut g = with_catalog(
+        catalog,
+        2,
+        &[
+            ("Argivian Blacksmith", 0, bf()),
+            ("Juggernaut", 1, bf()),
+            ("Sol Ring", 1, bf()),
+            ("Grizzly Bears", 1, bf()),
+            ("Lightning Bolt", 0, hand(P0)),
+            ("Mountain", 0, bf()),
+        ],
+    );
+    let blacksmith = object(&g, 0);
+    let juggernaut = object(&g, 1);
+    let target = TargetEntity::Object { object: juggernaut };
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object: blacksmith,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    let choose = Driver::request(&mut g, u64::MAX);
+    assert!(matches!(choose.reason, Reason::Targets { .. }));
+    assert_eq!(choose.objects_offered(), [juggernaut]);
+    g.respond(
+        choose.player,
+        choose.id,
+        choose.entity_targets(vec![target]),
+    )
+    .unwrap();
+    resolve(&mut g, None);
+    let [effect] = g.state.rules.effects.as_slice() else {
+        panic!("expected one damage shield");
+    };
+    assert!(matches!(
+        &effect.kind,
+        ResolvedEffectKind::PreventDamage { to: Some(to), remaining: Some(remaining), .. }
+            if *to == target && *remaining == 2.into()
+    ));
+
+    cast(&mut g, 4, vec![target]);
+    assert_eq!(damage(&g, 1), 1.into());
+    assert!(g.state.rules.effects.is_empty());
+}
+
+/// CR 120.1, 400.7, 615.7: a shield installed on a noncreature artifact
+/// can prevent damage after that same permanent becomes a creature.
+#[test]
+fn replacement_prevention_noncreature_shield_survives_restore_and_animation() {
+    // Exercise the checked permanent domain with a synthetic printed filter.
+    let mut shield = lowered(SHIELDMATES_BLESSING);
+    let target = &mut shield.spell.as_mut().unwrap().targets[0];
+    target.domain = TargetDomain::BattlefieldPermanent;
+    target.filter = Some(PermanentFilter::any().with_types([CardKind::Artifact]));
+    shield.source_labels = None;
+    shield.capabilities = shield.requirements();
+    assert_eq!(definition_tiers(&shield).unwrap(), Tiers::EXECUTES);
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    catalog
+        .definitions
+        .extend([shield, lowered(SKILLED_ANIMATOR)]);
+    let mut g = with_catalog(
+        catalog,
+        2,
+        &[
+            ("Shieldmate's Blessing", 0, hand(P0)),
+            ("Sol Ring", 0, bf()),
+            ("Skilled Animator", 0, hand(P0)),
+            ("Lightning Bolt", 0, hand(P0)),
+            ("Plains", 0, bf()),
+            ("Island", 0, bf()),
+            ("Forest", 0, bf()),
+            ("Forest", 0, bf()),
+            ("Mountain", 0, bf()),
+        ],
+    );
+    let ring = object(&g, 1);
+    let target = TargetEntity::Object { object: ring };
+    assert!(
+        !g.characteristics(ring)
+            .unwrap()
+            .has_type(CardKind::Creature)
+    );
+    cast(&mut g, 0, vec![target]);
+    let mut g = Game::restore(g.prepared.as_ref().clone(), &g.snapshot().unwrap()).unwrap();
+    assert_eq!(object(&g, 1), ring);
+    assert!(
+        !g.characteristics(ring)
+            .unwrap()
+            .has_type(CardKind::Creature)
+    );
+    let [effect] = g.state.rules.effects.as_slice() else {
+        panic!("expected one restored damage shield");
+    };
+    assert!(matches!(
+        &effect.kind,
+        ResolvedEffectKind::PreventDamage { to: Some(to), remaining: Some(remaining), .. }
+            if *to == target && *remaining == 3.into()
+    ));
+    Driver::cast(&mut g, CardId(2));
+    Driver::pay(&mut g, &[5, 6, 7]);
+    resolve(&mut g, Some(ring));
+    assert_eq!(object(&g, 1), ring);
+    assert!(
+        g.characteristics(ring)
+            .unwrap()
+            .has_type(CardKind::Creature)
+    );
+
+    cast(&mut g, 3, vec![target]);
+    assert_eq!(damage(&g, 1), Quantity::zero());
+    assert!(
+        g.state
+            .rules
+            .effects
+            .iter()
+            .all(|effect| { !matches!(effect.kind, ResolvedEffectKind::PreventDamage { .. }) })
     );
 }
 

@@ -352,11 +352,17 @@ impl Walk<'_, '_> {
                     object: Ref::Target { slot },
                 }),
             ) if any_kind && self.creature_target(*slot)? => Ok(()),
+            // CR 615.7: the shield belongs to the chosen permanent or player.
+            // CR 120.1 governs whether the recipient can be dealt damage.
             (PreventionShield::Next { amount }, Some(Ref::Target { slot }), None)
                 if prevention.kind == DamageKindFilter::All
                     && *amount > Quantity::zero()
-                    && (self.domain(*slot)? == &TargetDomain::AnyDamageTarget
-                        || self.unqualified_creature_target(*slot)?) =>
+                    && matches!(
+                        self.domain(*slot)?,
+                        TargetDomain::AnyDamageTarget
+                            | TargetDomain::BattlefieldPermanent
+                            | TargetDomain::ControlledBattlefieldPermanent
+                    ) =>
             {
                 Ok(())
             }

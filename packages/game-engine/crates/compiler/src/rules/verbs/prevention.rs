@@ -78,12 +78,9 @@ pub(super) fn lower(
                         TargetDomain::AnyDamageTarget,
                     )?
                 }
-                ast::ObjectRef::Target(_) => bind_printed_target(
-                    cx.program,
-                    cx.slots,
-                    what,
-                    TargetRequirement::AdmittedCreature,
-                )?,
+                ast::ObjectRef::Target(_) => {
+                    bind_printed_target(cx.program, cx.slots, what, TargetRequirement::Permanent)?
+                }
                 _ => return Err(reject("to")),
             };
             Some(kir::Ref::Target { slot })
