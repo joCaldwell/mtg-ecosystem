@@ -39,7 +39,8 @@ cannot be inferred) and read its manual before editing code.
 - Preserve privacy and public compatibility (deck spec v3 D19): never drop other
   users' data; public MCP tools, shared URLs and token formats evolve additively
   or through deprecation; internals may be rewritten freely. Product sign-in
-  grants no Rust seat. Never use the legacy solo playtester as game-client guidance.
+  grants no Rust seat. Playtest and live tables converge on one shared table
+  ([play table plan](docs/play-table.md)).
 - Build first: the cheapest relevant compile check and one directly affected
   witness when useful. Defer broad qualification and extra reviews unless requested
   or needed to diagnose a failure; [focused verification](docs/game-engine-development.md#choose-focused-checks)

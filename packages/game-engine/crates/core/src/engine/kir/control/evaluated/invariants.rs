@@ -367,6 +367,23 @@ fn validate_step_results(txn: &RulesTxn, root: &Task) -> Result<(), String> {
     };
     txn.validate_saved_step_results(root, results, *first_batch, &mut events, active)?;
     if let Some(task) = active
+        && let Some((mut parent, current)) = txn.enclosing_seq(task)
+        && let (Node::Seq(nodes), _) = txn.node_at(&parent)?
+    {
+        parent.path.push(0);
+        for (step, node) in nodes.iter().take(current as usize).enumerate() {
+            if node.verb().and_then(kir::group_movement_player).is_some() {
+                *parent.path.last_mut().expect("sequence sibling") = step as u32;
+                if !results
+                    .0
+                    .contains_key(&(parent.path.clone(), parent.iterations.clone()))
+                {
+                    return Err("missing settled group movement result".into());
+                }
+            }
+        }
+    }
+    if let Some(task) = active
         && let [0, current] = task.path.as_slice()
         && let Some((_, players)) = txn.player_action_scope(task)?
     {
@@ -439,11 +456,100 @@ fn validate_saved_step_results(
             return Err("duplicate step event".into());
         }
         txn.validate_result(result, first_batch, signature.verb)?;
+        if let Some(verb) = node.verb() {
+            let group = kir::group_movement_player(verb).or_else(|| match verb {
+                Verb::Draw { player, .. }
+                    if *player == PlayerExpr::EachPlayer || player.is_opponents_of_you() =>
+                {
+                    Some(player)
+                }
+                _ => None,
+            });
+            if let Some(group) = group {
+                validate_reported_players(txn, group, signature.verb, result)?;
+            }
+        }
         if signature.verb == EvaluatedVerb::Discard
             && let Some((_, domain)) = txn.player_action_scope(&address)?
         {
             validate_member_discard(txn, &address, domain, result)?;
         }
+    }
+    Ok(())
+}
+
+/// CR 121.2, 701.9a, 701.21a: the player projection is derived from
+/// settled actions. A failed draw has no Drew row. A sacrifice's public
+/// departure retains its prior object and controller, even on a redirect.
+fn validate_reported_players(
+    txn: &RulesTxn,
+    group: &PlayerExpr,
+    verb: EvaluatedVerb,
+    result: &StepResult,
+) -> Result<(), String> {
+    use history_query::{HistoryFact, HistoryId};
+
+    let invalid = || "invalid reported player receipts".to_owned();
+    let controller = txn.entry(txn.kernel_root()?.stack_id)?.controller;
+    let mut actual = Vec::new();
+    let mut objects = result.objects.iter();
+    for event in &result.events {
+        let object = objects.clone().next();
+        let actor = txn
+            .state
+            .rules
+            .history
+            .records
+            .iter()
+            .rev()
+            .find_map(|row| {
+                if !matches!(&row.id, HistoryId::Actual(id) if id.occurrence == *event) {
+                    return None;
+                }
+                let proved = match (verb, &row.fact) {
+                    (EvaluatedVerb::Draw, HistoryFact::Drew {}) => true,
+                    (EvaluatedVerb::Discard, HistoryFact::Discarded { cycled: false }) => object
+                        .is_some_and(|object| {
+                            txn.state.rules.cards[&object.prior.card].owner == row.player
+                        }),
+                    (
+                        EvaluatedVerb::Sacrifice,
+                        HistoryFact::Moved {
+                            from: Some(Zone::Battlefield),
+                            to,
+                            appearance,
+                            ..
+                        },
+                    ) => object.is_some_and(|object| {
+                        appearance.object == Some(object.prior)
+                            && appearance.controller == row.player
+                            && object.destination == *to
+                    }),
+                    _ => false,
+                };
+                proved.then_some(row.player)
+            });
+        if actor.is_none() && verb == EvaluatedVerb::Draw {
+            continue;
+        }
+        let player = actor.ok_or_else(invalid)?;
+        let object = objects.next().ok_or_else(invalid)?;
+        if object.controller_before != player
+            || (group.is_opponents_of_you() && player == controller)
+        {
+            return Err(invalid());
+        }
+        if !actual.contains(&player) {
+            actual.push(player);
+        } else if verb != EvaluatedVerb::Draw {
+            return Err(invalid());
+        }
+    }
+    if objects.next().is_some()
+        || result.amount != Some(Quantity::from(result.objects.len() as i64))
+        || result.players != actual
+    {
+        return Err(invalid());
     }
     Ok(())
 }

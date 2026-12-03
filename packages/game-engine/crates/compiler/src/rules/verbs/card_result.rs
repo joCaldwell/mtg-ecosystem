@@ -751,10 +751,30 @@ fn link(cx: &mut StepCx<'_>, family: ResultFamily) -> Result<usize, Failure> {
     Ok(index)
 }
 
-/// CR 121.2 and 608.2c: "each player who drew a card this way" reads the
-/// successful draws of the immediately preceding draw instruction, including
-/// draws each player accepted. The filter reads no private characteristics.
-pub(crate) fn reads_draw_players(filter: &ast::PlayerFilter) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlayerResultRead {
+    Drew,
+    Unable,
+}
+
+pub(crate) fn player_result_read(filtered: &ast::PlayerRefFiltered) -> Option<PlayerResultRead> {
+    if filtered.random.is_some() {
+        return None;
+    }
+    let filter = &filtered.filter;
+    if filter.preceding_action == Some(ast::PlayerFilterPrecedingAction::Unable)
+        && crate::operands::player_filter_fields(filter) == ["precedingAction"]
+    {
+        Some(PlayerResultRead::Unable)
+    } else if reads_draw_players(filter) {
+        Some(PlayerResultRead::Drew)
+    } else {
+        None
+    }
+}
+
+/// CR 121.2, 608.2c: this filter reads only the successful drawers.
+fn reads_draw_players(filter: &ast::PlayerFilter) -> bool {
     let ast::PlayerFilter {
         all_of: None,
         damage_history: None,
@@ -792,38 +812,87 @@ pub(crate) fn reads_draw_players(filter: &ast::PlayerFilter) -> bool {
             if matches!(value.as_ref(), ast::Amount::Fixed(amount) if amount.value == 1))
 }
 
-/// `base` is the player set the filter qualifies ("each player", "each
-/// opponent"); the linked draw must be performed by exactly that set.
-pub(super) fn players_who_drew(
+/// CR 608.2c: the account supplies the producer, and only a checked
+/// instruction in the same sequence can supply its player projection.
+pub(super) fn reported_players(
     cx: &mut StepCx<'_>,
-    filter: &ast::PlayerFilter,
-    base: &PlayerExpr,
+    who: &ast::PlayerRef,
+    filtered: &ast::PlayerRefFiltered,
+    read: PlayerResultRead,
 ) -> Result<PlayerExpr, Failure> {
-    if !reads_draw_players(filter) {
-        return Err(operand("result", "qualified_draw_players"));
-    }
-    let Some((index, Instruction::Kernel { node, source_block })) =
-        cx.program.instructions.iter().enumerate().next_back()
+    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+
+    let unproved = || operand("player_result", "unproved");
+    let Some(references::Resolved {
+        entry: RefEntry::Ref(row),
+    }) = references::player(who)
     else {
-        return Err(operand("result", "unbound_draw_players"));
+        return Err(unproved());
     };
-    let action = match node {
-        kir::Node::Optional { node, .. } => node.as_ref(),
-        node => node,
+    let ResolvedRef::StepResult(producer) = row.r#ref.as_ref() else {
+        return Err(unproved());
     };
-    if index < cx.floor.instructions
-        || *source_block != cx.source_block
-        || !matches!(action.verb(), Some(Verb::Draw { player, .. }) if player == base)
-        || cx.result_from.is_some_and(|previous| previous != index)
-    {
-        return Err(operand("result", "unbound_draw_players"));
+    if producer.role != StepResultRole::Player {
+        return Err(unproved());
     }
-    cx.result_from = Some(index);
-    Ok(PlayerExpr::Is {
+    let base = match filtered.base.as_ref() {
+        ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
+        ast::PlayerRef::EachOpponent(_) => PlayerExpr::opponents(cx.context),
+        _ => return Err(unproved()),
+    };
+    let instructions = &cx.program.instructions;
+    let (from, member) = references::instruction_of(&producer.step)
+        .map(|from| (from, None))
+        .or_else(|| {
+            references::member_enclosing(&producer.step).map(|(from, member)| (from, Some(member)))
+        })
+        .ok_or_else(unproved)?;
+    let Some(Instruction::Kernel { node, source_block }) = instructions.get(from) else {
+        return Err(unproved());
+    };
+    let action = match (member, node) {
+        (None, _) => node,
+        (Some(member), kir::Node::Seq(nodes)) => nodes.get(member).ok_or_else(unproved)?,
+        _ => return Err(unproved()),
+    };
+    let compatible = match (read, action.verb()) {
+        (PlayerResultRead::Drew, Some(Verb::Draw { player, .. })) => player == &base,
+        (PlayerResultRead::Unable, Some(verb)) => kir::group_movement_player(verb) == Some(&base),
+        _ => false,
+    };
+    if from < cx.floor.instructions
+        || from + 1 != instructions.len()
+        || *source_block != cx.source_block
+        || !compatible
+        || cx.result_from.is_some_and(|previous| previous != from)
+    {
+        return Err(unproved());
+    }
+    cx.result_from = Some(from);
+    let actual = PlayerExpr::Is {
         who: Ref::StepResult {
-            step: 0,
+            step: u32::try_from(member.unwrap_or(0)).map_err(|_| unproved())?,
             role: kir::StepRole::Player,
         },
+    };
+    Ok(match read {
+        PlayerResultRead::Drew => actual,
+        PlayerResultRead::Unable => {
+            let member = cx.vars.bind();
+            let var = member.id();
+            PlayerExpr::Where {
+                players: Box::new(base),
+                var,
+                condition: Box::new(kir::Cond::Not {
+                    condition: Box::new(kir::Cond::Among {
+                        player: PlayerExpr::Is {
+                            who: Ref::BoundVar { id: var },
+                        },
+                        players: actual,
+                    }),
+                }),
+            }
+        }
     })
 }
 
@@ -874,7 +943,7 @@ mod tests {
     }
 
     #[test]
-    fn library_shapes_read_only_players_who_drew_a_card_this_way() {
+    fn library_shapes_read_only_actual_drawers() {
         let kwain: Value = serde_json::from_str(include_str!(
             "../../../../../tests/fixtures/cards/ce6a85b5-e249-4582-a6be-ce200da5fd53.json"
         ))

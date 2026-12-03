@@ -68,6 +68,8 @@ fn player_body(
     who: &ast::PlayerRef,
     body: &ast::Effect,
 ) -> Result<Instruction, Failure> {
+    let reported = matches!(who, ast::PlayerRef::Filtered(filtered)
+        if card_result::player_result_read(filtered).is_some());
     let players = pilot_player(cx, who)?;
     if !players.is_group() {
         return Err(operand("for_each", "not_a_player_group"));
@@ -79,7 +81,14 @@ fn player_body(
             mut node,
             source_block,
         } = lower_step(cx, body)?;
-        if let kir::Node::Do(Verb::CreateTokens { count, .. }) = &mut node
+        let count = match &mut node {
+            kir::Node::Do(Verb::CreateTokens { count, .. }) => Some(count),
+            // CR 121.2: a draw of this many cards still makes one
+            // individual draw attempt per card.
+            kir::Node::Do(Verb::Draw { amount, .. }) if reported => Some(amount),
+            _ => None,
+        };
+        if let Some(count) = count
             && let Some(factor) = count.as_fixed()
         {
             *count = Amount::Times {
