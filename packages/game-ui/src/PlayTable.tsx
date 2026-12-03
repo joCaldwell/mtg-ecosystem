@@ -104,7 +104,7 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
             {front.map((lane) => <LaneView key={lane.id} lane={lane} />)}
             {stack && (stack.cards.length > 0 || dragging) && <LaneView lane={{ ...stack, cards: stack.cards }} zone={stack.id} stack />}
           </div>
-          {rest.map((row, index) => <div key={index} className={styles.row} data-back={index === rest.length - 1 || undefined}>
+          {rest.map((row, index) => <div key={index} className={styles.row}>
             {row.map((lane) => <LaneView key={lane.id} lane={lane} />)}
           </div>)}
         </Battlefield>
@@ -277,8 +277,8 @@ function PileView({ pile }: { pile: PlayPile }) {
       aria-label={`${pile.label}, ${pile.count} ${pile.count === 1 ? 'card' : 'cards'}${top ? `, top card ${top.face.name}` : ''}. Open`}
       disabled={!play.adapter.openPile}
       draggable={Boolean(pile.dragId)}
-      onClick={() => play.adapter.openPile?.(pile.id)}
-      onContextMenu={(e) => { e.preventDefault(); play.adapter.openPile?.(pile.id); }}
+      onClick={() => { play.hover(null, null); play.adapter.openPile?.(pile.id); }}
+      onContextMenu={(e) => { e.preventDefault(); play.hover(null, null); play.adapter.openPile?.(pile.id); }}
       onPointerEnter={(e) => { if (top && e.pointerType !== 'touch') play.hover(top, e.currentTarget); }}
       onPointerLeave={() => { if (top) play.hover(null, null); }}
       onDragStart={(e) => {

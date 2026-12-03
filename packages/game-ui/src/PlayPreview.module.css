@@ -1,6 +1,6 @@
 .preview {
-  position: fixed;
-  inset: auto;
+  position: absolute;
+  z-index: 30;
   margin: 0;
   padding: 0;
   border: 0;
@@ -40,4 +40,4 @@
 .facts { margin: 0; padding: 0; list-style: none; color: var(--game-soft, #d4d4d4); }
 .facts li + li { margin-block-start: .125rem; }
 .hint { margin: .375rem 0 0; color: var(--game-muted, #b0b0b0); font-size: .75rem; }
-@media (max-height: 44rem) { .preview { --game-preview-w: 15rem; } }
+@container (max-height: 40rem) { .preview { --game-preview-w: 15rem; } }

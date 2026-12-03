@@ -34,7 +34,8 @@
   padding-block: .25rem .5rem;
 }
 .row { display: flex; gap: .5rem; }
-.row[data-back] { margin-block-start: auto; }
+/* Rows sit low, near the hand; auto margin rather than flex-end keeps overflow scrollable. */
+.row:first-child { margin-block-start: auto; }
 .lane {
   --game-peek: 1.375rem;
   position: relative;
@@ -155,7 +156,8 @@
 }
 .pileCount { color: var(--game-text); font-family: var(--game-mono); font-variant-numeric: tabular-nums; }
 
-.overlay { position: absolute; inset: 0; z-index: 15; }
+.overlay { position: absolute; inset: 0; z-index: 15; pointer-events: none; }
+.overlay > * { pointer-events: auto; }
 .drawer {
   position: absolute;
   inset-block: .5rem;

@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
  * whatever it is allowed to show; the table reads no card text for meaning and
  * decides nothing about legality. Ids are opaque handles. */
 
-export type PlayIcon = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield';
+export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield';
 
 /** A counter, mark or player counter: a short label and an optional value. */
 export interface PlayBadge {
@@ -14,7 +14,7 @@ export interface PlayBadge {
   /** Full spoken name, such as "+1/+1 counters". */
   readonly label: string;
   readonly value?: number;
-  readonly icon?: PlayIcon;
+  readonly icon?: PlayIconName;
   readonly tone?: 'good' | 'bad' | 'loyalty' | 'neutral' | 'accent';
   /** The host accepts +/- changes to this badge. */
   readonly adjustable?: boolean;

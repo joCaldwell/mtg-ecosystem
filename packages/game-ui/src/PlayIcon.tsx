@@ -1,4 +1,4 @@
-import type { PlayIcon as Name } from './play-model.ts';
+import type { PlayIconName as Name } from './play-model.ts';
 
 // Simple decorative glyphs; every badge also carries its name in text.
 const PATHS: Record<Name, string> = {
