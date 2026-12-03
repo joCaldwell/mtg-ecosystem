@@ -221,9 +221,9 @@ impl Walk<'_, '_> {
 
     /// CR 611.2c, 613.1f, 514.2: admitted keywords until end of turn on the
     /// source of an ability that functions on the battlefield (the
-    /// incarnation it names, CR 400.7), one announced creature (or haste on
-    /// an announced permanent, CR 702.10), the source's host or a checked
-    /// board set.
+    /// incarnation it names, CR 400.7), one announced permanent, the
+    /// source's host or a checked board set. The keyword's own rules govern
+    /// its operation (CR 702).
     fn audit_temporary_grant(
         &self,
         what: &SetExpr,
@@ -238,15 +238,10 @@ impl Walk<'_, '_> {
             } => self.audit_continuous_source(what).map(|()| Tiers::EXECUTES),
             SetExpr::One {
                 object: Ref::Target { slot },
-            } if self.creature_target(*slot)? => Ok(Tiers::EXECUTES),
-            SetExpr::One {
-                object: Ref::Target { slot },
-            } if keywords == [KeywordAbility::Haste]
-                && matches!(
-                    self.domain(*slot)?,
-                    TargetDomain::BattlefieldPermanent
-                        | TargetDomain::ControlledBattlefieldPermanent
-                ) =>
+            } if matches!(
+                self.domain(*slot)?,
+                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
+            ) =>
             {
                 Ok(Tiers::EXECUTES)
             }
