@@ -18,20 +18,17 @@ pub(super) fn lower(
             regeneration_forbidden: false,
         }));
     }
-    // CR 608.2b: one announced creature, destroyed as a creature.
-    if !optional && !regeneration_forbidden && is_creature_target(what) {
-        return Ok(Instruction::destroy_target(
-            bind_creature_target(cx.program, cx.slots, what)?,
-            false,
-            cx.source_block,
-        ));
-    }
     // CR 301.5f, 303.4m: "destroy enchanted creature".
-    let what = match attached_host(cx, what, false)? {
+    let what = match attached_host(cx, what, TargetRequirement::Permanent)? {
         Some(object) => SetExpr::One { object },
         None => match referent::pronoun(cx, what)? {
             Some(pronoun) => pronoun,
-            None => SetExpr::target(bind_permanent_target(cx.program, cx.slots, what)?),
+            None => SetExpr::target(bind_printed_target(
+                cx.program,
+                cx.slots,
+                what,
+                TargetRequirement::Permanent,
+            )?),
         },
     };
     match (optional, regeneration_forbidden) {

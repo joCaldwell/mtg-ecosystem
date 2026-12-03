@@ -282,6 +282,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::ResolutionTriggerV1
         | C::EventTriggerV1
         | C::TriggerTurnHistoryV1
+        | C::TriggerEventConditionV1
         | C::SacrificeSourceV1 => Tiers::EXECUTES,
     }
 }

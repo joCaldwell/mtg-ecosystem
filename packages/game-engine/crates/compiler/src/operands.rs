@@ -2319,50 +2319,6 @@ fn target_characteristic_atoms(
     Ok(())
 }
 
-/// "target creature": a target occurrence whose only term is the creature
-/// type (CR 601.2c/608.2b); controller, blocking or other qualifiers reject.
-fn creature_target(what: &ast::ObjectRef) -> Result<(&str, bool), Failure> {
-    let (filter, selection, optional) = target_occurrence(what)?;
-    if let Some(field) = present_fields(filter)
-        .into_iter()
-        .find(|field| *field != "types")
-    {
-        return Err(operand("creature_target", field));
-    }
-    match filter.types.as_deref() {
-        Some([kind]) if kind == "creature" => Ok((selection, optional)),
-        _ => Err(operand("creature_target", "types")),
-    }
-}
-
-/// True when the target occurrence is exactly "target creature".
-pub(crate) fn is_creature_target(what: &ast::ObjectRef) -> bool {
-    creature_target(what).is_ok()
-}
-
-pub(crate) fn bind_creature_target(
-    program: &mut SpellProgram,
-    slots: &mut BTreeMap<String, u32>,
-    what: &ast::ObjectRef,
-) -> Result<u32, Failure> {
-    // CR 601.2c, 608.2b: the permanent filter supplies the creature requirement.
-    let (filter, selection, optional) = target_occurrence(what)?;
-    let (filter, distinct_from) = other_target_filter(what, slots, filter)?;
-    let (domain, lowered) = lower_target_filter(&filter)?;
-    if !lowered.requires_creature() {
-        return Err(creature_target(what).expect_err("not a plain creature target"));
-    }
-    bind_filtered_object_target(
-        program,
-        slots,
-        selection,
-        domain,
-        optional,
-        lowered,
-        distinct_from,
-    )
-}
-
 fn requires_creature(atoms: &[Atom]) -> bool {
     atoms.iter().any(|atom| match atom {
         Atom::Subtype { subtype } => kir::is_creature_subtype(subtype),
@@ -2371,18 +2327,46 @@ fn requires_creature(atoms: &[Atom]) -> bool {
     })
 }
 
-/// A damage recipient named by one target occurrence: "target creature" or,
-/// CR 115.1, 120.3: "target player or planeswalker" is an entity domain.
-/// An "up to" player occurrence rejects.
-pub(crate) fn bind_damage_object_target(
+/// A verb's requirement on an announced object or attached host. The
+/// printed filter supplies the target's characteristics.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TargetRequirement {
+    Permanent,
+    /// A rule needs a creature. The caller cites that rule.
+    Creature,
+    /// The compiler currently admits only a creature in this operand.
+    AdmittedCreature,
+    /// A creature or planeswalker, including "target player or planeswalker".
+    DamageRecipient,
+}
+
+impl TargetRequirement {
+    pub(crate) fn noncreature_rejection(self) -> Option<&'static str> {
+        match self {
+            Self::Permanent => None,
+            Self::Creature => Some("requires_creature"),
+            Self::AdmittedCreature => Some("recipient_type_not_admitted"),
+            Self::DamageRecipient => Some("damage_recipient_type"),
+        }
+    }
+}
+
+/// CR 601.2c, 608.2b: announce one occurrence with its printed filter and
+/// any distinct-target constraint. The requirement checks that filter
+/// before binding the slot.
+pub(crate) fn bind_printed_target(
     program: &mut SpellProgram,
     slots: &mut BTreeMap<String, u32>,
     what: &ast::ObjectRef,
+    requirement: TargetRequirement,
 ) -> Result<u32, Failure> {
-    if let Ok((filter, selection, false)) = target_occurrence(what)
-        && filter.or_player == Some(true)
-        && present_fields(filter) == ["types", "or_player"]
-        && matches!(filter.types.as_deref(), Some([kind]) if kind == "planeswalker")
+    let (printed, selection, optional) = target_occurrence(what)?;
+    // CR 115.1, 120.3: "target player or planeswalker" is an entity domain.
+    if requirement == TargetRequirement::DamageRecipient
+        && !optional
+        && printed.or_player == Some(true)
+        && present_fields(printed) == ["types", "or_player"]
+        && matches!(printed.types.as_deref(), Some([kind]) if kind == "planeswalker")
     {
         return bind_target(
             program,
@@ -2391,40 +2375,35 @@ pub(crate) fn bind_damage_object_target(
             TargetDomain::PlayerOrPlaneswalker,
         );
     }
-    // CR 120.3c,e: a permanent damage target can be a creature or a
-    // planeswalker. Preserve the full filter, including color qualifiers.
-    if let Ok((filter, selection, optional)) = target_occurrence(what)
-        && let Ok((domain, lowered)) = lower_target_filter(filter)
-        && lowered.types.contains(&CardKind::Planeswalker)
-        && lowered
+    // CR 120.3c,e: keep the full printed filter for a damage target that
+    // admits planeswalkers. The creature path also reads distinct occurrences.
+    let (domain, filter, distinct_from) = if requirement == TargetRequirement::DamageRecipient
+        && let Ok((domain, filter)) = lower_target_filter(printed)
+        && filter.types.contains(&CardKind::Planeswalker)
+        && filter
             .types
             .iter()
             .all(|kind| matches!(kind, CardKind::Creature | CardKind::Planeswalker))
     {
-        return bind_filtered_object_target(
-            program, slots, selection, domain, optional, lowered, None,
-        );
+        (domain, filter, None)
+    } else {
+        let (printed, distinct_from) = other_target_filter(what, slots, printed)?;
+        let (domain, filter) = lower_target_filter(&printed)?;
+        if !filter.requires_creature()
+            && let Some(detail) = requirement.noncreature_rejection()
+        {
+            return Err(operand("target", detail));
+        }
+        (domain, filter, distinct_from)
+    };
+    let slot = bind_object_target(program, slots, selection, domain, optional)?;
+    let target = &mut program.targets[slot as usize];
+    if target.filter.as_ref().is_some_and(|old| *old != filter) {
+        return Err(operand("target_filter", "conflicting"));
     }
-    bind_creature_target(program, slots, what)
-}
-
-pub(crate) fn bind_permanent_target(
-    program: &mut SpellProgram,
-    slots: &mut BTreeMap<String, u32>,
-    what: &ast::ObjectRef,
-) -> Result<u32, Failure> {
-    let (filter, selection, optional) = target_occurrence(what)?;
-    let (filter, distinct_from) = other_target_filter(what, slots, filter)?;
-    let (domain, filter) = lower_target_filter(&filter)?;
-    bind_filtered_object_target(
-        program,
-        slots,
-        selection,
-        domain,
-        optional,
-        filter,
-        distinct_from,
-    )
+    target.filter = Some(filter);
+    target.announcement.distinct_from = distinct_from.into_iter().collect();
+    Ok(slot)
 }
 
 /// CR 115.3: "other target" can name a distinct occurrence already introduced
@@ -2444,25 +2423,6 @@ fn other_target_filter(
         return Ok((filter, Some(slot)));
     }
     Ok((filter, None))
-}
-
-fn bind_filtered_object_target(
-    program: &mut SpellProgram,
-    slots: &mut BTreeMap<String, u32>,
-    selection: &str,
-    domain: TargetDomain,
-    optional: bool,
-    filter: PermanentFilter,
-    distinct_from: Option<u32>,
-) -> Result<u32, Failure> {
-    let slot = bind_object_target(program, slots, selection, domain, optional)?;
-    let target = &mut program.targets[slot as usize];
-    if target.filter.as_ref().is_some_and(|old| *old != filter) {
-        return Err(operand("target_filter", "conflicting"));
-    }
-    target.filter = Some(filter);
-    target.announcement.distinct_from = distinct_from.into_iter().collect();
-    Ok(slot)
 }
 
 fn bind_object_target(

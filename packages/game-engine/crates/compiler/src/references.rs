@@ -167,11 +167,12 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
             return;
         };
         let answer = match node {
-            Node::Object(_) | Node::Player(_) | Node::Recipient(_) => by_path.get(path),
+            Node::Object(_) | Node::Player(_) | Node::Recipient(_) | Node::Amount(_) => {
+                by_path.get(path)
+            }
             // CR 608.2c: the account's answer for the filter's printed
             // "that player controls" or "that player owns".
             Node::Filter(_) => by_path.get(format!("{path}/control").as_str()),
-            Node::Amount(_) => None,
         }
         .map(|entry| Resolved {
             entry: (*entry).clone(),
@@ -318,6 +319,11 @@ pub(crate) fn recipient(what: &ast::EffectGainAbilitiesWhat) -> Option<Resolved>
 /// The account's entry for a player node of the block lowering now.
 pub(crate) fn player(node: &ast::PlayerRef) -> Option<Resolved> {
     lookup(Node::Player(node))
+}
+
+/// The account's entry for an amount mention in the block lowering now.
+pub(crate) fn amount(node: &ast::Amount) -> Option<Resolved> {
+    lookup(Node::Amount(node))
 }
 
 /// The account's entry for the player a filter of the block lowering now

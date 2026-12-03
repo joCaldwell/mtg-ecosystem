@@ -137,60 +137,51 @@ impl<'a> Paths<'a> {
         }
     }
 
-    /// CR 608.2c: "Discard all the cards in your hand, then draw that many
-    /// cards": "that many" at `path` counts the cards the immediately
-    /// preceding instruction of its own sequence (or mode) discarded, for one
-    /// player. A sacrifice or exile producer waits for a card that lowers to
-    /// witness it. The instruction carrying "that many" is a
-    /// direct sentence step; a new sentence follows only an unconditional
-    /// one, and is itself unconditional or "if you do". Returns the
-    /// producing step.
-    pub(crate) fn counted_producer(&self, path: &str) -> Option<String> {
-        use ast::PlayerRef as P;
+    /// CR 608.2c, 700.2: the previous direct instruction of this sequence.
+    /// A new sentence follows an unconditional one and can read it
+    /// unconditionally or under "if you do" (CR 118.12).
+    pub(crate) fn prior_quantity_step(
+        &self,
+        path: &str,
+    ) -> Result<Option<(String, &'a ast::Effect)>, &'static str> {
+        const UNPROVED: &str = "amount:quantity:unproved";
         let (mode, rest) = mode_split(path);
-        let (sentence, rest) = split_index(rest.strip_prefix("/effects/")?)?;
-        let (step, rest) = split_index(rest.strip_prefix("/steps/")?)?;
-        if rest.contains("/steps/") || rest.contains("/effects/") {
-            return None;
+        let (sentence, rest) = rest
+            .strip_prefix("/effects/")
+            .and_then(split_index)
+            .ok_or(UNPROVED)?;
+        let (step, rest) = rest
+            .strip_prefix("/steps/")
+            .and_then(split_index)
+            .ok_or(UNPROVED)?;
+        if rest.starts_with("/steps/") || rest.starts_with("/effects/") {
+            return Err(UNPROVED);
         }
+        let own = format!("{mode}/effects/{sentence}");
         let previous = if step > 0 {
-            format!("{mode}/effects/{sentence}/steps/{}", step - 1)
+            format!("{own}/steps/{}", step - 1)
+        } else if sentence == 0 {
+            return Ok(None);
         } else {
-            let own = self.sentence(&format!("{mode}/effects/{sentence}"))?;
-            // CR 118.12: unconditional, or "if you do".
+            let own = self.sentence(&own).ok_or(UNPROVED)?;
             if !own.condition.as_deref().is_none_or(|condition| {
                 crate::compose::control::decision_read(condition)
                     == Some((None, ast::PlayerFilterPrecedingAction::Performed))
             }) {
-                return None;
+                return Err(UNPROVED);
             }
-            let prior = format!("{mode}/effects/{}", sentence.checked_sub(1)?);
-            let before = self.sentence(&prior)?;
+            let prior = format!("{mode}/effects/{}", sentence - 1);
+            let before = self.sentence(&prior).ok_or(UNPROVED)?;
             if before.condition.is_some() || before.otherwise.is_some() {
-                return None;
+                return Err(UNPROVED);
             }
-            format!("{prior}/steps/{}", before.steps.len().checked_sub(1)?)
-        };
-        let one = |who: &ast::PlayerRef| {
-            matches!(
-                who,
-                P::You(_) | P::TargetPlayer(_) | P::TargetOpponent(_) | P::ThatPlayer(_)
+            format!(
+                "{prior}/steps/{}",
+                before.steps.len().checked_sub(1).ok_or(UNPROVED)?
             )
         };
-        macro_rules! plain {
-            ($step:expr) => {
-                $step.decided_by.is_none()
-                    && $step.starting_with.is_none()
-                    && $step.for_each.is_none()
-                    && $step.for_each_vote.is_none()
-                    && $step.duration.is_none()
-            };
-        }
-        let counted = match self.effect(&previous)? {
-            ast::Effect::Discard(discard) => one(&discard.who) && plain!(discard),
-            _ => false,
-        };
-        counted.then_some(previous)
+        let effect = self.effect(&previous).ok_or(UNPROVED)?;
+        Ok(Some((previous, effect)))
     }
 
     pub(crate) fn cost(&self, path: &str) -> Option<&'a ast::Cost> {

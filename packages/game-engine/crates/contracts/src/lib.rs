@@ -437,6 +437,9 @@ pub enum Capability {
     /// CR 603.2: a turn ordinal or "triggers only once each turn", read from
     /// the public per-turn ledger.
     TriggerTurnHistoryV1,
+    /// CR 603.2: a printed "while" gate on the trigger event, read once as
+    /// the event occurs and never again at resolution.
+    TriggerEventConditionV1,
     ResolutionTriggerV1,
 
     ModalChoiceV1,
@@ -1485,7 +1488,9 @@ pub enum TriggerCondition {
         pattern: kir::EventPattern,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         intervening_if: Option<kir::Cond>,
-        /// CR 603.2: a condition of the triggering occurrence itself.
+        /// CR 603.2: a condition of the triggering occurrence itself, read
+        /// once as the event occurs: a turn ordinal, or a printed "while"
+        /// ([`kir::check_trigger_gate`]). Never beside `intervening_if`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         match_if: Option<kir::Cond>,
         /// "This ability triggers only once each turn": each incarnation of
@@ -1533,6 +1538,12 @@ impl TriggerCondition {
         match self {
             Self::Event { match_if, .. } => match_if.as_ref(),
         }
+    }
+    /// The one condition read as the event occurs: the occurrence's own
+    /// condition (CR 603.2) or the first read of an intervening "if"
+    /// (CR 603.4). The executes tier admits at most one of them.
+    pub fn match_condition(&self) -> Option<&kir::Cond> {
+        self.match_if().or(self.intervening_if())
     }
     /// Stable reporting vocabulary, independent of the serde representation.
     pub fn reporting_key(&self) -> &'static str {
@@ -2287,11 +2298,18 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
     if ability.condition.intervening_if().is_some() {
         caps.push(Capability::InterveningIfV1);
     }
+    let gate = ability
+        .condition
+        .match_if()
+        .filter(|condition| kir::HistoryQuery::compared(condition).is_none());
     if ability.condition.once_each_turn()
         || ability.condition.your_turn()
-        || ability.condition.match_if().is_some()
+        || (ability.condition.match_if().is_some() && gate.is_none())
     {
         caps.push(Capability::TriggerTurnHistoryV1);
+    }
+    if gate.is_some() {
+        caps.push(Capability::TriggerEventConditionV1);
     }
     // CR 700.4: a creature you control (optionally another, nontoken or
     // non-Spirit) dying, any creature dying, or the host of this Aura or

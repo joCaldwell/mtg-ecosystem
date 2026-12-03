@@ -254,14 +254,13 @@ fn check_optional_chooser(
 /// land" in a permanent's ability name the object its source is attached
 /// to. The block account proved the mention, including the source's
 /// last-known host once its trigger event or a cost moved it (CR 113.7a,
-/// 608.2h). A spell is attached to nothing. `creature`: the operand
-/// admits only a creature, so the printed noun must say one (an Aura whose
-/// enchant restriction fails is gone before resolution, CR 704.5m).
+/// 608.2h). A spell is attached to nothing. A creature requirement is
+/// checked against the printed noun.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 pub(super) fn attached_host(
     cx: &StepCx<'_>,
     object: &ast::ObjectRef,
-    creature: bool,
+    requirement: TargetRequirement,
 ) -> Result<Option<Ref>, Failure> {
     let noun = match object {
         ast::ObjectRef::Variant29(host) => host.noun.as_str(),
@@ -271,8 +270,10 @@ pub(super) fn attached_host(
     if cx.context == Context::Spell {
         return Err(operand("object", "attached:spell"));
     }
-    if creature && noun != "creature" {
-        return Err(operand("object", "attached:noun"));
+    if noun != "creature"
+        && let Some(detail) = requirement.noncreature_rejection()
+    {
+        return Err(operand("object", format!("attached:{detail}")));
     }
     Ok(Some(Ref::AttachedTo))
 }
@@ -289,7 +290,7 @@ fn pilot_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Fai
         }
         ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_) => Ok(Ref::Source),
         ast::ObjectRef::Target(_) => Ok(Ref::Target {
-            slot: bind_permanent_target(cx.program, cx.slots, object)?,
+            slot: bind_printed_target(cx.program, cx.slots, object, TargetRequirement::Permanent)?,
         }),
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::resolve(cx, object),
         // CR 601.2h, 602.2b: the one permanent the invocation's cost
@@ -512,10 +513,7 @@ fn pilot_amount_relative(
     match amount {
         ast::Amount::Fixed(number) if number.value >= 0 => Ok(Amount::fixed(number.value)),
         ast::Amount::X(_) => Ok(cx.bound_x().unwrap_or_else(Amount::announced_x)),
-        ast::Amount::ThatMuch(_) if cx.event.amount => Ok(Amount::Var {
-            of: Ref::EventAmount,
-        }),
-        ast::Amount::ThatMuch(_) => card_result::counted(cx),
+        ast::Amount::ThatMuch(_) => card_result::counted(cx, amount),
         ast::Amount::Plus(sum) => Ok(Amount::Sum {
             terms: vec![
                 pilot_amount_relative(cx, &sum.a, subject)?,
@@ -746,7 +744,7 @@ pub(crate) fn append_spell_effects(
         if target_group::counted(object) {
             declared = Some(object);
         } else {
-            bind_permanent_target(program, slots, object)?;
+            bind_printed_target(program, slots, object, TargetRequirement::Permanent)?;
         }
         if program.has_optional_targets() {
             return Err(reject());

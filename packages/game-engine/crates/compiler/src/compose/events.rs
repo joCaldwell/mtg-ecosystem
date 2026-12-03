@@ -201,10 +201,20 @@ impl Kind {
 }
 
 /// The one event a printed trigger names (CR 603.2), by the tiers in the
-/// module documentation. `trigger` holds no explicit null ([`decode`]).
-pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPattern, Failure> {
+/// module documentation, and the condition of its occurrence when the event
+/// is printed with "while" ([`gated`]). `trigger` holds no explicit null
+/// ([`decode`]).
+pub(super) fn pattern(
+    card: &Card<'_>,
+    trigger: &ast::Trigger,
+) -> Result<(EventPattern, Option<kir::Cond>), Failure> {
     use ast::Trigger as T;
     use kir::AttachmentKind::{Enchanted, Equipped};
+    // CR 603.2: "[event] while [condition]" is one event with its condition.
+    if let T::EventGated(event) = trigger {
+        let (event, gate) = gated(card, event)?;
+        return Ok((event, Some(gate)));
+    }
     // CR 714.2b: a Saga's final chapter is not an event these rows read.
     if let T::FinalChapterAbility(_) = trigger {
         return Err(unsupported(
@@ -232,7 +242,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
             what.targets = None;
             let mut stripped = (**cast).clone();
             stripped.what = Box::new(ast::TriggerCastWhat::ObjectFilter(what));
-            let mut event = pattern(card, &T::Cast(Box::new(stripped)))?;
+            let (mut event, _) = pattern(card, &T::Cast(Box::new(stripped)))?;
             let EventPattern::Cast {
                 targets_source,
                 target: slot,
@@ -245,7 +255,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 Some(target) => *slot = target,
                 None => *targets_source = true,
             }
-            return Ok(event);
+            return Ok((event, None));
         }
     }
     let name = trigger.tag();
@@ -390,10 +400,8 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 Some(ast::TriggerDealsDamageTo::PlayerRef(to))
                     if matches!(**to, ast::PlayerRef::AnOpponent(_))
             );
-            let combat_any = damage.combat == Some(true)
-                && damage.grouping.is_none()
-                && damage.recipients.is_none()
-                && to_any;
+            let to_one_player = to_any && damage.grouping.is_none() && damage.recipients.is_none();
+            let combat_any = damage.combat == Some(true) && to_one_player;
             let what = shaped(&damage.what, Shape::Damage);
             let attached = match &what {
                 Ok(Subject::Equipped(noun)) if combat_any => {
@@ -404,11 +412,15 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 }
                 _ => None,
             };
-            let typed = if combat_any {
+            // CR 120.3a, 603.2: a source dealing damage to a player
+            // supplies that player and the recorded damage amount.
+            let source_damage =
+                damage.combat.is_none() && to_one_player && matches!(what, Ok(Subject::Source));
+            let typed = if combat_any || source_damage {
                 what.and_then(|what| {
                     Ok(EventPattern::DealsDamage {
                         source: lower_damage_subject(&what)?,
-                        combat: true,
+                        combat: combat_any,
                         recipient: Some(PlayerExpr::EachPlayer),
                     })
                 })
@@ -606,8 +618,15 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                     return Ok(Some(kind.event(Pred(vec![Atom::AnyOf { alternatives }]))));
                 }
             }
+            // CR 603.2c: a gated branch beside an ungated sibling can't be
+            // one trigger with one condition of its occurrence, so the
+            // sibling would inherit the gate.
             let mut branches = any.events.iter().enumerate().map(|(index, event)| {
-                pattern(card, event).map_err(|mut failure| {
+                match event {
+                    T::EventGated(_) => Err(gate_reject("branch")),
+                    _ => pattern(card, event).map(|(event, _)| event),
+                }
+                .map_err(|mut failure| {
                     failure.path = format!("abilities.trigger.events[{index}].{}", failure.path);
                     failure
                 })
@@ -730,6 +749,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
         T::Recipient(_) => tiers(None, Err(unbound()), &|| single(trigger)),
         _ => tiers(None, Err(unbound()), &none),
     }
+    .map(|event| (event, None))
 }
 
 fn grouped_damage(
@@ -1091,6 +1111,87 @@ pub(super) fn object_effect(
         signed_fixed(&pumped.toughness)?,
         source_block(block)?,
     )))
+}
+
+fn gate_reject(detail: &str) -> Failure {
+    unsupported("compose.block", format!("trigger:event_gated:{detail}"))
+}
+
+/// CR 603.2: "[event] while [condition]" is one trigger event: the
+/// ability triggers only if the condition holds as the event occurs, and the
+/// condition is never checked again (unlike an intervening "if", CR 603.4).
+/// It lowers to the event's pattern ([`pattern`]) and its `match_if`,
+/// admitted by [`kir::check_trigger_gate`]. Each class it doesn't admit
+/// rejects by name, classed by the lowered event:
+///
+/// - `subject_status:saddled` (CR 702.171b);
+/// - `look_back`: a death, sacrifice or other leaves-the-battlefield event,
+///   whose gate would be read before the event (CR 603.10a);
+/// - `cast`: a cast event (CR 601.2i);
+/// - `designation`: a player designation such as the monarch (CR 724);
+/// - `source_state`: the source's own status, counters or zone;
+/// - `nested`: a gate inside another gate;
+/// - `pattern:<event>` and `predicate`: any other event or condition.
+fn gated(
+    card: &Card<'_>,
+    gated: &ast::TriggerEventGated,
+) -> Result<(EventPattern, kir::Cond), Failure> {
+    if gated.caused_by.is_some()
+        || gated.controller.is_some()
+        || gated.group_size.is_some()
+        || gated.grouping.is_some()
+        || gated.in_phase.is_some()
+        || gated.not_occurrence.is_some()
+        || gated.during.is_some()
+        || gated.occurrence.is_some()
+    {
+        return Err(gate_reject("modifier"));
+    }
+    let clause = match &*gated.gate {
+        ast::TriggerEventGate::Condition(gate) => &*gate.condition,
+        ast::TriggerEventGate::SubjectStatus(_) => {
+            return Err(gate_reject("subject_status:saddled"));
+        }
+    };
+    let (pattern, inner) = pattern(card, &gated.event)?;
+    if inner.is_some() {
+        return Err(gate_reject("nested"));
+    }
+    for event in pattern.alternatives() {
+        match event {
+            EventPattern::Dies { .. }
+            | EventPattern::Sacrifices { .. }
+            | EventPattern::LeavesBattlefield { .. } => return Err(gate_reject("look_back")),
+            EventPattern::Cast { .. } => return Err(gate_reject("cast")),
+            _ => {}
+        }
+    }
+    let source = |what: &ast::ObjectRef| {
+        matches!(
+            what,
+            ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) | ast::ObjectRef::It(_)
+        )
+    };
+    match clause {
+        ast::Condition::Designation(_) => return Err(gate_reject("designation")),
+        ast::Condition::IsFilter(state) if source(&state.what) => {
+            return Err(gate_reject("source_state"));
+        }
+        ast::Condition::Status(state) if source(&state.what) => {
+            return Err(gate_reject("source_state"));
+        }
+        _ => {}
+    }
+    let reads = pattern.alternatives().all(|event| {
+        matches!(event, EventPattern::Attacks { attacker: object }
+            | EventPattern::Blocks { blocker: object } if *object == Pred::source())
+    });
+    if !reads {
+        return Err(gate_reject(&format!("pattern:{}", pattern.reporting_key())));
+    }
+    let cond = intervening(clause, &pattern).map_err(|_| gate_reject("predicate"))?;
+    kir::check_trigger_gate(&pattern, &cond).map_err(|_| gate_reject("predicate"))?;
+    Ok((pattern, cond))
 }
 
 /// CR 603.4: the intervening "if" clause of a trigger whose event is

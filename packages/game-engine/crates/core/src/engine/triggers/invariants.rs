@@ -1088,7 +1088,7 @@ fn validate_trigger_branch(
                 })
         }
     };
-    if !valid || !txn.trigger_history_matches(&definition.condition, witness, controller, source)? {
+    if !valid {
         return Err("snapshot trigger event witness invariant".into());
     }
     Ok(())
