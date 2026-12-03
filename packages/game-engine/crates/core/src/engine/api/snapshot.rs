@@ -2,42 +2,66 @@
 use crate::engine::*;
 
 impl RulesTxn {
+    #[inline]
     pub fn snapshot(&self) -> Result<String, String> {
-        self.snapshot_with_digest().map(|(json, _)| json)
+        snapshot(self)
     }
+
+    #[inline]
     pub(in crate::engine) fn snapshot_ref<'a>(&'a self, state_sha256: &'a str) -> SnapshotRef<'a> {
-        SnapshotRef {
-            snapshot_version: crate::formats::SNAPSHOT_VERSION,
-            build_id: build_id(),
-            catalog_digest: &self.prepared.catalog_digest,
-            profile_digest: &self.prepared.profile_digest,
-            state_sha256,
-            state: &self.state,
-            trace: &self.trace,
-        }
+        snapshot_ref(self, state_sha256)
     }
+
     /// Snapshot JSON and its semantic digest, computed once at this boundary.
     /// String convenience still retains the complete output allocation.
+    #[inline]
     pub fn snapshot_with_digest(&self) -> Result<(String, String), String> {
-        let state_sha256 = self.state_digest()?;
-        let json = snapshot_codec::encode(&self.snapshot_ref(&state_sha256))?;
-        Ok((json, state_sha256))
+        snapshot_with_digest(self)
     }
+
     /// Write every canonical snapshot byte without a complete output String.
     /// The sink may contain a prefix on Err; the host owns its publication.
+    #[inline]
     pub fn write_snapshot<W: std::io::Write>(
         &self,
         sink: &mut W,
     ) -> Result<SnapshotWriteInfo, String> {
-        let state_sha256 = self.state_digest()?;
-        let raw = snapshot_codec::write_counted(&self.snapshot_ref(&state_sha256), sink)?;
-        Ok(SnapshotWriteInfo {
-            bytes: raw.bytes,
-            snapshot_sha256: raw.sha256,
-            state_sha256,
-        })
+        write_snapshot(self, sink)
     }
 }
+
+fn snapshot(txn: &RulesTxn) -> Result<String, String> {
+    txn.snapshot_with_digest().map(|(json, _)| json)
+}
+fn snapshot_ref<'a>(txn: &'a RulesTxn, state_sha256: &'a str) -> SnapshotRef<'a> {
+    SnapshotRef {
+        snapshot_version: crate::formats::SNAPSHOT_VERSION,
+        build_id: build_id(),
+        catalog_digest: &txn.prepared.catalog_digest,
+        profile_digest: &txn.prepared.profile_digest,
+        state_sha256,
+        state: &txn.state,
+        trace: &txn.trace,
+    }
+}
+fn snapshot_with_digest(txn: &RulesTxn) -> Result<(String, String), String> {
+    let state_sha256 = txn.state_digest()?;
+    let json = snapshot_codec::encode(&txn.snapshot_ref(&state_sha256))?;
+    Ok((json, state_sha256))
+}
+fn write_snapshot<W: std::io::Write>(
+    txn: &RulesTxn,
+    sink: &mut W,
+) -> Result<SnapshotWriteInfo, String> {
+    let state_sha256 = txn.state_digest()?;
+    let raw = snapshot_codec::write_counted(&txn.snapshot_ref(&state_sha256), sink)?;
+    Ok(SnapshotWriteInfo {
+        bytes: raw.bytes,
+        snapshot_sha256: raw.sha256,
+        state_sha256,
+    })
+}
+
 impl Game {
     pub(crate) fn read_snapshot(prepared: Prepared, json: &str) -> Result<(Self, String), String> {
         Self::admit_decoded_snapshot(prepared, strict_read_for_build(json, build_id())?)

@@ -79,53 +79,59 @@ impl RulesTxn {
     /// objects are that player's choice. The engine asks no such choice, so a
     /// state where that order would decide a layer-4 or layer-6 result is
     /// rejected; objects of different controllers go in APNAP order.
+    #[inline]
     pub(in crate::engine) fn reject_simultaneous_timestamp_order(&self) -> Result<(), String> {
-        const REJECT: &str = "simultaneous timestamps of one controller would decide a continuous effect (CR 613.7m)";
-        if self.global_types()?.ambiguous || self.alive_removals_ordered(None)?.1 {
-            return Err(REJECT.into());
-        }
-        let alive = self.alive_removals(None)?;
-        if alive.is_empty()
-            && !self.any_static_change(None, |c| matches!(c, Change::RemoveKeywords { .. }))
-        {
-            return Ok(());
-        }
-        // CR 613.7m: one rank at one timestamp is one controller's tie.
-        let rank = |key: StaticKey| self.current(key.source).map(|o| o.keyword_rank).ok();
-        for object in self
-            .state
-            .rules
-            .objects
-            .values()
-            .filter(|o| o.present_on_battlefield())
-        {
-            let rows = self.static_changes_keyed(object.id, Layer::Ability, None)?;
-            for (time, removing, _, removal) in &rows {
-                let removed: Option<&[KeywordAbility]> = match removal {
-                    Change::RemoveAllAbilities { .. } => None,
-                    Change::RemoveKeywords { keywords } => Some(keywords),
-                    _ => continue,
-                };
-                for (other, granting, _, grant) in &rows {
-                    let overlaps = match (grant, removed) {
-                        (Change::AddKeywords { .. } | Change::GrantAbility { .. }, None) => true,
-                        (Change::AddKeywords { keywords }, Some(removed)) => {
-                            keywords.iter().any(|k| removed.contains(k))
-                        }
-                        _ => false,
-                    };
-                    if overlaps
-                        && other == time
-                        && granting.source != removing.source
-                        && rank(*granting) == rank(*removing)
-                    {
-                        return Err(REJECT.into());
+        reject_simultaneous_timestamp_order(self)
+    }
+}
+
+fn reject_simultaneous_timestamp_order(txn: &RulesTxn) -> Result<(), String> {
+    const REJECT: &str =
+        "simultaneous timestamps of one controller would decide a continuous effect (CR 613.7m)";
+    if txn.global_types()?.ambiguous || txn.alive_removals_ordered(None)?.1 {
+        return Err(REJECT.into());
+    }
+    let alive = txn.alive_removals(None)?;
+    if alive.is_empty()
+        && !txn.any_static_change(None, |c| matches!(c, Change::RemoveKeywords { .. }))
+    {
+        return Ok(());
+    }
+    // CR 613.7m: one rank at one timestamp is one controller's tie.
+    let rank = |key: StaticKey| txn.current(key.source).map(|o| o.keyword_rank).ok();
+    for object in txn
+        .state
+        .rules
+        .objects
+        .values()
+        .filter(|o| o.present_on_battlefield())
+    {
+        let rows = txn.static_changes_keyed(object.id, Layer::Ability, None)?;
+        for (time, removing, _, removal) in &rows {
+            let removed: Option<&[KeywordAbility]> = match removal {
+                Change::RemoveAllAbilities { .. } => None,
+                Change::RemoveKeywords { keywords } => Some(keywords),
+                _ => continue,
+            };
+            for (other, granting, _, grant) in &rows {
+                let overlaps = match (grant, removed) {
+                    (Change::AddKeywords { .. } | Change::GrantAbility { .. }, None) => true,
+                    (Change::AddKeywords { keywords }, Some(removed)) => {
+                        keywords.iter().any(|k| removed.contains(k))
                     }
+                    _ => false,
+                };
+                if overlaps
+                    && other == time
+                    && granting.source != removing.source
+                    && rank(*granting) == rank(*removing)
+                {
+                    return Err(REJECT.into());
                 }
             }
         }
-        Ok(())
     }
+    Ok(())
 }
 
 #[cfg(test)]

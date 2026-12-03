@@ -1,0 +1,1214 @@
+use super::*;
+
+impl RulesTxn {
+    /// CR 613.7m: the APNAP rank a static source's timestamp was given.
+    #[inline]
+    pub(super) fn source_rank(&self, source: ObjectId) -> u8 {
+        source_rank(self, source)
+    }
+
+    /// CR 611.2c, 400.7: each change of a resolved continuous effect on
+    /// `object`, with the effect's timestamp, while `object` is the captured
+    /// incarnation on the battlefield.
+    #[inline]
+    pub(in crate::engine) fn resolved_changes(
+        &self,
+        object: ObjectId,
+    ) -> impl Iterator<Item = (u64, &ResolvedChange)> {
+        resolved_changes(self, object)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn static_player(
+        &self,
+        expr: &PlayerExpr,
+        controller: PlayerId,
+        player: PlayerId,
+    ) -> bool {
+        static_player(self, expr, controller, player)
+    }
+
+    #[inline]
+    pub(super) fn static_predicate(
+        &self,
+        filter: &Pred,
+        source: &Object,
+        target: &Object,
+        characteristics: &Characteristics,
+        controller: PlayerId,
+    ) -> bool {
+        static_predicate(self, filter, source, target, characteristics, controller)
+    }
+
+    #[inline]
+    pub(super) fn static_atom(
+        &self,
+        atom: &Atom,
+        source: &Object,
+        target: &Object,
+        characteristics: &Characteristics,
+        controller: PlayerId,
+    ) -> bool {
+        static_atom(self, atom, source, target, characteristics, controller)
+    }
+
+    /// CR 509.1b, 613.11: a combat restriction's filter against the current
+    /// object at a declaration, after every layer, including its keywords
+    /// and power. "You" is the restriction source's controller.
+    #[inline]
+    pub(in crate::engine) fn declaration_matches(
+        &self,
+        filter: &Pred,
+        source: &Object,
+        target: ObjectId,
+    ) -> Result<bool, String> {
+        declaration_matches(self, filter, source, target)
+    }
+
+    #[inline]
+    pub(super) fn declaration_predicate(
+        &self,
+        filter: &Pred,
+        source: &Object,
+        target: &Object,
+        characteristics: &Characteristics,
+        keywords: &[KeywordAbility],
+    ) -> bool {
+        declaration_predicate(self, filter, source, target, characteristics, keywords)
+    }
+
+    /// The objects a combat restriction affects, read like its filters.
+    #[inline]
+    pub(in crate::engine) fn declaration_scope(
+        &self,
+        scope: &Scope,
+        source: &Object,
+        target: ObjectId,
+    ) -> Result<bool, String> {
+        declaration_scope(self, scope, source, target)
+    }
+
+    /// CR 509.1b, 508.1c: the live block and attack restrictions.
+    #[inline]
+    pub(in crate::engine) fn static_declaration_rules(
+        &self,
+    ) -> Result<impl Iterator<Item = (&Object, &StaticRule)>, String> {
+        static_declaration_rules(self)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn static_matches(
+        &self,
+        scope: &Scope,
+        source: &Object,
+        target: &Object,
+        characteristics: &Characteristics,
+        controller: PlayerId,
+    ) -> bool {
+        static_matches(self, scope, source, target, characteristics, controller)
+    }
+
+    /// CR 614.12: counts read the prior zone occupancy. In particular the
+    /// entrant does not yet add its mana symbols to devotion (THB Release Notes).
+    /// https://magic.wizards.com/en/news/feature/theros-beyond-death-release-notes-2020-01-10
+    #[inline]
+    pub(super) fn objects_for_static_counts(&self) -> impl Iterator<Item = &Object> {
+        objects_for_static_counts(self)
+    }
+
+    /// A failed layer read is an error, never a smaller count.
+    /// `types` is the in-progress layer-4 state a layer-4 gate reads (CR
+    /// 613.8a); `None` reads each object's layer-4 result.
+    #[inline]
+    pub(in crate::engine) fn static_count(
+        &self,
+        source: &Object,
+        set: &SetExpr,
+        types: Option<&Layer4>,
+    ) -> Result<usize, String> {
+        static_count(self, source, set, types)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn static_amount(
+        &self,
+        source: &Object,
+        amount: &Amount,
+        types: Option<&Layer4>,
+    ) -> Result<Option<Quantity>, String> {
+        static_amount(self, source, amount, types)
+    }
+
+    /// CR 601.2f: a cost change's count, read once as the total cost is
+    /// determined: a static count, or the greatest or total power or
+    /// toughness among public permanents by their current characteristics.
+    /// A negative total counts as zero (CR 107.1b).
+    #[inline]
+    pub(in crate::engine) fn cost_amount(
+        &self,
+        source: &Object,
+        amount: &Amount,
+    ) -> Result<Option<Quantity>, String> {
+        cost_amount(self, source, amount)
+    }
+
+    /// CR 700.5, 700.5a: the mana symbols of `colors` among the mana costs
+    /// of the permanents `player` controls; a hybrid symbol contributes at
+    /// most one.
+    #[inline]
+    pub(in crate::engine) fn devotion(
+        &self,
+        player: PlayerId,
+        colors: &[Color],
+    ) -> Result<Quantity, String> {
+        devotion(self, player, colors)
+    }
+
+    /// CR 614.12: whether an entry condition holds against the battlefield
+    /// before `entrant` enters.
+    #[inline]
+    pub(in crate::engine) fn entry_condition(
+        &self,
+        entrant: &Object,
+        condition: &Cond,
+    ) -> Result<bool, String> {
+        entry_condition(self, entrant, condition)
+    }
+
+    /// CR 614.12: the permanents matching a battlefield set before
+    /// `entrant` enters; its own card is not yet among them.
+    #[inline]
+    pub(in crate::engine) fn entry_count(
+        &self,
+        entrant: &Object,
+        set: &SetExpr,
+    ) -> Result<usize, String> {
+        entry_count(self, entrant, set)
+    }
+
+    /// CR 614.12, 102.3: an entry condition's battlefield count or the
+    /// number of the entering controller's opponents.
+    #[inline]
+    pub(in crate::engine) fn entry_amount(
+        &self,
+        entrant: &Object,
+        amount: &Amount,
+    ) -> Result<Quantity, String> {
+        entry_amount(self, entrant, amount)
+    }
+
+    /// CR 604.1, 611.3a: whether a static ability's condition holds now.
+    #[inline]
+    pub(in crate::engine) fn static_condition(
+        &self,
+        source: &Object,
+        condition: &Cond,
+    ) -> Result<bool, String> {
+        static_condition(self, source, condition)
+    }
+
+    /// The battlefield statics that exist after ability removal (CR 305.7,
+    /// 613.6, 613.8a); a rule or a layer-7 effect needs its source's
+    /// abilities after layer 6.
+    #[inline]
+    pub(in crate::engine) fn battlefield_statics<'a>(
+        &'a self,
+        sources: Option<&'a [CardId]>,
+    ) -> Result<Vec<(&'a Object, &'a StaticEffect)>, String> {
+        battlefield_statics(self, sources)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn static_abilities_in<'a>(
+        &'a self,
+        source: &'a Object,
+        zone: FunctioningZone,
+    ) -> impl Iterator<Item = &'a StaticEffect> + 'a {
+        static_abilities_in(self, source, zone)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn unpack_static_rule<'a>(
+        &self,
+        source: &Object,
+        effect: &'a StaticEffect,
+    ) -> Result<Option<&'a StaticRule>, String> {
+        unpack_static_rule(self, source, effect)
+    }
+
+    /// CR 604.1: a static with no condition, or whose condition holds now.
+    #[inline]
+    pub(in crate::engine) fn condition_holds(
+        &self,
+        source: &Object,
+        condition: Option<&Cond>,
+    ) -> Result<bool, String> {
+        condition_holds(self, source, condition)
+    }
+
+    /// The live rules of `statics`, keeping their order.
+    #[inline]
+    pub(super) fn live_static_rules<'a>(
+        &self,
+        statics: impl IntoIterator<Item = (&'a Object, &'a StaticEffect)>,
+    ) -> Result<Vec<(&'a Object, &'a StaticRule)>, String> {
+        live_static_rules(self, statics)
+    }
+
+    /// The layer's applicable static changes with the object whose static
+    /// ability generates each, in timestamp order (CR 613.7a).
+    #[inline]
+    pub(in crate::engine) fn static_changes_by_source<'a>(
+        &'a self,
+        target: ObjectId,
+        layer: Layer,
+        sources: Option<&'a [CardId]>,
+    ) -> Result<Vec<StaticChange<'a, ObjectId>>, String> {
+        static_changes_by_source(self, target, layer, sources)
+    }
+
+    /// [`Self::static_changes_by_source`] naming each generating ability
+    /// and the change's index among that ability's changes.
+    #[inline]
+    pub(in crate::engine) fn static_changes_keyed<'a>(
+        &'a self,
+        target: ObjectId,
+        layer: Layer,
+        sources: Option<&'a [CardId]>,
+    ) -> Result<Vec<(u64, ability_layers::StaticKey, u32, &'a Change)>, String> {
+        static_changes_keyed(self, target, layer, sources)
+    }
+
+    /// Each matching change with the variable its static binds to the
+    /// recipient while the change is read (CR 611.3a, `Scope::member`).
+    #[inline]
+    pub(super) fn static_changes_bound<'a>(
+        &'a self,
+        target: ObjectId,
+        layer: Layer,
+        sources: Option<&'a [CardId]>,
+    ) -> Result<Vec<StaticChange<'a, (ability_layers::StaticKey, u32)>>, String> {
+        static_changes_bound(self, target, layer, sources)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn combat_statics(
+        &self,
+        target: ObjectId,
+        sources: Option<&[CardId]>,
+    ) -> Result<Vec<CombatRequirement>, String> {
+        combat_statics(self, target, sources)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn static_land_allowance(
+        &self,
+        player: PlayerId,
+        total: &mut Quantity,
+    ) -> Result<bool, String> {
+        static_land_allowance(self, player, total)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn static_hand_size(
+        &self,
+        player: PlayerId,
+    ) -> Result<Option<Quantity>, String> {
+        static_hand_size(self, player)
+    }
+
+    #[inline]
+    pub(super) fn spell_static_rules<'a>(
+        &'a self,
+        target: &'a Object,
+    ) -> Result<impl Iterator<Item = (&'a Object, &'a StaticRule)> + 'a, String> {
+        spell_static_rules(self, target)
+    }
+
+    /// CR 702.61a–c: a completed spell restricts actions anywhere on the
+    /// stack, even when a triggered ability is above it.
+    #[inline]
+    pub(in crate::engine) fn stack_restricts_actions(&self) -> bool {
+        stack_restricts_actions(self)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn has_uncounterable_static(
+        &self,
+        target: ObjectId,
+        caster: PlayerId,
+    ) -> Result<bool, String> {
+        has_uncounterable_static(self, target, caster)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn static_cost_changes(
+        &self,
+        proposed: ObjectId,
+        caster: PlayerId,
+    ) -> Result<Vec<SpellCostChange>, String> {
+        static_cost_changes(self, proposed, caster)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn has_flash_permission(
+        &self,
+        object: &Object,
+        face: CardFace,
+        face_down: bool,
+        caster: PlayerId,
+    ) -> Result<bool, String> {
+        has_flash_permission(self, object, face, face_down, caster)
+    }
+}
+
+fn source_rank(txn: &RulesTxn, source: ObjectId) -> u8 {
+    txn.current(source).map_or(0, |o| o.keyword_rank)
+}
+
+fn resolved_changes(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> impl Iterator<Item = (u64, &ResolvedChange)> {
+    let present = txn
+        .current(object)
+        .is_ok_and(|o| o.present_on_battlefield());
+    txn.state
+        .rules
+        .effects
+        .iter()
+        .filter_map(move |effect| match &effect.kind {
+            ResolvedEffectKind::Continuous {
+                targets, changes, ..
+            } if present && targets.contains(&object) => Some((effect.timestamp, changes)),
+            _ => None,
+        })
+        .flat_map(|(time, changes)| changes.iter().map(move |change| (time, change)))
+}
+
+fn static_player(
+    txn: &RulesTxn,
+    expr: &PlayerExpr,
+    controller: PlayerId,
+    player: PlayerId,
+) -> bool {
+    match expr {
+        PlayerExpr::EachPlayer => txn.is_live(player),
+        PlayerExpr::EachOpponent => player != controller && txn.is_live(player),
+        _ => *expr == PlayerExpr::static_controller() && player == controller,
+    }
+}
+
+fn static_predicate(
+    txn: &RulesTxn,
+    filter: &Pred,
+    source: &Object,
+    target: &Object,
+    characteristics: &Characteristics,
+    controller: PlayerId,
+) -> bool {
+    filter
+        .0
+        .iter()
+        .all(|atom| txn.static_atom(atom, source, target, characteristics, controller))
+}
+
+fn static_atom(
+    txn: &RulesTxn,
+    atom: &Atom,
+    source: &Object,
+    target: &Object,
+    characteristics: &Characteristics,
+    controller: PlayerId,
+) -> bool {
+    match atom {
+        Atom::Type { kind } => characteristics.has_type(*kind),
+        Atom::NotType { kind } => !characteristics.has_type(*kind),
+        Atom::AnyType { kinds } => kinds.iter().any(|k| characteristics.has_type(*k)),
+        Atom::Subtype { subtype } => characteristics.has_subtype(subtype),
+        Atom::NotSubtype { subtype } => !characteristics.has_subtype(subtype),
+        Atom::Basic => characteristics.basic,
+        Atom::NotBasic => !characteristics.basic,
+        Atom::Legendary => characteristics.legendary,
+        Atom::NotLegendary => !characteristics.legendary,
+        Atom::Color { color } => characteristics.colors.contains(color),
+        Atom::NotColor { color } => !characteristics.colors.contains(color),
+        Atom::SourceChosenColor {} => matches!(source.entry_selection,
+                Some(EntrySelection::Color { color }) if characteristics.colors.contains(&color)),
+        // CR 205.3: a source-linked type choice is read through the one
+        // membership mapping a resolution choice uses.
+        Atom::SourceChosenCreatureType {} => match source.entry_selection {
+            Some(EntrySelection::CreatureType { kind }) => txn.static_atom(
+                &mtg_contracts::kir::ChosenValue::CreatureType { kind }.atom(),
+                source,
+                target,
+                characteristics,
+                controller,
+            ),
+            _ => false,
+        },
+        // A resolution choice is bound before any filter is read; a
+        // static reading never sees one.
+        Atom::ChosenValue { .. } => false,
+        Atom::ControlledBy { player } => txn.static_player(player, source.controller, controller),
+        Atom::OwnedBy { player } => txn
+            .state
+            .rules
+            .cards
+            .get(&target.id.card)
+            .is_some_and(|card| txn.static_player(player, source.controller, card.owner)),
+        // CR 903.3: commander designation belongs to the card and no
+        // layer changes it.
+        Atom::CommanderOf { player } => txn
+            .state
+            .rules
+            .commanders
+            .history(target.id.card)
+            .is_some_and(|history| txn.static_player(player, source.controller, history.owner)),
+        Atom::Token => txn.state.rules.tokens.contains_key(&target.id.card),
+        Atom::NotToken => !txn.state.rules.tokens.contains_key(&target.id.card),
+        Atom::Tapped => target.tapped,
+        Atom::Untapped => !target.tapped,
+        Atom::Attacking => txn
+            .state
+            .rules
+            .combat
+            .iter()
+            .any(|attack| attack.attacker == target.id),
+        Atom::Blocking => txn.state.rules.blocking_creatures.contains(&target.id),
+        Atom::ManaValue { cmp, value } => value.as_fixed().is_some_and(|bound| {
+            static_compare(&characteristics.printed_mana_value(), *cmp, bound)
+        }),
+        Atom::Counters {
+            counter: Some(kind),
+            cmp,
+            value,
+        } => static_compare(&target.counter_count(kind), *cmp, value),
+        Atom::IsNot { object } => *object == Ref::Source && source.id != target.id,
+        Atom::AnyOf { alternatives } => alternatives
+            .iter()
+            .any(|p| txn.static_predicate(p, source, target, characteristics, controller)),
+        Atom::Power { .. }
+        | Atom::Toughness { .. }
+        | Atom::Keyword { .. }
+        | Atom::NotKeyword { .. }
+        | Atom::Is { .. }
+        | Atom::History { .. }
+        | Atom::SharesCreatureTypeWith { .. }
+        | Atom::Counters { counter: None, .. } => false,
+    }
+}
+
+fn declaration_matches(
+    txn: &RulesTxn,
+    filter: &Pred,
+    source: &Object,
+    target: ObjectId,
+) -> Result<bool, String> {
+    let Ok(object) = txn.current(target) else {
+        return Ok(false);
+    };
+    if !object.present_on_battlefield() {
+        return Ok(false);
+    }
+    let characteristics = txn.characteristics(target)?;
+    let keywords = txn.current_keywords(target)?;
+    Ok(txn.declaration_predicate(filter, source, object, &characteristics, &keywords))
+}
+
+fn declaration_predicate(
+    txn: &RulesTxn,
+    filter: &Pred,
+    source: &Object,
+    target: &Object,
+    characteristics: &Characteristics,
+    keywords: &[KeywordAbility],
+) -> bool {
+    let stat = |value: &Option<Quantity>, cmp: &Cmp, bound: &Amount| {
+        value
+            .as_ref()
+            .zip(bound.as_fixed())
+            .is_some_and(|(value, bound)| static_compare(value, *cmp, bound))
+    };
+    filter.0.iter().all(|atom| match atom {
+        Atom::Power { cmp, value } => stat(&characteristics.power, cmp, value),
+        Atom::Toughness { cmp, value } => stat(&characteristics.toughness, cmp, value),
+        Atom::Keyword { keyword } => keywords.contains(keyword),
+        Atom::NotKeyword { keyword } => !keywords.contains(keyword),
+        Atom::AnyOf { alternatives } => alternatives
+            .iter()
+            .any(|p| txn.declaration_predicate(p, source, target, characteristics, keywords)),
+        other => txn.static_atom(other, source, target, characteristics, target.controller),
+    })
+}
+
+fn declaration_scope(
+    txn: &RulesTxn,
+    scope: &Scope,
+    source: &Object,
+    target: ObjectId,
+) -> Result<bool, String> {
+    match scope {
+        Scope::Source => Ok(source.id == target && txn.current(target).is_ok()),
+        Scope::Matching { filter, .. } => txn.declaration_matches(filter, source, target),
+        Scope::Attachment { filter, .. } => Ok(source.attached_to
+            == Some(AttachmentHost::Object(target))
+            && txn.declaration_matches(filter, source, target)?),
+    }
+}
+
+fn static_declaration_rules(
+    txn: &RulesTxn,
+) -> Result<impl Iterator<Item = (&Object, &StaticRule)>, String> {
+    Ok(txn
+        .live_static_rules(txn.battlefield_statics(None)?)?
+        .into_iter()
+        .filter(|(_, rule)| {
+            matches!(
+                rule,
+                StaticRule::Block { .. }
+                    | StaticRule::AttackRestriction { .. }
+                    | StaticRule::AttackCost { .. }
+            )
+        }))
+}
+
+fn static_matches(
+    txn: &RulesTxn,
+    scope: &Scope,
+    source: &Object,
+    target: &Object,
+    characteristics: &Characteristics,
+    controller: PlayerId,
+) -> bool {
+    // CR 614.12: the entrant's own statics can affect the entrant
+    // during lookahead; they are not yet in effect for other objects.
+    if txn
+        .prospective_entry
+        .as_ref()
+        .is_some_and(|entry| entry.entrant == source.id)
+        && source.id != target.id
+    {
+        return false;
+    }
+    match scope {
+        Scope::Source => source.id == target.id,
+        Scope::Matching { filter, .. } => {
+            txn.static_predicate(filter, source, target, characteristics, controller)
+        }
+        Scope::Attachment { filter, .. } => {
+            source.attached_to == Some(AttachmentHost::Object(target.id))
+                && txn.static_predicate(filter, source, target, characteristics, controller)
+        }
+    }
+}
+
+fn objects_for_static_counts(txn: &RulesTxn) -> impl Iterator<Item = &Object> {
+    let entry = txn.prospective_entry.as_ref();
+    txn.state
+        .rules
+        .objects
+        .values()
+        .filter(move |object| entry.is_none_or(|entry| entry.entrant != object.id))
+        .chain(entry.and_then(|entry| entry.previous.as_ref()))
+}
+
+fn static_count(
+    txn: &RulesTxn,
+    source: &Object,
+    set: &SetExpr,
+    types: Option<&Layer4>,
+) -> Result<usize, String> {
+    Ok(match set {
+        SetExpr::One {
+            object: Ref::Source,
+        } => 1,
+        SetExpr::Matching { zone, filter } => {
+            let mut count = 0usize;
+            for target in txn.objects_for_static_counts() {
+                let present = match zone {
+                    ZoneExpr::Battlefield => target.present_on_battlefield(),
+                    ZoneExpr::Graveyards => matches!(target.zone, Zone::Graveyard { .. }),
+                    ZoneExpr::Graveyard { of } => {
+                        matches!(target.zone, Zone::Graveyard { owner }
+                        if txn.static_player(of, source.controller, owner))
+                    }
+                    // CR 402.3: only the unfiltered hand size is read.
+                    ZoneExpr::Hand { of } if filter.0.is_empty() => {
+                        if matches!(target.zone, Zone::Hand { owner }
+                                if txn.static_player(of, source.controller, owner))
+                        {
+                            count += 1;
+                        }
+                        continue;
+                    }
+                    _ => false,
+                };
+                if present
+                    && (!matches!(target.zone, Zone::Graveyard { .. })
+                        || !txn.state.rules.tokens.contains_key(&target.id.card))
+                {
+                    let characteristics = match types {
+                        Some(state) => Cow::Borrowed(txn.layer4_facts(state, target.id)?),
+                        None => txn.structural_characteristics(target.id)?,
+                    };
+                    count += usize::from(txn.static_predicate(
+                        filter,
+                        source,
+                        target,
+                        &characteristics,
+                        target.controller,
+                    ));
+                }
+            }
+            count
+        }
+        _ => 0,
+    })
+}
+
+fn static_amount(
+    txn: &RulesTxn,
+    source: &Object,
+    amount: &Amount,
+    types: Option<&Layer4>,
+) -> Result<Option<Quantity>, String> {
+    Ok(match amount {
+        Amount::Fixed { value } => Some(value.clone()),
+        Amount::History { query } if query.command_zone_casts() => Some(txn.read_history(
+            query,
+            history_query::HistoryContext::for_controller(source.controller),
+        )?),
+        Amount::Count { set } => Some((txn.static_count(source, set, types)? as i64).into()),
+        // CR 122.1: counters of one kind on the source; a count of all
+        // kinds is rejected at validation (`kir::statics`).
+        Amount::CountersOn {
+            object: Ref::Source,
+            counter: Some(counter),
+        } => Some(source.counter_count(counter)),
+        // CR 700.5: statics admit only their controller's devotion
+        // (`kir::statics`).
+        Amount::Devotion { player, colors } => {
+            if *player != PlayerExpr::static_controller() {
+                return Ok(None);
+            }
+            Some(txn.devotion(source.controller, colors)?)
+        }
+        _ => None,
+    })
+}
+
+fn cost_amount(
+    txn: &RulesTxn,
+    source: &Object,
+    amount: &Amount,
+) -> Result<Option<Quantity>, String> {
+    use mtg_contracts::kir::Stat;
+    let (set, stat, total) = match amount {
+        Amount::CountPlayers {
+            players: PlayerExpr::EachOpponent,
+            such_that: None,
+        } => {
+            return Ok(Some(Quantity::from(
+                txn.opponents(source.controller).len() as i64
+            )));
+        }
+        Amount::Greatest {
+            set,
+            stat: stat @ (Stat::Power | Stat::Toughness),
+        } => (set, *stat, false),
+        Amount::Total {
+            set,
+            stat: stat @ (Stat::Power | Stat::Toughness),
+        } => (set, *stat, true),
+        _ => return txn.static_amount(source, amount, None),
+    };
+    let mut result = Quantity::zero();
+    for (id, _) in txn.characteristic_set(source, set)? {
+        let current = txn.characteristics(id)?;
+        let value = if stat == Stat::Power {
+            current.power
+        } else {
+            current.toughness
+        }
+        .unwrap_or_else(Quantity::zero);
+        if total {
+            result.add(&value);
+        } else {
+            result = result.max(value);
+        }
+    }
+    Ok(Some(result.max(Quantity::zero())))
+}
+
+fn devotion(txn: &RulesTxn, player: PlayerId, colors: &[Color]) -> Result<Quantity, String> {
+    let mut count = Quantity::zero();
+    for permanent in txn
+        .objects_for_static_counts()
+        .filter(|p| p.present_on_battlefield() && p.controller == player)
+    {
+        let c = &txn.copiable_definition(permanent.id)?.characteristics;
+        count.add(&(c.devotion_symbols(colors) as i64).into());
+    }
+    Ok(count)
+}
+
+fn entry_condition(txn: &RulesTxn, entrant: &Object, condition: &Cond) -> Result<bool, String> {
+    txn.evaluate_condition(&CondCtx::Entry { entrant }, condition)
+}
+
+fn entry_count(txn: &RulesTxn, entrant: &Object, set: &SetExpr) -> Result<usize, String> {
+    let SetExpr::Matching {
+        zone: ZoneExpr::Battlefield,
+        filter,
+    } = set
+    else {
+        return Err("entry condition set has no pre-entry reader".into());
+    };
+    let mut count = 0;
+    for target in txn
+        .battlefield_static_sources(None)
+        .filter(|target| target.id.card != entrant.id.card)
+    {
+        let characteristics = txn.structural_characteristics(target.id)?;
+        if txn.static_predicate(filter, entrant, target, &characteristics, target.controller) {
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+fn entry_amount(txn: &RulesTxn, entrant: &Object, amount: &Amount) -> Result<Quantity, String> {
+    let count = |n: usize| {
+        i64::try_from(n)
+            .map(Quantity::from)
+            .map_err(|_| "condition count limit".to_string())
+    };
+    match amount {
+        Amount::Fixed { value } => Ok(value.clone()),
+        Amount::Count { set } => count(txn.entry_count(entrant, set)?),
+        Amount::CountPlayers {
+            players: PlayerExpr::EachOpponent,
+            such_that: None,
+        } => count(
+            txn.live_players()
+                .into_iter()
+                .filter(|p| *p != entrant.controller)
+                .count(),
+        ),
+        _ => Err("entry condition amount has no pre-entry reader".into()),
+    }
+}
+
+fn static_condition(txn: &RulesTxn, source: &Object, condition: &Cond) -> Result<bool, String> {
+    txn.evaluate_condition(
+        &CondCtx::Static {
+            source,
+            types: None,
+        },
+        condition,
+    )
+}
+
+fn battlefield_statics<'a>(
+    txn: &'a RulesTxn,
+    sources: Option<&'a [CardId]>,
+) -> Result<Vec<(&'a Object, &'a StaticEffect)>, String> {
+    let setters = txn.land_type_setters(sources);
+    let alive = txn.alive_removals(sources)?;
+    let screen = setters || !alive.is_empty();
+    let mut statics = Vec::new();
+    for (source, key, effect) in txn.indexed_battlefield_statics(sources) {
+        if screen {
+            let first = match effect {
+                StaticEffect::Continuous { changes, .. } => changes.iter().map(Change::layer).min(),
+                _ => None,
+            };
+            if !txn.static_exists(source, key, first, &alive, setters)? {
+                continue;
+            }
+        }
+        statics.push((source, effect));
+    }
+    Ok(statics)
+}
+
+fn static_abilities_in<'a>(
+    txn: &'a RulesTxn,
+    source: &'a Object,
+    zone: FunctioningZone,
+) -> impl Iterator<Item = &'a StaticEffect> + 'a {
+    txn.copiable_definition(source.id)
+        .into_iter()
+        .flat_map(move |definition| {
+            definition
+                .static_abilities
+                .iter()
+                .filter(move |ability| ability.functioning_zone == zone)
+                .map(|ability| &ability.effect)
+        })
+}
+
+fn unpack_static_rule<'a>(
+    txn: &RulesTxn,
+    source: &Object,
+    effect: &'a StaticEffect,
+) -> Result<Option<&'a StaticRule>, String> {
+    Ok(match effect {
+        StaticEffect::Rule { rule, condition }
+            if txn.condition_holds(source, condition.as_ref())? =>
+        {
+            Some(rule)
+        }
+        _ => None,
+    })
+}
+
+fn condition_holds(
+    txn: &RulesTxn,
+    source: &Object,
+    condition: Option<&Cond>,
+) -> Result<bool, String> {
+    condition.map_or(Ok(true), |c| txn.static_condition(source, c))
+}
+
+fn live_static_rules<'a>(
+    txn: &RulesTxn,
+    statics: impl IntoIterator<Item = (&'a Object, &'a StaticEffect)>,
+) -> Result<Vec<(&'a Object, &'a StaticRule)>, String> {
+    let mut rules = vec![];
+    for (source, effect) in statics {
+        if let Some(rule) = txn.unpack_static_rule(source, effect)? {
+            rules.push((source, rule));
+        }
+    }
+    Ok(rules)
+}
+
+fn static_changes_by_source<'a>(
+    txn: &'a RulesTxn,
+    target: ObjectId,
+    layer: Layer,
+    sources: Option<&'a [CardId]>,
+) -> Result<Vec<StaticChange<'a, ObjectId>>, String> {
+    Ok(txn
+        .static_changes_bound(target, layer, sources)?
+        .into_iter()
+        .map(|(time, (key, _), change, member)| (time, key.source, change, member))
+        .collect())
+}
+
+fn static_changes_keyed<'a>(
+    txn: &'a RulesTxn,
+    target: ObjectId,
+    layer: Layer,
+    sources: Option<&'a [CardId]>,
+) -> Result<Vec<(u64, ability_layers::StaticKey, u32, &'a Change)>, String> {
+    Ok(txn
+        .static_changes_bound(target, layer, sources)?
+        .into_iter()
+        .map(|(time, (key, index), change, _)| (time, key, index, change))
+        .collect())
+}
+
+fn static_changes_bound<'a>(
+    txn: &'a RulesTxn,
+    target: ObjectId,
+    layer: Layer,
+    sources: Option<&'a [CardId]>,
+) -> Result<Vec<StaticChange<'a, (ability_layers::StaticKey, u32)>>, String> {
+    let Ok(target) = txn.current(target) else {
+        return Ok(Vec::new());
+    };
+    if !target.present_on_battlefield() {
+        return Ok(Vec::new());
+    }
+    let setters = txn.land_type_setters(sources);
+    let alive = if layer >= Layer::Ability {
+        txn.alive_removals(sources)?
+    } else {
+        vec![]
+    };
+    let mut type_layer = None;
+    let mut matching = Vec::new();
+    for (source, key, effect) in txn.indexed_battlefield_statics(sources) {
+        let StaticEffect::Continuous {
+            affects,
+            changes,
+            condition,
+        } = effect
+        else {
+            continue;
+        };
+        if !changes.iter().any(|c| c.layer() == layer) {
+            continue;
+        }
+        // CR 613.6: the first layer fixes membership across the effect.
+        let first = changes
+            .iter()
+            .map(Change::layer)
+            .min()
+            .expect("checked static changes");
+        let member = match first {
+            // Layer 2 is derived by `derived_controllers`; KIR admits a
+            // control change only as a static's sole change.
+            Layer::Control => return Err("layer-2 static change read by layer".into()),
+            // CR 613.8: layer 4 orders its effects by dependency.
+            Layer::Type => {
+                if type_layer.is_none() {
+                    type_layer = Some(txn.type_layer(target.id)?);
+                }
+                type_layer
+                    .as_ref()
+                    .is_some_and(|t| t.applied.contains(&key))
+            }
+            _ => {
+                let facts = match first {
+                    Layer::Color => txn.structural_characteristics(target.id),
+                    _ => txn.color_layer_with_sources(target.id, sources),
+                };
+                txn.static_matches(affects, source, target, facts?.as_ref(), target.controller)
+                    && txn.condition_holds(source, condition.as_ref())?
+                    && txn.static_exists(source, key, Some(first), &alive, setters)?
+            }
+        };
+        if member {
+            matching.extend(
+                (0u32..)
+                    .zip(changes)
+                    .filter(|(_, c)| c.layer() == layer)
+                    .map(|(index, change)| {
+                        (
+                            source.keyword_timestamp.unwrap_or(0),
+                            (key, index),
+                            change,
+                            affects.member(),
+                        )
+                    }),
+            );
+        }
+    }
+    matching.sort_by_key(|(timestamp, (key, _), _, _)| (*timestamp, txn.source_rank(key.source)));
+    Ok(matching)
+}
+
+fn combat_statics(
+    txn: &RulesTxn,
+    target: ObjectId,
+    sources: Option<&[CardId]>,
+) -> Result<Vec<CombatRequirement>, String> {
+    let Ok(target) = txn.current(target) else {
+        return Ok(vec![]);
+    };
+    if !target.present_on_battlefield() {
+        return Ok(vec![]);
+    }
+    let mut rules = txn
+        .live_static_rules(txn.battlefield_statics(sources)?)?
+        .into_iter()
+        .filter_map(|(source, rule)| match rule {
+            StaticRule::Combat {
+                affects,
+                requirement,
+            } => Some((source, affects, *requirement)),
+            _ => None,
+        })
+        .peekable();
+    if rules.peek().is_none() {
+        return Ok(vec![]);
+    }
+    let facts = txn.color_layer_with_sources(target.id, sources)?;
+    Ok(rules
+        .filter_map(|(source, affects, requirement)| {
+            txn.static_matches(affects, source, target, &facts, target.controller)
+                .then_some(requirement)
+        })
+        .collect())
+}
+
+fn static_land_allowance(
+    txn: &RulesTxn,
+    player: PlayerId,
+    total: &mut Quantity,
+) -> Result<bool, String> {
+    for (source, effect) in txn.battlefield_statics(None)? {
+        if let Some(StaticRule::AdditionalLandPlays {
+            player: who,
+            allowance,
+        }) = txn.unpack_static_rule(source, effect)?
+            && txn.static_player(who, source.controller, player)
+        {
+            match allowance {
+                Allowance::Unlimited => return Ok(true),
+                Allowance::Additional { count } => total.add(count),
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn static_hand_size(txn: &RulesTxn, player: PlayerId) -> Result<Option<Quantity>, String> {
+    let mut changes: Vec<_> = txn
+        .live_static_rules(txn.battlefield_statics(None)?)?
+        .into_iter()
+        .filter_map(|(source, rule)| {
+            let StaticRule::MaximumHandSize {
+                player: who,
+                change,
+            } = rule
+            else {
+                return None;
+            };
+            txn.static_player(who, source.controller, player)
+                .then_some((
+                    (source.keyword_timestamp.unwrap_or(0), source.keyword_rank),
+                    change,
+                ))
+        })
+        .collect();
+    changes.sort_by_key(|(timestamp, _)| *timestamp);
+    let mut size = Some(Quantity::from(7));
+    for group in changes.chunk_by(|a, b| a.0 == b.0) {
+        if let Some((_, set)) = group
+            .iter()
+            .find(|(_, change)| matches!(change, HandSizeChange::Set { .. }))
+            && group.iter().any(|(_, other)| set != other)
+        {
+            return Err("simultaneous hand-size setters require timestamp order".into());
+        }
+    }
+    for (_, change) in changes {
+        match change {
+            HandSizeChange::Unlimited => size = None,
+            HandSizeChange::Set { size: new } => size = Some(new.clone()),
+            HandSizeChange::Adjust { delta } => {
+                if let Some(size) = &mut size {
+                    size.add(delta);
+                }
+            }
+        }
+    }
+    Ok(size.map(|size| size.max(Quantity::zero())))
+}
+
+fn spell_static_rules<'a>(
+    txn: &'a RulesTxn,
+    target: &'a Object,
+) -> Result<impl Iterator<Item = (&'a Object, &'a StaticRule)> + 'a, String> {
+    Ok(txn
+        .live_static_rules(
+            txn.battlefield_statics(None)?.into_iter().chain(
+                txn.static_abilities_in(target, FunctioningZone::Stack)
+                    .map(move |e| (target, e)),
+            ),
+        )?
+        .into_iter())
+}
+
+fn stack_restricts_actions(txn: &RulesTxn) -> bool {
+    txn.state.rules.stack.iter().any(|entry| {
+        entry.kind.is_spell()
+            && txn.stack_entry_complete(entry)
+            && entry
+                .source
+                .and_then(|source| txn.current(source).ok())
+                .is_some_and(|source| {
+                    txn.static_abilities_in(source, FunctioningZone::Stack)
+                        .any(|effect| {
+                            matches!(
+                                effect,
+                                StaticEffect::Rule {
+                                    rule: StaticRule::RestrictStackActions,
+                                    condition: None,
+                                }
+                            )
+                        })
+                })
+    })
+}
+
+fn has_uncounterable_static(
+    txn: &RulesTxn,
+    target: ObjectId,
+    caster: PlayerId,
+) -> Result<bool, String> {
+    let object = txn.current(target)?;
+    let characteristics = &txn.copiable_definition(target)?.characteristics;
+    Ok(txn.spell_static_rules(object)?.any(|(source, rule)| {
+        matches!(rule, StaticRule::CantBeCountered { affects }
+                if txn.static_matches(affects, source, object, characteristics, caster))
+    }))
+}
+
+fn static_cost_changes(
+    txn: &RulesTxn,
+    proposed: ObjectId,
+    caster: PlayerId,
+) -> Result<Vec<SpellCostChange>, String> {
+    let object = txn
+        .state
+        .rules
+        .objects
+        .get(&proposed.card)
+        .ok_or("missing spell object")?;
+    let object = Object {
+        entry_selection: None,
+        id: proposed,
+        controller: caster,
+        ..object.clone()
+    };
+    let characteristics = &txn.copiable_definition(proposed)?.characteristics;
+    let mut changes = Vec::new();
+    for (source, rule) in txn.spell_static_rules(&object)? {
+        let StaticRule::SpellCost {
+            affects,
+            caster: who,
+            change,
+            multiplier,
+        } = rule
+        else {
+            continue;
+        };
+        if txn.static_player(who, source.controller, caster)
+            && txn.static_matches(affects, source, &object, characteristics, caster)
+        {
+            let mut change = change.clone();
+            if let Some(amount) = multiplier {
+                let multiplier = txn
+                    .cost_amount(source, amount)?
+                    .ok_or("invalid static cost multiplier")?;
+                let (SpellCostChange::Increase { mana } | SpellCostChange::Reduce { mana }) =
+                    &mut change;
+                mana.generic.multiply(&multiplier);
+            }
+            changes.push(change);
+        }
+    }
+    Ok(changes)
+}
+
+fn has_flash_permission(
+    txn: &RulesTxn,
+    object: &Object,
+    face: CardFace,
+    face_down: bool,
+    caster: PlayerId,
+) -> Result<bool, String> {
+    let object = Object {
+        entry_selection: None,
+        id: ObjectId { face, ..object.id },
+        face_down,
+        ..object.clone()
+    };
+    // CR 708.4: a face-down cast reads the face-down spell's values.
+    let characteristics = if face_down {
+        &face_down::face_down_definition().characteristics
+    } else {
+        &txn.copiable_definition(object.id)?.characteristics
+    };
+    Ok(txn.spell_static_rules(&object)?.any(|(source, rule)| {
+        matches!(rule, StaticRule::CastAsThoughFlash { affects, caster: who }
+                if txn.static_player(who, source.controller, caster)
+                    && txn.static_matches(affects, source, &object, characteristics, caster))
+    }))
+}

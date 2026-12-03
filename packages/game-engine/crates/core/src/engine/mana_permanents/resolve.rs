@@ -1,0 +1,903 @@
+use super::*;
+
+impl RulesTxn {
+    #[inline]
+    pub(super) fn mana_count(
+        &self,
+        player: PlayerId,
+        zone: &mtg_contracts::kir::ZoneExpr,
+        filter: &mtg_contracts::kir::Pred,
+    ) -> usize {
+        mana_count(self, player, zone, filter)
+    }
+
+    /// CR 608.2h: the immediate route has a controller and a live source
+    /// binding, but no resolving stack entry.
+    #[inline]
+    pub(in crate::engine) fn immediate_mana_count(
+        &self,
+        player: PlayerId,
+        source: Option<ObjectId>,
+        operand: &Amount,
+    ) -> Result<Quantity, String> {
+        immediate_mana_count(self, player, source, operand)
+    }
+
+    /// CR 106.4, 608.2h: resolve a fixed or chosen production, reading a
+    /// repeated count once in the binding context supplied by the caller.
+    #[inline]
+    pub(in crate::engine) fn mana_production_units(
+        &self,
+        player: PlayerId,
+        production: &ManaProduction,
+        color: Option<Color>,
+        read_count: impl FnOnce(&Amount) -> Result<Quantity, String>,
+    ) -> Result<Vec<(Color, Quantity)>, String> {
+        mana_production_units(self, player, production, color, read_count)
+    }
+
+    #[inline]
+    pub(super) fn resolve_mana_ability(
+        &mut self,
+        a: ManaActivation,
+        color: Option<Color>,
+    ) -> Result<(), String> {
+        resolve_mana_ability(self, a, color)
+    }
+
+    /// CR 106.4, 106.6: credit actual units with their already bound rule
+    /// and retain the exact producer in the committed occurrences.
+    #[inline]
+    pub(in crate::engine) fn credit_mana_production(
+        &mut self,
+        player: PlayerId,
+        source: ObjectId,
+        restriction: Option<ManaUnitRule>,
+        cause: BatchCause,
+        units: Vec<(Color, Quantity)>,
+    ) -> Result<Vec<EventFacts>, String> {
+        credit_mana_production(self, player, source, restriction, cause, units)
+    }
+
+    #[inline]
+    pub(super) fn produce_mana_units(
+        &mut self,
+        a: ManaActivation,
+        units: Vec<(Color, Quantity)>,
+    ) -> Result<(), String> {
+        produce_mana_units(self, a, units)
+    }
+
+    /// CR 605.3b, 608.2c: the riders, in printed order, after the mana is
+    /// added. Damage runs through the ordinary damage transaction (CR 615,
+    /// 616), whose continuation resumes here with the next rider.
+    #[inline]
+    pub(super) fn perform_mana_riders(&mut self, a: ManaActivation) -> Result<(), String> {
+        perform_mana_riders(self, a)
+    }
+
+    /// CR 120.3a: the source deals the damage to its controller through the
+    /// ordinary damage transaction, which the step dispatcher advances like
+    /// any other: replacement and prevention effects apply (CR 615, 616) and
+    /// the activation stays suspended in the transaction until it commits.
+    #[inline]
+    pub(super) fn begin_mana_rider_damage(
+        &mut self,
+        a: ManaActivation,
+        amount: Quantity,
+    ) -> Result<(), String> {
+        begin_mana_rider_damage(self, a, amount)
+    }
+
+    /// The damage transaction committed: perform the remaining riders, or,
+    /// if the payer or the payment it suspended departed meanwhile, keep the
+    /// legal activation and return to the retained frame (CR 733.1, 800.4a).
+    #[inline]
+    pub(in crate::engine) fn resume_mana_riders(
+        &mut self,
+        a: ManaActivation,
+    ) -> Result<(), String> {
+        resume_mana_riders(self, a)
+    }
+
+    #[inline]
+    pub(super) fn mana_rider_resume_available(&self, a: &ManaActivation) -> Result<bool, String> {
+        mana_rider_resume_available(self, a)
+    }
+
+    /// The suspended rider damage is exactly the activation's current rider.
+    #[inline]
+    pub(in crate::engine) fn validate_mana_rider_damage(
+        &self,
+        tx: &effects::DamageGroup,
+        cause: &BatchCause,
+        a: &ManaActivation,
+    ) -> Result<(), String> {
+        validate_mana_rider_damage(self, tx, cause, a)
+    }
+
+    #[inline]
+    pub(super) fn finish_mana_ability(&mut self, a: ManaActivation) -> Result<(), String> {
+        finish_mana_ability(self, a)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn resume_mana(
+        &mut self,
+        resume: Frame,
+        receipts: Vec<ManaActivationUndo>,
+    ) -> Result<(), String> {
+        resume_mana(self, resume, receipts)
+    }
+
+    /// CR 733.1: reverse every receipt, newest first, and report true; or,
+    /// when one of them is kept, reverse none and report false.
+    #[inline]
+    pub(in crate::engine) fn undo_mana_receipts(
+        &mut self,
+        player: PlayerId,
+        receipts: &[ManaActivationUndo],
+    ) -> Result<bool, String> {
+        undo_mana_receipts(self, player, receipts)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn reverse_permanent_mana(
+        &mut self,
+        r: &PermanentManaUndo,
+    ) -> Result<EventFacts, String> {
+        reverse_permanent_mana(self, r)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn revalidate_mana_departure(&mut self) -> Result<(), String> {
+        revalidate_mana_departure(self)
+    }
+
+    #[inline]
+    pub(crate) fn validate_nested_mana_frame(&self, frame: &Frame) -> Result<(), String> {
+        validate_nested_mana_frame(self, frame)
+    }
+}
+
+fn mana_count(
+    txn: &RulesTxn,
+    player: PlayerId,
+    zone: &mtg_contracts::kir::ZoneExpr,
+    filter: &mtg_contracts::kir::Pred,
+) -> usize {
+    txn.state
+        .rules
+        .objects
+        .values()
+        .filter(|object| {
+            crate::query::matches_zone_pred(&txn.object_facts(object), player, zone, filter)
+                .is_yes()
+        })
+        .count()
+}
+
+fn immediate_mana_count(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: Option<ObjectId>,
+    operand: &Amount,
+) -> Result<Quantity, String> {
+    match operand {
+        Amount::Count {
+            set: SetExpr::Matching { zone, filter },
+        } => {
+            let count = txn.mana_count(player, zone, filter);
+            Ok(Quantity::from(
+                i64::try_from(count).map_err(|_| "mana count exceeds object limit")?,
+            ))
+        }
+        Amount::CountersOn {
+            object: Ref::Source,
+            counter: Some(counter),
+        } => {
+            let source = source.ok_or("source-counter mana requires its source")?;
+            Ok(txn.current(source)?.counter_count(counter))
+        }
+        Amount::Times { factor, of } => {
+            let mut count = txn.immediate_mana_count(player, source, of)?;
+            count.multiply(factor);
+            Ok(count)
+        }
+        _ => Err("unaudited mana amount".into()),
+    }
+}
+
+fn mana_production_units(
+    txn: &RulesTxn,
+    player: PlayerId,
+    production: &ManaProduction,
+    color: Option<Color>,
+    read_count: impl FnOnce(&Amount) -> Result<Quantity, String>,
+) -> Result<Vec<(Color, Quantity)>, String> {
+    Ok(match txn.active_mana_production(player, production)? {
+        ManaProduction::Fixed { symbols } => symbols
+            .iter()
+            .map(|color| (*color, Quantity::from(1)))
+            .collect(),
+        ManaProduction::Repeated { symbols, count } => {
+            let count = read_count(count)?;
+            let mut units: Vec<(Color, Quantity)> = vec![];
+            if count > Quantity::zero() {
+                for &color in symbols {
+                    if let Some((_, amount)) = units.iter_mut().find(|(kind, _)| *kind == color) {
+                        amount.add(&count);
+                    } else {
+                        units.push((color, count.clone()));
+                    }
+                }
+            }
+            units
+        }
+        ManaProduction::ChooseDevotion {} => {
+            let color = color.ok_or("devotion mana requires a chosen color")?;
+            let amount = txn.devotion(player, &[color])?;
+            if amount == Quantity::zero() {
+                vec![]
+            } else {
+                vec![(color, amount)]
+            }
+        }
+        // CR 106.1a: N mana of the one chosen color.
+        ManaProduction::Choose { amount, .. } => {
+            color.into_iter().map(|c| (c, amount.clone())).collect()
+        }
+        ManaProduction::Instead { .. } => return Err("nested mana replacement".into()),
+        _ => color.into_iter().map(|c| (c, Quantity::from(1))).collect(),
+    })
+}
+
+fn resolve_mana_ability(
+    txn: &mut RulesTxn,
+    a: ManaActivation,
+    color: Option<Color>,
+) -> Result<(), String> {
+    let units = txn.mana_production_units(a.player, &a.ability.production, color, |count| {
+        txn.immediate_mana_count(a.player, Some(a.source), count)
+    })?;
+    txn.produce_mana_units(a, units)
+}
+
+fn credit_mana_production(
+    txn: &mut RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    restriction: Option<ManaUnitRule>,
+    cause: BatchCause,
+    units: Vec<(Color, Quantity)>,
+) -> Result<Vec<EventFacts>, String> {
+    if units.is_empty() {
+        return Ok(vec![]);
+    }
+    let children = units
+        .into_iter()
+        .map(|(color, amount)| EventGroup::Occurrence {
+            proposed: ProposedEvent::AddMana {
+                player,
+                color,
+                amount,
+                source,
+                restriction: restriction.clone(),
+            },
+        })
+        .collect();
+    let batch = txn.commit_batch(cause, EventGroup::Ordered { children })?;
+    Ok(batch
+        .occurrences
+        .into_iter()
+        .map(|row| row.actual)
+        .collect())
+}
+
+fn produce_mana_units(
+    txn: &mut RulesTxn,
+    mut a: ManaActivation,
+    units: Vec<(Color, Quantity)>,
+) -> Result<(), String> {
+    let cause = a.cause();
+    let receipt = a.paid.as_mut().ok_or("unpaid mana ability")?;
+    // A sacrifice cost changes the source incarnation, but the frozen
+    // ability still resolves (113.7a); AddMana uses that current identity.
+    let source = txn.object_id(a.source.card).unwrap_or(a.source);
+    let kind = match receipt.source.entry_selection {
+        Some(EntrySelection::CreatureType { kind }) => Some(kind),
+        _ => None,
+    };
+    let restriction = a
+        .ability
+        .spend_restriction
+        .clone()
+        // CR 603.7e: the activated object is the delayed trigger's source.
+        .map(|rule| {
+            rule.bind_creature_type(kind)
+                .bind_origin(triggers::mana_origin(a.source))
+        });
+    // CR 603.7a: an admitted delayed-trigger ability adds one unit, or
+    // none when no type of mana is defined (CR 106.7, 903.4f: Path of
+    // Ancestry with no commander or a colorless one adds nothing, so no
+    // unit can carry the trigger).
+    if restriction
+        .as_ref()
+        .is_some_and(|rule| rule.spend_trigger().is_some())
+        && !(units.len() <= 1 && units.iter().all(|(_, amount)| *amount == Quantity::from(1)))
+    {
+        return Err("mana-spent trigger ability added other than one unit".into());
+    }
+    for (color, amount) in &units {
+        if let Some(restriction) = &restriction {
+            restricted_mana::credit(
+                &mut receipt.produced_restricted,
+                &RestrictedMana {
+                    restriction: restriction.clone(),
+                    color: *color,
+                    amount: amount.clone(),
+                },
+            );
+        } else {
+            receipt.produced.entry(*color).or_default().add(amount);
+        }
+    }
+    txn.credit_mana_production(a.player, source, restriction, cause, units)?;
+    txn.perform_mana_riders(a)
+}
+
+fn perform_mana_riders(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), String> {
+    while let Some(node) = a.ability.riders.get(a.rider as usize).cloned() {
+        a.rider += 1;
+        let amount = |amount: &mtg_contracts::kir::Amount| {
+            amount
+                .as_fixed()
+                .cloned()
+                .ok_or_else(|| "unaudited mana rider amount".to_string())
+        };
+        match &node {
+            Node::Do(Verb::GainLife { amount: n, .. }) => {
+                txn.commit(
+                    ProposedEvent::GainLife {
+                        player: a.player,
+                        amount: amount(n)?,
+                    },
+                    a.cause(),
+                )?;
+            }
+            Node::Do(Verb::Damage { amount: n, .. }) => {
+                let amount = amount(n)?;
+                return txn.begin_mana_rider_damage(a, amount);
+            }
+            _ => return Err("unaudited mana rider".into()),
+        }
+    }
+    txn.finish_mana_ability(a)
+}
+
+fn begin_mana_rider_damage(
+    txn: &mut RulesTxn,
+    a: ManaActivation,
+    amount: Quantity,
+) -> Result<(), String> {
+    let damage = effects::PreparedDamage {
+        source_appearance: None,
+        source_handles: txn.capture_trigger_source_handles(a.source)?,
+        id: DamageId(0),
+        source: txn.object_before(a.source)?,
+        controller: a.player,
+        recipient: DamageRecipient::Player { player: a.player },
+        original_amount: amount.clone(),
+        amount,
+        applied: vec![],
+    };
+    let cause = a.cause();
+    txn.propose_damage(
+        DamageKind::Noncombat,
+        vec![damage],
+        cause,
+        BatchCompletion::Mana {
+            activation: Box::new(a),
+        },
+    )
+}
+
+fn resume_mana_riders(txn: &mut RulesTxn, a: ManaActivation) -> Result<(), String> {
+    if txn.mana_rider_resume_available(&a)? {
+        return txn.perform_mana_riders(a);
+    }
+    if let frame @ Frame::ResolutionPayment { .. } =
+        frame::retained_effect_frame(&txn.state.rules.frames, txn.saved_frame(a.resume)?)
+    {
+        txn.rules_mut().frame = frame.clone();
+        return txn.revalidate_resolution_payment_departure();
+    }
+    if let frame @ Frame::TurnFaceUp { .. } = txn.saved_frame(a.resume)? {
+        txn.rules_mut().frame = frame.clone();
+        return txn.revalidate_face_up_departure();
+    }
+    if let frame @ Frame::AttackPayment { .. } =
+        txn.underlying_mana_frame(txn.saved_frame(a.resume)?)?
+    {
+        txn.rules_mut().frame = frame.clone();
+        return txn.revalidate_attack_payment_departure();
+    }
+    txn.rules_mut().passes.clear();
+    txn.rules_mut().frame = Frame::Priority;
+    Ok(txn.stabilize()?)
+}
+
+fn mana_rider_resume_available(txn: &RulesTxn, a: &ManaActivation) -> Result<bool, String> {
+    Ok(txn.is_live(a.player)
+        && txn.mana_resume_player(txn.saved_frame(a.resume)?, a.player)
+        && match txn.underlying_mana_frame(txn.saved_frame(a.resume)?)? {
+            Frame::Priority => txn.state.rules.priority == a.player,
+            Frame::ResolutionPayment { payment, .. } => {
+                payment.payer == a.player && payment.stage == ResolutionPaymentStage::Mana
+            }
+            Frame::TurnFaceUp { payment } => {
+                payment.player == a.player && payment.stage == face_down::FaceUpStage::Mana
+            }
+            Frame::AttackPayment { payment } => {
+                payment.player == a.player && payment.stage == attack_cost::AttackPaymentStage::Mana
+            }
+            Frame::Mana { cast } => txn
+                .top()
+                .is_ok_and(|top| top.id == cast.stack_id && top.controller == a.player),
+            _ => false,
+        })
+}
+
+fn validate_mana_rider_damage(
+    txn: &RulesTxn,
+    tx: &effects::DamageGroup,
+    cause: &BatchCause,
+    a: &ManaActivation,
+) -> Result<(), String> {
+    let [damage] = tx.entries.as_slice() else {
+        return Err("invalid mana rider damage group".into());
+    };
+    let rider = a
+        .rider
+        .checked_sub(1)
+        .and_then(|i| a.ability.riders.get(i as usize));
+    let Some(Node::Do(Verb::Damage { amount, .. })) = rider else {
+        return Err("unbound mana rider damage".into());
+    };
+    if a.paid.is_none()
+        || !txn.activation_matches(a)?
+        || amount.as_fixed() != Some(&damage.original_amount)
+        || *cause != a.cause()
+        || damage.recipient != (DamageRecipient::Player { player: a.player })
+        || damage.controller != a.player
+        || damage.source.object != a.source
+    {
+        return Err("unbound mana rider damage".into());
+    }
+    if txn.mana_rider_resume_available(a)? {
+        txn.validate_nested_mana_frame(txn.saved_frame(a.resume)?)?;
+    }
+    Ok(())
+}
+
+fn finish_mana_ability(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), String> {
+    let receipt = a.paid.take().ok_or("unpaid mana ability")?;
+    a.receipts.push(ManaActivationUndo {
+        object: a.source,
+        player: a.player,
+        color: Color::C,
+        amount: Quantity::zero(),
+        mana_was_absent: false,
+        permanent: Some(receipt),
+    });
+    txn.resume_mana(txn.saved_frame(a.resume)?.clone(), a.receipts)
+}
+
+fn resume_mana(
+    txn: &mut RulesTxn,
+    mut resume: Frame,
+    receipts: Vec<ManaActivationUndo>,
+) -> Result<(), String> {
+    let retained = !receipts.is_empty();
+    match &mut resume {
+        Frame::ManaAbility { activation } => activation.receipts.extend(receipts),
+        Frame::Mana { cast } => cast.mana_activations.extend(receipts),
+        Frame::ResolutionPayment { payment, .. }
+            if payment.stage == ResolutionPaymentStage::Mana =>
+        {
+            payment.receipts.extend(receipts)
+        }
+        Frame::TurnFaceUp { payment } if payment.stage == face_down::FaceUpStage::Mana => {
+            payment.receipts.extend(receipts)
+        }
+        Frame::AttackPayment { payment }
+            if payment.stage == attack_cost::AttackPaymentStage::Mana =>
+        {
+            payment.receipts.extend(receipts)
+        }
+        Frame::Priority => {
+            if retained {
+                txn.rules_mut().passes.clear();
+            }
+        }
+        _ => return Err("invalid mana continuation".into()),
+    }
+    txn.rules_mut().frame = resume;
+    if matches!(txn.state.rules.frame, Frame::Priority) {
+        return Ok(txn.stabilize()?);
+    }
+    txn.revalidate_face_up_departure()?;
+    txn.revalidate_attack_payment_departure()?;
+    txn.revalidate_resolution_payment_departure()
+}
+
+fn undo_mana_receipts(
+    txn: &mut RulesTxn,
+    player: PlayerId,
+    receipts: &[ManaActivationUndo],
+) -> Result<bool, String> {
+    if !reversible_receipts(receipts) {
+        return Ok(false);
+    }
+    for r in receipts.iter().rev() {
+        let proposed = if let Some(p) = &r.permanent {
+            ProposedEvent::ReversePermanentMana { receipt: p.clone() }
+        } else {
+            ProposedEvent::ReverseMana {
+                player: r.player,
+                color: r.color,
+                amount: r.amount.clone(),
+                source: txn.current(r.object).ok().map(|o| o.id),
+                remove_zero: r.mana_was_absent,
+            }
+        };
+        txn.commit(
+            proposed,
+            BatchCause::ManaActivation {
+                decision_id: txn.state.rules.revision,
+                player,
+                source: r.object,
+            },
+        )?;
+    }
+    Ok(true)
+}
+
+fn reverse_permanent_mana(txn: &mut RulesTxn, r: &PermanentManaUndo) -> Result<EventFacts, String> {
+    if !txn.is_live(r.player) {
+        return Err("departed mana reversal payer".into());
+    }
+    let p = &mut txn.rules_mut().players[r.player.0 as usize];
+    p.restricted_mana =
+        mtg_view::subtract_restricted_mana(p.restricted_mana.clone(), &r.produced_restricted)?;
+    for unit in &r.spent_restricted {
+        restricted_mana::credit(&mut p.restricted_mana, unit);
+    }
+    let pool = &mut p.mana;
+    for (c, n) in &r.produced {
+        let v = pool.get_mut(c).ok_or("missing produced mana")?;
+        if *v < *n {
+            return Err("produced mana already spent".into());
+        }
+        v.subtract(n);
+    }
+    for (c, n) in &r.spent {
+        pool.entry(*c).or_default().add(n);
+    }
+    for c in &r.absent {
+        if pool.get(c) == Some(&Quantity::zero()) {
+            pool.remove(c);
+        }
+    }
+    if txn.is_live(r.source.owner) {
+        if r.sacrificed {
+            let now = txn
+                .state
+                .rules
+                .objects
+                .get(&r.source.object.card)
+                .ok_or("missing sacrificed source")?;
+            if now.id.incarnation
+                != r.source
+                    .object
+                    .incarnation
+                    .checked_add(1)
+                    .ok_or("incarnation overflow")?
+                || now.zone
+                    != (Zone::Graveyard {
+                        owner: r.source.owner,
+                    })
+            {
+                return Err("sacrificed mana source changed".into());
+            }
+            // CR 733.1: the exact row the activation began with,
+            // including loyalty, its use, attachment, transforms and
+            // face-down status.
+            txn.rules_mut()
+                .objects
+                .insert(r.source.object.card, r.source.restored_object());
+            // CR 733.1/800.4c: restore only the recorded object, then
+            // derive its controller from surviving exact-incarnation Auras.
+            // Departed owners/sources remain absent; payment authority and
+            // the receipt's mana/counter/use bookkeeping stay unchanged.
+            txn.reconcile_controllers()?;
+        } else {
+            let source_must_be_tapped = r.ability_use.is_none()
+                && (r
+                    .tapped_other
+                    .is_none_or(|helper| helper == r.source.object)
+                    || !txn.mana_receipt_can_pay_with_written_tap(r));
+            let o = txn
+                .rules_mut()
+                .objects
+                .get_mut(&r.source.object.card)
+                .ok_or("missing surviving mana source")?;
+            if o.id == r.source.object && o.zone == Zone::Battlefield {
+                if source_must_be_tapped && !o.tapped {
+                    return Err("mana reversal source changed".into());
+                }
+                o.tapped = r.source.tapped;
+                // CR 733: exact restoration bypasses placement/replacement.
+                o.plus_one_counters = r.source.plus_one_counters.clone();
+                o.counters = r.source.counters.clone();
+            }
+            // CR 400.7/733: a departed source is never restored or rebound.
+        }
+    }
+    if let Some(tapped) = r.tapped_other
+        && tapped != r.source.object
+        && let Some(object) = txn.rules_mut().objects.get_mut(&tapped.card)
+        && object.id == tapped
+        && object.zone == Zone::Battlefield
+    {
+        if !object.tapped {
+            return Err("mana reversal chosen permanent changed".into());
+        }
+        object.tapped = false;
+    }
+    // Checked before any write, so a stale receipt changes nothing here.
+    r.ledger.revert(&mut txn.rules_mut().history)?;
+    if let Some(k) = r.ability_use {
+        txn.rules_mut().mana_ability_uses.remove(&k);
+        if r.previously_used {
+            txn.rules_mut().mana_ability_uses.insert(k);
+        }
+    }
+    // A reversed cost's triggers never triggered, so their once-each-turn
+    // uses are released with them (CR 733.1). Undo synthesizes nothing.
+    let released = txn
+        .state
+        .rules
+        .pending_triggers
+        .iter()
+        .filter(|t| t.caused_by_any(&r.cost_events))
+        .filter_map(RulesTxn::trigger_use)
+        .collect::<Vec<_>>();
+    for key in released {
+        txn.rules_mut().trigger_uses.remove(&key);
+    }
+    txn.rules_mut()
+        .pending_triggers
+        .retain(|t| !t.caused_by_any(&r.cost_events));
+    Ok(EventFacts {
+        player: Some(r.player),
+        object: Some(r.source.object),
+        ..Default::default()
+    })
+}
+
+fn revalidate_mana_departure(txn: &mut RulesTxn) -> Result<(), String> {
+    if let Frame::ManaSourceChoice {
+        player,
+        source,
+        scope,
+        resume: _,
+    } = &txn.state.rules.frame
+    {
+        // Copies, so the choice can be discarded while they are in use.
+        let (player, source, scope) = (*player, *source, *scope);
+        let (player, source, scope) = (&player, &source, &scope);
+        let invalid = if *scope == ManaSourceScope::Mixed {
+            match txn.mixed_mana_choices(*player, *source) {
+                Err(_) => true,
+                Ok(choices) => {
+                    let selected =
+                        txn.state
+                            .rules
+                            .pending
+                            .as_ref()
+                            .and_then(|input| match input.one() {
+                                Ok(Candidate::ManaAbility { ability }) => Some(*ability),
+                                _ => None,
+                            });
+                    if let Some(ability) = selected
+                        && choices.contains(&ability)
+                    {
+                        false
+                    } else {
+                        txn.rules_mut().pending = None;
+                        // CR 605.3a: the choice stands while the source
+                        // still offers one and a payable ability remains.
+                        !txn.mana_ability_selection(*source).unwrap_or(false)
+                    }
+                }
+            }
+        } else {
+            txn.mana_source_colors(*player, *source, *scope).is_err()
+        };
+        if invalid && let Frame::ManaSourceChoice { resume, .. } = &txn.state.rules.frame {
+            let resume = txn.saved_frame(*resume)?.clone();
+            let rules = txn.rules_mut();
+            rules.pending = None;
+            rules.frame = resume;
+        }
+    }
+    let mut f = &txn.state.rules.frame;
+    if let Frame::ManaSourceChoice { resume, .. } = f {
+        f = txn.saved_frame(*resume)?;
+    }
+    let mut invalid = false;
+    while let Frame::ManaAbility { activation: a } = f {
+        invalid |= !txn.is_live(a.player)
+            || (a.paid.is_none()
+                && txn
+                    .validate_permanent_mana_costs(a.player, a.source, a.slot())
+                    .is_err())
+            || a.order.as_ref().is_some_and(|order| {
+                txn.bound_mana_payment(a, order)
+                    .map_or(true, |payment| payment.orders(txn).is_empty())
+            });
+        f = txn.saved_frame(a.resume)?;
+    }
+    if let Frame::Mana { cast } = f {
+        invalid |= match txn.state.rules.stack.last() {
+            None => true,
+            Some(top) => {
+                top.id != cast.stack_id || txn.announced_target_legality(top)?.iter().any(|v| !*v)
+            }
+        };
+    }
+    if invalid {
+        if let Frame::ManaSourceChoice { resume, .. } = &txn.state.rules.frame {
+            let resume = txn.saved_frame(*resume)?.clone();
+            txn.rules_mut().frame = resume;
+        }
+        while let Frame::ManaAbility { activation } = &txn.state.rules.frame {
+            let mut a = ManaActivation::clone(activation);
+            if let Some(receipt) = a.paid.take() {
+                a.receipts.push(ManaActivationUndo {
+                    object: a.source,
+                    player: a.player,
+                    color: Color::C,
+                    amount: Quantity::zero(),
+                    mana_was_absent: false,
+                    permanent: Some(receipt),
+                });
+            }
+            if !txn.is_live(a.player) || !txn.undo_mana_receipts(a.player, &a.receipts)? {
+                match txn.saved_frame_mut(a.resume)? {
+                    Frame::Mana { cast } => cast.mana_activations.append(&mut a.receipts),
+                    Frame::ManaAbility { activation } => {
+                        activation.receipts.append(&mut a.receipts)
+                    }
+                    Frame::Priority if !a.receipts.is_empty() => txn.rules_mut().passes.clear(),
+                    _ => {}
+                }
+            }
+            txn.rules_mut().frame = txn.saved_frame(a.resume)?.clone();
+        }
+        txn.rules_mut().pending = None;
+    }
+    if let Frame::ManaAbility { activation } = &txn.state.rules.frame
+        && let Some(selection) = &activation.order
+    {
+        let payment = txn.bound_mana_payment(activation, selection)?;
+        let mut selection = selection.clone();
+        if refresh_order(&payment.orders(txn), &mut selection.order) {
+            let mut activation = ManaActivation::clone(activation);
+            activation.order = Some(selection);
+            let rules = txn.rules_mut();
+            rules.pending = None;
+            rules.frame = Frame::ManaAbility {
+                activation: Box::new(activation),
+            };
+        }
+    }
+    // CR 800.4a: a departed permanent no longer pays the written tap
+    // cost. Ask again when another eligible permanent remains.
+    if let Frame::ManaAbility { activation } = &txn.state.rules.frame
+        && activation.stage == ManaStage::TapObject
+        && let Some(input) = &txn.state.rules.pending
+        && let Ok(Candidate::Object { object }) = input.one()
+        && !txn
+            .mana_cost_objects(activation.player, activation.source, &activation.ability)?
+            .contains(object)
+    {
+        txn.rules_mut().pending = None;
+    }
+    // CR 106.7: a departure can remove the last land that defined a
+    // "could produce" type. The paid ability then adds no mana.
+    if let Frame::ManaAbility { activation } = &txn.state.rules.frame
+        && activation.stage == ManaStage::Color
+        && txn.is_live(activation.player)
+        && txn
+            .mana_colors(
+                activation.player,
+                &activation.ability.production,
+                Some(activation.source),
+            )?
+            .is_empty()
+    {
+        let a = ManaActivation::clone(activation);
+        txn.rules_mut().pending = None;
+        return txn.resolve_mana_ability(a, None);
+    }
+    txn.revalidate_resolution_payment_departure()
+}
+
+fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), String> {
+    let mut f = txn.activation_settlement_frame(frame)?;
+    let mut sources = BTreeSet::new();
+    if let Frame::ManaSourceChoice {
+        player,
+        source,
+        scope,
+        resume,
+    } = f
+    {
+        if match scope {
+            ManaSourceScope::Mixed => txn.mixed_mana_choices(*player, *source)?.is_empty(),
+            ManaSourceScope::Intrinsic => {
+                txn.mana_source_colors(*player, *source, *scope)?.len() < 2
+            }
+        } || !txn.mana_resume_player(txn.saved_frame(*resume)?, *player)
+        {
+            return Err("mana source choice snapshot invariant".into());
+        }
+        sources.insert(*source);
+        f = txn.saved_frame(*resume)?;
+    }
+    while let Frame::ManaAbility { activation: a } = f {
+        if !txn.is_live(a.player)
+            || !sources.insert(a.source)
+            || !txn.activation_matches(a)?
+            || !txn.mana_resume_player(txn.saved_frame(a.resume)?, a.player)
+            || (a.stage == ManaStage::Color) != a.paid.is_some()
+            || !a.hybrid_bound()
+            || (a.stage == ManaStage::Order) != a.order.is_some()
+            || (a.stage == ManaStage::TapObject)
+                != (a.ability.costs.chosen().is_some() && a.paid.is_none() && a.order.is_none())
+            || (a.stage == ManaStage::Hybrid && !a.receipts.is_empty())
+            || a.receipts.iter().any(|r| r.player != a.player)
+        {
+            return Err("nested mana snapshot invariant".into());
+        }
+        txn.validate_mana_receipt_conditions(&a.receipts)?;
+        if let Some(selection) = &a.order {
+            let payment = txn.bound_mana_payment(a, selection)?;
+            validate_order_representative(&payment.orders(txn), selection.order.as_deref())?;
+        }
+        // The suspended ability's own receipt names this exact printed
+        // ability: it carries evidence exactly when that ability has a
+        // condition.
+        if let Some(paid) = &a.paid {
+            if !txn.mana_receipt_tap_matches(&a.ability, paid) || paid.kept == a.reversible() {
+                return Err("snapshot mana tap evidence invariant".into());
+            }
+            if a.ability.condition.is_some()
+                != paid
+                    .condition
+                    .as_ref()
+                    .is_some_and(|e| Some(e.index) == a.printed_index())
+            {
+                return Err("snapshot activation condition evidence invariant".into());
+            }
+            txn.validate_mana_condition_receipt(a.player, a.source, paid)?;
+        }
+        f = txn.saved_frame(a.resume)?;
+    }
+    if matches!(f, Frame::ManaSourceChoice { .. }) {
+        return Err("buried mana source choice continuation".into());
+    }
+    Ok(())
+}

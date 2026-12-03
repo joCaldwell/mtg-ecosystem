@@ -1,0 +1,656 @@
+use super::*;
+
+impl RulesTxn {
+    #[inline]
+    pub(crate) fn stack_limit(&self) -> usize {
+        stack_limit(self)
+    }
+
+    // CR 603.2c/603.10/701.26a: observe the source after a committed tap.
+    // Entry tapped, an attempted tap of a tapped object, and mana reversal
+    // have no tap occurrence. The player who caused the tap is irrelevant.
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    #[inline]
+    pub(super) fn source_tap_witness(
+        &self,
+        object: ObjectId,
+    ) -> Result<Option<TriggerEventWitness>, String> {
+        source_tap_witness(self, object)
+    }
+
+    // CR 702.37e, 708.8: observe the source after it is turned face up,
+    // with the abilities it now has. Entry abilities do not trigger.
+    #[inline]
+    pub(super) fn source_face_up_witness(
+        &self,
+        object: ObjectId,
+    ) -> Result<Option<TriggerEventWitness>, String> {
+        source_face_up_witness(self, object)
+    }
+
+    /// The witness a creation, entry or movement member offers matching:
+    /// a zone change, a token entering without a move, or a permanent
+    /// leaving the game (CR 603.6a, 603.6c, 111.13).
+    #[inline]
+    pub(in crate::engine) fn actual_witness(actual: &Actual) -> Option<TriggerEventWitness> {
+        actual_witness(actual)
+    }
+
+    // CR 603.2c/603.3a/603.10a: one match per actual occurrence, with
+    // pre-event lookback for dies and post-event observers for enters. An
+    // atomic simultaneous group shares one observer view, including sources
+    // that die together. LeaveGame/exile/replaced command moves are not dies.
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    #[inline]
+    pub(crate) fn collect_triggers(
+        &mut self,
+        before: &RulesTxn,
+        occurrences: &[OccurrenceResult],
+        actuals: &[Vec<Actual>],
+    ) -> Result<(), String> {
+        collect_triggers(self, before, occurrences, actuals)
+    }
+
+    // CR 601.2i/603.2g/603.3: only the complete successful casting path calls
+    // this, after every cost and the real SpellCast event, before priority/SBAs.
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    /// CR 115.9b, 601.2c: the cast spell's announced targets that are
+    /// permanents still on the battlefield, in announcement order.
+    #[inline]
+    pub(super) fn present_targets<'a>(
+        &'a self,
+        cast: &'a CastOccurrence,
+    ) -> impl Iterator<Item = &'a Object> {
+        present_targets(self, cast)
+    }
+
+    #[inline]
+    pub(crate) fn collect_cast_triggers(&mut self, entry: &StackInstance) -> Result<(), String> {
+        collect_cast_triggers(self, entry)
+    }
+
+    /// CR 106.6, 603.7a, 603.7e: each spent unit whose mana ability created
+    /// a delayed trigger triggers it when its spell matches, controlled by
+    /// that ability's controller, the caster whose pool held the unit. Its
+    /// source is the producer, read now or as it last existed (CR 608.2h).
+    #[inline]
+    pub(super) fn collect_mana_spent_triggers(
+        &mut self,
+        cast: CastOccurrence,
+    ) -> Result<(), String> {
+        collect_mana_spent_triggers(self, cast)
+    }
+
+    /// CR 205.3m, 608.2h: read types from the objects in an audited set.
+    #[inline]
+    pub(super) fn set_creature_types(
+        &self,
+        player: PlayerId,
+        set: &kir::SetExpr,
+    ) -> Result<CreatureTypeSet, String> {
+        set_creature_types(self, player, set)
+    }
+}
+
+fn stack_limit(_txn: &RulesTxn) -> usize {
+    #[cfg(feature = "testkit")]
+    if let Some(limit) = _txn.prepared.stack_limit {
+        return limit;
+    }
+    capacities::STACK_LIMIT
+}
+
+fn source_tap_witness(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> Result<Option<TriggerEventWitness>, String> {
+    let current = txn.current(object)?;
+    Ok((current.present_on_battlefield()
+        && current.tapped
+        && !txn.printed_abilities_lost(object)?
+        && txn
+            .copiable_definition(object)?
+            .triggered
+            .iter()
+            .any(|ability| {
+                ability
+                    .condition
+                    .pattern()
+                    .alternatives()
+                    .any(|pattern| matches!(pattern, EventPattern::BecomesTapped { .. }))
+            }))
+    .then_some(TriggerEventWitness::Tapped {
+        object,
+        controller: current.controller,
+    }))
+}
+
+fn source_face_up_witness(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> Result<Option<TriggerEventWitness>, String> {
+    let current = txn.current(object)?;
+    Ok((current.present_on_battlefield()
+        && !current.face_down
+        && txn
+            .copiable_definition(object)?
+            .triggered
+            .iter()
+            .any(|ability| {
+                ability
+                    .condition
+                    .pattern()
+                    .alternatives()
+                    .any(|pattern| matches!(pattern, EventPattern::TurnedFaceUp { .. }))
+            }))
+    .then_some(TriggerEventWitness::TurnedFaceUp {
+        object,
+        controller: current.controller,
+    }))
+}
+
+fn actual_witness(actual: &Actual) -> Option<TriggerEventWitness> {
+    match actual.facet(FacetKind::Moved) {
+        Some(Facet::Moved { change, .. }) => Some(TriggerEventWitness::ZoneChange {
+            member: actual.id.clone(),
+            change: change.clone(),
+        }),
+        Some(Facet::LeftGame {
+            object,
+            prior: Some(_),
+            owner,
+            ..
+        }) => Some(TriggerEventWitness::PermanentLeftGame {
+            object: *object,
+            owner: *owner,
+        }),
+        Some(_) => None,
+        None => actual
+            .entrant()
+            .map(|object| TriggerEventWitness::TokenEntered { object }),
+    }
+}
+
+fn collect_triggers(
+    txn: &mut RulesTxn,
+    before: &RulesTxn,
+    occurrences: &[OccurrenceResult],
+    actuals: &[Vec<Actual>],
+) -> Result<(), String> {
+    if occurrences.len() != actuals.len() {
+        return Err("trigger collection actual invariant".into());
+    }
+    for (occurrence, members) in occurrences.iter().zip(actuals) {
+        let mut taps = members
+            .iter()
+            .filter_map(|member| match member.facet(FacetKind::TapStatus) {
+                Some(Facet::TapStatus {
+                    object,
+                    tapped: true,
+                }) => Some(*object),
+                _ => None,
+            })
+            .peekable();
+        let mut witnesses = match &occurrence.proposed {
+            // CR 508.1f-m/508.2a-b/508.3a/508.4, 603.2c/g: only
+            // the completed, validated declaration is an attack event.
+            // Each member shares the real batch occurrence but freezes its
+            // own exact attacker/defender. Taps, combat flags and entry
+            // attacking never fabricate occurrences. Capture pre-event
+            // attacker facts, not mutable later combat membership.
+            // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+            ProposedEvent::DeclareAttackers { .. } => {
+                let attacks = &occurrence.actual.attacks;
+                let active = before
+                    .state
+                    .rules
+                    .active
+                    .ok_or("attack declaration has no active player")?;
+                let mut witnesses = Vec::new();
+                let mut declared = Vec::with_capacity(attacks.len());
+                let mut defenders = BTreeSet::new();
+                // CR 508.1m, 603.10, 702.149a, 702.105a: training and
+                // dethrone read the completed declaration, with the
+                // continuous effects that apply once the attackers have
+                // tapped; the attack itself is matched on prior facts.
+                let power = |object: ObjectId| -> Result<Option<Quantity>, String> {
+                    Ok(txn.characteristics(object)?.power)
+                };
+                let life = |p: PlayerId| &txn.state.rules.players[p.0 as usize].life;
+                let most = txn.apnap_players().into_iter().map(life).max().cloned();
+                for (attacker, defender, planeswalker) in attacks {
+                    let prior = before.object_before(*attacker)?;
+                    // CR 508.1k: only creatures still controlled by the
+                    // active player become attacking at the declaration.
+                    let current = txn.object_before(*attacker)?;
+                    if current.controller == active
+                        && current.characteristics.has_type(CardKind::Creature)
+                    {
+                        declared.push(current);
+                        if planeswalker.is_none() {
+                            defenders.insert(*defender);
+                        }
+                    }
+                    let mut outpowered = false;
+                    if let Some(own) = power(*attacker)? {
+                        for (other, _, _) in attacks {
+                            if other != attacker && power(*other)?.is_some_and(|p| p > own) {
+                                outpowered = true;
+                            }
+                        }
+                    }
+                    let most_life = planeswalker.is_none()
+                        && txn.is_live(*defender)
+                        && most.as_ref() == Some(life(*defender));
+                    // Consume only the declaration's CR 508.1f taps.
+                    if taps.next_if_eq(attacker).is_some()
+                        && let Some(tap) = txn.source_tap_witness(*attacker)?
+                    {
+                        witnesses.push(tap);
+                    }
+                    witnesses.push(TriggerEventWitness::CreatureAttacked {
+                        attacker: Box::new(prior),
+                        defender_player_id: *defender,
+                        // CR 506.5: only the declaration's sole attacker.
+                        alone: attacks.len() == 1,
+                        outpowered,
+                        most_life,
+                    });
+                }
+                for defender in defenders {
+                    witnesses.push(TriggerEventWitness::PlayerAttacked {
+                        attacker: active,
+                        defender,
+                    });
+                }
+                if !declared.is_empty() {
+                    witnesses.push(TriggerEventWitness::AttackDeclared {
+                        player: active,
+                        attackers: declared,
+                    });
+                }
+                witnesses
+            }
+            // CR 509.1h, 509.3g, 802.4: one declaration for each actual
+            // defending player. A previously blocked attacker stays blocked.
+            ProposedEvent::DeclareBlockers { player, .. } => txn
+                .state
+                .rules
+                .combat
+                .iter()
+                .filter(|attack| attack.defender == *player && !attack.blocked)
+                .map(|attack| {
+                    let attacker = txn.object_before(attack.attacker)?;
+                    Ok(TriggerEventWitness::AttackerUnblocked {
+                        defender: *player,
+                        controller_at_match: attacker.controller,
+                        attacker: Box::new(attacker),
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?,
+            ProposedEvent::ChangeFace {
+                object,
+                change: mtg_contracts::kir::FaceChange::RevealFront,
+            } => txn.source_face_up_witness(*object)?.into_iter().collect(),
+            // CR 603.2b/503.1a/504.1/117.5: collect at the actual
+            // boundary; EnterStep still owns the normal draw/replacement.
+            // Stabilization/APNAP placement follows those entry actions.
+            ProposedEvent::TurnTransition { next, owner } => {
+                vec![TriggerEventWitness::StepBegan {
+                    turn: next.clone(),
+                    owner: *owner,
+                    active: txn.state.rules.active,
+                }]
+            }
+
+            _ => vec![],
+        };
+        for member in members {
+            // CR 120.4b, 120.8, 510.2, 603.2g, 615.6: only positive
+            // published hits witness damage dealt by a source.
+            if let Some(Facet::Damage {
+                transaction,
+                kind,
+                hit,
+                ..
+            }) = member.facet(FacetKind::Damage)
+                && hit.amount > Quantity::zero()
+            {
+                witnesses.push(TriggerEventWitness::DamageDealt {
+                    kind: *kind,
+                    transaction: *transaction,
+                    damage: hit.clone(),
+                    match_source: None,
+                });
+            }
+        }
+        for member in members {
+            if let Some(Facet::Draw {
+                player,
+                status: DrawStatus::Completed,
+            }) = member.facet(FacetKind::Draw)
+            {
+                witnesses.push(TriggerEventWitness::CardDrawn {
+                    player: *player,
+                    controller_at_match: *player,
+                    member: member.id.clone(),
+                });
+            }
+        }
+        // Creation, entry and movement match their facets, never the
+        // outcome or batch cause.
+        witnesses.extend(members.iter().filter_map(RulesTxn::actual_witness));
+        for object in taps {
+            witnesses.extend(txn.source_tap_witness(object)?);
+        }
+        // CR 119.9, 120.3f: each source's positive life gain is its own
+        // life-gain event; lifelink gains arrive grouped by source.
+        for member in members {
+            let Some(Facet::Life(change)) = member.facet(FacetKind::Life) else {
+                continue;
+            };
+            if change.current > change.previous {
+                witnesses.push(TriggerEventWitness::LifeGained {
+                    player: change.player,
+                    amount: change.amount(),
+                    controller_at_match: change.player,
+                    member: member.id.clone(),
+                });
+            }
+        }
+        // CR 509.3a, 509.3c: each declared blocker once, and each attacker
+        // that was unblocked until this declaration, as they were before.
+        if !occurrence.actual.blocks.is_empty() {
+            let (mut blockers, mut attackers) = (BTreeSet::new(), BTreeSet::new());
+            for (blocker, attacker) in &occurrence.actual.blocks {
+                // CR 509.3b, 509.3d: every pair, from each side.
+                let (b, a) = (
+                    Box::new(before.object_before(*blocker)?),
+                    Box::new(before.object_before(*attacker)?),
+                );
+                witnesses.push(TriggerEventWitness::BlockedCreature {
+                    controller_at_match: b.controller,
+                    blocker: b.clone(),
+                    attacker: a.clone(),
+                });
+                witnesses.push(TriggerEventWitness::BlockedByCreature {
+                    controller_at_match: a.controller,
+                    attacker: a,
+                    blocker: b,
+                });
+                if blockers.insert(*blocker) {
+                    let facts = before.object_before(*blocker)?;
+                    witnesses.push(TriggerEventWitness::Blocked {
+                        controller_at_match: facts.controller,
+                        blocker: Box::new(facts),
+                    });
+                }
+                if attackers.insert(*attacker)
+                    && let Some(attack) = before
+                        .state
+                        .rules
+                        .combat
+                        .iter()
+                        .find(|a| a.attacker == *attacker && !a.blocked)
+                {
+                    let facts = before.object_before(*attacker)?;
+                    witnesses.push(TriggerEventWitness::BecameBlocked {
+                        controller_at_match: facts.controller,
+                        attacker: Box::new(facts),
+                        defender: attack.defender,
+                    });
+                }
+            }
+        }
+        // CR 120.3, 603.2c: each permanent dealt positive damage by this
+        // simultaneous event, once however many sources dealt it.
+        let damaged = members.iter().filter_map(|member| {
+            let Some(Facet::Damage { kind, hit, .. }) = member.facet(FacetKind::Damage) else {
+                return None;
+            };
+            match hit.recipient {
+                DamageRecipient::Permanent { object } => Some((*kind, object, &hit.amount)),
+                DamageRecipient::Player { .. } => None,
+            }
+        });
+        let mut totals: Vec<(DamageKind, ObjectId, Quantity)> = Vec::new();
+        for (kind, object, amount) in damaged {
+            match totals.iter_mut().find(|(_, seen, _)| *seen == object) {
+                Some((_, _, total)) => total.add(amount),
+                None => totals.push((kind, object, amount.clone())),
+            }
+        }
+        for (kind, object, amount) in totals {
+            if before
+                .current(object)
+                .is_ok_and(|o| o.present_on_battlefield())
+            {
+                let facts = before.object_before(object)?;
+                witnesses.push(TriggerEventWitness::PermanentDamaged {
+                    kind,
+                    controller_at_match: facts.controller,
+                    recipient: Box::new(facts),
+                    amount,
+                });
+            }
+        }
+        // CR 701.9a, 701.21a, 702.29d: the action and the move share
+        // one member. Cycle and discard are two predicates on one witness.
+        for member in members {
+            match member.facet(FacetKind::ZoneAction) {
+                Some(Facet::ZoneAction(ZoneAction::Sacrifice { player })) => {
+                    let (prior, _) = member.departure().ok_or("missing sacrifice prior")?;
+                    witnesses.push(TriggerEventWitness::Sacrificed {
+                        player: *player,
+                        object: Box::new(prior.clone()),
+                        controller_at_match: *player,
+                    });
+                }
+                Some(Facet::ZoneAction(ZoneAction::Discard { player, cycled })) => {
+                    witnesses.push(TriggerEventWitness::Discarded {
+                        player: *player,
+                        movement: member
+                            .zone_change()
+                            .ok_or("missing discard movement")?
+                            .clone(),
+                        controller_at_match: *player,
+                        cycled: *cycled,
+                        card: None,
+                        member: member.id.clone(),
+                    });
+                }
+                _ => {}
+            }
+        }
+        for member in members {
+            if let Some(change) = member.counters()
+                && let CounterHolder::Permanent { object, .. } = change.holder
+                && change.current != change.previous
+                && txn
+                    .current(object)
+                    .is_ok_and(Object::present_on_battlefield)
+            {
+                witnesses.push(TriggerEventWitness::CounterChanged {
+                    member: member.id.clone(),
+                    change: Box::new(change.clone()),
+                    holder: Box::new(txn.object_before(object)?),
+                });
+            }
+        }
+        let mut seen = BTreeSet::new();
+        for witness in witnesses {
+            txn.collect_designation_trigger(&occurrence.id, &witness)?;
+            txn.collect_resolution_step(&occurrence.id, &witness)?;
+            if witness.dies()
+                || witness.enters()
+                || matches!(
+                    witness,
+                    TriggerEventWitness::StepBegan { .. }
+                        | TriggerEventWitness::CreatureAttacked { .. }
+                        | TriggerEventWitness::AttackDeclared { .. }
+                        | TriggerEventWitness::PlayerAttacked { .. }
+                        | TriggerEventWitness::CardDrawn { .. }
+                        | TriggerEventWitness::AttackerUnblocked { .. }
+                        | TriggerEventWitness::DamageDealt { .. }
+                        | TriggerEventWitness::Tapped { .. }
+                        | TriggerEventWitness::TurnedFaceUp { .. }
+                        | TriggerEventWitness::LifeGained { .. }
+                        | TriggerEventWitness::Discarded { .. }
+                        | TriggerEventWitness::Sacrificed { .. }
+                        | TriggerEventWitness::Blocked { .. }
+                        | TriggerEventWitness::BlockedCreature { .. }
+                        | TriggerEventWitness::BlockedByCreature { .. }
+                        | TriggerEventWitness::BecameBlocked { .. }
+                        | TriggerEventWitness::PermanentDamaged { .. }
+                        | TriggerEventWitness::CounterChanged { .. }
+                )
+                || witness.leaves()
+            {
+                txn.collect_trigger_witness(
+                    Some(ActualTriggerContext {
+                        prior: before,
+                        members,
+                        all: actuals,
+                        member: witness.committed_member(members),
+                        seen: &mut seen,
+                    }),
+                    TriggerOccurrenceId::Batch(occurrence.id.clone()),
+                    witness,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn present_targets<'a>(
+    txn: &'a RulesTxn,
+    cast: &'a CastOccurrence,
+) -> impl Iterator<Item = &'a Object> {
+    cast.targets
+        .iter()
+        .filter_map(|t| txn.current(*t).ok().filter(|o| o.present_on_battlefield()))
+}
+
+fn collect_cast_triggers(txn: &mut RulesTxn, entry: &StackInstance) -> Result<(), String> {
+    let completed = txn.top()?;
+    if completed.id != entry.id || !completed.kind.is_spell() || completed.paid.is_none() {
+        return Err("cast occurrence requires a completed paid spell".into());
+    }
+    let witness = TriggerEventWitness::SpellCast {
+        cast: Box::new(CastOccurrence {
+            x: entry.x.clone(),
+            stack_id: entry.id,
+            caster: entry.controller,
+            cast_from: entry.cast_from,
+            priority_paid_exile: entry.cast_from == Zone::Exile,
+            spell: txn.object_before(entry.source_id()?)?,
+            announcement: None,
+            targets: RulesTxn::targeted_permanents(entry).into_iter().collect(),
+            target_facts: vec![],
+            comparison_types: vec![],
+        }),
+    };
+    let TriggerEventWitness::SpellCast { cast } = &witness else {
+        return Err("cast occurrence witness invariant".into());
+    };
+    let cast = cast.clone();
+    txn.collect_trigger_witness(
+        None,
+        TriggerOccurrenceId::Cast(CastOccurrenceId { cast: entry.id }),
+        witness,
+    )?;
+    let mut staged = txn.fork();
+    staged.in_rule_step = txn.in_rule_step;
+    match staged.collect_mana_spent_triggers(*cast) {
+        Ok(()) => {
+            txn.commit_staged_state(staged);
+            Ok(())
+        }
+        Err(reason) => {
+            txn.rules_mut().typed_fault = staged.state.rules.typed_fault.clone();
+            Err(reason)
+        }
+    }
+}
+
+fn collect_mana_spent_triggers(txn: &mut RulesTxn, cast: CastOccurrence) -> Result<(), String> {
+    let groups = txn
+        .state
+        .rules
+        .history
+        .cast(cast.stack_id)
+        .ok_or("missing committed cast")?
+        .spend_triggers
+        .clone();
+    let mut start = 0;
+    for group in groups {
+        let source = group.source;
+        let ability = group.ability;
+        let units = start..group.end;
+        start = group.end;
+        let definition = txn
+            .face_definition(source.card, source.face)?
+            .triggered
+            .get(ability as usize)
+            .cloned()
+            .ok_or("missing mana-spent trigger")?;
+        let EventPattern::ManaSpent { spell } = definition.condition.pattern() else {
+            return Err("mana-spent trigger pattern invariant".into());
+        };
+        let mut cast = cast.clone();
+        cast.comparison_types = type_comparison_sets(spell)
+            .map(|set| txn.set_creature_types(cast.caster, set))
+            .collect::<Result<_, _>>()?;
+        let matched = spent_on(spell, &cast, cast.caster);
+        if !matched {
+            continue;
+        }
+        for unit in units {
+            let occurrence = TriggerOccurrenceId::ManaSpent(ManaSpentOccurrenceId {
+                cast: cast.stack_id,
+                unit,
+            });
+            let ledger = &txn.state.rules.mana_origin_facts;
+            let facts = match ledger.binary_search_by_key(&source, |fact| fact.object) {
+                Ok(at) => ledger[at].clone(),
+                Err(_) => txn.object_before(source)?,
+            };
+            let witness = TriggerEventWitness::SpellCast {
+                cast: Box::new(cast.clone()),
+            };
+            let binding = txn.followup_event_binding(&witness)?;
+            txn.enqueue_trigger(
+                EffectiveTriggerAbility::Intrinsic { index: ability },
+                cast.caster,
+                Some(facts),
+                None,
+                None,
+                (occurrence, witness, binding),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn set_creature_types(
+    txn: &RulesTxn,
+    player: PlayerId,
+    set: &kir::SetExpr,
+) -> Result<CreatureTypeSet, String> {
+    let kir::SetExpr::Matching { zone, filter } = set else {
+        return Err("unsupported creature type comparison set".into());
+    };
+    let mut types = CreatureTypeSet::default();
+    for object in txn.state.rules.objects.values() {
+        let facts = txn.object_facts(object);
+        if query::matches_zone_pred(&facts, player, zone, filter) != Tri::Yes {
+            continue;
+        }
+        let characteristics = facts
+            .derived()
+            .ok_or_else(|| "missing comparison set characteristics".to_string())?;
+        types.add(&characteristics);
+    }
+    Ok(types)
+}

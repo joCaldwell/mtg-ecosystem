@@ -59,166 +59,54 @@ pub(in crate::engine) type EntryReveals = Vec<(ObjectId, Option<ObjectId>)>;
 impl RulesTxn {
     /// CR 701.23a-d: the cards of `player`'s library matching the search's
     /// printed characteristics, and the found-card bounds.
+    #[inline]
     pub(in crate::engine) fn search_bounds(
         &self,
         player: PlayerId,
         search: &SearchSpec,
     ) -> Result<SearchBounds, String> {
-        let mut candidates = match search.from {
-            SelectionZone::Library => self
-                .state
-                .rules
-                .libraries
-                .get(&player)
-                .into_iter()
-                .flatten()
-                .map(|card| self.object_id(*card).ok_or("missing library card"))
-                .collect::<Result<Vec<_>, _>>()?,
-            // CR 400.1: the chooser's own hand or graveyard, in object order.
-            SelectionZone::Hand | SelectionZone::Graveyard => {
-                let zone = Self::selection_zone(search.from, player);
-                self.state
-                    .rules
-                    .objects
-                    .values()
-                    .filter(|object| object.zone == zone)
-                    .map(|object| object.id)
-                    .collect()
-            }
-        };
-        let library = candidates.len();
-        candidates.retain(|id| {
-            self.current(*id).is_ok_and(|object| {
-                let facts = self.object_facts(object);
-                crate::query::matches_pred(&facts, player, &search.filter).is_yes()
-                    && match &search.group {
-                        Some(SearchGroup::Separate { slots }) => slots
-                            .iter()
-                            .any(|slot| crate::query::matches_pred(&facts, player, slot).is_yes()),
-                        Some(SearchGroup::DifferentNames | SearchGroup::SharedLandType) | None => {
-                            true
-                        }
-                    }
-            })
-        });
-        // The order of a library is hidden even from the searcher.
-        candidates.sort();
-        let maximum = search
-            .maximum
-            .as_fixed()
-            .and_then(Quantity::to_u32)
-            .ok_or("search maximum has no audited evaluation")? as usize;
-        // CR 701.23b, d: a library search for a stated quality may fail to
-        // find. A hand or graveyard choice takes as many as it can unless
-        // it is optional (CR 608.2d).
-        let minimum = match search.from {
-            SelectionZone::Library if search.group.is_some() || !search.filter.0.is_empty() => 0,
-            SelectionZone::Hand | SelectionZone::Graveyard if search.optional => 0,
-            _ => maximum.min(candidates.len()),
-        };
-        Ok(SearchBounds {
-            maximum: maximum.min(candidates.len()),
-            candidates,
-            minimum,
-            library,
-            public: search.from == SelectionZone::Graveyard,
-        })
+        search_bounds(self, player, search)
     }
 
     /// The zone of `player` a search or card choice selects from.
+    #[inline]
     fn selection_zone(from: SelectionZone, player: PlayerId) -> Zone {
-        match from {
-            SelectionZone::Library => Zone::Library { owner: player },
-            SelectionZone::Hand => Zone::Hand { owner: player },
-            SelectionZone::Graveyard => Zone::Graveyard { owner: player },
-        }
+        selection_zone(from, player)
     }
 
+    #[inline]
     pub(in crate::engine) fn may_enter_battlefield(&self, card: CardId) -> Result<bool, String> {
-        let kind = self.definition(card)?.characteristics.kind;
-        Ok(!matches!(kind, CardKind::Instant | CardKind::Sorcery))
+        may_enter_battlefield(self, card)
     }
 
     /// CR 303.4f: the objects a found Aura could enchant as it enters: on
     /// the battlefield already, never chosen as a target (Hexproof and
     /// Shroud do not apply), but never one with protection from it. `None`
     /// for a card that is no Aura.
+    #[inline]
     pub(in crate::engine) fn entry_hosts(
         &self,
         aura: ObjectId,
     ) -> Result<Option<Vec<AttachmentHost>>, String> {
-        let characteristics = self.structural_characteristics(aura)?;
-        if !characteristics.has_supported_aura_subtypes() {
-            return Ok(None);
-        }
-        if self.aura_enchants_player(aura)? {
-            return Ok(Some(
-                self.live_players()
-                    .into_iter()
-                    .map(|player| AttachmentHost::Player { player })
-                    .collect(),
-            ));
-        }
-        let mut hosts = vec![];
-        for object in self.state.rules.objects.values() {
-            if object.id != aura
-                && object.present_on_battlefield()
-                && self.is_live(object.controller)
-                && self.attachment_target_type_valid(aura, object.id)?
-                && self.protected_from(object.id, &characteristics) == Ok(false)
-            {
-                hosts.push(AttachmentHost::Object(object.id));
-            }
-        }
-        hosts.sort();
-        Ok(Some(hosts))
+        entry_hosts(self, aura)
     }
 
     /// CR 303.4a: check whether a departed host could have been legal.
     /// Replay authenticates the selected host and its layered types.
+    #[inline]
     fn historical_host_compatible(&self, aura: ObjectId, host: ObjectId) -> Result<bool, String> {
-        let printed = &self.copiable_definition(host)?.characteristics;
-        Ok(self
-            .copiable_definition(aura)?
-            .spell
-            .as_ref()
-            .and_then(|spell| spell.targets.first())
-            .is_some_and(|spec| match spec.domain {
-                TargetDomain::BattlefieldCreature => self.historical_creature_possible(printed),
-                TargetDomain::BattlefieldPermanent => spec.filter.as_ref().is_some_and(|filter| {
-                    filter.types.is_empty()
-                        || filter.types.iter().any(|kind| printed.has_type(*kind))
-                }),
-                _ => false,
-            }))
+        historical_host_compatible(self, aura, host)
     }
 
     /// CR 303.4f-g, 304.4, 307.4: the found cards that enter, each Aura on
     /// its chosen host; the others stay in the library.
+    #[inline]
     pub(in crate::engine) fn search_entrants(
         &self,
         found: &[ObjectId],
         hosts: &[(ObjectId, AttachmentHost)],
     ) -> Result<Vec<(ObjectId, Option<AttachmentHost>)>, String> {
-        let mut entrants = vec![];
-        for object in found {
-            if !self.may_enter_battlefield(object.card)? {
-                continue;
-            }
-            match self.entry_hosts(*object)? {
-                None => entrants.push((*object, None)),
-                // CR 303.4g: a chosen host that has since left (its
-                // controller conceded) leaves the Aura in its original zone.
-                Some(legal) => {
-                    if let Some((_, host)) = hosts.iter().find(|(aura, _)| aura == object)
-                        && legal.contains(host)
-                    {
-                        entrants.push((*object, Some(*host)));
-                    }
-                }
-            }
-        }
-        Ok(entrants)
+        search_entrants(self, found, hosts)
     }
 
     /// The next entry question of a battlefield search: first each found
@@ -229,6 +117,7 @@ impl RulesTxn {
     /// with an entry reveal, whether or not a hand card matches (CR
     /// 701.20a). `hosts`, `paid` and `revealed` must be exactly the answers
     /// given so far, in that order.
+    #[inline]
     pub(in crate::engine) fn next_entry_question(
         &self,
         player: PlayerId,
@@ -237,114 +126,7 @@ impl RulesTxn {
         paid: &[(ObjectId, bool)],
         revealed: &[(ObjectId, Option<ObjectId>)],
     ) -> Result<Option<EntryQuestion>, String> {
-        let mut attached = hosts.iter().peekable();
-        for object in found {
-            if !self.may_enter_battlefield(object.card)? {
-                continue;
-            }
-            let Some(legal) = self.entry_hosts(*object)? else {
-                continue;
-            };
-            // An answered Aura stays answered, even if its host has left
-            // since (it then stays in the library at entry, CR 303.4g). A
-            // host still here is exactly the legal incarnation chosen; one
-            // gone left with its departed owner and could have been chosen.
-            if let Some((_, host)) = attached.next_if(|(aura, _)| aura == object) {
-                let chosen = match *host {
-                    AttachmentHost::Player { player } => {
-                        self.state.rules.original_seating.contains(&player)
-                            && self.aura_enchants_player(*object)?
-                    }
-                    AttachmentHost::Object(id) => match self.state.rules.objects.get(&id.card) {
-                        Some(current) => current.id == id && legal.contains(host),
-                        None => {
-                            self.state
-                                .rules
-                                .cards
-                                .get(&id.card)
-                                .is_some_and(|card| !self.is_live(card.owner))
-                                && self.historical_host_compatible(*object, id)?
-                        }
-                    },
-                };
-                if !chosen {
-                    return Err("search entry host invariant".into());
-                }
-                continue;
-            }
-            // CR 303.4g: no legal host, so nothing to ask; this includes
-            // the last host leaving while the question was open.
-            if legal.is_empty() {
-                continue;
-            }
-            if attached.peek().is_some() {
-                return Err("search entry attachment order".into());
-            }
-            if !paid.is_empty() || !revealed.is_empty() {
-                return Err("search entry payment before an attachment".into());
-            }
-            return Ok(Some(EntryQuestion::Attach {
-                aura: *object,
-                hosts: legal,
-            }));
-        }
-        if attached.next().is_some() {
-            return Err("search entry attachment without an Aura".into());
-        }
-        let mut committed = Quantity::zero();
-        let mut answered = paid.iter();
-        for (object, _) in self.search_entrants(found, hosts)? {
-            let Some(amount) = self.entry_life_cost(object)? else {
-                continue;
-            };
-            let mut total = committed.clone();
-            total.add(&amount);
-            if !self.can_pay_entry_life(player, &total) {
-                continue;
-            }
-            match answered.next() {
-                Some((asked, pays)) if *asked == object => {
-                    if *pays {
-                        committed = total;
-                    }
-                }
-                Some(_) => return Err("search entry payment order".into()),
-                None if revealed.is_empty() => {
-                    return Ok(Some(EntryQuestion::Pay { entrant: object }));
-                }
-                None => return Err("search entry reveal before a payment".into()),
-            }
-        }
-        if answered.next().is_some() {
-            return Err("search entry payment without an entrant".into());
-        }
-        let mut answered = revealed.iter();
-        for (object, _) in self.search_entrants(found, hosts)? {
-            let Some(EntryChoice::Reveal(filter)) = self.entry_choice(object)? else {
-                continue;
-            };
-            // Asked even with no matching card, so the hidden hand stays
-            // hidden (CR 400.2).
-            let cards = self.entry_reveal_candidates(player, object, &filter);
-            match answered.next() {
-                Some((asked, card)) if *asked == object => {
-                    if card.is_some_and(|card| !cards.contains(&card)) {
-                        return Err("search entry reveal is not a qualifying card".into());
-                    }
-                }
-                Some(_) => return Err("search entry reveal order".into()),
-                None => {
-                    return Ok(Some(EntryQuestion::Reveal {
-                        entrant: object,
-                        cards,
-                    }));
-                }
-            }
-        }
-        if answered.next().is_some() {
-            return Err("search entry reveal without an entrant".into());
-        }
-        Ok(None)
+        next_entry_question(self, player, found, hosts, paid, revealed)
     }
 
     /// The saved answers of a battlefield search are, structurally, its own
@@ -353,6 +135,7 @@ impl RulesTxn {
     /// library within the maximum, and hosts then payments answered for
     /// found cards in that order, each at most once, with no earlier
     /// payable entrant skipped (life is read even after a departure).
+    #[inline]
     pub(in crate::engine::kir) fn valid_entry_answers(
         &self,
         player: PlayerId,
@@ -362,128 +145,7 @@ impl RulesTxn {
         paid: &[(ObjectId, bool)],
         revealed: &[(ObjectId, Option<ObjectId>)],
     ) -> Result<bool, String> {
-        let owned = |o: &ObjectId| {
-            self.state
-                .rules
-                .cards
-                .get(&o.card)
-                .is_some_and(|card| card.owner == player)
-        };
-        let ordered = |ids: &[ObjectId]| {
-            ids.windows(2).all(|w| w[0] < w[1]) && ids.iter().all(|o| found.contains(o))
-        };
-        let auras: Vec<_> = hosts.iter().map(|(aura, _)| *aura).collect();
-        for (aura, host) in hosts {
-            let printed = &self.definition(aura.card)?.characteristics;
-            if !printed.has_supported_aura_subtypes() {
-                return Ok(false);
-            }
-            // CR 303.4f: the chosen host is still the exact permanent the
-            // Aura could enchant, or left with its departed owner; read by
-            // printed definitions, so this holds after the searcher left.
-            let Some(host) = host.object() else {
-                if !host
-                    .player()
-                    .is_some_and(|player| self.state.rules.original_seating.contains(&player))
-                    || !self.aura_enchants_player(*aura)?
-                {
-                    return Ok(false);
-                }
-                continue;
-            };
-            let chosen = match self.state.rules.objects.get(&host.card) {
-                Some(current) => {
-                    current.id == host
-                        && current.present_on_battlefield()
-                        && self.attachment_target_type_valid(*aura, host)?
-                        && self.protected_from(host, printed) == Ok(false)
-                }
-                None => {
-                    self.state
-                        .rules
-                        .cards
-                        .get(&host.card)
-                        .is_some_and(|card| !self.is_live(card.owner))
-                        && self.historical_host_compatible(*aura, host)?
-                }
-            };
-            if !chosen {
-                return Ok(false);
-            }
-        }
-        let asked: Vec<_> = paid.iter().map(|(o, _)| *o).collect();
-        let shown: Vec<_> = revealed.iter().map(|(o, _)| *o).collect();
-        for (entrant, card) in revealed {
-            let reveals = self
-                .definition(entrant.card)?
-                .static_abilities
-                .iter()
-                .any(|a| matches!(a.effect, StaticEffect::RevealOrEnterTapped { .. }));
-            if !reveals
-                || card.is_some_and(|card| card.card == entrant.card || found.contains(&card))
-            {
-                return Ok(false);
-            }
-        }
-        if found.is_empty()
-            || found.len() > maximum
-            || !found
-                .windows(2)
-                .all(|w| w[0].card < w[1].card && w[0] < w[1])
-            || !found.iter().all(owned)
-            || !ordered(&auras)
-            || !ordered(&asked)
-            || !ordered(&shown)
-            || hosts.iter().any(|(aura, host)| {
-                host.object()
-                    .is_some_and(|host| *aura == host || found.contains(&host))
-            })
-        {
-            return Ok(false);
-        }
-        // No answered payment may skip an earlier entrant whose cost the
-        // remaining life covered (CR 119.4), by the printed definitions.
-        let mut committed = Quantity::zero();
-        let mut answered = paid.iter().peekable();
-        let life = self
-            .state
-            .rules
-            .players
-            .get(usize::from(player.0))
-            .ok_or("missing searcher")?;
-        for object in found {
-            let Some(next) = answered.peek() else {
-                break;
-            };
-            let definition = self.definition(object.card)?;
-            let Some(amount) = definition
-                .static_abilities
-                .iter()
-                .find_map(|a| match &a.effect {
-                    StaticEffect::PayLifeOrEnterTapped { amount } => Some(amount.clone()),
-                    _ => None,
-                })
-            else {
-                continue;
-            };
-            let mut total = committed.clone();
-            total.add(&amount);
-            // Only an affordable payment is ever asked (CR 119.4), and an
-            // affordable one is never skipped.
-            let affordable = life.can_pay_life(&total);
-            if next.0 == *object {
-                if !affordable {
-                    return Ok(false);
-                }
-                if next.1 {
-                    committed = total;
-                }
-                answered.next();
-            } else if affordable {
-                return Ok(false);
-            }
-        }
-        Ok(answered.next().is_none())
+        valid_entry_answers(self, player, maximum, found, hosts, paid, revealed)
     }
 
     /// CR 110.2a, 303.4f, 614.1c, 614.12, 701.20a: `entering` enters the
@@ -493,6 +155,7 @@ impl RulesTxn {
     /// entry, and the revealed hand cards stay publicly known. `extra`
     /// occurrences join the same event.
     #[allow(clippy::too_many_arguments)]
+    #[inline]
     pub(crate) fn commit_entry_group(
         &mut self,
         cause: BatchCause,
@@ -504,125 +167,23 @@ impl RulesTxn {
         revealed: &[(ObjectId, Option<ObjectId>)],
         extra: Vec<ProposedEvent>,
     ) -> Result<CommittedBatch, String> {
-        let mut occurrences: Vec<_> = entering
-            .iter()
-            .map(|(object, _)| ProposedEvent::Move {
-                object: *object,
-                destination: Zone::Battlefield,
-            })
-            .collect();
-        occurrences.extend(extra);
-        let entries = EventGroup::Simultaneous { occurrences };
-        let mut overrides = vec![];
-        let mut payments = vec![];
-        let mut shown = BTreeMap::<PlayerId, Vec<ObjectId>>::new();
-        for (object, host) in entering {
-            // CR 110.2a: a card enters under its owner's control unless the
-            // effect puts it onto the battlefield under another player's.
-            let owner = self.state.rules.cards[&object.card].owner;
-            let player = payer.unwrap_or(owner);
-            let mut controller = foreign.filter(|p| owner != *p);
-            if tapped && host.is_none() && controller.is_none() {
-                if !matches!(self.current(*object)?.zone, Zone::Library { owner: p } | Zone::Graveyard { owner: p } | Zone::Hand { owner: p } if p == owner)
-                {
-                    return Err("tapped entry outside owner's library, hand or graveyard".into());
-                }
-                controller = Some(owner);
-            }
-            let choice = self.entry_choice(*object)?;
-            let accepted = match &choice {
-                Some(EntryChoice::Life(amount)) => {
-                    let pays = paid.iter().any(|(o, yes)| o == object && *yes);
-                    if pays {
-                        payments.push(EventGroup::Occurrence {
-                            proposed: ProposedEvent::LoseLife {
-                                player,
-                                amount: amount.clone(),
-                            },
-                        });
-                    }
-                    pays
-                }
-                Some(EntryChoice::Reveal(_)) => {
-                    let card = revealed
-                        .iter()
-                        .find(|(o, _)| o == object)
-                        .and_then(|(_, card)| *card);
-                    if let Some(card) = card {
-                        shown.entry(player).or_default().push(card);
-                    }
-                    card.is_some()
-                }
-                None => false,
-            };
-            if controller.is_some() || choice.is_some() || tapped || host.is_some() {
-                overrides.push((
-                    *object,
-                    events::EntryOverride {
-                        tapped,
-                        controller,
-                        attached_to: *host,
-                        accepted: (!tapped && choice.is_some()).then_some(accepted),
-                    },
-                ));
-            }
-        }
-        // CR 701.20a: the revealed cards stay in the player's hand,
-        // publicly known there by identity.
-        for (player, cards) in shown {
-            self.remember_revealed_hand_cards(player, &cards)?;
-        }
-        let group = if payments.is_empty() {
-            entries
-        } else {
-            payments.push(entries);
-            EventGroup::Ordered { children: payments }
-        };
-        if overrides.is_empty() {
-            self.commit_batch(cause, group)
-        } else {
-            self.commit_entry_batch(cause, group, &overrides)
-        }
+        commit_entry_group(
+            self, cause, payer, entering, tapped, foreign, paid, revealed, extra,
+        )
     }
 
     /// The decision that asks one card-entry question.
+    #[inline]
     pub(in crate::engine) fn entry_question_decision(
         &self,
         player: PlayerId,
         question: EntryQuestion,
     ) -> Decision<Rules> {
-        match question {
-            EntryQuestion::Attach { aura, hosts } => {
-                let mut candidates = vec![Candidate::Object { object: aura }];
-                candidates.extend(hosts.iter().map(|host| match *host {
-                    AttachmentHost::Object(object) => Candidate::Object { object },
-                    AttachmentHost::Player { player } => Candidate::Player { player },
-                }));
-                self.decision(
-                    player,
-                    Reason::EntryAttachment,
-                    candidates,
-                    Shape::Pick {
-                        slots: vec![Slot {
-                            role: SlotRole::Choice,
-                            subject: Some(0),
-                            allowed: (1..=hosts.len() as u32).collect(),
-                            min: 1,
-                            max: 1,
-                            repeat: false,
-                        }],
-                        rules: vec![],
-                    },
-                )
-            }
-            EntryQuestion::Pay { entrant } => self.entry_payment_decision(player, entrant),
-            EntryQuestion::Reveal { entrant, cards } => {
-                self.entry_reveal_decision(player, entrant, &cards)
-            }
-        }
+        entry_question_decision(self, player, question)
     }
 
     /// Record the answer to one card-entry question.
+    #[inline]
     pub(in crate::engine) fn answer_entry_question(
         question: EntryQuestion,
         input: &PendingInput,
@@ -630,87 +191,54 @@ impl RulesTxn {
         paid: &mut Vec<(ObjectId, bool)>,
         revealed: &mut EntryReveals,
     ) -> Result<(), String> {
-        match question {
-            EntryQuestion::Attach { aura, hosts: legal } => {
-                let host = match *input.one()? {
-                    Candidate::Object { object } => AttachmentHost::Object(object),
-                    Candidate::Player { player } => AttachmentHost::Player { player },
-                    _ => return Err("expected an attachment host".into()),
-                };
-                if !legal.contains(&host) {
-                    return Err("entry host is not a legal host".into());
-                }
-                hosts.push((aura, host));
-            }
-            EntryQuestion::Pay { entrant } => paid.push((entrant, input.flag(Flag::Accept)?)),
-            EntryQuestion::Reveal { entrant, cards } => {
-                revealed.push((entrant, Self::entry_reveal_answer(input, &cards)?));
-            }
-        }
-        Ok(())
+        answer_entry_question(question, input, hosts, paid, revealed)
     }
 
     /// The looked-at cards outside `chosen`, top first.
+    #[inline]
     pub(in crate::engine) fn rest(looked: &[ObjectId], chosen: &[ObjectId]) -> Vec<ObjectId> {
-        looked
-            .iter()
-            .filter(|o| !chosen.contains(o))
-            .copied()
-            .collect()
+        rest(looked, chosen)
     }
 
     /// CR 701.20a/e: a printed reveal before a pending choice publishes
     /// only the revealed cards' Oracle identities, without positions.
+    #[inline]
     pub(in crate::engine) fn revealed_library_cards(
         &self,
     ) -> Result<Vec<(PlayerId, String)>, String> {
-        if let Some((player, found)) = self.captured_reveals()? {
-            return self.revealed_library_identities(player, found);
-        }
-        match self.revealed_search_cards()? {
-            Some((player, found)) => self.revealed_library_identities(player, found),
-            None => Ok(vec![]),
-        }
+        revealed_library_cards(self)
     }
 
+    #[inline]
     fn revealed_library_identities(
         &self,
         player: PlayerId,
         found: &[ObjectId],
     ) -> Result<Vec<(PlayerId, String)>, String> {
-        let mut revealed = found
-            .iter()
-            .map(|object| Ok((player, self.definition(object.card)?.oracle_id.clone())))
-            .collect::<Result<Vec<_>, String>>()?;
-        revealed.sort();
-        Ok(revealed)
+        revealed_library_identities(self, player, found)
     }
 
+    #[inline]
     pub(in crate::engine) fn active_private_library_prefix(
         &self,
     ) -> Option<(PlayerId, &[ObjectId])> {
-        let Frame::Kernel { task } = &self.state.rules.frame else {
-            return None;
-        };
-        task.private_library_prefix()
-            .filter(|(chooser, _)| self.is_live(*chooser))
+        active_private_library_prefix(self)
     }
 
     /// A library card the viewer is choosing among right now.
+    #[inline]
     pub(in crate::engine) fn library_choice_visible(
         &self,
         viewer: PlayerId,
         object: ObjectId,
     ) -> bool {
-        if let Some((chooser, pool)) = self.active_private_library_prefix() {
-            return chooser == viewer && pool.contains(&object);
-        }
-        self.search_library_visible(viewer, object)
+        library_choice_visible(self, viewer, object)
     }
 
     /// CR 701.22a, 701.25a: the looked-at cards are distinct cards of the
     /// chooser's own library, at least one and at most the printed amount;
     /// this holds even after the chooser left with that library.
+    #[inline]
     pub(in crate::engine) fn valid_looked(
         &self,
         frame: &Resolving,
@@ -718,29 +246,633 @@ impl RulesTxn {
         looked: &[ObjectId],
         amount: &mtg_contracts::kir::Amount,
     ) -> Result<bool, String> {
-        let amount = self.kernel_amount(frame, amount)?;
-        let count = Quantity::from(i64::try_from(looked.len()).map_err(|_| "look limit")?);
-        Ok(!looked.is_empty()
+        valid_looked(self, frame, player, looked, amount)
+    }
+
+    /// Distinct members of `looked`.
+    #[inline]
+    pub(in crate::engine) fn subset(looked: &[ObjectId], chosen: &[ObjectId]) -> bool {
+        subset(looked, chosen)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn same_cards(left: &[ObjectId], right: &[ObjectId]) -> bool {
+        same_cards(left, right)
+    }
+}
+
+fn search_bounds(
+    txn: &RulesTxn,
+    player: PlayerId,
+    search: &SearchSpec,
+) -> Result<SearchBounds, String> {
+    let mut candidates = match search.from {
+        SelectionZone::Library => txn
+            .state
+            .rules
+            .libraries
+            .get(&player)
+            .into_iter()
+            .flatten()
+            .map(|card| txn.object_id(*card).ok_or("missing library card"))
+            .collect::<Result<Vec<_>, _>>()?,
+        // CR 400.1: the chooser's own hand or graveyard, in object order.
+        SelectionZone::Hand | SelectionZone::Graveyard => {
+            let zone = RulesTxn::selection_zone(search.from, player);
+            txn.state
+                .rules
+                .objects
+                .values()
+                .filter(|object| object.zone == zone)
+                .map(|object| object.id)
+                .collect()
+        }
+    };
+    let library = candidates.len();
+    candidates.retain(|id| {
+        txn.current(*id).is_ok_and(|object| {
+            let facts = txn.object_facts(object);
+            crate::query::matches_pred(&facts, player, &search.filter).is_yes()
+                && match &search.group {
+                    Some(SearchGroup::Separate { slots }) => slots
+                        .iter()
+                        .any(|slot| crate::query::matches_pred(&facts, player, slot).is_yes()),
+                    Some(SearchGroup::DifferentNames | SearchGroup::SharedLandType) | None => true,
+                }
+        })
+    });
+    // The order of a library is hidden even from the searcher.
+    candidates.sort();
+    let maximum = search
+        .maximum
+        .as_fixed()
+        .and_then(Quantity::to_u32)
+        .ok_or("search maximum has no audited evaluation")? as usize;
+    // CR 701.23b, d: a library search for a stated quality may fail to
+    // find. A hand or graveyard choice takes as many as it can unless
+    // it is optional (CR 608.2d).
+    let minimum = match search.from {
+        SelectionZone::Library if search.group.is_some() || !search.filter.0.is_empty() => 0,
+        SelectionZone::Hand | SelectionZone::Graveyard if search.optional => 0,
+        _ => maximum.min(candidates.len()),
+    };
+    Ok(SearchBounds {
+        maximum: maximum.min(candidates.len()),
+        candidates,
+        minimum,
+        library,
+        public: search.from == SelectionZone::Graveyard,
+    })
+}
+fn selection_zone(from: SelectionZone, player: PlayerId) -> Zone {
+    match from {
+        SelectionZone::Library => Zone::Library { owner: player },
+        SelectionZone::Hand => Zone::Hand { owner: player },
+        SelectionZone::Graveyard => Zone::Graveyard { owner: player },
+    }
+}
+fn may_enter_battlefield(txn: &RulesTxn, card: CardId) -> Result<bool, String> {
+    let kind = txn.definition(card)?.characteristics.kind;
+    Ok(!matches!(kind, CardKind::Instant | CardKind::Sorcery))
+}
+fn entry_hosts(txn: &RulesTxn, aura: ObjectId) -> Result<Option<Vec<AttachmentHost>>, String> {
+    let characteristics = txn.structural_characteristics(aura)?;
+    if !characteristics.has_supported_aura_subtypes() {
+        return Ok(None);
+    }
+    if txn.aura_enchants_player(aura)? {
+        return Ok(Some(
+            txn.live_players()
+                .into_iter()
+                .map(|player| AttachmentHost::Player { player })
+                .collect(),
+        ));
+    }
+    let mut hosts = vec![];
+    for object in txn.state.rules.objects.values() {
+        if object.id != aura
+            && object.present_on_battlefield()
+            && txn.is_live(object.controller)
+            && txn.attachment_target_type_valid(aura, object.id)?
+            && txn.protected_from(object.id, &characteristics) == Ok(false)
+        {
+            hosts.push(AttachmentHost::Object(object.id));
+        }
+    }
+    hosts.sort();
+    Ok(Some(hosts))
+}
+fn historical_host_compatible(
+    txn: &RulesTxn,
+    aura: ObjectId,
+    host: ObjectId,
+) -> Result<bool, String> {
+    let printed = &txn.copiable_definition(host)?.characteristics;
+    Ok(txn
+        .copiable_definition(aura)?
+        .spell
+        .as_ref()
+        .and_then(|spell| spell.targets.first())
+        .is_some_and(|spec| match spec.domain {
+            TargetDomain::BattlefieldCreature => txn.historical_creature_possible(printed),
+            TargetDomain::BattlefieldPermanent => spec.filter.as_ref().is_some_and(|filter| {
+                filter.types.is_empty() || filter.types.iter().any(|kind| printed.has_type(*kind))
+            }),
+            _ => false,
+        }))
+}
+fn search_entrants(
+    txn: &RulesTxn,
+    found: &[ObjectId],
+    hosts: &[(ObjectId, AttachmentHost)],
+) -> Result<Vec<(ObjectId, Option<AttachmentHost>)>, String> {
+    let mut entrants = vec![];
+    for object in found {
+        if !txn.may_enter_battlefield(object.card)? {
+            continue;
+        }
+        match txn.entry_hosts(*object)? {
+            None => entrants.push((*object, None)),
+            // CR 303.4g: a chosen host that has since left (its
+            // controller conceded) leaves the Aura in its original zone.
+            Some(legal) => {
+                if let Some((_, host)) = hosts.iter().find(|(aura, _)| aura == object)
+                    && legal.contains(host)
+                {
+                    entrants.push((*object, Some(*host)));
+                }
+            }
+        }
+    }
+    Ok(entrants)
+}
+fn next_entry_question(
+    txn: &RulesTxn,
+    player: PlayerId,
+    found: &[ObjectId],
+    hosts: &[(ObjectId, AttachmentHost)],
+    paid: &[(ObjectId, bool)],
+    revealed: &[(ObjectId, Option<ObjectId>)],
+) -> Result<Option<EntryQuestion>, String> {
+    let mut attached = hosts.iter().peekable();
+    for object in found {
+        if !txn.may_enter_battlefield(object.card)? {
+            continue;
+        }
+        let Some(legal) = txn.entry_hosts(*object)? else {
+            continue;
+        };
+        // An answered Aura stays answered, even if its host has left
+        // since (it then stays in the library at entry, CR 303.4g). A
+        // host still here is exactly the legal incarnation chosen; one
+        // gone left with its departed owner and could have been chosen.
+        if let Some((_, host)) = attached.next_if(|(aura, _)| aura == object) {
+            let chosen = match *host {
+                AttachmentHost::Player { player } => {
+                    txn.state.rules.original_seating.contains(&player)
+                        && txn.aura_enchants_player(*object)?
+                }
+                AttachmentHost::Object(id) => match txn.state.rules.objects.get(&id.card) {
+                    Some(current) => current.id == id && legal.contains(host),
+                    None => {
+                        txn.state
+                            .rules
+                            .cards
+                            .get(&id.card)
+                            .is_some_and(|card| !txn.is_live(card.owner))
+                            && txn.historical_host_compatible(*object, id)?
+                    }
+                },
+            };
+            if !chosen {
+                return Err("search entry host invariant".into());
+            }
+            continue;
+        }
+        // CR 303.4g: no legal host, so nothing to ask; this includes
+        // the last host leaving while the question was open.
+        if legal.is_empty() {
+            continue;
+        }
+        if attached.peek().is_some() {
+            return Err("search entry attachment order".into());
+        }
+        if !paid.is_empty() || !revealed.is_empty() {
+            return Err("search entry payment before an attachment".into());
+        }
+        return Ok(Some(EntryQuestion::Attach {
+            aura: *object,
+            hosts: legal,
+        }));
+    }
+    if attached.next().is_some() {
+        return Err("search entry attachment without an Aura".into());
+    }
+    let mut committed = Quantity::zero();
+    let mut answered = paid.iter();
+    for (object, _) in txn.search_entrants(found, hosts)? {
+        let Some(amount) = txn.entry_life_cost(object)? else {
+            continue;
+        };
+        let mut total = committed.clone();
+        total.add(&amount);
+        if !txn.can_pay_entry_life(player, &total) {
+            continue;
+        }
+        match answered.next() {
+            Some((asked, pays)) if *asked == object => {
+                if *pays {
+                    committed = total;
+                }
+            }
+            Some(_) => return Err("search entry payment order".into()),
+            None if revealed.is_empty() => {
+                return Ok(Some(EntryQuestion::Pay { entrant: object }));
+            }
+            None => return Err("search entry reveal before a payment".into()),
+        }
+    }
+    if answered.next().is_some() {
+        return Err("search entry payment without an entrant".into());
+    }
+    let mut answered = revealed.iter();
+    for (object, _) in txn.search_entrants(found, hosts)? {
+        let Some(EntryChoice::Reveal(filter)) = txn.entry_choice(object)? else {
+            continue;
+        };
+        // Asked even with no matching card, so the hidden hand stays
+        // hidden (CR 400.2).
+        let cards = txn.entry_reveal_candidates(player, object, &filter);
+        match answered.next() {
+            Some((asked, card)) if *asked == object => {
+                if card.is_some_and(|card| !cards.contains(&card)) {
+                    return Err("search entry reveal is not a qualifying card".into());
+                }
+            }
+            Some(_) => return Err("search entry reveal order".into()),
+            None => {
+                return Ok(Some(EntryQuestion::Reveal {
+                    entrant: object,
+                    cards,
+                }));
+            }
+        }
+    }
+    if answered.next().is_some() {
+        return Err("search entry reveal without an entrant".into());
+    }
+    Ok(None)
+}
+fn valid_entry_answers(
+    txn: &RulesTxn,
+    player: PlayerId,
+    maximum: usize,
+    found: &[ObjectId],
+    hosts: &[(ObjectId, AttachmentHost)],
+    paid: &[(ObjectId, bool)],
+    revealed: &[(ObjectId, Option<ObjectId>)],
+) -> Result<bool, String> {
+    let owned = |o: &ObjectId| {
+        txn.state
+            .rules
+            .cards
+            .get(&o.card)
+            .is_some_and(|card| card.owner == player)
+    };
+    let ordered = |ids: &[ObjectId]| {
+        ids.windows(2).all(|w| w[0] < w[1]) && ids.iter().all(|o| found.contains(o))
+    };
+    let auras: Vec<_> = hosts.iter().map(|(aura, _)| *aura).collect();
+    for (aura, host) in hosts {
+        let printed = &txn.definition(aura.card)?.characteristics;
+        if !printed.has_supported_aura_subtypes() {
+            return Ok(false);
+        }
+        // CR 303.4f: the chosen host is still the exact permanent the
+        // Aura could enchant, or left with its departed owner; read by
+        // printed definitions, so this holds after the searcher left.
+        let Some(host) = host.object() else {
+            if !host
+                .player()
+                .is_some_and(|player| txn.state.rules.original_seating.contains(&player))
+                || !txn.aura_enchants_player(*aura)?
+            {
+                return Ok(false);
+            }
+            continue;
+        };
+        let chosen = match txn.state.rules.objects.get(&host.card) {
+            Some(current) => {
+                current.id == host
+                    && current.present_on_battlefield()
+                    && txn.attachment_target_type_valid(*aura, host)?
+                    && txn.protected_from(host, printed) == Ok(false)
+            }
+            None => {
+                txn.state
+                    .rules
+                    .cards
+                    .get(&host.card)
+                    .is_some_and(|card| !txn.is_live(card.owner))
+                    && txn.historical_host_compatible(*aura, host)?
+            }
+        };
+        if !chosen {
+            return Ok(false);
+        }
+    }
+    let asked: Vec<_> = paid.iter().map(|(o, _)| *o).collect();
+    let shown: Vec<_> = revealed.iter().map(|(o, _)| *o).collect();
+    for (entrant, card) in revealed {
+        let reveals = txn
+            .definition(entrant.card)?
+            .static_abilities
+            .iter()
+            .any(|a| matches!(a.effect, StaticEffect::RevealOrEnterTapped { .. }));
+        if !reveals || card.is_some_and(|card| card.card == entrant.card || found.contains(&card)) {
+            return Ok(false);
+        }
+    }
+    if found.is_empty()
+        || found.len() > maximum
+        || !found
+            .windows(2)
+            .all(|w| w[0].card < w[1].card && w[0] < w[1])
+        || !found.iter().all(owned)
+        || !ordered(&auras)
+        || !ordered(&asked)
+        || !ordered(&shown)
+        || hosts.iter().any(|(aura, host)| {
+            host.object()
+                .is_some_and(|host| *aura == host || found.contains(&host))
+        })
+    {
+        return Ok(false);
+    }
+    // No answered payment may skip an earlier entrant whose cost the
+    // remaining life covered (CR 119.4), by the printed definitions.
+    let mut committed = Quantity::zero();
+    let mut answered = paid.iter().peekable();
+    let life = txn
+        .state
+        .rules
+        .players
+        .get(usize::from(player.0))
+        .ok_or("missing searcher")?;
+    for object in found {
+        let Some(next) = answered.peek() else {
+            break;
+        };
+        let definition = txn.definition(object.card)?;
+        let Some(amount) = definition
+            .static_abilities
+            .iter()
+            .find_map(|a| match &a.effect {
+                StaticEffect::PayLifeOrEnterTapped { amount } => Some(amount.clone()),
+                _ => None,
+            })
+        else {
+            continue;
+        };
+        let mut total = committed.clone();
+        total.add(&amount);
+        // Only an affordable payment is ever asked (CR 119.4), and an
+        // affordable one is never skipped.
+        let affordable = life.can_pay_life(&total);
+        if next.0 == *object {
+            if !affordable {
+                return Ok(false);
+            }
+            if next.1 {
+                committed = total;
+            }
+            answered.next();
+        } else if affordable {
+            return Ok(false);
+        }
+    }
+    Ok(answered.next().is_none())
+}
+#[allow(clippy::too_many_arguments)]
+fn commit_entry_group(
+    txn: &mut RulesTxn,
+    cause: BatchCause,
+    payer: Option<PlayerId>,
+    entering: &[(ObjectId, Option<AttachmentHost>)],
+    tapped: bool,
+    foreign: Option<PlayerId>,
+    paid: &[(ObjectId, bool)],
+    revealed: &[(ObjectId, Option<ObjectId>)],
+    extra: Vec<ProposedEvent>,
+) -> Result<CommittedBatch, String> {
+    let mut occurrences: Vec<_> = entering
+        .iter()
+        .map(|(object, _)| ProposedEvent::Move {
+            object: *object,
+            destination: Zone::Battlefield,
+        })
+        .collect();
+    occurrences.extend(extra);
+    let entries = EventGroup::Simultaneous { occurrences };
+    let mut overrides = vec![];
+    let mut payments = vec![];
+    let mut shown = BTreeMap::<PlayerId, Vec<ObjectId>>::new();
+    for (object, host) in entering {
+        // CR 110.2a: a card enters under its owner's control unless the
+        // effect puts it onto the battlefield under another player's.
+        let owner = txn.state.rules.cards[&object.card].owner;
+        let player = payer.unwrap_or(owner);
+        let mut controller = foreign.filter(|p| owner != *p);
+        if tapped && host.is_none() && controller.is_none() {
+            if !matches!(txn.current(*object)?.zone, Zone::Library { owner: p } | Zone::Graveyard { owner: p } | Zone::Hand { owner: p } if p == owner)
+            {
+                return Err("tapped entry outside owner's library, hand or graveyard".into());
+            }
+            controller = Some(owner);
+        }
+        let choice = txn.entry_choice(*object)?;
+        let accepted = match &choice {
+            Some(EntryChoice::Life(amount)) => {
+                let pays = paid.iter().any(|(o, yes)| o == object && *yes);
+                if pays {
+                    payments.push(EventGroup::Occurrence {
+                        proposed: ProposedEvent::LoseLife {
+                            player,
+                            amount: amount.clone(),
+                        },
+                    });
+                }
+                pays
+            }
+            Some(EntryChoice::Reveal(_)) => {
+                let card = revealed
+                    .iter()
+                    .find(|(o, _)| o == object)
+                    .and_then(|(_, card)| *card);
+                if let Some(card) = card {
+                    shown.entry(player).or_default().push(card);
+                }
+                card.is_some()
+            }
+            None => false,
+        };
+        if controller.is_some() || choice.is_some() || tapped || host.is_some() {
+            overrides.push((
+                *object,
+                events::EntryOverride {
+                    tapped,
+                    controller,
+                    attached_to: *host,
+                    accepted: (!tapped && choice.is_some()).then_some(accepted),
+                },
+            ));
+        }
+    }
+    // CR 701.20a: the revealed cards stay in the player's hand,
+    // publicly known there by identity.
+    for (player, cards) in shown {
+        txn.remember_revealed_hand_cards(player, &cards)?;
+    }
+    let group = if payments.is_empty() {
+        entries
+    } else {
+        payments.push(entries);
+        EventGroup::Ordered { children: payments }
+    };
+    if overrides.is_empty() {
+        txn.commit_batch(cause, group)
+    } else {
+        txn.commit_entry_batch(cause, group, &overrides)
+    }
+}
+fn entry_question_decision(
+    txn: &RulesTxn,
+    player: PlayerId,
+    question: EntryQuestion,
+) -> Decision<Rules> {
+    match question {
+        EntryQuestion::Attach { aura, hosts } => {
+            let mut candidates = vec![Candidate::Object { object: aura }];
+            candidates.extend(hosts.iter().map(|host| match *host {
+                AttachmentHost::Object(object) => Candidate::Object { object },
+                AttachmentHost::Player { player } => Candidate::Player { player },
+            }));
+            txn.decision(
+                player,
+                Reason::EntryAttachment,
+                candidates,
+                Shape::Pick {
+                    slots: vec![Slot {
+                        role: SlotRole::Choice,
+                        subject: Some(0),
+                        allowed: (1..=hosts.len() as u32).collect(),
+                        min: 1,
+                        max: 1,
+                        repeat: false,
+                    }],
+                    rules: vec![],
+                },
+            )
+        }
+        EntryQuestion::Pay { entrant } => txn.entry_payment_decision(player, entrant),
+        EntryQuestion::Reveal { entrant, cards } => {
+            txn.entry_reveal_decision(player, entrant, &cards)
+        }
+    }
+}
+fn answer_entry_question(
+    question: EntryQuestion,
+    input: &PendingInput,
+    hosts: &mut Vec<(ObjectId, AttachmentHost)>,
+    paid: &mut Vec<(ObjectId, bool)>,
+    revealed: &mut EntryReveals,
+) -> Result<(), String> {
+    match question {
+        EntryQuestion::Attach { aura, hosts: legal } => {
+            let host = match *input.one()? {
+                Candidate::Object { object } => AttachmentHost::Object(object),
+                Candidate::Player { player } => AttachmentHost::Player { player },
+                _ => return Err("expected an attachment host".into()),
+            };
+            if !legal.contains(&host) {
+                return Err("entry host is not a legal host".into());
+            }
+            hosts.push((aura, host));
+        }
+        EntryQuestion::Pay { entrant } => paid.push((entrant, input.flag(Flag::Accept)?)),
+        EntryQuestion::Reveal { entrant, cards } => {
+            revealed.push((entrant, RulesTxn::entry_reveal_answer(input, &cards)?));
+        }
+    }
+    Ok(())
+}
+fn rest(looked: &[ObjectId], chosen: &[ObjectId]) -> Vec<ObjectId> {
+    looked
+        .iter()
+        .filter(|o| !chosen.contains(o))
+        .copied()
+        .collect()
+}
+fn revealed_library_cards(txn: &RulesTxn) -> Result<Vec<(PlayerId, String)>, String> {
+    if let Some((player, found)) = txn.captured_reveals()? {
+        return txn.revealed_library_identities(player, found);
+    }
+    match txn.revealed_search_cards()? {
+        Some((player, found)) => txn.revealed_library_identities(player, found),
+        None => Ok(vec![]),
+    }
+}
+fn revealed_library_identities(
+    txn: &RulesTxn,
+    player: PlayerId,
+    found: &[ObjectId],
+) -> Result<Vec<(PlayerId, String)>, String> {
+    let mut revealed = found
+        .iter()
+        .map(|object| Ok((player, txn.definition(object.card)?.oracle_id.clone())))
+        .collect::<Result<Vec<_>, String>>()?;
+    revealed.sort();
+    Ok(revealed)
+}
+fn active_private_library_prefix(txn: &RulesTxn) -> Option<(PlayerId, &[ObjectId])> {
+    let Frame::Kernel { task } = &txn.state.rules.frame else {
+        return None;
+    };
+    task.private_library_prefix()
+        .filter(|(chooser, _)| txn.is_live(*chooser))
+}
+fn library_choice_visible(txn: &RulesTxn, viewer: PlayerId, object: ObjectId) -> bool {
+    if let Some((chooser, pool)) = txn.active_private_library_prefix() {
+        return chooser == viewer && pool.contains(&object);
+    }
+    txn.search_library_visible(viewer, object)
+}
+fn valid_looked(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    player: PlayerId,
+    looked: &[ObjectId],
+    amount: &mtg_contracts::kir::Amount,
+) -> Result<bool, String> {
+    let amount = txn.kernel_amount(frame, amount)?;
+    let count = Quantity::from(i64::try_from(looked.len()).map_err(|_| "look limit")?);
+    Ok(!looked.is_empty()
             && count <= amount
             // Distinct physical cards: two incarnations are one card.
             && looked.iter().map(|o| o.card).collect::<BTreeSet<_>>().len() == looked.len()
             && looked.iter().all(|o| {
-                self.state
+                txn.state
                     .rules
                     .cards
                     .get(&o.card)
                     .is_some_and(|card| card.owner == player)
             }))
-    }
-
-    /// Distinct members of `looked`.
-    pub(in crate::engine) fn subset(looked: &[ObjectId], chosen: &[ObjectId]) -> bool {
-        chosen.iter().collect::<BTreeSet<_>>().len() == chosen.len()
-            && chosen.iter().all(|o| looked.contains(o))
-    }
-
-    pub(in crate::engine) fn same_cards(left: &[ObjectId], right: &[ObjectId]) -> bool {
-        left.len() == right.len()
-            && left.iter().collect::<BTreeSet<_>>() == right.iter().collect::<BTreeSet<_>>()
-    }
+}
+fn subset(looked: &[ObjectId], chosen: &[ObjectId]) -> bool {
+    chosen.iter().collect::<BTreeSet<_>>().len() == chosen.len()
+        && chosen.iter().all(|o| looked.contains(o))
+}
+fn same_cards(left: &[ObjectId], right: &[ObjectId]) -> bool {
+    left.len() == right.len()
+        && left.iter().collect::<BTreeSet<_>>() == right.iter().collect::<BTreeSet<_>>()
 }

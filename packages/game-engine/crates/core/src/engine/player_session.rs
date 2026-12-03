@@ -26,9 +26,14 @@ pub struct PlayerSession<'a> {
 impl RulesTxn {
     /// Bind query access to a player already authorized by the host.
     /// Invalid player IDs are rejected by the budgeted query entry points.
+    #[inline]
     pub fn player_session(&self, viewer: PlayerId) -> PlayerSession<'_> {
-        PlayerSession { game: self, viewer }
+        player_session(self, viewer)
     }
+}
+
+fn player_session(txn: &RulesTxn, viewer: PlayerId) -> PlayerSession<'_> {
+    PlayerSession { game: txn, viewer }
 }
 
 impl PlayerSession<'_> {

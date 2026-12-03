@@ -231,6 +231,30 @@ class StructureTests(unittest.TestCase):
             self.assertIn('c_tests.rs', errors[1])
             self.assertIn('testkit module must be', errors[2])
 
+    def test_rulestxn_methods_are_wrappers_outside_the_defining_module(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            engine = root / structure.CRATES / 'core/src/engine'
+            (engine / 'api').mkdir(parents=True)
+            (engine / 'api/game.rs').write_text('impl RulesTxn { fn defining(&self) -> u8 { 1 } }')
+            source = engine / 'zone.rs'
+            source.write_text(
+                'impl RulesTxn {\n    #[inline]\n    pub(crate) fn moved(&mut self, card: Card) -> u8 {\n        moved(self, card)\n    }\n\n'
+                '    #[inline]\n    fn checked<T>() -> Vec<T> {\n        checked::<T>()\n    }\n}\n\n'
+                "fn moved(txn: &mut RulesTxn, card: Card) -> u8 { let _ = ('{', \"}\"); 0 }\nfn checked<T>() -> Vec<T> { Vec::new() }\n")
+            self.assertEqual(structure.rulestxn_wrapper_errors(root), [])
+            for method in ('fn full(&self) -> u8 { self.0 }',
+                           'fn uninlined(&self) -> u8 { moved(self) }',
+                           '#[inline] fn elsewhere(&self) -> u8 { other::moved(self) }',
+                           '#[inline] fn missing(&self) -> u8 { absent(self) }',
+                           '#[inline] fn dropped(&self) -> u8 { moved(card) }'):
+                with self.subTest(method=method):
+                    source.write_text(f'impl RulesTxn {{\n    {method}\n}}\nfn moved(txn: &RulesTxn) -> u8 {{ 0 }}\n')
+                    errors = structure.rulestxn_wrapper_errors(root)
+                    self.assertEqual(1, len(errors))
+                    self.assertIn('zone.rs:2:', errors[0])
+                    self.assertIn('sh scripts/rulestxn-split.sh', errors[0])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -55,6 +55,7 @@ pub(super) fn damage_holds(
 }
 
 impl RulesTxn {
+    #[inline]
     pub(super) fn grouped_match(
         &self,
         context: &ActualTriggerContext<'_>,
@@ -63,63 +64,10 @@ impl RulesTxn {
         controller: PlayerId,
         identity: &impl Fn(&Ref) -> Option<ObjectId>,
     ) -> Result<Option<TriggerEventWitness>, String> {
-        let Some(WitnessMember::Actual(id)) = &context.member else {
-            return Ok(None);
-        };
-        let seed = context
-            .members
-            .iter()
-            .find(|member| member.id == *id)
-            .ok_or("missing grouped event member")?;
-        let player = (by == EventGroupBy::Recipient)
-            .then(|| damage_player(seed))
-            .flatten();
-        let source = (by == EventGroupBy::Source)
-            .then(|| damage_source(seed))
-            .flatten();
-        if (by == EventGroupBy::Recipient && player.is_none())
-            || (by == EventGroupBy::Source && source.is_none())
-        {
-            return Ok(None);
-        }
-        // CR 120.9, 603.2c, 510.2: one occurrence per source, even when its
-        // simultaneous damage hits multiple players or permanents. See the
-        // Hidetsugu Consumes All // Vessel of the All-Consuming entry:
-        // https://magic.wizards.com/en/news/feature/kamigawa-neon-dynasty-release-notes-2022-02-09
-        // A group is only emitted from its first matching member. The group
-        // boundary comes from settlement, so ordered siblings are independent.
-        if self
-            .grouped_member(seed, pattern, controller, identity)?
-            .is_none()
-        {
-            return Ok(None);
-        }
-        let mut matching = Vec::new();
-        for member in context.all.iter().flatten().filter(|member| {
-            let same_group = match &seed.group {
-                Some(group) => member.group.as_ref() == Some(group),
-                None => member.group.is_none() && member.id.occurrence == seed.id.occurrence,
-            };
-            same_group
-                && player.is_none_or(|player| damage_player(member) == Some(player))
-                && source.is_none_or(|source| damage_source(member) == Some(source))
-        }) {
-            if let Some(witness) = self.grouped_member(member, pattern, controller, identity)? {
-                if matching.is_empty() && member.id != seed.id {
-                    return Ok(None);
-                }
-                matching.push(GroupMember {
-                    id: member.id.clone(),
-                    witness,
-                });
-            }
-        }
-        Ok(Some(TriggerEventWitness::Grouped {
-            player,
-            members: matching,
-        }))
+        grouped_match(self, context, pattern, by, controller, identity)
     }
 
+    #[inline]
     pub(super) fn valid_grouped_match(
         &self,
         source: ObjectId,
@@ -129,58 +77,10 @@ impl RulesTxn {
         player: Option<PlayerId>,
         members: &[GroupMember],
     ) -> Result<bool, String> {
-        let EventPattern::Grouped { pattern, by } = event else {
-            return Ok(false);
-        };
-        let Some(first) = members.first() else {
-            return Ok(false);
-        };
-        let damage_source = if *by == EventGroupBy::Source {
-            let Some(source) = witnessed_damage_source(&first.witness) else {
-                return Ok(false);
-            };
-            Some(source)
-        } else {
-            None
-        };
-        if members.len() > self.damage_limit()
-            || player.is_some() != (*by == EventGroupBy::Recipient)
-            || members.windows(2).any(|pair| pair[0].id >= pair[1].id)
-        {
-            return Ok(false);
-        }
-        // CR 603.2c: one publication, per the module's restore contract.
-        fn parent(id: &EventId) -> Option<&[u32]> {
-            id.occurrence.path.split_last().map(|(_, parent)| parent)
-        }
-        let mut seen = BTreeSet::new();
-        for member in members {
-            if (member.id.occurrence != first.id.occurrence
-                && (member.id.occurrence.batch != first.id.occurrence.batch
-                    || parent(&member.id).is_none()
-                    || parent(&member.id) != parent(&first.id)))
-                || !member_key(&member.witness).is_some_and(|key| seen.insert(key))
-                || player.is_some_and(|player| member.witness.binding_player() != Some(player))
-                || damage_source
-                    .is_some_and(|source| witnessed_damage_source(&member.witness) != Some(source))
-                || matches!(&member.witness, TriggerEventWitness::ZoneChange { member: id, .. }
-                    if *id != member.id)
-                || !pattern.alternatives().any(|branch| {
-                    self.validate_trigger_branch(
-                        source,
-                        controller,
-                        None,
-                        (definition, branch, (&member.witness, false)),
-                    )
-                    .is_ok()
-                })
-            {
-                return Ok(false);
-            }
-        }
-        Ok(true)
+        valid_grouped_match(self, source, controller, definition, event, player, members)
     }
 
+    #[inline]
     fn grouped_member(
         &self,
         member: &Actual,
@@ -188,14 +88,10 @@ impl RulesTxn {
         controller: PlayerId,
         identity: &impl Fn(&Ref) -> Option<ObjectId>,
     ) -> Result<Option<TriggerEventWitness>, String> {
-        for branch in pattern.alternatives() {
-            if let Some(witness) = self.grouped_primitive(member, branch, controller, identity)? {
-                return Ok(Some(witness));
-            }
-        }
-        Ok(None)
+        grouped_member(self, member, pattern, controller, identity)
     }
 
+    #[inline]
     fn grouped_primitive(
         &self,
         member: &Actual,
@@ -203,86 +99,245 @@ impl RulesTxn {
         controller: PlayerId,
         identity: &impl Fn(&Ref) -> Option<ObjectId>,
     ) -> Result<Option<TriggerEventWitness>, String> {
-        match pattern {
-            EventPattern::Enters { object: pred } => {
-                let Some(subject) = member.entrant() else {
-                    return Ok(None);
-                };
-                let witness = Self::actual_witness(member).ok_or("missing grouped entry")?;
-                if !pred.reads_characteristics() {
-                    return Ok(identity_holds(pred, subject, identity).then_some(witness));
-                }
-                let entrant = self.object_before(subject)?;
-                // CR 603.6a: as on the ungrouped path and at restore, the
-                // entrant is read where it entered.
-                let matched = entrant.zone == Zone::Battlefield
-                    && holds(
-                        pred,
-                        Some(&self.frozen_event_fact(&entrant)),
-                        controller,
-                        subject,
-                        identity,
-                    );
-                matched
-                    .then(|| entry_witness(&entrant, &witness))
-                    .transpose()
-            }
-            EventPattern::DealsDamage { source: pred, .. } => {
-                let Some(Facet::Damage {
-                    transaction,
-                    kind,
-                    hit,
-                    ..
-                }) = member.facet(FacetKind::Damage)
-                else {
-                    return Ok(None);
-                };
-                let appearance = if pred.reads_characteristics() {
-                    self.settled_damage_source(hit)?
-                } else {
-                    None
-                };
-                let frozen = appearance
-                    .as_deref()
-                    .map(|facts| self.frozen_event_fact(facts));
-                Ok(
-                    damage_holds(pattern, *kind, hit, frozen, controller, identity).then(|| {
-                        TriggerEventWitness::DamageDealt {
-                            kind: *kind,
-                            transaction: *transaction,
-                            damage: hit.clone(),
-                            match_source: appearance,
-                        }
-                    }),
-                )
-            }
-            _ => Err("event pattern has no grouped member projection".into()),
-        }
+        grouped_primitive(self, member, pattern, controller, identity)
     }
 
+    #[inline]
     pub(in crate::engine) fn settled_damage_source(
         &self,
         damage: &ActualDamage,
     ) -> Result<Option<Box<ObjectBefore>>, String> {
-        let source = damage.source.object;
-        self.current(source)
-            .is_ok_and(Object::present_on_battlefield)
-            .then(|| self.object_before(source).map(Box::new))
-            .transpose()
+        settled_damage_source(self, damage)
     }
 
+    #[inline]
     pub(in crate::engine) fn frozen_event_fact<'a>(&self, facts: &'a ObjectBefore) -> Frozen<'a> {
-        Frozen {
-            facts,
-            token: self.state.rules.tokens.contains_key(&facts.object.card),
-            live: self.is_live(facts.controller),
-            commander: self
-                .state
-                .rules
-                .commanders
-                .history(facts.object.card)
-                .map(|h| h.owner),
+        frozen_event_fact(self, facts)
+    }
+}
+
+fn grouped_match(
+    txn: &RulesTxn,
+    context: &ActualTriggerContext<'_>,
+    pattern: &EventPattern,
+    by: EventGroupBy,
+    controller: PlayerId,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> Result<Option<TriggerEventWitness>, String> {
+    let Some(WitnessMember::Actual(id)) = &context.member else {
+        return Ok(None);
+    };
+    let seed = context
+        .members
+        .iter()
+        .find(|member| member.id == *id)
+        .ok_or("missing grouped event member")?;
+    let player = (by == EventGroupBy::Recipient)
+        .then(|| damage_player(seed))
+        .flatten();
+    let source = (by == EventGroupBy::Source)
+        .then(|| damage_source(seed))
+        .flatten();
+    if (by == EventGroupBy::Recipient && player.is_none())
+        || (by == EventGroupBy::Source && source.is_none())
+    {
+        return Ok(None);
+    }
+    // CR 120.9, 603.2c, 510.2: one occurrence per source, even when its
+    // simultaneous damage hits multiple players or permanents. See the
+    // Hidetsugu Consumes All // Vessel of the All-Consuming entry:
+    // https://magic.wizards.com/en/news/feature/kamigawa-neon-dynasty-release-notes-2022-02-09
+    // A group is only emitted from its first matching member. The group
+    // boundary comes from settlement, so ordered siblings are independent.
+    if txn
+        .grouped_member(seed, pattern, controller, identity)?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let mut matching = Vec::new();
+    for member in context.all.iter().flatten().filter(|member| {
+        let same_group = match &seed.group {
+            Some(group) => member.group.as_ref() == Some(group),
+            None => member.group.is_none() && member.id.occurrence == seed.id.occurrence,
+        };
+        same_group
+            && player.is_none_or(|player| damage_player(member) == Some(player))
+            && source.is_none_or(|source| damage_source(member) == Some(source))
+    }) {
+        if let Some(witness) = txn.grouped_member(member, pattern, controller, identity)? {
+            if matching.is_empty() && member.id != seed.id {
+                return Ok(None);
+            }
+            matching.push(GroupMember {
+                id: member.id.clone(),
+                witness,
+            });
         }
+    }
+    Ok(Some(TriggerEventWitness::Grouped {
+        player,
+        members: matching,
+    }))
+}
+fn valid_grouped_match(
+    txn: &RulesTxn,
+    source: ObjectId,
+    controller: PlayerId,
+    definition: &TriggeredAbility,
+    event: &EventPattern,
+    player: Option<PlayerId>,
+    members: &[GroupMember],
+) -> Result<bool, String> {
+    let EventPattern::Grouped { pattern, by } = event else {
+        return Ok(false);
+    };
+    let Some(first) = members.first() else {
+        return Ok(false);
+    };
+    let damage_source = if *by == EventGroupBy::Source {
+        let Some(source) = witnessed_damage_source(&first.witness) else {
+            return Ok(false);
+        };
+        Some(source)
+    } else {
+        None
+    };
+    if members.len() > txn.damage_limit()
+        || player.is_some() != (*by == EventGroupBy::Recipient)
+        || members.windows(2).any(|pair| pair[0].id >= pair[1].id)
+    {
+        return Ok(false);
+    }
+    // CR 603.2c: one publication, per the module's restore contract.
+    fn parent(id: &EventId) -> Option<&[u32]> {
+        id.occurrence.path.split_last().map(|(_, parent)| parent)
+    }
+    let mut seen = BTreeSet::new();
+    for member in members {
+        if (member.id.occurrence != first.id.occurrence
+            && (member.id.occurrence.batch != first.id.occurrence.batch
+                || parent(&member.id).is_none()
+                || parent(&member.id) != parent(&first.id)))
+            || !member_key(&member.witness).is_some_and(|key| seen.insert(key))
+            || player.is_some_and(|player| member.witness.binding_player() != Some(player))
+            || damage_source
+                .is_some_and(|source| witnessed_damage_source(&member.witness) != Some(source))
+            || matches!(&member.witness, TriggerEventWitness::ZoneChange { member: id, .. }
+                    if *id != member.id)
+            || !pattern.alternatives().any(|branch| {
+                txn.validate_trigger_branch(
+                    source,
+                    controller,
+                    None,
+                    (definition, branch, (&member.witness, false)),
+                )
+                .is_ok()
+            })
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+fn grouped_member(
+    txn: &RulesTxn,
+    member: &Actual,
+    pattern: &EventPattern,
+    controller: PlayerId,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> Result<Option<TriggerEventWitness>, String> {
+    for branch in pattern.alternatives() {
+        if let Some(witness) = txn.grouped_primitive(member, branch, controller, identity)? {
+            return Ok(Some(witness));
+        }
+    }
+    Ok(None)
+}
+fn grouped_primitive(
+    txn: &RulesTxn,
+    member: &Actual,
+    pattern: &EventPattern,
+    controller: PlayerId,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> Result<Option<TriggerEventWitness>, String> {
+    match pattern {
+        EventPattern::Enters { object: pred } => {
+            let Some(subject) = member.entrant() else {
+                return Ok(None);
+            };
+            let witness = RulesTxn::actual_witness(member).ok_or("missing grouped entry")?;
+            if !pred.reads_characteristics() {
+                return Ok(identity_holds(pred, subject, identity).then_some(witness));
+            }
+            let entrant = txn.object_before(subject)?;
+            // CR 603.6a: as on the ungrouped path and at restore, the
+            // entrant is read where it entered.
+            let matched = entrant.zone == Zone::Battlefield
+                && holds(
+                    pred,
+                    Some(&txn.frozen_event_fact(&entrant)),
+                    controller,
+                    subject,
+                    identity,
+                );
+            matched
+                .then(|| entry_witness(&entrant, &witness))
+                .transpose()
+        }
+        EventPattern::DealsDamage { source: pred, .. } => {
+            let Some(Facet::Damage {
+                transaction,
+                kind,
+                hit,
+                ..
+            }) = member.facet(FacetKind::Damage)
+            else {
+                return Ok(None);
+            };
+            let appearance = if pred.reads_characteristics() {
+                txn.settled_damage_source(hit)?
+            } else {
+                None
+            };
+            let frozen = appearance
+                .as_deref()
+                .map(|facts| txn.frozen_event_fact(facts));
+            Ok(
+                damage_holds(pattern, *kind, hit, frozen, controller, identity).then(|| {
+                    TriggerEventWitness::DamageDealt {
+                        kind: *kind,
+                        transaction: *transaction,
+                        damage: hit.clone(),
+                        match_source: appearance,
+                    }
+                }),
+            )
+        }
+        _ => Err("event pattern has no grouped member projection".into()),
+    }
+}
+fn settled_damage_source(
+    txn: &RulesTxn,
+    damage: &ActualDamage,
+) -> Result<Option<Box<ObjectBefore>>, String> {
+    let source = damage.source.object;
+    txn.current(source)
+        .is_ok_and(Object::present_on_battlefield)
+        .then(|| txn.object_before(source).map(Box::new))
+        .transpose()
+}
+fn frozen_event_fact<'a>(txn: &RulesTxn, facts: &'a ObjectBefore) -> Frozen<'a> {
+    Frozen {
+        facts,
+        token: txn.state.rules.tokens.contains_key(&facts.object.card),
+        live: txn.is_live(facts.controller),
+        commander: txn
+            .state
+            .rules
+            .commanders
+            .history(facts.object.card)
+            .map(|h| h.owner),
     }
 }
 

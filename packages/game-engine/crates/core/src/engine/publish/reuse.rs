@@ -253,41 +253,46 @@ impl Published {
 impl RulesTxn {
     /// The reuse path. Returns false, having changed nothing, unless every
     /// viewer's last view still shows the rows of the current rules.
+    #[inline]
     pub(super) fn republish_rows(&mut self, decider: Option<&Decider>) -> Result<bool, String> {
-        let Some(published) = &self.published else {
-            return Ok(false);
-        };
-        let state = &self.state;
-        if !published.knowledge_untouched(&state.knowledge)
-            || !published.projects_same_rows(&state.rules)
-            || state
-                .knowledge
-                .visibility
-                .iter()
-                .any(|knowledge| knowledge.history.last().is_none())
-        {
-            return Ok(false);
-        }
-        let revision = state.rules.revision;
-        let priority = matches!(state.rules.frame, Frame::Priority).then_some(state.rules.priority);
-        for v in 0..state.knowledge.visibility.len() {
-            let knowledge = &self.state.knowledge.visibility[v];
-            let key = decider
-                .filter(|decider| decider.player.0 as usize == v)
-                .map(|decider| (revision, decider.reason.code()));
-            let last = knowledge.history.last().ok_or("missing published view")?;
-            let view = (last.priority != priority || last.turn != self.state.rules.turn)
-                .then(|| last.with_priority_and_turn(priority, self.state.rules.turn.clone()));
-            if view.is_none() && knowledge.decision_key() == key {
-                // Nothing to write: this viewer's knowledge stays shared.
-                continue;
-            }
-            let knowledge = &mut *self.state.knowledge.visibility[v];
-            knowledge.set_decision_key(v, key)?;
-            if let Some(view) = view {
-                knowledge.history.push(view);
-            }
-        }
-        Ok(true)
+        republish_rows(self, decider)
     }
+}
+
+fn republish_rows(txn: &mut RulesTxn, decider: Option<&Decider>) -> Result<bool, String> {
+    let Some(published) = &txn.published else {
+        return Ok(false);
+    };
+    let state = &txn.state;
+    if !published.knowledge_untouched(&state.knowledge)
+        || !published.projects_same_rows(&state.rules)
+        || state
+            .knowledge
+            .visibility
+            .iter()
+            .any(|knowledge| knowledge.history.last().is_none())
+    {
+        return Ok(false);
+    }
+    let revision = state.rules.revision;
+    let priority = matches!(state.rules.frame, Frame::Priority).then_some(state.rules.priority);
+    for v in 0..state.knowledge.visibility.len() {
+        let knowledge = &txn.state.knowledge.visibility[v];
+        let key = decider
+            .filter(|decider| decider.player.0 as usize == v)
+            .map(|decider| (revision, decider.reason.code()));
+        let last = knowledge.history.last().ok_or("missing published view")?;
+        let view = (last.priority != priority || last.turn != txn.state.rules.turn)
+            .then(|| last.with_priority_and_turn(priority, txn.state.rules.turn.clone()));
+        if view.is_none() && knowledge.decision_key() == key {
+            // Nothing to write: this viewer's knowledge stays shared.
+            continue;
+        }
+        let knowledge = &mut *txn.state.knowledge.visibility[v];
+        knowledge.set_decision_key(v, key)?;
+        if let Some(view) = view {
+            knowledge.history.push(view);
+        }
+    }
+    Ok(true)
 }
