@@ -166,13 +166,18 @@ fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedA
         return Err(restricted());
     }
     let path = quoted_path(ability, site)?;
-    let line = quoted_line(path, site)?;
+    // A quoted ability records no chosen cost spans; its chosen costs reject
+    // (`kir::statics::granted_activated_supported`).
+    let printed = costs::PrintedCosts {
+        text: quoted_text(path, site)?,
+        recorded_costs: &BTreeMap::new(),
+    };
     let lowered = activation(
         costs,
         &peeled.sentences,
         timing,
         site.block,
-        &line,
+        printed,
         site.vars,
     )?;
     site.resolution
@@ -209,8 +214,8 @@ fn quoted_path<'a>(ability: &ast::Ability, site: &QuotedSite<'a>) -> Result<&'a 
 }
 
 /// CR 113.10a: a quoted ability's own printed text, between its quotation
-/// marks in the static's line, with its nodes' starts rebased to it.
-fn quoted_line(path: &str, site: &QuotedSite<'_>) -> Result<SourceLine, Failure> {
+/// marks in the static's line.
+fn quoted_text<'a>(path: &str, site: &QuotedSite<'a>) -> Result<&'a str, Failure> {
     let unlocated = quoted_unlocated;
     let start = site
         .line
@@ -220,28 +225,8 @@ fn quoted_line(path: &str, site: &QuotedSite<'_>) -> Result<SourceLine, Failure>
         .flatten()
         .ok_or_else(unlocated)?;
     let rest = site.line.text.get(start..).ok_or_else(unlocated)?;
-    let (start, rest) = match rest.strip_prefix('"') {
-        Some(rest) => (start + 1, rest),
-        None => (start, rest),
-    };
-    let text = &rest[..rest.find('"').ok_or_else(unlocated)?];
-    let node_starts = site
-        .line
-        .node_starts
-        .iter()
-        .filter_map(|(at, at_start)| {
-            let rest = at.strip_prefix(path)?;
-            (rest.is_empty() || rest.starts_with('/'))
-                .then(|| (rest.to_owned(), at_start.and_then(|s| s.checked_sub(start))))
-        })
-        .collect();
-    Ok(SourceLine {
-        recorded_costs: BTreeMap::new(),
-        node_starts,
-        text: text.to_owned(),
-        ok: site.line.ok,
-        ability: serde_json::Value::Null,
-    })
+    let rest = rest.strip_prefix('"').unwrap_or(rest);
+    Ok(&rest[..rest.find('"').ok_or_else(unlocated)?])
 }
 
 fn direct_sentences(effects: &[ast::Sentence]) -> Result<(), Failure> {
@@ -361,7 +346,7 @@ fn activation(
     effects: &[ast::Sentence],
     timing: SpellTiming,
     block: usize,
-    printed: &SourceLine,
+    printed: costs::PrintedCosts<'_>,
     vars: &VarIds,
 ) -> Result<ActivatedAbility, Failure> {
     let mut ability = activation_header(costs, timing, printed)?;
@@ -380,7 +365,7 @@ fn activation(
 fn activation_header(
     costs: &[ast::Cost],
     timing: SpellTiming,
-    printed: &SourceLine,
+    printed: costs::PrintedCosts<'_>,
 ) -> Result<ActivatedAbility, Failure> {
     costs::printed(costs, printed)?;
     let (cost, functioning_zone, hybrid_mana, x_mana_cost) = match costs::exile_source(costs)? {
@@ -1650,7 +1635,7 @@ fn compose_face(
                                     sentences,
                                     timing,
                                     block,
-                                    &result.lines[block],
+                                    (&result.lines[block]).into(),
                                     &vars,
                                 )
                             },
@@ -1718,7 +1703,7 @@ fn compose_face(
                             return Err(unsupported("compose.block", "mana ability cost change"));
                         }
                         if mana.costs.chosen().is_some() {
-                            costs::printed(costs, &result.lines[block])?;
+                            costs::printed(costs, (&result.lines[block]).into())?;
                         }
                         if spell_kind
                             || timing != SpellTiming::Instant
@@ -1745,7 +1730,14 @@ fn compose_face(
                         definition.mana_abilities.push(mana);
                     } else {
                         let lower = |sentences: &[ast::Sentence]| {
-                            activation(costs, sentences, timing, block, &result.lines[block], &vars)
+                            activation(
+                                costs,
+                                sentences,
+                                timing,
+                                block,
+                                (&result.lines[block]).into(),
+                                &vars,
+                            )
                         };
                         let mut ability = lower(&peeled.sentences)?;
                         if spell_kind && ability.functioning_zone == FunctioningZone::Battlefield {
