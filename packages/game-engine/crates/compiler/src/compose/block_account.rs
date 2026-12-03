@@ -1862,16 +1862,6 @@ fn after(step: &str, path: &str) -> bool {
 /// step that groups instructions.
 /// Whether `path` lies in the object operand of an instruction whose
 /// player is "each player" or "each opponent".
-fn each_player_operand(paths: &AbilityPaths<'_>, path: &str) -> bool {
-    step_of(path).is_some_and(|step| {
-        path.starts_with(&format!("{step}/what/"))
-            && matches!(
-                paths.player(&format!("{step}/who")),
-                Some(ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::EachOpponent(_))
-            )
-    })
-}
-
 fn step_of(path: &str) -> Option<&str> {
     let (_, sentence) = index(path.strip_prefix("/effects/")?)?;
     let (_, mut rest) = index(sentence.strip_prefix("/steps/")?)?;
@@ -1963,7 +1953,7 @@ impl<'a> Walker<'a> {
         if !self.negated(at) && !self.player_rows.iter().any(|row| row.at == at) {
             self.player_rows.push(PlayerRow {
                 at: at.to_owned(),
-                named: Err("ref:evaluated"),
+                named: Ok(Candidate::Named(bound_var(at))),
                 member: true,
             });
         }
@@ -2399,7 +2389,9 @@ impl<'a> Walker<'a> {
                     return Err(no("amount:quantity:ambiguous"));
                 }
             }
-            return Ok(antecedent.expect("a quantity mention was found").to_owned());
+            let producer = antecedent.expect("a quantity mention was found");
+            self.quantity_member_scope(producer, path)?;
+            return Ok(producer.to_owned());
         }
 
         let ast::Effect::Discard(discard) = effect else {
@@ -2407,18 +2399,6 @@ impl<'a> Walker<'a> {
         };
         use ast::PlayerRef as P;
         let who = discard.who.as_ref();
-        if matches!(
-            who,
-            P::EachPlayer(_)
-                | P::EachOpponent(_)
-                | P::EachOpponentOf(_)
-                | P::Group(_)
-                | P::ThosePlayers(_)
-                | P::YourTeam(_)
-        ) || each_other_player(who)
-        {
-            return Err(no("amount:quantity:per-member"));
-        }
         if discard.starting_with.is_some()
             || discard.for_each.is_some()
             || discard.for_each_beyond.is_some()
@@ -2426,16 +2406,55 @@ impl<'a> Walker<'a> {
         {
             return Err(no("amount:quantity:unsupported-producer"));
         }
-        if !matches!(
+        self.quantity_member_scope(&prior, path)?;
+        if !(matches!(
             who,
-            P::You(_) | P::TargetPlayer(_) | P::TargetOpponent(_) | P::ThatPlayer(_)
-        ) || discard.optional.is_some()
+            P::You(_)
+                | P::TargetPlayer(_)
+                | P::TargetOpponent(_)
+                | P::ThatPlayer(_)
+                | P::EachPlayer(_)
+                | P::EachOpponent(_)
+        )) || discard.optional.is_some()
             || discard.decided_by.is_some()
             || discard.duration.is_some()
         {
             return Err(no("amount:quantity:unproved"));
         }
         Ok(prior)
+    }
+
+    /// CR 608.2e: a discard's actual belongs to the same member in the
+    /// following action. The stable domains here retain their membership
+    /// across the sequence, apart from players leaving the game.
+    fn quantity_member_scope(&self, producer: &str, reader: &str) -> Proof<()> {
+        use ast::PlayerRef as P;
+
+        let from = self.paths.player(&format!("{producer}/who"));
+        if !matches!(
+            from,
+            Some(
+                P::EachPlayer(_)
+                    | P::EachOpponent(_)
+                    | P::EachOpponentOf(_)
+                    | P::Group(_)
+                    | P::ThosePlayers(_)
+                    | P::YourTeam(_)
+                    | P::Filtered(_)
+            )
+        ) {
+            return Ok(());
+        }
+        let to = step_of(reader).and_then(|step| self.paths.player(&format!("{step}/who")));
+        if matches!(
+            (from, to),
+            (Some(P::EachPlayer(_)), Some(P::EachPlayer(_)))
+                | (Some(P::EachOpponent(_)), Some(P::EachOpponent(_)))
+        ) {
+            Ok(())
+        } else {
+            Err(no("amount:quantity:per-member"))
+        }
     }
 
     fn object(&mut self, index: usize, mut you: You) -> Proof<()> {
@@ -2993,12 +3012,6 @@ impl<'a> Walker<'a> {
                     self.evaluated(format!("{path}/base"));
                     self.member_row(path);
                     return Ok(());
-                }
-                // CR 608.2c: "each player sacrifices all permanents they
-                // control": "they" in an each-player instruction's object
-                // is that instruction's own player, read per member.
-                P::They(_) if each_player_operand(self.paths, path) => {
-                    self.evaluated(path.to_owned());
                 }
                 // CR 608.2c: resolved once every mention is recorded.
                 P::They(_) => self.player_anaphor(path, Pronoun::Personal),
@@ -3961,6 +3974,25 @@ mod tests {
         .into_iter()
         .map(|entry| serde_json::to_value(entry).unwrap())
         .collect())
+    }
+
+    #[test]
+    fn artifact_cost_multiplier_names_the_spell_being_cast() {
+        let ability = first_ability(include_str!(
+            "../../../../tests/fixtures/cards/95803a5a-9f98-4764-b6bd-6cf4cdcb740b.json"
+        ));
+        assert_eq!(
+            ability["effect"]["multiplier"]["of"]["types"],
+            json!(["artifact"])
+        );
+        let refs = test_refs(ability, true).unwrap();
+        assert!(
+            refs.contains(&json!({
+                "path": "/effect/multiplier/of/controlledBy/of",
+                "ref": {"ref": "bound-var", "id": "/effect/scope/spells"}
+            })),
+            "{refs:?}"
+        );
     }
 
     /// The printed line of the record's first block.

@@ -344,15 +344,11 @@ fn a_binder_rejects_an_id_already_in_scope() {
     let already = |checked: Result<_, KirError>| matches!(checked, Err(KirError::Scope(message)) if message == "variable 0 is already bound");
     // An inner binder may not reuse an enclosing id: nothing shadows.
     assert!(already(check(&each(0, each(0, gain_to(0))), &spell(&[]))));
-    // Nested distinct ids and sibling reuse are well formed.
-    assert!(check(&each(0, each(1, gain_to(0))), &spell(&[])).is_ok());
-    assert!(
-        check(
-            &Node::Seq(vec![each(0, gain_to(0)), each(0, gain_to(0))]),
-            &spell(&[])
-        )
-        .is_ok()
-    );
+    // A player binder that the body never reads has no iteration semantics.
+    assert!(matches!(
+        check(&each(0, gain(PlayerExpr::you(Context::Spell), Amount::fixed(1))), &spell(&[])),
+        Err(KirError::Unaudited(message)) if message == "unused player member binder"
+    ));
     // CR 701.20a: a reveal's found subset is a second binder, under the
     // same rule.
     let reveal = |found| Node::RevealTop {
@@ -376,6 +372,8 @@ fn a_binder_rejects_an_id_already_in_scope() {
     };
     assert!(already(check(&reveal(0), &spell(&[]))));
     assert!(check(&reveal(1), &spell(&[])).is_ok());
+    // Sibling binders may reuse the same id.
+    assert!(check(&Node::Seq(vec![reveal(1), reveal(1)]), &spell(&[])).is_ok());
 }
 
 #[test]

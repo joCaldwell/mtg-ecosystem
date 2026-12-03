@@ -321,17 +321,59 @@ fn each_player_chooses_their_fixed_count_before_the_batch() {
     assert_eq!(restored.current(offers[2]).unwrap().zone, Zone::Battlefield);
 }
 
-/// Crackling Doom's "the greatest power among creatures that player
-/// controls": "that player" is each opponent in turn, a member the block
-/// account can't bind yet, so it declines it.
+/// CR 101.4, 701.21a: compare each opponent's own creatures, then move
+/// the chosen creatures together after both opponents have chosen.
 #[test]
-fn crackling_doom_rejects_its_that_player_control() {
-    crate::account_rejects(
+fn crackling_doom_reads_each_opponents_greatest_power() {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    add(
+        &mut catalog,
         include_str!(
             "../../../../../tests/fixtures/cards/ee81f37b-2a81-46d7-8d2f-9091123846c4.json"
         ),
-        "account:ref:evaluated",
     );
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let prepared = Board::new(catalog, "member-greatest-power")
+        .seats(4)
+        .step(TurnStep::PrecombatMain)
+        .permanent_or_hand("Crackling Doom", 0, 0, true)
+        .permanent_or_hand("Mountain", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Swamp", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .permanent_or_hand("Llanowar Elves", 1, 1, false)
+        .permanent_or_hand("Llanowar Elves", 2, 2, false)
+        .permanent_or_hand("Sol Ring", 3, 3, false)
+        .libraries("Forest", 4)
+        .prepare();
+    let mut game = Game::new(prepared);
+    cast_and_pass_with_mana(&mut game, &[(1, Color::R), (2, Color::W), (3, Color::B)]);
+    let [bear, elf] = [4, 6].map(|id| Driver::object(&game, id));
+    let first = Driver::request(&mut game, 1);
+    assert_eq!(first.player, PlayerId(1));
+    assert_eq!(first.objects_offered(), [bear]);
+    Driver::answer(&mut game, 1, first.pick_object(bear));
+    let second = Driver::request(&mut game, 1);
+    assert_eq!(second.player, PlayerId(2));
+    assert_eq!(second.objects_offered(), [elf]);
+    assert_eq!(game.zone(bear), Some(Zone::Battlefield));
+    assert_recoverable((&game).into());
+    Driver::answer(&mut game, 1, second.pick_object(elf));
+    assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+    for (card, owner) in [(4, PlayerId(1)), (6, PlayerId(2))] {
+        assert_eq!(
+            game.zone(Driver::object(&game, card)),
+            Some(Zone::Graveyard { owner })
+        );
+    }
+    for card in [5, 7] {
+        assert_eq!(
+            game.zone(Driver::object(&game, card)),
+            Some(Zone::Battlefield)
+        );
+    }
 }
 
 #[test]
