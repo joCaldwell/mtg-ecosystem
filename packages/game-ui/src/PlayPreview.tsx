@@ -5,8 +5,8 @@ import styles from './PlayPreview.module.css';
 
 /** The preview's widest face, in px (PlayPreview.module.css). */
 export const PREVIEW_W = 320;
-/** Below this width the preview gives up keeping clear of the card's row. */
-export const PREVIEW_MIN = 220;
+/** The preview shrinks to this width to stay clear of the card's row before it covers it. */
+export const PREVIEW_MIN = 240;
 /** The column of attachment thumbnails beside the face, with its gap. */
 export const PREVIEW_SIDE = 92;
 

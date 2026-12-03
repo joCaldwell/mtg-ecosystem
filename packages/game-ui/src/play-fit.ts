@@ -54,10 +54,9 @@ export const FIT = {
   slotGap: 8,
   tuck: 22, // an attachment's offset up and to the right of its host
   handGap: 6,
-  openingGap: 16,
+  openingGap: 10,
   handCount: 40, // the hand's card count after its last card
   promptRoom: 88, // the opening choice under the hand, with its 16px gap
-  openingSpan: .85, // the opening hand's share of the board width
   overlapLimit: .3, // the least of each hand card shown before the hand scrolls
   wide: 8, // hand cards shown whole, side by side; more overlap
   handOverlap: .35, // a longer hand overlaps each card by this share
@@ -98,12 +97,9 @@ function handLayout(input: FitInput): { hand: number; step: number; scroll: bool
   const gap = opening ? FIT.openingGap : FIT.handGap;
   const room = fieldWidth(input.width) - (opening ? 0 : FIT.handCount);
   const inPlay = handCard(input.width, input.height);
-  // The opening seven fill most of the free height, capped by the board's
-  // width, and are never smaller than the hand in play.
-  const cap = opening
-    ? Math.max(inPlay, Math.min((room * FIT.openingSpan - gap * (shown - 1)) / shown,
-      (input.height - FIT.pad * 2 - FIT.promptRoom) * FIT.openingShare / RATIO))
-    : inPlay;
+  // The opening seven fill about 60% of the free height in one row across
+  // the board; on most screens the board's width binds first.
+  const cap = opening ? (input.height - FIT.pad * 2 - FIT.promptRoom) * FIT.openingShare / RATIO : inPlay;
   const hand = Math.floor(Math.max(FIT.handMin, Math.min(cap, (room - gap * (shown - 1)) / shown)));
   if (n <= shown) return { hand, step: hand + gap, scroll: false };
   const step = Math.min(hand * (1 - FIT.handOverlap), (room - hand) / (n - 1));

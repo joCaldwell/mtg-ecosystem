@@ -192,6 +192,8 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 }
 .corner:hover, .corner[aria-expanded='true'] { background: var(--game-accent); color: var(--game-ink); border-color: transparent; }
 .slot[data-tapped] > .corner { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 - 1.25rem); }
+.slot[data-corner='inside'] > .corner { inset-block-start: .25rem; inset-inline: .25rem auto; }
+.slot[data-corner='inside'][data-tapped] > .corner { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + .25rem); }
 /* Only the innermost slot: a host's button stays hidden while its attachment is pointed at. */
 .slot:hover:not(:has(.slot:hover)) > .corner, .slot:focus-within:not(:has(.slot:focus-within)) > .corner,
 .corner[aria-expanded='true'] { display: inline-flex; }

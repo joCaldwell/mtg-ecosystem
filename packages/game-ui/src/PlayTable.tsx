@@ -194,7 +194,10 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
     const outer = table.getBoundingClientRect(), inner = frame.getBoundingClientRect();
     const rail = frame.querySelector('[data-play-rail]')?.getBoundingClientRect();
     const card = shown.element.getBoundingClientRect();
-    const row = shown.element.closest('[data-play-row], [data-play-hand]')?.getBoundingClientRect() ?? card;
+    // The row's cards, not its band: lanes grow to share the board's height.
+    const band = shown.element.closest('[data-play-row], [data-play-hand]');
+    const row = Array.from(band?.querySelectorAll('[data-play-slot]') ?? [], (el) => el.getBoundingClientRect())
+      .reduce((acc, r) => ({ top: Math.min(acc.top, r.top), bottom: Math.max(acc.bottom, r.bottom) }), { top: card.top, bottom: card.bottom });
     const start = inner.left + FIT.pad, end = (rail?.left ?? inner.right) - FIT.pad;
     const top = inner.top + FIT.pad, bottom = inner.bottom - FIT.inset;
     const live = cards.get(shown.card.id) ?? shown.card;
@@ -205,8 +208,8 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
     const above = row.top - FIT.pad - top, under = bottom - row.bottom - FIT.pad;
     const up = widthFor(above) >= widthFor(under);
     let width = widthFor(Math.max(above, under)), y = up ? row.top - FIT.pad - width * RATIO - below : row.bottom + FIT.pad;
-    // Too little room either side of the row: use the board's full height on
-    // the far half, still clear of the card itself.
+    // Too little room either side of the row even at PREVIEW_MIN: as a last
+    // resort use the board's full height on the far half, still clear of the card.
     if (width < PREVIEW_MIN) { width = widthFor(bottom - top); y = top; }
     y = Math.max(top, y);
     const left = card.left + card.width / 2 < (start + end) / 2;
@@ -400,7 +403,7 @@ function Battlefield({ children }: { children: ReactNode }) {
     }
     select(ids, s.additive ? 'add' : 'replace');
   }
-  return <div ref={field} className={styles.field} role="group" aria-label="Battlefield" {...drop.state} {...drop.handlers}
+  return <div ref={field} className={styles.field} data-play-field="" role="group" aria-label="Battlefield" {...drop.state} {...drop.handlers}
     onPointerDown={down} onPointerMove={move} onPointerUp={up}
     onPointerCancel={() => { start.current = null; setBox(null); }}
     // Lanes overlap rather than scroll; a corner button at the edge must not

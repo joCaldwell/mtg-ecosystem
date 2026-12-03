@@ -40,13 +40,13 @@ test("the hand is never larger than the base card; past eight it overlaps 35%, t
   assert.ok(fitCards({ ...at1440, rows: [], hand: 40 }).handScroll);
 });
 
-test("the opening hand spans about 85% of the board, fits with its choice and outsizes the hand in play", () => {
+test("the opening hand fills the board's width in one row, fits with its choice and clearly outsizes the hand in play", () => {
   for (const box of [at1280, at1440, at1920]) {
     const opening = fitCards({ ...box, rows: [], opening: true });
     const board = box.width - FIT.pad * 3 - FIT.rail, span = opening.hand * 7 + FIT.openingGap * 6;
-    assert.ok(span / board > .8 && span / board <= .86, `${box.width}: ${span / board}`);
+    assert.ok(span / board > .97 && span / board <= 1, `${box.width}: ${span / board}`);
     assert.ok(opening.hand * RATIO + FIT.promptRoom + FIT.pad * 2 <= box.height);
-    assert.ok(opening.hand >= fitCards({ ...box, rows: [] }).hand);
+    assert.ok(opening.hand >= fitCards({ ...box, rows: [] }).hand * 1.25, `${box.width}: ${opening.hand}`);
     assert.equal(opening.handStep, opening.hand + FIT.openingGap);
   }
 });

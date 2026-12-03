@@ -48,14 +48,18 @@
 /* Rows start at the top of the board, so a solo table has no empty band
    (an opponent area joins above only when there are opponents). Lanes pack
    from the left and carry no visible title: the cards show which lane is which. */
-.row { display: flex; flex-wrap: wrap; justify-content: flex-start; align-items: flex-end; gap: .5rem; }
+/* The rows share the board's spare height, so the lanes reach the hand with
+   no empty band; each lane keeps its cards bottom-aligned, centred in its band. */
+.row { display: flex; flex: 1 0 auto; flex-wrap: wrap; justify-content: flex-start; align-items: stretch; gap: .5rem; }
 /* Empty lanes, and rows of them, take no height: a drop on the field finds the row. */
 .row:not(:has([data-play-slot])) { display: none; }
 .lane:not(:has([data-play-slot])) { display: none; }
 .lane {
   position: relative;
   display: flex;
+  flex-wrap: wrap; /* one line, so align-content centres it */
   align-items: flex-end;
+  align-content: center;
   gap: .5rem;
   /* Each lane's band runs the full board width. */
   flex: 1 0 auto;
