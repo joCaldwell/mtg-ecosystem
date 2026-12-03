@@ -465,9 +465,10 @@ fn when_you_do_restore_refuses_a_forged_payment_witness() {
     assert!(!restores(&|row| {
         row["firing"]["witness"]["player"] = 1.into();
     }));
-    // The witness names a different object (Sol Ring) everywhere the paid
-    // Soul appears in the row. `pays` reads only the action, so replay of
-    // the accepted inputs is what refuses it.
+    // Every copy of the payment witness in the state (the pending row and
+    // the pending trigger's) names a different object, Sol Ring. The copies
+    // agree and `pays` reads only the action, so replay of the accepted
+    // inputs is what refuses it.
     let soul = paid["object"].clone();
     let mut sol_ring = soul.clone();
     sol_ring["card"] = 4.into();
@@ -482,7 +483,41 @@ fn when_you_do_restore_refuses_a_forged_payment_witness() {
             _ => {}
         }
     }
-    assert!(!restores(&|row| swap(row, &soul, &sol_ring)));
+    fn swap_witnesses(
+        value: &mut serde_json::Value,
+        from: &serde_json::Value,
+        to: &serde_json::Value,
+    ) -> usize {
+        match value {
+            serde_json::Value::Array(items) => {
+                items.iter_mut().map(|v| swap_witnesses(v, from, to)).sum()
+            }
+            serde_json::Value::Object(map) => map
+                .iter_mut()
+                .map(|(key, v)| {
+                    if key == "witness" && v["payment"]["object"] == *from {
+                        swap(v, from, to);
+                        1
+                    } else {
+                        swap_witnesses(v, from, to)
+                    }
+                })
+                .sum(),
+            _ => 0,
+        }
+    }
+    let mut forged: serde_json::Value = mtg_contracts::strict_read(&valid).unwrap();
+    assert!(swap_witnesses(&mut forged["state"], &soul, &sol_ring) >= 2);
+    let mut forged: mtg_core::Snapshot =
+        mtg_contracts::strict_read(&serde_json::to_string(&forged).unwrap()).unwrap();
+    forged.state_sha256 = mtg_contracts::digest(&forged.state).unwrap();
+    let Err(error) = Game::restore(
+        g.prepared.as_ref().clone(),
+        &serde_json::to_string(&forged).unwrap(),
+    ) else {
+        panic!("a witness naming Sol Ring restored");
+    };
+    assert!(error.contains("not reachable"), "{error}");
 }
 
 /// Cornered Crook: "When this creature enters, you may sacrifice an
