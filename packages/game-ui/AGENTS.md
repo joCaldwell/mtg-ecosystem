@@ -5,8 +5,10 @@ Kind: Agent rules.
 This package is the public display boundary used by the unified product and the
 standalone game-client harness. Read the root manual before editing.
 
-- Own `GameTable`, card inspection, card faces, generic facts and display-only
-  models. Inputs must already be authorized observations or qualified fixtures.
+- Own the shared play table ([plan](../../docs/play-table.md)): seats, zones,
+  cards, counters, inspection and prompt. Inputs must already be authorized
+  observations or qualified fixtures; gestures act through the host's
+  affordance adapter, which alone says what is legal or editable.
 - No gameplay wire definitions, SDK, session/controller, account, routing, I/O,
   compiler/IR, source fetching or application-private dependencies.
 - Never compute legality or infer facts from printed card text. Unknown values
