@@ -57,11 +57,23 @@ pub enum DamageKind {
     Combat,
     Noncombat,
 }
+/// The granted ability whose program created an effect: its grant and the
+/// grantor's face (CR 113.7a, 712.18).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GrantedOrigin {
+    pub grant: ability_layers::GrantKey,
+    pub face: CardFace,
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EffectOrigin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activated_ability: Option<ability_layers::ActivatedKey>,
+    /// CR 113.7a, 113.10a: a granted ability's grant and the grantor face
+    /// whose static holds the program that created the effect.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub granted: Option<GrantedOrigin>,
     /// CR 113.7a, 712.18: the face whose program created the effect.
     #[serde(default, skip_serializing_if = "CardFace::is_front")]
     pub source_face: CardFace,

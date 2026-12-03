@@ -697,14 +697,13 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                         Some(mtg_contracts::kir::TokenSpec::Creature { spec: token }) if token == spec)
                 })
         }
-        // CR 113.7a, 113.10a: an activated ability a static grants in quotes
-        // resolves from its grantor, whose grant may end before the token
-        // does; any card of this game whose face grants the recipe may be
-        // its origin.
-        let granted_creates = |spec: &CreatureToken| -> Result<bool, String> {
+        // CR 113.7a, 113.10a: an ability a static grants in quotes resolves
+        // from its grantor, whose grant may end before the token does; any
+        // card of this game whose face grants the recipe may be its origin.
+        let granted_creates = |creates: &dyn Fn(&SpellProgram) -> bool| -> Result<bool, String> {
             for card in &txn.prepared.config.cards {
                 let definition = txn.definition(card.id)?;
-                let granted = [CardFace::Front, CardFace::Back]
+                let mut granted = [CardFace::Front, CardFace::Back]
                     .into_iter()
                     .filter_map(|face| definition.face(face))
                     .flat_map(|face| &face.static_abilities)
@@ -715,16 +714,16 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                         _ => None,
                     })
                     .flatten()
-                    .filter_map(|change| match change {
+                    .flat_map(|change| match change {
                         mtg_contracts::kir::Change::GrantAbility {
                             ability: mtg_contracts::kir::GrantedAbility::Activated(ability),
-                        } => Some(ability),
-                        _ => None,
+                        } => ability.programs().collect(),
+                        mtg_contracts::kir::Change::GrantAbility {
+                            ability: mtg_contracts::kir::GrantedAbility::Triggered(ability),
+                        } => ability.programs().collect(),
+                        _ => Vec::new(),
                     });
-                if granted
-                    .flat_map(|ability| ability.programs())
-                    .any(|program| creates(program, spec))
-                {
+                if granted.any(creates) {
                     return Ok(true);
                 }
             }
@@ -748,7 +747,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                             .flat_map(|a| a.programs())
                             .any(|p| creates(p, spec))
                         && !txn.resolution_trigger_created_token(t.source, &t.spec)?
-                        && !granted_creates(spec)?
+                        && !granted_creates(&|p| creates(p, spec))?
                     {
                         return Err("snapshot token differs from creating instruction".into());
                     }
@@ -757,6 +756,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                 TokenTemplate::Predefined { kind } => {
                     if !predefined_token_templates::can_create(source, *kind)
                         && !txn.resolution_trigger_created_token(t.source, &t.spec)?
+                        && !granted_creates(&|p| predefined_token_templates::creates(p, *kind))?
                     {
                         return Err(
                             "snapshot predefined token differs from creating instruction".into(),

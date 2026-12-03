@@ -556,6 +556,18 @@ pub(in crate::engine) fn granted_activated(
 
 /// CR 113.7a, 113.10a: the triggered ability `grant` names in the
 /// grantor's face `definition`, as `granted_activated` reads an activation.
+/// CR 113.10a: the programs of the ability `grant` names, of any kind
+/// that has one.
+pub(in crate::engine) fn granted_programs(
+    definition: &Definition,
+    grant: GrantKey,
+) -> Result<Vec<&SpellProgram>, String> {
+    if let Ok(ability) = granted_activated(definition, grant) {
+        return Ok(ability.programs().collect());
+    }
+    Ok(granted_triggered(definition, grant)?.programs().collect())
+}
+
 pub(in crate::engine) fn granted_triggered(
     definition: &Definition,
     grant: GrantKey,

@@ -771,6 +771,7 @@ impl GameTestkit for Game {
             timestamp,
             origin: EffectOrigin {
                 activated_ability: None,
+                granted: None,
                 source_face: CardFace::Front,
                 stack_id: StackId(0),
                 source: object,

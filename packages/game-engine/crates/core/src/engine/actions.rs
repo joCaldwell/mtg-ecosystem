@@ -62,6 +62,26 @@ impl StackKind {
         matches!(self, Self::Spell)
     }
 
+    /// CR 113.7a, 113.10a: the grant and grantor face of a granted
+    /// ability, activated or triggered, whose program this entry runs.
+    pub(super) fn granted_origin(&self) -> Option<effects::GrantedOrigin> {
+        let grant = match self {
+            Self::Activated {
+                ability: ActivatedAbilityIdentity::Granted { grant },
+                ..
+            } => *grant,
+            Self::Triggered {
+                ability: EffectiveTriggerAbility::Granted { grant, .. },
+                ..
+            } => *grant,
+            _ => return None,
+        };
+        Some(effects::GrantedOrigin {
+            grant,
+            face: self.grantor_face()?,
+        })
+    }
+
     /// The grantor of a granted ability (CR 113.10a): its facts and
     /// handles as the ability was put on the stack.
     pub(super) fn grantor(&self) -> Option<GrantorSeen<'_>> {
