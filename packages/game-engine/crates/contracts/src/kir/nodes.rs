@@ -371,9 +371,7 @@ pub enum Node {
         chooser: PlayerExpr,
         node: Box<Node>,
     },
-    /// Binds `BoundVar { id: var }` to each member. Distributed player
-    /// bodies perform each action across the group before the next action
-    /// begins (CR 608.2e–f).
+    /// Performs `body` once per member, binding `BoundVar { id: var }`.
     ForEach {
         var: u32,
         over: Domain,

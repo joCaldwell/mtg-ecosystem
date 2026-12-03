@@ -684,7 +684,7 @@ pub(super) fn member_quantity_sequence(
             continue;
         }
         let path = references::step_path(action)?;
-        let readers = steps
+        let mut readers = steps
             .iter()
             .enumerate()
             .skip(from + 1)
@@ -704,7 +704,7 @@ pub(super) fn member_quantity_sequence(
                 });
                 reads.then_some(at)
             });
-        let Some(last) = readers.last() else {
+        let Some(last) = readers.next_back() else {
             continue;
         };
         if sequence.is_some() {

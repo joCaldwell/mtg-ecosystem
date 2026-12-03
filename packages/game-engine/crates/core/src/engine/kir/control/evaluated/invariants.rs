@@ -251,11 +251,11 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
             ([ordinal], Some(Binding::Player(player)))
                 if task.bindings.len() == 1
                     && txn.apnap_seats().nth(*ordinal as usize) == Some(*player)
-                    && matches!(txn.node_at(task)?.0, Node::Do(Verb::Draw { .. })) =>
+                    && matches!(txn.node_at(task)?.0, Node::Do(Verb::Draw { .. }))
+                    && (!txn.is_live(*player)
+                        || txn.control_players(task, players)?.contains(player)) =>
             {
-                if !txn.is_live(*player) || txn.control_players(task, players)?.contains(player) {
-                    return Ok(());
-                }
+                return Ok(());
             }
             _ => {}
         }
