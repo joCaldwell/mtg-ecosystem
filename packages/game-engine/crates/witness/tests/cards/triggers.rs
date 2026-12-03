@@ -25,6 +25,7 @@ mod departed_objects;
 mod designation_reads;
 mod discard_events;
 mod event_alternatives;
+mod event_gates;
 mod intervening_history;
 mod intervening_reads;
 mod keyword_triggers;

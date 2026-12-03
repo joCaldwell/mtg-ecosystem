@@ -1821,7 +1821,9 @@ export type TriggerCondition = {
   event: {
     intervening_if?: Cond | null;
     /**
-     * CR 603.2: a condition of the triggering occurrence itself.
+     * CR 603.2: a condition of the triggering occurrence itself, read
+     * once as the event occurs: a turn ordinal, or a printed "while"
+     * ([`kir::check_trigger_gate`]). Never beside `intervening_if`.
      */
     match_if?: Cond | null;
     /**
@@ -2311,6 +2313,7 @@ export type Capability =
   | "counted_target_group_v1"
   | "event_trigger_v1"
   | "trigger_turn_history_v1"
+  | "trigger_event_condition_v1"
   | "flanking_v1"
   | "source_relative_power_target_v1"
   | "minus_one_counters_v1"
