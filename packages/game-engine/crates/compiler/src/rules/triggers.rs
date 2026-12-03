@@ -33,7 +33,7 @@ pub(crate) fn cast_trigger(cast: &ast::TriggerCast) -> Result<EventPattern, Fail
     let caster = match cast.who.as_ref() {
         ast::PlayerRef::You(_) => PlayerExpr::you(Context::Triggered),
         ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
-        ast::PlayerRef::AnOpponent(_) => PlayerExpr::EachOpponent,
+        ast::PlayerRef::AnOpponent(_) => PlayerExpr::opponents(Context::Triggered),
         _ => return Err(unsupported("trigger.who", "unsupported caster relation")),
     };
     if cast.not_from.is_some() {
@@ -88,7 +88,7 @@ pub(crate) fn event_roles(condition: &TriggerCondition) -> EventRoles {
         .then_some(kir::EventPlayerRole::DamagedPlayer);
     let opponents_object = pattern.object().is_some_and(|object| {
         object.0.contains(&Atom::ControlledBy {
-            player: PlayerExpr::EachOpponent,
+            player: PlayerExpr::opponents(Context::Triggered),
         })
     });
     // CR 608.2c: "that much" is the event's amount where the event's only

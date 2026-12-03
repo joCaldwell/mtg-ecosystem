@@ -103,6 +103,9 @@ pub enum Ref {
     Controller {
         role: ControllerRole,
     },
+    /// CR 102.1: the player whose turn it is when this reference is read.
+    #[serde(deserialize_with = "no_operands")]
+    ActivePlayer,
     /// CR 601.2c, 115.1: the announced target occurrence `slot`.
     Target {
         slot: u32,
@@ -152,13 +155,23 @@ pub enum PlayerExpr {
     ControllerOf { object: Ref },
     /// CR 108.3: the owner of an object.
     OwnerOf { object: Ref },
-    /// CR 102.2-102.3: each opponent of the invocation's controller, in APNAP
-    /// order (CR 101.4).
-    #[serde(deserialize_with = "no_operands")]
-    EachOpponent,
+    /// CR 102.2-102.3: the live opponents of one player.
+    OpponentsOf {
+        #[serde(rename = "of")]
+        player: Box<PlayerExpr>,
+    },
     /// Each player, in APNAP order.
     #[serde(deserialize_with = "no_operands")]
     EachPlayer,
+    /// CR 608.2c, 608.2f: the distinct players named by a list of operands.
+    Union { members: Vec<PlayerExpr> },
+    /// CR 608.2h: the members for whom the condition holds, with `var`
+    /// referring to the individual member during the test.
+    Where {
+        players: Box<PlayerExpr>,
+        var: u32,
+        condition: Box<Cond>,
+    },
 }
 
 impl Ref {
@@ -170,6 +183,45 @@ impl Ref {
 }
 
 impl PlayerExpr {
+    pub fn opponents_of(player: Self) -> Self {
+        Self::OpponentsOf {
+            player: Box::new(player),
+        }
+    }
+
+    pub fn opponents(context: Context) -> Self {
+        Self::opponents_of(Self::you(context))
+    }
+
+    pub fn active() -> Self {
+        Self::Is {
+            who: Ref::ActivePlayer,
+        }
+    }
+
+    /// Whether this expression can denote more than one player (CR 608.2h).
+    pub fn is_group(&self) -> bool {
+        match self {
+            Self::EachPlayer | Self::OpponentsOf { .. } => true,
+            Self::Union { members } => members.len() > 1 || members.iter().any(Self::is_group),
+            Self::Where { players, .. } => players.is_group(),
+            Self::Is {
+                who: Ref::StepResult { .. },
+            } => true,
+            Self::ControllerOf {
+                object: Ref::StepResult { .. },
+            }
+            | Self::OwnerOf {
+                object: Ref::StepResult { .. },
+            } => true,
+            _ => false,
+        }
+    }
+
+    pub fn is_opponents_of_you(&self) -> bool {
+        matches!(self, Self::OpponentsOf { player } if player.is_you())
+    }
+
     /// "You" in `context` (CR 109.5).
     pub fn you(context: Context) -> Self {
         Self::Is {

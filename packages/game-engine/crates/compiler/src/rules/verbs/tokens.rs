@@ -1,9 +1,8 @@
 //! "Create tokens" (CR 111).
 use super::*;
 
-/// CR 111.1-111.4, 111.10, 608.2h: the resolving controller, or the one
-/// player the step names (a related player read from current or last known
-/// information), creates tokens of one exact recipe: a
+/// CR 111.1-111.4, 111.10, 608.2f, 608.2h: the resolving controller, or the
+/// players the step names, create tokens of one exact recipe: a
 /// predefined artifact (Treasure, Gold, Food, Clue) or a creature token with
 /// printed characteristics, entering tapped if printed. The number is fixed, the announced X, the
 /// sentence's bound X or "for each [filter]", read when the step is
@@ -27,14 +26,7 @@ pub(super) fn lower(
         {
             PlayerExpr::event(kir::EventPlayerRole::AttackingOpponent)
         }
-        // CR 111.2: one player controls each token; a group of players
-        // creating tokens each is not this step.
-        Some(who) => match pilot_player(cx, who)? {
-            PlayerExpr::EachOpponent | PlayerExpr::EachPlayer => {
-                return Err(operand("token_controller", variant(who)));
-            }
-            player => player,
-        },
+        Some(who) => pilot_player(cx, who)?,
     };
     Ok(cx.act(Verb::CreateTokens {
         controller,

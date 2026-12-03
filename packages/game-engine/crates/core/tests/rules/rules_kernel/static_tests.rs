@@ -151,8 +151,9 @@ fn static_conditional_devotion_and_active_turn_read_live_board() {
                 }],
                 condition: Some(Cond::All {
                     conditions: vec![
-                        Cond::ActivePlayer {
-                            player: controller.clone(),
+                        Cond::Among {
+                            player: PlayerExpr::active(),
+                            players: controller.clone(),
                         },
                         comparison(
                             Amount::Devotion {

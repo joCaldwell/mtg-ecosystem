@@ -139,7 +139,7 @@ fn attack_declaration(attack: &ast::TriggerPlayerAttacks) -> Result<EventPattern
     let player = match attack.who.as_ref() {
         ast::PlayerRef::You(_) => PlayerExpr::you(Context::Triggered),
         ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
-        ast::PlayerRef::AnOpponent(_) => PlayerExpr::EachOpponent,
+        ast::PlayerRef::AnOpponent(_) => PlayerExpr::opponents(Context::Triggered),
         _ => return Err(reject("who")),
     };
     let attackers = attack
@@ -417,7 +417,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                     Ok(EventPattern::DealsDamage {
                         source: lower_damage_subject(&what)?,
                         combat: false,
-                        recipient: Some(PlayerExpr::EachOpponent),
+                        recipient: Some(PlayerExpr::opponents(Context::Triggered)),
                     })
                 })
             } else {
@@ -477,7 +477,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 None => Err(trigger_field(name, "who")),
                 Some(_) => match draw.who.as_ref() {
                     ast::PlayerRef::You(_) => Ok(you()),
-                    ast::PlayerRef::AnOpponent(_) => Ok(PlayerExpr::EachOpponent),
+                    ast::PlayerRef::AnOpponent(_) => Ok(PlayerExpr::opponents(Context::Triggered)),
                     ast::PlayerRef::APlayer(_) => Ok(PlayerExpr::EachPlayer),
                     _ => Err(unsupported("trigger.who", "unsupported drawing player")),
                 }
@@ -509,7 +509,9 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 let active = match *phase.whose {
                     Whose(ast::TurnOwner::Your) => you(),
                     Whose(ast::TurnOwner::EachPlayer) => PlayerExpr::EachPlayer,
-                    Whose(ast::TurnOwner::EachOpponent) => PlayerExpr::EachOpponent,
+                    Whose(ast::TurnOwner::EachOpponent) => {
+                        PlayerExpr::opponents(Context::Triggered)
+                    }
                     _ => {
                         return Err(unsupported(
                             "abilities.trigger.whose",
@@ -670,7 +672,9 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
             let by = match of.control.take() {
                 None => PlayerExpr::EachPlayer,
                 Some(ast::ObjectFilterControl::You) => you(),
-                Some(ast::ObjectFilterControl::Opponent) => PlayerExpr::EachOpponent,
+                Some(ast::ObjectFilterControl::Opponent) => {
+                    PlayerExpr::opponents(Context::Triggered)
+                }
                 _ => return Ok(None),
             };
             // A filter printing exactly one class.
@@ -936,7 +940,7 @@ fn blocking_pair(
 fn event_player(who: &ast::PlayerRef) -> Option<PlayerExpr> {
     match who {
         ast::PlayerRef::You(_) => Some(PlayerExpr::you(Context::Triggered)),
-        ast::PlayerRef::AnOpponent(_) => Some(PlayerExpr::EachOpponent),
+        ast::PlayerRef::AnOpponent(_) => Some(PlayerExpr::opponents(Context::Triggered)),
         ast::PlayerRef::APlayer(_) => Some(PlayerExpr::EachPlayer),
         _ => None,
     }

@@ -22,7 +22,10 @@ fn scenario() -> Prepared {
         .find(|def| def.name == "Cruel Edict")
         .unwrap();
     // An optional action is one kir::optional_feasible admits (CR 118.3).
-    let each = gain(PlayerExpr::EachOpponent, Amount::fixed(2));
+    let each = gain(
+        PlayerExpr::opponents(mtg_contracts::kir::Context::Spell),
+        Amount::fixed(2),
+    );
     let chosen = SetExpr::Pool {
         pool: Ref::BoundVar { id: 3 },
     };
@@ -1152,7 +1155,7 @@ fn each_opponent_gains(amount: i64) -> Node {
     Node::ForEach {
         var: 5,
         over: Domain::Players {
-            players: PlayerExpr::EachOpponent,
+            players: PlayerExpr::opponents(mtg_contracts::kir::Context::Spell),
         },
         body: Box::new(Node::Optional {
             chooser: controller(),
@@ -1667,7 +1670,7 @@ fn an_exile_result_read_after_a_move_elsewhere_is_unaudited() {
 /// each player who controls a permanent of the chosen type"; `bound` false
 /// drops the `Choose`, leaving the chosen-type read without its binding.
 fn chosen_type_player_count(bound: bool) -> Prepared {
-    use mtg_contracts::kir::{Atom, CardTypeName, Cmp, PlayerMeasure, PlayerTest, ValueDomain};
+    use mtg_contracts::kir::{Atom, CardTypeName, Cmp, ValueDomain};
     let mut prepared = super::formats_tests::actions_scenario();
     let catalog = Arc::make_mut(&mut prepared.catalog);
     let def = catalog
@@ -1676,14 +1679,24 @@ fn chosen_type_player_count(bound: bool) -> Prepared {
         .find(|def| def.name == "Cruel Edict")
         .unwrap();
     let count = Amount::CountPlayers {
-        players: PlayerExpr::EachPlayer,
-        such_that: Some(PlayerTest {
-            measure: PlayerMeasure::Controls {
-                filter: Pred(vec![Atom::ChosenValue { var: 4 }]),
-            },
-            cmp: Cmp::AtLeast,
-            value: Box::new(Amount::fixed(1)),
-        }),
+        players: PlayerExpr::Where {
+            players: Box::new(PlayerExpr::EachPlayer),
+            var: 5,
+            condition: Box::new(Cond::Compare {
+                left: Amount::Count {
+                    set: SetExpr::battlefield(Pred(vec![
+                        Atom::ChosenValue { var: 4 },
+                        Atom::ControlledBy {
+                            player: PlayerExpr::Is {
+                                who: Ref::BoundVar { id: 5 },
+                            },
+                        },
+                    ])),
+                },
+                cmp: Cmp::AtLeast,
+                right: Amount::fixed(1),
+            }),
+        },
     };
     let gain = gain(controller(), count);
     let node = if bound {

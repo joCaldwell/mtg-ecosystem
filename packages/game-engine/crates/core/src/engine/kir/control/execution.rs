@@ -212,10 +212,12 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
         (
             Stage::Ask(AskKind::OptionalDraws { remaining, choices }),
             Node::Optional {
-                chooser: named @ (PlayerExpr::EachPlayer | PlayerExpr::EachOpponent),
+                chooser: named,
                 node,
             },
-        ) if matches!(node.verb(), Some(Verb::Draw { player, .. }) if player == named) => {
+        ) if named.is_group()
+            && matches!(node.verb(), Some(Verb::Draw { player, .. }) if player == named) =>
+        {
             let controller = txn.entry(root.stack_id)?.controller;
             let mut ordered = choices
                 .iter()
@@ -561,7 +563,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             chooser,
             node: child,
         } => {
-            if matches!(chooser, PlayerExpr::EachPlayer | PlayerExpr::EachOpponent) {
+            if chooser.is_group() {
                 if !txn.performable(&task, child)? {
                     return txn.return_kernel(task.resume);
                 }

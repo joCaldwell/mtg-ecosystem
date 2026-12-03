@@ -128,7 +128,7 @@ use crate::resolution::{
     ResolvedRefStepResult, ResolvedRefTarget, SpanCertificate, SpanFields, SpanSegment,
     SpanSegmentFields, SpanSegmentTrivia, StepResultRole, entry_path,
 };
-use crate::rules::each_other_player;
+use crate::rules::{each_other_player, listed_player_group};
 
 mod discourse;
 mod object_evidence;
@@ -2896,6 +2896,14 @@ impl<'a> Walker<'a> {
                     self.evaluated(path.to_owned());
                     self.member_row(path);
                 }
+                P::EachOpponentOf(_) => {
+                    self.evaluated(path.to_owned());
+                    self.member_row(path);
+                }
+                P::Group(group) if listed_player_group(group) => {
+                    self.evaluated(path.to_owned());
+                    self.member_row(path);
+                }
                 // Its base and filter are the phrase itself: each player,
                 // less the controller.
                 player if each_other_player(player) => {
@@ -2956,7 +2964,6 @@ impl<'a> Walker<'a> {
                 // or that permanent's controller" (a union of sorts); the
                 // active player and a definite player (no accounted role).
                 P::Filtered(_)
-                | P::EachOpponentOf(_)
                 | P::ThosePlayers(_)
                 | P::Group(_)
                 | P::ChosenPlayer(_)

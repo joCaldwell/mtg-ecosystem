@@ -189,7 +189,7 @@ fn ward_lowers_to_a_targeting_trigger_with_its_printed_payment() {
             ward.condition.pattern(),
             &EventPattern::BecomesTarget {
                 object: Pred::source(),
-                by: PlayerExpr::EachOpponent,
+                by: PlayerExpr::opponents(mtg_contracts::kir::Context::Triggered),
                 kind: TargetingKind::SpellOrAbility,
             }
         );

@@ -34,7 +34,7 @@ use history_query::HistoryContext;
 use mtg_contracts::CardKind as Kind;
 use mtg_contracts::kir::{
     Amount, Atom, Cmp, Cond, DistinctCharacteristic, HistoryAggregate, HistoryQuery, HistoryWindow,
-    Measure, PlayerExpr, Pred, Ref, SetExpr, Stat, ZoneExpr,
+    Measure, PlayerExpr, Pred, Ref, Resolved, SetExpr, Stat, ZoneExpr,
 };
 
 /// One value a condition read: an operand, a boolean leaf (0 or 1), or the
@@ -288,7 +288,7 @@ impl Walk<'_, '_, '_> {
                 .map(|observed| compare(&observed, *cmp, value)),
             Cond::Exists { .. }
             | Cond::Satisfies { .. }
-            | Cond::ActivePlayer { .. }
+            | Cond::Among { .. }
             | Cond::Designated { .. }
             | Cond::Decision { .. } => self
                 .value(&Bound::Flag, |walk| Ok(walk.read_leaf(cond)?.map(flag)))?
@@ -366,7 +366,7 @@ impl Walk<'_, '_, '_> {
         }
         let you = self.ctx.you(self.txn)?;
         let consistent = match players {
-            PlayerExpr::EachOpponent => members.iter().all(|p| *p != you),
+            player if player.is_opponents_of_you() => members.iter().all(|p| *p != you),
             PlayerExpr::EachPlayer => true,
             one => {
                 let bound = self.read_players(one)?;
@@ -489,8 +489,11 @@ impl Walk<'_, '_, '_> {
         let you = self.ctx.you(txn)?;
         Ok(match expr {
             _ if expr.is_you() => vec![you],
-            PlayerExpr::EachOpponent => txn.opponents(you),
+            player if player.is_opponents_of_you() => txn.opponents(you),
             PlayerExpr::EachPlayer => txn.live_players(),
+            PlayerExpr::Is {
+                who: Ref::ActivePlayer,
+            } => txn.state.rules.active.into_iter().collect(),
             PlayerExpr::Is {
                 who: Ref::BoundVar { id },
             } => vec![self.bound_var(*id)?],
@@ -525,12 +528,25 @@ impl Walk<'_, '_, '_> {
                 Some(txn.entry_count(entrant, set)? > 0)
             }
             (_, Cond::Exists { set }) => Some(self.current_count(set)? > 0),
-            (CondCtx::Static { source, .. }, Cond::ActivePlayer { player }) => Some(
-                txn.state
-                    .rules
-                    .active
-                    .is_some_and(|active| txn.static_player(player, source.controller, active)),
-            ),
+            (CondCtx::Static { source, .. }, Cond::Among { player, players }) => {
+                let denoted = self.read_players(player)?;
+                Some(
+                    denoted
+                        .into_iter()
+                        .any(|player| txn.static_player(players, source.controller, player)),
+                )
+            }
+            (CondCtx::Resolution { task }, Cond::Among { player, players }) => {
+                match (
+                    txn.denoted_players(task, player)?,
+                    txn.denoted_players(task, players)?,
+                ) {
+                    (Resolved::Present(player), Resolved::Present(players)) => {
+                        Some(player.iter().any(|player| players.contains(player)))
+                    }
+                    _ => None,
+                }
+            }
             // CR 725.3: whether a player in `players` holds the designation
             // now; with no holder, nobody does (CR 725.1).
             (
@@ -561,9 +577,10 @@ impl Walk<'_, '_, '_> {
                 Some(txn.read_decision(task, *step)? == *is)
             }
             (_, Cond::Decision { .. }) => return Err("decision has no reader at this site".into()),
-            (_, Cond::ActivePlayer { player }) => {
-                let player = self.one_player(player)?;
-                Some(txn.state.rules.active == Some(player))
+            (_, Cond::Among { player, players }) => {
+                let denoted = self.read_players(player)?;
+                let players = self.read_players(players)?;
+                Some(denoted.iter().any(|player| players.contains(player)))
             }
             // CR 506.4, 110.5: the source's own facts. At a trigger's match
             // its current facts; as it resolves, current facts or the facts

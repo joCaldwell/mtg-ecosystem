@@ -614,7 +614,9 @@ fn unsupported_attack_costs_reject() {
         },
         |rule| {
             if let StaticRule::AttackCost { defender, .. } = rule {
-                *defender = mtg_contracts::kir::PlayerExpr::EachOpponent;
+                *defender = mtg_contracts::kir::PlayerExpr::opponents_of(
+                    mtg_contracts::kir::PlayerExpr::static_controller(),
+                );
             }
         },
         |rule| {

@@ -228,7 +228,7 @@ fn controlled_by(object: &impl ObjectFacts, you: PlayerId, player: &PlayerExpr) 
             who: Ref::Controller { .. },
         } => (object.controller() == you).into(),
         // CR 102.2-102.3, 800.4a: an opponent who has left controls nothing.
-        PlayerExpr::EachOpponent => {
+        player if player.is_opponents_of_you() => {
             Tri::from(object.controller() != you).and(object.controller_is_live())
         }
         PlayerExpr::EachPlayer => object.controller_is_live(),
@@ -287,7 +287,7 @@ pub fn matches_atom(object: &impl ObjectFacts, you: PlayerId, atom: &Atom) -> Tr
                     who: Ref::Controller { .. },
                 },
             ) => (owner == you).into(),
-            (Some(owner), PlayerExpr::EachOpponent) => (owner != you).into(),
+            (Some(owner), player) if player.is_opponents_of_you() => (owner != you).into(),
             _ => Tri::Unknown,
         },
         Atom::Tapped => object.tapped().into(),

@@ -898,7 +898,7 @@ fn identity_holds(
 fn player_in(expr: &PlayerExpr, player: Option<PlayerId>, you: PlayerId) -> bool {
     match expr {
         PlayerExpr::EachPlayer => true,
-        PlayerExpr::EachOpponent => player.is_some_and(|p| p != you),
+        expr if expr.is_opponents_of_you() => player.is_some_and(|p| p != you),
         PlayerExpr::Is {
             who: Ref::Controller { .. },
         } => player == Some(you),

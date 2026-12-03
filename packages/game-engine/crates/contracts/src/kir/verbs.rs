@@ -793,7 +793,9 @@ pub enum Verb {
 }
 
 /// CR 725.1: a designation belongs to a player, independently of any card.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum PlayerDesignation {
     Monarch,

@@ -65,7 +65,7 @@ fn set_damage_hits_player(
     v.live_turn_order.contains(&player)
         && (damage.each_player
             || match damage.selective_players {
-                Some(kir::PlayerExpr::EachOpponent) => player != controller,
+                Some(group) if group.is_opponents_of_you() => player != controller,
                 Some(kir::PlayerExpr::Is {
                     who: kir::Ref::Controller { .. },
                 }) => player == controller,
@@ -167,9 +167,10 @@ fn scored_wipe(i: &I) -> Option<&SetExpr> {
                         kind: CardKind::Land
                     },
                     kir::Atom::ControlledBy {
-                        player: kir::PlayerExpr::EachOpponent
+                        player
                     },
                 ]
+                if player.is_opponents_of_you()
             ) =>
         {
             Some(what)
@@ -1835,15 +1836,17 @@ impl Strategy<'_> {
         fn group_draw_amount(node: &kir::Node) -> Option<u32> {
             match node {
                 kir::Node::Seq(nodes) => nodes.iter().find_map(group_draw_amount),
-                kir::Node::Optional {
-                    chooser: chooser @ (kir::PlayerExpr::EachPlayer | kir::PlayerExpr::EachOpponent),
-                    node,
-                } => match node.verb()? {
-                    kir::Verb::Draw { player, amount } if player == chooser => {
-                        amount.as_fixed()?.to_u32()
+                kir::Node::Optional { chooser, node }
+                    if matches!(chooser, kir::PlayerExpr::EachPlayer)
+                        || chooser.is_opponents_of_you() =>
+                {
+                    match node.verb()? {
+                        kir::Verb::Draw { player, amount } if player == chooser => {
+                            amount.as_fixed()?.to_u32()
+                        }
+                        _ => None,
                     }
-                    _ => None,
-                },
+                }
                 _ => None,
             }
         }
