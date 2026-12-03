@@ -390,7 +390,7 @@ fn kernel_players(
     frame: &Resolving,
     player: &PlayerExpr,
 ) -> Result<Vec<PlayerId>, String> {
-    match control::denoted_players(txn, frame, None, player)? {
+    match control::denoted_players_in_frame(txn, frame, None, player)? {
         mtg_contracts::kir::Resolved::Present(players) => Ok(players),
         mtg_contracts::kir::Resolved::Absent(_) => Ok(Vec::new()),
     }

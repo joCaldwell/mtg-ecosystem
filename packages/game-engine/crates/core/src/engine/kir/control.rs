@@ -17,7 +17,7 @@ use mtg_contracts::kir::{
     Resolved, StepDecision, ValueDomain, ValueKind,
 };
 mod evaluated;
-pub(super) use evaluated::denoted_players;
+pub(super) use evaluated::denoted_players_in_frame;
 mod procedure;
 use evaluated::{StepDecisions, StepProgress, StepResults};
 

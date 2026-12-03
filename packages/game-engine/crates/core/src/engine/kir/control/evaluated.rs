@@ -8,7 +8,7 @@ use mtg_contracts::kir::{
     OperandSlot, PlayAction, QuantityDomain, Resolved, ResultZone, Stat, StepDecision, StepRole,
     Until,
 };
-pub(in crate::engine::kir) use operands::denoted_players;
+pub(in crate::engine::kir) use operands::denoted_players_in_frame;
 mod hidden;
 use hidden::departed_facts;
 mod movement;

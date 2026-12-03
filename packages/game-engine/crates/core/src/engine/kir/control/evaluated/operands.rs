@@ -91,7 +91,7 @@ impl RulesTxn {
         task: &Task,
         player: &PlayerExpr,
     ) -> Result<Resolved<Vec<PlayerId>>, String> {
-        denoted_players(self, self.kernel_root()?, Some(task), player)
+        denoted_players(self, task, player)
     }
 
     #[inline]
@@ -112,15 +112,6 @@ impl RulesTxn {
         player: &PlayerExpr,
     ) -> Result<Resolved<PlayerId>, String> {
         measured_player(self, task, player)
-    }
-
-    #[inline]
-    pub(super) fn measured_object(
-        &self,
-        task: &Task,
-        object: &Ref,
-    ) -> Result<Option<ObjectBefore>, String> {
-        measured_object(self, self.kernel_root()?, Some(task), object)
     }
 
     /// The object a reference names: the exact incarnation, never a new one
@@ -421,7 +412,15 @@ fn present_operand<T>(slot: &OperandSlot, value: Resolved<T>) -> Result<Option<T
     }
 }
 
-pub(in crate::engine::kir) fn denoted_players(
+fn denoted_players(
+    txn: &RulesTxn,
+    task: &Task,
+    player: &PlayerExpr,
+) -> Result<Resolved<Vec<PlayerId>>, String> {
+    denoted_players_in_frame(txn, txn.kernel_root()?, Some(task), player)
+}
+
+pub(in crate::engine::kir) fn denoted_players_in_frame(
     txn: &RulesTxn,
     frame: &Resolving,
     task: Option<&Task>,
@@ -442,24 +441,26 @@ pub(in crate::engine::kir) fn denoted_players(
             who: Ref::ActivePlayer,
         } => txn.state.rules.active.into_iter().collect(),
         PlayerExpr::EachPlayer => txn.apnap_players(),
-        PlayerExpr::OpponentsOf { player } => match denoted_players(txn, frame, task, player)? {
-            Resolved::Present(players) => match players.as_slice() {
-                [player] => txn
-                    .apnap_players()
-                    .into_iter()
-                    .filter(|other| other != player)
-                    .collect(),
-                [] => Vec::new(),
-                _ => return Err("opponents require one reference player".into()),
-            },
-            Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
-        },
+        PlayerExpr::OpponentsOf { player } => {
+            match denoted_players_in_frame(txn, frame, task, player)? {
+                Resolved::Present(players) => match players.as_slice() {
+                    [player] => txn
+                        .apnap_players()
+                        .into_iter()
+                        .filter(|other| other != player)
+                        .collect(),
+                    [] => Vec::new(),
+                    _ => return Err("opponents require one reference player".into()),
+                },
+                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+            }
+        }
         PlayerExpr::Union { members } => {
             let mut present = false;
             let mut absent = None;
             let mut union = Vec::new();
             for member in members {
-                match denoted_players(txn, frame, task, member)? {
+                match denoted_players_in_frame(txn, frame, task, member)? {
                     Resolved::Present(players) => {
                         present = true;
                         union.extend(players);
@@ -479,7 +480,7 @@ pub(in crate::engine::kir) fn denoted_players(
             var,
             condition,
         } => {
-            let players = match denoted_players(txn, frame, task, players)? {
+            let players = match denoted_players_in_frame(txn, frame, task, players)? {
                 Resolved::Present(players) => players,
                 Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
             };
@@ -1177,7 +1178,7 @@ fn evaluated_amount(
                 .counter_balance(counter.as_ref())
         }
         Amount::CountersOn { object, counter } => {
-            let Some(facts) = txn.measured_object(task, object)? else {
+            let Some(facts) = measured_object(txn, frame, Some(task), object)? else {
                 return Ok(Resolved::Absent(AbsentReason::NoEventMember));
             };
             facts.counter_balance(counter.as_ref())
@@ -1258,7 +1259,7 @@ fn evaluated_amount(
             stat: Stat::ManaValue,
         } => txn.entry(frame.stack_id)?.kind.cast_mana_value()?,
         Amount::StatOf { object, stat } => {
-            let Some(facts) = txn.measured_object(task, object)? else {
+            let Some(facts) = measured_object(txn, frame, Some(task), object)? else {
                 return Ok(Resolved::Absent(AbsentReason::NoEventMember));
             };
             match stat {
