@@ -49,15 +49,21 @@ pub struct AdvanceReport {
 impl RulesTxn {
     /// Cheap trusted journal lengths; after a successful submit/concede, its
     /// zero-based ordinal is the corresponding count minus one.
+    #[inline]
     pub fn accepted_input_counts(&self) -> Result<AcceptedInputCounts, String> {
-        Ok(AcceptedInputCounts {
-            decisions: u64::try_from(self.state.audit.journal.len())
-                .map_err(|_| "decision journal ordinal resource limit")?,
-            concessions: u64::try_from(self.state.audit.external_inputs.len())
-                .map_err(|_| "concession journal ordinal resource limit")?,
-        })
+        accepted_input_counts(self)
     }
 }
+
+fn accepted_input_counts(txn: &RulesTxn) -> Result<AcceptedInputCounts, String> {
+    Ok(AcceptedInputCounts {
+        decisions: u64::try_from(txn.state.audit.journal.len())
+            .map_err(|_| "decision journal ordinal resource limit")?,
+        concessions: u64::try_from(txn.state.audit.external_inputs.len())
+            .map_err(|_| "concession journal ordinal resource limit")?,
+    })
+}
+
 impl Game {
     /// Same rules, atomicity and Budget units as advance. Facts describe only
     /// accepted inputs actually removed by committed steps during THIS call.

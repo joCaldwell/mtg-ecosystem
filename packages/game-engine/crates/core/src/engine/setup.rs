@@ -250,583 +250,640 @@ impl ScenarioConfig {
     }
 }
 impl RulesTxn {
+    #[inline]
     pub(crate) fn damage_limit(&self) -> usize {
-        capacities::DAMAGE_LIMIT
-    }
-    pub(crate) fn effect_limit(&self) -> usize {
-        capacities::EFFECT_LIMIT
-    }
-    fn opening(&self) -> Result<&OpeningSetup, String> {
-        self.state
-            .rules
-            .match_state
-            .as_ref()
-            .and_then(|s| s.setup.as_ref())
-            .ok_or_else(|| "missing opening setup".into())
-    }
-    pub(super) fn setup_automatic(&self) -> bool {
-        if !matches!(self.state.rules.frame, Frame::Setup) {
-            return false;
-        }
-        let Ok(setup) = self.opening() else {
-            return true;
-        };
-        match &setup.phase {
-            SetupPhase::Declare { players } => !players
-                .iter()
-                .any(|p| self.is_live(*p) && !setup.players[p.0 as usize].kept),
-            SetupPhase::Bottom { players } => !players.iter().any(|p| self.is_live(*p)),
-            _ => true,
-        }
-    }
-    pub(super) fn visible_setup(&self) -> Option<VisibleSetup> {
-        let s = self.state.rules.match_state.as_ref()?.setup.as_ref()?;
-        let phase = match s.phase {
-            SetupPhase::Declare { .. } => VisibleSetupPhase::Declare,
-            SetupPhase::Bottom { .. } => VisibleSetupPhase::Bottom,
-            _ => return None,
-        };
-        Some(VisibleSetup {
-            round: s.round,
-            phase,
-            players: s
-                .players
-                .iter()
-                .enumerate()
-                .map(|(p, s)| VisibleSetupPlayer {
-                    player: PlayerId(p as u8),
-                    kept: s.kept,
-                    mulligans_taken: s.mulligans_taken,
-                })
-                .collect(),
-        })
+        damage_limit(self)
     }
 
+    #[inline]
+    pub(crate) fn effect_limit(&self) -> usize {
+        effect_limit(self)
+    }
+
+    #[inline]
+    fn opening(&self) -> Result<&OpeningSetup, String> {
+        opening(self)
+    }
+
+    #[inline]
+    pub(super) fn setup_automatic(&self) -> bool {
+        setup_automatic(self)
+    }
+
+    #[inline]
+    pub(super) fn visible_setup(&self) -> Option<VisibleSetup> {
+        visible_setup(self)
+    }
+
+    #[inline]
     pub(super) fn setup_request(&self) -> Result<Option<Decision<Rules>>, String> {
-        if !matches!(self.state.rules.frame, Frame::Setup) {
-            return Ok(None);
-        }
-        let s = self.opening()?;
-        Ok(match &s.phase {
-            SetupPhase::Declare { players } => players
+        setup_request(self)
+    }
+
+    #[inline]
+    fn setup_order(&self) -> Vec<PlayerId> {
+        setup_order(self)
+    }
+
+    // Normalize exhausted/departed queues without inspecting hidden card identities.
+    #[inline]
+    fn normalize_setup(&mut self) -> Result<(), String> {
+        normalize_setup(self)
+    }
+
+    #[inline]
+    pub(super) fn setup_step(&mut self) -> Result<(), String> {
+        setup_step(self)
+    }
+
+    #[inline]
+    pub(super) fn apply_setup_action(
+        &mut self,
+        action: &SetupAction,
+    ) -> Result<SetupOutcome, String> {
+        apply_setup_action(self, action)
+    }
+
+    #[inline]
+    pub(super) fn revalidate_setup_departure(&mut self) -> Result<(), String> {
+        revalidate_setup_departure(self)
+    }
+
+    #[inline]
+    pub(super) fn validate_match_state(&self) -> Result<(), String> {
+        validate_match_state(self)
+    }
+}
+
+fn damage_limit(_txn: &RulesTxn) -> usize {
+    capacities::DAMAGE_LIMIT
+}
+fn effect_limit(_txn: &RulesTxn) -> usize {
+    capacities::EFFECT_LIMIT
+}
+fn opening(txn: &RulesTxn) -> Result<&OpeningSetup, String> {
+    txn.state
+        .rules
+        .match_state
+        .as_ref()
+        .and_then(|s| s.setup.as_ref())
+        .ok_or_else(|| "missing opening setup".into())
+}
+fn setup_automatic(txn: &RulesTxn) -> bool {
+    if !matches!(txn.state.rules.frame, Frame::Setup) {
+        return false;
+    }
+    let Ok(setup) = txn.opening() else {
+        return true;
+    };
+    match &setup.phase {
+        SetupPhase::Declare { players } => !players
+            .iter()
+            .any(|p| txn.is_live(*p) && !setup.players[p.0 as usize].kept),
+        SetupPhase::Bottom { players } => !players.iter().any(|p| txn.is_live(*p)),
+        _ => true,
+    }
+}
+fn visible_setup(txn: &RulesTxn) -> Option<VisibleSetup> {
+    let s = txn.state.rules.match_state.as_ref()?.setup.as_ref()?;
+    let phase = match s.phase {
+        SetupPhase::Declare { .. } => VisibleSetupPhase::Declare,
+        SetupPhase::Bottom { .. } => VisibleSetupPhase::Bottom,
+        _ => return None,
+    };
+    Some(VisibleSetup {
+        round: s.round,
+        phase,
+        players: s
+            .players
+            .iter()
+            .enumerate()
+            .map(|(p, s)| VisibleSetupPlayer {
+                player: PlayerId(p as u8),
+                kept: s.kept,
+                mulligans_taken: s.mulligans_taken,
+            })
+            .collect(),
+    })
+}
+fn setup_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
+    if !matches!(txn.state.rules.frame, Frame::Setup) {
+        return Ok(None);
+    }
+    let s = txn.opening()?;
+    Ok(match &s.phase {
+        SetupPhase::Declare { players } => players
+            .iter()
+            .copied()
+            .find(|p| txn.is_live(*p) && !s.players[p.0 as usize].kept)
+            .map(|player| {
+                let n = s.players[player.0 as usize].mulligans_taken;
+                let flags = if n < 8 {
+                    &[Flag::Keep, Flag::Mulligan][..]
+                } else {
+                    &[Flag::Keep][..]
+                };
+                txn.pick_flags(
+                    player,
+                    Reason::OpeningHand {
+                        mulligans_taken: n,
+                        bottom_if_mulligan: n,
+                    },
+                    flags,
+                )
+            }),
+        SetupPhase::Bottom { players } => {
+            players
                 .iter()
                 .copied()
-                .find(|p| self.is_live(*p) && !s.players[p.0 as usize].kept)
-                .map(|player| {
-                    let n = s.players[player.0 as usize].mulligans_taken;
-                    let flags = if n < 8 {
-                        &[Flag::Keep, Flag::Mulligan][..]
-                    } else {
-                        &[Flag::Keep][..]
-                    };
-                    self.pick_flags(
-                        player,
-                        Reason::OpeningHand {
-                            mulligans_taken: n,
-                            bottom_if_mulligan: n,
-                        },
-                        flags,
-                    )
-                }),
-            SetupPhase::Bottom { players } => players
-                .iter()
-                .copied()
-                .find(|p| self.is_live(*p))
+                .find(|p| txn.is_live(*p))
                 .map(|player| {
                     let count = u32::from(
                         s.players[player.0 as usize]
                             .mulligans_taken
                             .saturating_sub(1),
                     );
-                    let cards = self
+                    let cards = txn
                         .action_hand(player)
                         .into_iter()
                         .map(|object| Candidate::Object { object })
                         .collect();
-                    self.order(player, Reason::BottomOpening, cards, count)
-                }),
-            _ => None,
-        })
-    }
-
-    fn setup_order(&self) -> Vec<PlayerId> {
-        let (_, anchor) = self.prepared.match_start().expect("match start");
-        (0..4)
-            .map(|i| PlayerId((anchor.0 + i) % 4))
-            .filter(|p| self.is_live(*p))
-            .collect()
-    }
-    // Normalize exhausted/departed queues without inspecting hidden card identities.
-    fn normalize_setup(&mut self) -> Result<(), String> {
-        loop {
-            let mut s = self.opening()?.clone();
-            let old = s.clone();
-            let live = self.live_players();
-            match &mut s.phase {
-                SetupPhase::Shuffle {
-                    players,
-                    index,
-                    redraw,
-                } => {
-                    let front_departed = players.first().is_some_and(|p| !live.contains(p));
-                    players.retain(|p| live.contains(p));
-                    if front_departed {
-                        *index = first_shuffle_index(&self.opening_library_sizes, players);
-                    }
-                    if players.is_empty() {
-                        s.phase = SetupPhase::Draw {
-                            players: if *redraw {
-                                s.takers.clone()
-                            } else {
-                                self.setup_order()
-                            },
-                            remaining: 7,
-                            redraw: *redraw,
-                        };
-                    }
-                }
-                SetupPhase::Draw {
-                    players,
-                    remaining,
-                    redraw,
-                } => {
-                    if players.first().is_some_and(|p| !live.contains(p)) {
-                        *remaining = 7;
-                    }
-                    players.retain(|p| live.contains(p));
-                    if players.is_empty() {
-                        if *redraw {
-                            s.phase = SetupPhase::Bottom {
-                                players: s
-                                    .takers
-                                    .iter()
-                                    .copied()
-                                    .filter(|p| {
-                                        live.contains(p)
-                                            && s.players[p.0 as usize].mulligans_taken > 1
-                                    })
-                                    .collect(),
-                            };
-                        } else {
-                            s.phase = SetupPhase::Declare {
-                                players: self.setup_order(),
-                            };
-                        }
-                    }
-                }
-                SetupPhase::Declare { players } => {
-                    players.retain(|p| live.contains(p) && !s.players[p.0 as usize].kept);
-                    if players.is_empty() {
-                        s.takers.retain(|p| live.contains(p));
-                        s.phase = if s.takers.is_empty() {
-                            SetupPhase::Finish
-                        } else {
-                            SetupPhase::Return {
-                                players: s.takers.clone(),
-                            }
-                        };
-                    }
-                }
-                SetupPhase::Return { players } => {
-                    players.retain(|p| live.contains(p));
-                    if players.is_empty() {
-                        s.phase = SetupPhase::Shuffle {
-                            players: s.takers.clone(),
-                            index: first_shuffle_index(&self.opening_library_sizes, &s.takers),
-                            redraw: true,
-                        };
-                    }
-                }
-                SetupPhase::Bottom { players } => {
-                    players.retain(|p| live.contains(p));
-                    if players.is_empty() {
-                        s.round = s.round.checked_add(1).ok_or("opening round limit")?;
-                        s.takers.clear();
-                        s.phase = SetupPhase::Declare {
-                            players: self
-                                .setup_order()
-                                .into_iter()
-                                .filter(|p| !s.players[p.0 as usize].kept)
-                                .collect(),
-                        };
-                    }
-                }
-                SetupPhase::Finish => {}
-            }
-            self.rules_mut()
-                .match_state
-                .as_mut()
-                .ok_or("missing match state")?
-                .setup = Some(s.clone());
-            if s == old {
-                return Ok(());
-            }
+                    txn.order(player, Reason::BottomOpening, cards, count)
+                })
         }
-    }
-    pub(super) fn setup_step(&mut self) -> Result<(), String> {
-        self.normalize_setup()?;
-        let action = match self.opening()?.phase.clone() {
-            SetupPhase::Shuffle { players, index, .. } => SetupAction::ShuffleWord {
-                player: players[0],
+        _ => None,
+    })
+}
+fn setup_order(txn: &RulesTxn) -> Vec<PlayerId> {
+    let (_, anchor) = txn.prepared.match_start().expect("match start");
+    (0..4)
+        .map(|i| PlayerId((anchor.0 + i) % 4))
+        .filter(|p| txn.is_live(*p))
+        .collect()
+}
+fn normalize_setup(txn: &mut RulesTxn) -> Result<(), String> {
+    loop {
+        let mut s = txn.opening()?.clone();
+        let old = s.clone();
+        let live = txn.live_players();
+        match &mut s.phase {
+            SetupPhase::Shuffle {
+                players,
                 index,
-            },
-            SetupPhase::Draw { players, .. } => SetupAction::Draw { player: players[0] },
-            SetupPhase::Return { players } => SetupAction::Return { player: players[0] },
-            SetupPhase::Declare { .. } | SetupPhase::Bottom { .. } => {
-                let input = self
-                    .rules_mut()
-                    .pending
-                    .take()
-                    .ok_or("missing opening input")?;
-
-                match self.opening()?.phase {
-                    SetupPhase::Declare { .. } => SetupAction::Declare {
-                        player: input.player,
-                        take: input.flag(Flag::Mulligan)?,
-                    },
-                    SetupPhase::Bottom { .. } => SetupAction::Bottom {
-                        player: input.player,
-                        objects: input.objects()?,
-                    },
-                    _ => return Err("unexpected opening phase".into()),
+                redraw,
+            } => {
+                let front_departed = players.first().is_some_and(|p| !live.contains(p));
+                players.retain(|p| live.contains(p));
+                if front_departed {
+                    *index = first_shuffle_index(&txn.opening_library_sizes, players);
+                }
+                if players.is_empty() {
+                    s.phase = SetupPhase::Draw {
+                        players: if *redraw {
+                            s.takers.clone()
+                        } else {
+                            txn.setup_order()
+                        },
+                        remaining: 7,
+                        redraw: *redraw,
+                    };
                 }
             }
-            SetupPhase::Finish => SetupAction::Finish,
-        };
-        self.commit_batch(
-            BatchCause::Setup,
-            EventGroup::Occurrence {
-                proposed: ProposedEvent::Setup { action },
-            },
-        )?;
-        if matches!(self.state.rules.frame, Frame::Setup) {
-            self.normalize_setup()?;
-        }
-        Ok(())
-    }
-    pub(super) fn apply_setup_action(
-        &mut self,
-        action: &SetupAction,
-    ) -> Result<SetupOutcome, String> {
-        if !matches!(self.state.rules.frame, Frame::Setup) {
-            return Err("setup event outside setup".into());
-        }
-        let mut s = self.opening()?.clone();
-        let result = match (action, &mut s.phase) {
-            (
-                SetupAction::ShuffleWord { player, index },
-                SetupPhase::Shuffle {
-                    players, index: i, ..
-                },
-            ) if players.first() == Some(player) && i == index && *index > 0 => {
-                let sizes = self.opening_library_sizes;
-                let rules = self.rules_mut();
-                let library = rules
-                    .libraries
-                    .get_mut(player)
-                    .ok_or("missing shuffle library")?;
-                if library.len() != sizes[player.0 as usize] as usize
-                    || *index as usize >= library.len()
-                {
-                    return Err("invalid shuffle range".into());
-                }
-                let state = rules.match_state.as_mut().ok_or("missing match random")?;
-                let ordinal = &mut state.library_shuffles[player.0 as usize];
-                let stream = stream_id(LIBRARY_SHUFFLE, *player, *ordinal)?;
-                let word = state.random.word(stream)?;
-                let position = OpenStream {
-                    stream,
-                    word: state.random.open.unwrap().word - 1,
-                };
-                let upper = *index + 1;
-                let selected = sample_shuffle_word(word, upper);
-                if let Some(selected) = selected {
-                    library.swap(*index as usize, selected as usize);
-                    if *i == 1 {
-                        *ordinal += 1;
-                        state.random.open = None;
-                        players.remove(0);
-                        *i = first_shuffle_index(&sizes, players);
-                    } else {
-                        *i -= 1;
-                    }
-                }
-                SetupOutcome::ShuffledWord {
-                    player: *player,
-                    index: *index,
-                    word,
-                    selected,
-                    position,
-                }
-            }
-            (
-                SetupAction::Draw { player },
-                SetupPhase::Draw {
-                    players, remaining, ..
-                },
-            ) if players.first() == Some(player) && *remaining > 0 => {
-                let card = *self
-                    .state
-                    .rules
-                    .libraries
-                    .get(player)
-                    .and_then(|l| l.first())
-                    .ok_or("opening draw missing card")?;
-                let object = self
-                    .state
-                    .rules
-                    .objects
-                    .get(&card)
-                    .ok_or("opening draw missing object")?
-                    .id;
-                let moved = self.apply_occurrence(&ProposedEvent::Move {
-                    object,
-                    destination: Zone::Hand { owner: *player },
-                })?;
-                let EventFacts {
-                    movement: Some(movement),
-                    ..
-                } = moved
-                else {
-                    return Err("opening move result".into());
-                };
-                *remaining -= 1;
-                if *remaining == 0 {
-                    players.remove(0);
+            SetupPhase::Draw {
+                players,
+                remaining,
+                redraw,
+            } => {
+                if players.first().is_some_and(|p| !live.contains(p)) {
                     *remaining = 7;
                 }
-                SetupOutcome::Moved {
-                    player: *player,
-                    moves: vec![movement],
-                    bottom: vec![],
+                players.retain(|p| live.contains(p));
+                if players.is_empty() {
+                    if *redraw {
+                        s.phase = SetupPhase::Bottom {
+                            players: s
+                                .takers
+                                .iter()
+                                .copied()
+                                .filter(|p| {
+                                    live.contains(p) && s.players[p.0 as usize].mulligans_taken > 1
+                                })
+                                .collect(),
+                        };
+                    } else {
+                        s.phase = SetupPhase::Declare {
+                            players: txn.setup_order(),
+                        };
+                    }
                 }
             }
-            (SetupAction::Return { player }, SetupPhase::Return { players })
-                if players.first() == Some(player) =>
-            {
-                let hand = self
-                    .state
-                    .rules
-                    .objects
-                    .values()
-                    .filter(|o| o.zone == (Zone::Hand { owner: *player }))
-                    .map(|o| o.id)
-                    .collect::<Vec<_>>();
-                if hand.len() > 7 {
-                    return Err("opening hand range".into());
-                }
-                self.remember_opening_redraw(*player);
-                let mut moves = vec![];
-                for object in hand {
-                    let EventFacts {
-                        movement: Some(movement),
-                        ..
-                    } = self.apply_occurrence(&ProposedEvent::Move {
-                        object,
-                        destination: Zone::Library { owner: *player },
-                    })?
-                    else {
-                        return Err("opening return result".into());
+            SetupPhase::Declare { players } => {
+                players.retain(|p| live.contains(p) && !s.players[p.0 as usize].kept);
+                if players.is_empty() {
+                    s.takers.retain(|p| live.contains(p));
+                    s.phase = if s.takers.is_empty() {
+                        SetupPhase::Finish
+                    } else {
+                        SetupPhase::Return {
+                            players: s.takers.clone(),
+                        }
                     };
-                    moves.push(movement);
-                }
-                players.remove(0);
-                SetupOutcome::Moved {
-                    player: *player,
-                    moves,
-                    bottom: vec![],
                 }
             }
-            (SetupAction::Declare { player, take }, SetupPhase::Declare { players })
-                if players.first() == Some(player) =>
-            {
-                if !self.is_live(*player)
-                    || s.players[player.0 as usize].kept
-                    || (*take && s.players[player.0 as usize].mulligans_taken >= 8)
-                {
-                    return Err("invalid mulligan declaration".into());
-                }
-                let p = &mut s.players[player.0 as usize];
-                if *take {
-                    p.mulligans_taken = p.mulligans_taken.checked_add(1).ok_or("mulligan count")?;
-                    s.takers.push(*player);
-                } else {
-                    p.kept = true;
-                }
-                players.remove(0);
-                SetupOutcome::Declared {
-                    player: *player,
-                    take: *take,
-                    mulligans_taken: p.mulligans_taken,
-                }
-            }
-            (SetupAction::Bottom { player, objects }, SetupPhase::Bottom { players })
-                if players.first() == Some(player) =>
-            {
-                let count = usize::from(
-                    s.players[player.0 as usize]
-                        .mulligans_taken
-                        .saturating_sub(1),
-                );
-                if !self.is_live(*player)
-                    || count != objects.len()
-                    || objects.iter().collect::<BTreeSet<_>>().len() != count
-                    || objects.iter().any(|o| {
-                        !self
-                            .current(*o)
-                            .is_ok_and(|o| o.zone == (Zone::Hand { owner: *player }))
-                    })
-                {
-                    return Err("invalid opening bottom".into());
-                }
-                self.remember_opening_bottom(*player, objects)?;
-                let mut moves = vec![];
-                for object in objects {
-                    let EventFacts {
-                        movement: Some(movement),
-                        ..
-                    } = self.apply_occurrence(&ProposedEvent::Move {
-                        object: *object,
-                        destination: Zone::Library { owner: *player },
-                    })?
-                    else {
-                        return Err("opening bottom result".into());
+            SetupPhase::Return { players } => {
+                players.retain(|p| live.contains(p));
+                if players.is_empty() {
+                    s.phase = SetupPhase::Shuffle {
+                        players: s.takers.clone(),
+                        index: first_shuffle_index(&txn.opening_library_sizes, &s.takers),
+                        redraw: true,
                     };
-                    moves.push(movement);
-                }
-                players.remove(0);
-                if s.players[player.0 as usize].mulligans_taken == 8 {
-                    s.players[player.0 as usize].kept = true;
-                }
-                SetupOutcome::Moved {
-                    player: *player,
-                    moves,
-                    bottom: objects.iter().map(|o| o.card).collect(),
                 }
             }
-            (SetupAction::Finish, SetupPhase::Finish) => {
-                let player = *self
-                    .setup_order()
-                    .first()
-                    .ok_or("no surviving opening player")?;
-                self.rules_mut().active = Some(player);
-                self.rules_mut().turn_owner = player;
-                self.rules_mut().priority = player;
-                self.rules_mut().turn.step = TurnStep::Untap;
-                self.rules_mut().frame = Frame::EnterStep;
-                self.rules_mut()
-                    .match_state
-                    .as_mut()
-                    .ok_or("missing match state")?
-                    .setup = None;
-                return Ok(SetupOutcome::Complete {
-                    starting_player: player,
-                });
+            SetupPhase::Bottom { players } => {
+                players.retain(|p| live.contains(p));
+                if players.is_empty() {
+                    s.round = s.round.checked_add(1).ok_or("opening round limit")?;
+                    s.takers.clear();
+                    s.phase = SetupPhase::Declare {
+                        players: txn
+                            .setup_order()
+                            .into_iter()
+                            .filter(|p| !s.players[p.0 as usize].kept)
+                            .collect(),
+                    };
+                }
             }
-            _ => return Err("setup event does not match durable phase".into()),
-        };
-        self.rules_mut()
+            SetupPhase::Finish => {}
+        }
+        txn.rules_mut()
             .match_state
             .as_mut()
             .ok_or("missing match state")?
-            .setup = Some(s);
-        Ok(result)
-    }
-    pub(super) fn revalidate_setup_departure(&mut self) -> Result<(), String> {
-        self.normalize_setup()
-    }
-    pub(super) fn validate_match_state(&self) -> Result<(), String> {
-        match (self.prepared.match_start(), &self.state.rules.match_state) {
-            // A seeded private board always carries its library randomness.
-            (None, None) if self.prepared.config.initial.seed.is_some() => {
-                Err("snapshot scenario seed without match randomness".into())
-            }
-            (None, None) => Ok(()),
-            // A seeded private board can run resolving shuffles and
-            // random effects. Its untouched setup and table streams stay empty.
-            (None, Some(s)) => {
-                if Some(s.random.seed) != self.prepared.config.initial.seed
-                    || s.random.version != 2
-                    || s.setup.is_some()
-                    || s.random.table != 0
-                    || s.library_shuffles
-                        .iter()
-                        .chain(&s.random.seat_random)
-                        .any(|n| *n > ORDINAL_LIMIT)
-                    || s.random.open.is_some_and(|p| {
-                        !s.valid_open_stream(p)
-                            || !match &self.state.rules.frame {
-                                Frame::Kernel { task } => task.random_stream() == Some(p.stream),
-                                Frame::Fault { .. } => true,
-                                _ => false,
-                            }
-                    })
-                {
-                    return Err("snapshot scenario random identity".into());
-                }
-                Ok(())
-            }
-            (Some((seed, _)), Some(s)) => {
-                if s.random.version != 2
-                    || s.random.seed != seed
-                    || s.random.table > ORDINAL_LIMIT
-                    || s.library_shuffles
-                        .iter()
-                        .chain(&s.random.seat_random)
-                        .any(|n| *n > ORDINAL_LIMIT)
-                    || s.random.open.is_some_and(|p| !s.valid_open_stream(p))
-                {
-                    return Err("snapshot random identity".into());
-                }
-                if let Some(setup) = &s.setup {
-                    if !matches!(
-                        self.state.rules.frame,
-                        Frame::Setup | Frame::Fault { .. } | Frame::Finished { .. }
-                    ) || setup.round > 8
-                        || setup.players.iter().any(|p| p.mulligans_taken > 8)
-                    {
-                        return Err("snapshot opening phase".into());
-                    }
-                    let queues: Vec<&[PlayerId]> = match &setup.phase {
-                        SetupPhase::Shuffle { players, index, .. } => {
-                            if *index == 0
-                                || *index
-                                    > first_shuffle_index(&self.opening_library_sizes, players)
-                            {
-                                return Err("snapshot shuffle index".into());
-                            }
-                            vec![players]
-                        }
-                        SetupPhase::Draw {
-                            players, remaining, ..
-                        } => {
-                            if *remaining == 0 || *remaining > 7 {
-                                return Err("snapshot opening draw range".into());
-                            }
-                            vec![players]
-                        }
-                        SetupPhase::Declare { players }
-                        | SetupPhase::Return { players }
-                        | SetupPhase::Bottom { players } => vec![players],
-                        SetupPhase::Finish => vec![],
-                    };
-                    for queue in queues
-                        .into_iter()
-                        .chain(std::iter::once(setup.takers.as_slice()))
-                    {
-                        if queue.len() > 4
-                            || queue.iter().any(|p| p.0 >= 4)
-                            || queue.iter().collect::<BTreeSet<_>>().len() != queue.len()
-                        {
-                            return Err("snapshot opening seats".into());
-                        }
-                    }
-                } else if matches!(self.state.rules.frame, Frame::Setup) {
-                    return Err("snapshot missing opening state".into());
-                }
-                Ok(())
-            }
-            _ => Err("snapshot match mode mismatch".into()),
+            .setup = Some(s.clone());
+        if s == old {
+            return Ok(());
         }
+    }
+}
+fn setup_step(txn: &mut RulesTxn) -> Result<(), String> {
+    txn.normalize_setup()?;
+    let action = match txn.opening()?.phase.clone() {
+        SetupPhase::Shuffle { players, index, .. } => SetupAction::ShuffleWord {
+            player: players[0],
+            index,
+        },
+        SetupPhase::Draw { players, .. } => SetupAction::Draw { player: players[0] },
+        SetupPhase::Return { players } => SetupAction::Return { player: players[0] },
+        SetupPhase::Declare { .. } | SetupPhase::Bottom { .. } => {
+            let input = txn
+                .rules_mut()
+                .pending
+                .take()
+                .ok_or("missing opening input")?;
+
+            match txn.opening()?.phase {
+                SetupPhase::Declare { .. } => SetupAction::Declare {
+                    player: input.player,
+                    take: input.flag(Flag::Mulligan)?,
+                },
+                SetupPhase::Bottom { .. } => SetupAction::Bottom {
+                    player: input.player,
+                    objects: input.objects()?,
+                },
+                _ => return Err("unexpected opening phase".into()),
+            }
+        }
+        SetupPhase::Finish => SetupAction::Finish,
+    };
+    txn.commit_batch(
+        BatchCause::Setup,
+        EventGroup::Occurrence {
+            proposed: ProposedEvent::Setup { action },
+        },
+    )?;
+    if matches!(txn.state.rules.frame, Frame::Setup) {
+        txn.normalize_setup()?;
+    }
+    Ok(())
+}
+fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupOutcome, String> {
+    if !matches!(txn.state.rules.frame, Frame::Setup) {
+        return Err("setup event outside setup".into());
+    }
+    let mut s = txn.opening()?.clone();
+    let result = match (action, &mut s.phase) {
+        (
+            SetupAction::ShuffleWord { player, index },
+            SetupPhase::Shuffle {
+                players, index: i, ..
+            },
+        ) if players.first() == Some(player) && i == index && *index > 0 => {
+            let sizes = txn.opening_library_sizes;
+            let rules = txn.rules_mut();
+            let library = rules
+                .libraries
+                .get_mut(player)
+                .ok_or("missing shuffle library")?;
+            if library.len() != sizes[player.0 as usize] as usize
+                || *index as usize >= library.len()
+            {
+                return Err("invalid shuffle range".into());
+            }
+            let state = rules.match_state.as_mut().ok_or("missing match random")?;
+            let ordinal = &mut state.library_shuffles[player.0 as usize];
+            let stream = stream_id(LIBRARY_SHUFFLE, *player, *ordinal)?;
+            let word = state.random.word(stream)?;
+            let position = OpenStream {
+                stream,
+                word: state.random.open.unwrap().word - 1,
+            };
+            let upper = *index + 1;
+            let selected = sample_shuffle_word(word, upper);
+            if let Some(selected) = selected {
+                library.swap(*index as usize, selected as usize);
+                if *i == 1 {
+                    *ordinal += 1;
+                    state.random.open = None;
+                    players.remove(0);
+                    *i = first_shuffle_index(&sizes, players);
+                } else {
+                    *i -= 1;
+                }
+            }
+            SetupOutcome::ShuffledWord {
+                player: *player,
+                index: *index,
+                word,
+                selected,
+                position,
+            }
+        }
+        (
+            SetupAction::Draw { player },
+            SetupPhase::Draw {
+                players, remaining, ..
+            },
+        ) if players.first() == Some(player) && *remaining > 0 => {
+            let card = *txn
+                .state
+                .rules
+                .libraries
+                .get(player)
+                .and_then(|l| l.first())
+                .ok_or("opening draw missing card")?;
+            let object = txn
+                .state
+                .rules
+                .objects
+                .get(&card)
+                .ok_or("opening draw missing object")?
+                .id;
+            let moved = txn.apply_occurrence(&ProposedEvent::Move {
+                object,
+                destination: Zone::Hand { owner: *player },
+            })?;
+            let EventFacts {
+                movement: Some(movement),
+                ..
+            } = moved
+            else {
+                return Err("opening move result".into());
+            };
+            *remaining -= 1;
+            if *remaining == 0 {
+                players.remove(0);
+                *remaining = 7;
+            }
+            SetupOutcome::Moved {
+                player: *player,
+                moves: vec![movement],
+                bottom: vec![],
+            }
+        }
+        (SetupAction::Return { player }, SetupPhase::Return { players })
+            if players.first() == Some(player) =>
+        {
+            let hand = txn
+                .state
+                .rules
+                .objects
+                .values()
+                .filter(|o| o.zone == (Zone::Hand { owner: *player }))
+                .map(|o| o.id)
+                .collect::<Vec<_>>();
+            if hand.len() > 7 {
+                return Err("opening hand range".into());
+            }
+            txn.remember_opening_redraw(*player);
+            let mut moves = vec![];
+            for object in hand {
+                let EventFacts {
+                    movement: Some(movement),
+                    ..
+                } = txn.apply_occurrence(&ProposedEvent::Move {
+                    object,
+                    destination: Zone::Library { owner: *player },
+                })?
+                else {
+                    return Err("opening return result".into());
+                };
+                moves.push(movement);
+            }
+            players.remove(0);
+            SetupOutcome::Moved {
+                player: *player,
+                moves,
+                bottom: vec![],
+            }
+        }
+        (SetupAction::Declare { player, take }, SetupPhase::Declare { players })
+            if players.first() == Some(player) =>
+        {
+            if !txn.is_live(*player)
+                || s.players[player.0 as usize].kept
+                || (*take && s.players[player.0 as usize].mulligans_taken >= 8)
+            {
+                return Err("invalid mulligan declaration".into());
+            }
+            let p = &mut s.players[player.0 as usize];
+            if *take {
+                p.mulligans_taken = p.mulligans_taken.checked_add(1).ok_or("mulligan count")?;
+                s.takers.push(*player);
+            } else {
+                p.kept = true;
+            }
+            players.remove(0);
+            SetupOutcome::Declared {
+                player: *player,
+                take: *take,
+                mulligans_taken: p.mulligans_taken,
+            }
+        }
+        (SetupAction::Bottom { player, objects }, SetupPhase::Bottom { players })
+            if players.first() == Some(player) =>
+        {
+            let count = usize::from(
+                s.players[player.0 as usize]
+                    .mulligans_taken
+                    .saturating_sub(1),
+            );
+            if !txn.is_live(*player)
+                || count != objects.len()
+                || objects.iter().collect::<BTreeSet<_>>().len() != count
+                || objects.iter().any(|o| {
+                    !txn.current(*o)
+                        .is_ok_and(|o| o.zone == (Zone::Hand { owner: *player }))
+                })
+            {
+                return Err("invalid opening bottom".into());
+            }
+            txn.remember_opening_bottom(*player, objects)?;
+            let mut moves = vec![];
+            for object in objects {
+                let EventFacts {
+                    movement: Some(movement),
+                    ..
+                } = txn.apply_occurrence(&ProposedEvent::Move {
+                    object: *object,
+                    destination: Zone::Library { owner: *player },
+                })?
+                else {
+                    return Err("opening bottom result".into());
+                };
+                moves.push(movement);
+            }
+            players.remove(0);
+            if s.players[player.0 as usize].mulligans_taken == 8 {
+                s.players[player.0 as usize].kept = true;
+            }
+            SetupOutcome::Moved {
+                player: *player,
+                moves,
+                bottom: objects.iter().map(|o| o.card).collect(),
+            }
+        }
+        (SetupAction::Finish, SetupPhase::Finish) => {
+            let player = *txn
+                .setup_order()
+                .first()
+                .ok_or("no surviving opening player")?;
+            txn.rules_mut().active = Some(player);
+            txn.rules_mut().turn_owner = player;
+            txn.rules_mut().priority = player;
+            txn.rules_mut().turn.step = TurnStep::Untap;
+            txn.rules_mut().frame = Frame::EnterStep;
+            txn.rules_mut()
+                .match_state
+                .as_mut()
+                .ok_or("missing match state")?
+                .setup = None;
+            return Ok(SetupOutcome::Complete {
+                starting_player: player,
+            });
+        }
+        _ => return Err("setup event does not match durable phase".into()),
+    };
+    txn.rules_mut()
+        .match_state
+        .as_mut()
+        .ok_or("missing match state")?
+        .setup = Some(s);
+    Ok(result)
+}
+fn revalidate_setup_departure(txn: &mut RulesTxn) -> Result<(), String> {
+    txn.normalize_setup()
+}
+fn validate_match_state(txn: &RulesTxn) -> Result<(), String> {
+    match (txn.prepared.match_start(), &txn.state.rules.match_state) {
+        // A seeded private board always carries its library randomness.
+        (None, None) if txn.prepared.config.initial.seed.is_some() => {
+            Err("snapshot scenario seed without match randomness".into())
+        }
+        (None, None) => Ok(()),
+        // A seeded private board can run resolving shuffles and
+        // random effects. Its untouched setup and table streams stay empty.
+        (None, Some(s)) => {
+            if Some(s.random.seed) != txn.prepared.config.initial.seed
+                || s.random.version != 2
+                || s.setup.is_some()
+                || s.random.table != 0
+                || s.library_shuffles
+                    .iter()
+                    .chain(&s.random.seat_random)
+                    .any(|n| *n > ORDINAL_LIMIT)
+                || s.random.open.is_some_and(|p| {
+                    !s.valid_open_stream(p)
+                        || !match &txn.state.rules.frame {
+                            Frame::Kernel { task } => task.random_stream() == Some(p.stream),
+                            Frame::Fault { .. } => true,
+                            _ => false,
+                        }
+                })
+            {
+                return Err("snapshot scenario random identity".into());
+            }
+            Ok(())
+        }
+        (Some((seed, _)), Some(s)) => {
+            if s.random.version != 2
+                || s.random.seed != seed
+                || s.random.table > ORDINAL_LIMIT
+                || s.library_shuffles
+                    .iter()
+                    .chain(&s.random.seat_random)
+                    .any(|n| *n > ORDINAL_LIMIT)
+                || s.random.open.is_some_and(|p| !s.valid_open_stream(p))
+            {
+                return Err("snapshot random identity".into());
+            }
+            if let Some(setup) = &s.setup {
+                if !matches!(
+                    txn.state.rules.frame,
+                    Frame::Setup | Frame::Fault { .. } | Frame::Finished { .. }
+                ) || setup.round > 8
+                    || setup.players.iter().any(|p| p.mulligans_taken > 8)
+                {
+                    return Err("snapshot opening phase".into());
+                }
+                let queues: Vec<&[PlayerId]> = match &setup.phase {
+                    SetupPhase::Shuffle { players, index, .. } => {
+                        if *index == 0
+                            || *index > first_shuffle_index(&txn.opening_library_sizes, players)
+                        {
+                            return Err("snapshot shuffle index".into());
+                        }
+                        vec![players]
+                    }
+                    SetupPhase::Draw {
+                        players, remaining, ..
+                    } => {
+                        if *remaining == 0 || *remaining > 7 {
+                            return Err("snapshot opening draw range".into());
+                        }
+                        vec![players]
+                    }
+                    SetupPhase::Declare { players }
+                    | SetupPhase::Return { players }
+                    | SetupPhase::Bottom { players } => vec![players],
+                    SetupPhase::Finish => vec![],
+                };
+                for queue in queues
+                    .into_iter()
+                    .chain(std::iter::once(setup.takers.as_slice()))
+                {
+                    if queue.len() > 4
+                        || queue.iter().any(|p| p.0 >= 4)
+                        || queue.iter().collect::<BTreeSet<_>>().len() != queue.len()
+                    {
+                        return Err("snapshot opening seats".into());
+                    }
+                }
+            } else if matches!(txn.state.rules.frame, Frame::Setup) {
+                return Err("snapshot missing opening state".into());
+            }
+            Ok(())
+        }
+        _ => Err("snapshot match mode mismatch".into()),
     }
 }

@@ -29,226 +29,255 @@ use mtg_contracts::kir::{Amount, Change};
 impl RulesTxn {
     /// A change with nothing to read, as it resolves; `None` when it reads
     /// an amount or a player.
+    #[inline]
     pub(in crate::engine) fn fixed_resolved_change(
         change: &Change,
     ) -> Result<Option<ResolvedChange>, String> {
-        let fixed = |amount: &Amount| amount.as_fixed().cloned();
-        Ok(Some(match change {
-            Change::PowerToughness { power, toughness } => {
-                let (Some(power), Some(toughness)) = (fixed(power), fixed(toughness)) else {
-                    return Ok(None);
-                };
-                ResolvedChange::PowerToughness { power, toughness }
-            }
-            Change::SetPowerToughness { power, toughness } => {
-                let stat = |amount: &Option<Amount>| match amount {
-                    None => Ok(None),
-                    Some(amount) => fixed(amount).map(Some).ok_or(()),
-                };
-                let (Ok(power), Ok(toughness)) = (stat(power), stat(toughness)) else {
-                    return Ok(None);
-                };
-                ResolvedChange::SetPowerToughness { power, toughness }
-            }
-            Change::AddKeywords { keywords } => ResolvedChange::AddKeywords {
-                keywords: keywords.clone(),
-            },
-            Change::RemoveAllAbilities { except_own_grants } => {
-                ResolvedChange::RemoveAllAbilities {
-                    except_own_grants: *except_own_grants,
-                }
-            }
-            Change::SetColors { colors } => ResolvedChange::SetColors {
-                colors: colors.clone(),
-            },
-            Change::AddTypes { kinds } => ResolvedChange::AddTypes {
-                kinds: kinds.clone(),
-            },
-            Change::Subtypes {
-                op,
-                family,
-                subtypes,
-            } => ResolvedChange::Subtypes {
-                op: *op,
-                family: *family,
-                subtypes: subtypes.clone(),
-            },
-            Change::AllCreatureTypes => ResolvedChange::AllCreatureTypes,
-            Change::Controller { .. } => return Ok(None),
-            Change::RemoveKeywords { .. }
-            | Change::ForbidKeywords { .. }
-            | Change::AddManaAbilities { .. }
-            | Change::SetCardTypes { .. }
-            | Change::RemoveCardTypes { .. } => {
-                return Err("resolving continuous change has no audited executor".into());
-            }
-        }))
+        fixed_resolved_change(change)
     }
 
     /// Whether any amount of `change` reads the announced X.
+    #[inline]
     pub(in crate::engine) fn reads_announced_x(change: &Change) -> bool {
-        fn reads(amount: &Amount) -> bool {
-            match amount {
-                Amount::Var {
-                    of: Ref::AnnouncedX,
-                } => true,
-                Amount::Times { of, .. } => reads(of),
-                _ => false,
-            }
-        }
-        match change {
-            Change::PowerToughness { power, toughness } => reads(power) || reads(toughness),
-            Change::SetPowerToughness { power, toughness } => {
-                power.iter().chain(toughness).any(reads)
-            }
-            _ => false,
-        }
+        reads_announced_x(change)
     }
 
+    #[inline]
     pub(in crate::engine) fn continuous_kind(
         &self,
         frame: &Resolving,
         verb: &Verb,
     ) -> Result<Option<ResolvedEffectKind>, String> {
-        let Verb::Continuous { what, changes, .. } = verb else {
-            return Err("unexpected continuous effect".into());
-        };
-        let entry = self.entry(frame.stack_id)?;
-        let mut targets = match what {
-            SetExpr::One {
-                object: Ref::Source,
-            } => vec![entry.source_id()?],
-            SetExpr::One {
-                object: Ref::Target { slot },
-            } => {
-                if frame.legal_targets.get(*slot as usize) != Some(&true) {
-                    return Ok(None);
-                }
-                vec![
-                    *self
-                        .bound_object_target(entry, *slot as usize)
-                        .ok_or("missing continuous effect target")?,
-                ]
-            }
-            SetExpr::One {
-                object: Ref::EventObject { .. },
-            } => vec![self.event_object_target(frame)?],
-            SetExpr::One {
-                object: Ref::AttachedTo,
-            } => self.source_host(entry)?.into_iter().collect(),
-            SetExpr::Matching { zone, filter } => self.kernel_set(frame, zone, filter)?.0,
-            // CR 608.2b: only the announced objects still legal.
-            SetExpr::Targets { slots } => slots
-                .iter()
-                .filter(|slot| frame.legal_targets.get(**slot as usize) == Some(&true))
-                .map(|slot| {
-                    self.bound_object_target(entry, *slot as usize)
-                        .copied()
-                        .ok_or("missing continuous effect target")
-                })
-                .collect::<Result<_, _>>()?,
-            _ => return Err("unexpected continuous effect operand".into()),
-        };
-        // CR 208.3a, 611.2c: capture the permanent even when it has no P/T.
-        // Whether a P/T change applies is determined in layer 7. Every set
-        // the checker admits names battlefield incarnations, so this drops
-        // only one that has left since it was named: a new object
-        // (CR 400.7) that the effect never affects (CR 611.2c).
-        targets.retain(|&object| {
-            self.current(object)
-                .is_ok_and(|o| o.present_on_battlefield())
-        });
-        if targets.is_empty() {
-            return Ok(None);
-        }
-        let announced_x = if changes.iter().any(Self::reads_announced_x) {
-            let x = self.announced_x(entry)?.ok_or("missing announced X")?;
-            if x.is_negative() {
-                return Err("negative announced X".into());
-            }
-            Some(x)
-        } else {
-            None
-        };
-        let mut resolved = Vec::with_capacity(changes.len());
-        for change in changes {
-            resolved.push(match change {
-                Change::Controller { player } => {
-                    let Players::One(player) = self.kernel_players(frame, player)? else {
-                        return Ok(None);
-                    };
-                    if !self.is_live(player) {
-                        return Ok(None);
-                    }
-                    ResolvedChange::Controller { player }
-                }
-                // CR 608.2h, 611.2c: a count or X is read once, as the
-                // effect begins; the delta keeps that value.
-                Change::PowerToughness { power, toughness } => ResolvedChange::PowerToughness {
-                    power: self.continuous_amount(frame, power)?,
-                    toughness: self.continuous_amount(frame, toughness)?,
-                },
-                // CR 611.2d: a shared base stat is read once; it can't be
-                // negative (CR 107.1b).
-                Change::SetPowerToughness { power, toughness } => {
-                    let stat = |amount: &Option<Amount>| -> Result<Option<Quantity>, String> {
-                        let Some(amount) = amount else {
-                            return Ok(None);
-                        };
-                        let value = self.kernel_amount(frame, amount)?;
-                        if amount.as_fixed().is_none() && value.is_negative() {
-                            return Err("negative shared base stat".into());
-                        }
-                        Ok(Some(value))
-                    };
-                    ResolvedChange::SetPowerToughness {
-                        power: stat(power)?,
-                        toughness: stat(toughness)?,
-                    }
-                }
-                change => Self::fixed_resolved_change(change)?
-                    .ok_or("unexpected continuous change operand")?,
-            });
-        }
-        Ok(Some(ResolvedEffectKind::Continuous {
-            targets,
-            changes: resolved,
-            announced_x,
-        }))
+        continuous_kind(self, frame, verb)
     }
 
     /// A signed delta: its magnitude, a count or X, is never negative.
+    #[inline]
     fn continuous_amount(&self, frame: &Resolving, amount: &Amount) -> Result<Quantity, String> {
-        if let Some(value) = amount.as_fixed() {
-            return Ok(value.clone());
-        }
-        let (negated, magnitude) = amount.sign_split();
-        let mut value = self.kernel_amount(frame, magnitude)?;
-        if value.is_negative() {
-            return Err("negative pump count".into());
-        }
-        if negated {
-            value = {
-                let mut result = Quantity::zero();
-                result.subtract(&value);
-                result
-            };
-        }
-        Ok(value)
+        continuous_amount(self, frame, amount)
     }
 
+    #[inline]
     pub(in crate::engine) fn kernel_continuous(
         &mut self,
         frame: Resolving,
         verb: &Verb,
         source_block: u32,
     ) -> Result<(), String> {
-        let Verb::Continuous { until, .. } = verb else {
-            return Err("unexpected continuous effect verb".into());
-        };
-        let Some(kind) = self.continuous_kind(&frame, verb)? else {
-            return self.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
-        };
-        self.commit_resolved_effect(frame, kind, until, source_block)
+        kernel_continuous(self, frame, verb, source_block)
     }
+}
+
+fn fixed_resolved_change(change: &Change) -> Result<Option<ResolvedChange>, String> {
+    let fixed = |amount: &Amount| amount.as_fixed().cloned();
+    Ok(Some(match change {
+        Change::PowerToughness { power, toughness } => {
+            let (Some(power), Some(toughness)) = (fixed(power), fixed(toughness)) else {
+                return Ok(None);
+            };
+            ResolvedChange::PowerToughness { power, toughness }
+        }
+        Change::SetPowerToughness { power, toughness } => {
+            let stat = |amount: &Option<Amount>| match amount {
+                None => Ok(None),
+                Some(amount) => fixed(amount).map(Some).ok_or(()),
+            };
+            let (Ok(power), Ok(toughness)) = (stat(power), stat(toughness)) else {
+                return Ok(None);
+            };
+            ResolvedChange::SetPowerToughness { power, toughness }
+        }
+        Change::AddKeywords { keywords } => ResolvedChange::AddKeywords {
+            keywords: keywords.clone(),
+        },
+        Change::RemoveAllAbilities { except_own_grants } => ResolvedChange::RemoveAllAbilities {
+            except_own_grants: *except_own_grants,
+        },
+        Change::SetColors { colors } => ResolvedChange::SetColors {
+            colors: colors.clone(),
+        },
+        Change::AddTypes { kinds } => ResolvedChange::AddTypes {
+            kinds: kinds.clone(),
+        },
+        Change::Subtypes {
+            op,
+            family,
+            subtypes,
+        } => ResolvedChange::Subtypes {
+            op: *op,
+            family: *family,
+            subtypes: subtypes.clone(),
+        },
+        Change::AllCreatureTypes => ResolvedChange::AllCreatureTypes,
+        Change::Controller { .. } => return Ok(None),
+        Change::RemoveKeywords { .. }
+        | Change::ForbidKeywords { .. }
+        | Change::AddManaAbilities { .. }
+        | Change::SetCardTypes { .. }
+        | Change::RemoveCardTypes { .. } => {
+            return Err("resolving continuous change has no audited executor".into());
+        }
+    }))
+}
+fn reads_announced_x(change: &Change) -> bool {
+    fn reads(amount: &Amount) -> bool {
+        match amount {
+            Amount::Var {
+                of: Ref::AnnouncedX,
+            } => true,
+            Amount::Times { of, .. } => reads(of),
+            _ => false,
+        }
+    }
+    match change {
+        Change::PowerToughness { power, toughness } => reads(power) || reads(toughness),
+        Change::SetPowerToughness { power, toughness } => power.iter().chain(toughness).any(reads),
+        _ => false,
+    }
+}
+fn continuous_kind(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    verb: &Verb,
+) -> Result<Option<ResolvedEffectKind>, String> {
+    let Verb::Continuous { what, changes, .. } = verb else {
+        return Err("unexpected continuous effect".into());
+    };
+    let entry = txn.entry(frame.stack_id)?;
+    let mut targets = match what {
+        SetExpr::One {
+            object: Ref::Source,
+        } => vec![entry.source_id()?],
+        SetExpr::One {
+            object: Ref::Target { slot },
+        } => {
+            if frame.legal_targets.get(*slot as usize) != Some(&true) {
+                return Ok(None);
+            }
+            vec![
+                *txn.bound_object_target(entry, *slot as usize)
+                    .ok_or("missing continuous effect target")?,
+            ]
+        }
+        SetExpr::One {
+            object: Ref::EventObject { .. },
+        } => vec![txn.event_object_target(frame)?],
+        SetExpr::One {
+            object: Ref::AttachedTo,
+        } => txn.source_host(entry)?.into_iter().collect(),
+        SetExpr::Matching { zone, filter } => txn.kernel_set(frame, zone, filter)?.0,
+        // CR 608.2b: only the announced objects still legal.
+        SetExpr::Targets { slots } => slots
+            .iter()
+            .filter(|slot| frame.legal_targets.get(**slot as usize) == Some(&true))
+            .map(|slot| {
+                txn.bound_object_target(entry, *slot as usize)
+                    .copied()
+                    .ok_or("missing continuous effect target")
+            })
+            .collect::<Result<_, _>>()?,
+        _ => return Err("unexpected continuous effect operand".into()),
+    };
+    // CR 208.3a, 611.2c: capture the permanent even when it has no P/T.
+    // Whether a P/T change applies is determined in layer 7. Every set
+    // the checker admits names battlefield incarnations, so this drops
+    // only one that has left since it was named: a new object
+    // (CR 400.7) that the effect never affects (CR 611.2c).
+    targets.retain(|&object| {
+        txn.current(object)
+            .is_ok_and(|o| o.present_on_battlefield())
+    });
+    if targets.is_empty() {
+        return Ok(None);
+    }
+    let announced_x = if changes.iter().any(RulesTxn::reads_announced_x) {
+        let x = txn.announced_x(entry)?.ok_or("missing announced X")?;
+        if x.is_negative() {
+            return Err("negative announced X".into());
+        }
+        Some(x)
+    } else {
+        None
+    };
+    let mut resolved = Vec::with_capacity(changes.len());
+    for change in changes {
+        resolved.push(match change {
+            Change::Controller { player } => {
+                let Players::One(player) = txn.kernel_players(frame, player)? else {
+                    return Ok(None);
+                };
+                if !txn.is_live(player) {
+                    return Ok(None);
+                }
+                ResolvedChange::Controller { player }
+            }
+            // CR 608.2h, 611.2c: a count or X is read once, as the
+            // effect begins; the delta keeps that value.
+            Change::PowerToughness { power, toughness } => ResolvedChange::PowerToughness {
+                power: txn.continuous_amount(frame, power)?,
+                toughness: txn.continuous_amount(frame, toughness)?,
+            },
+            // CR 611.2d: a shared base stat is read once; it can't be
+            // negative (CR 107.1b).
+            Change::SetPowerToughness { power, toughness } => {
+                let stat = |amount: &Option<Amount>| -> Result<Option<Quantity>, String> {
+                    let Some(amount) = amount else {
+                        return Ok(None);
+                    };
+                    let value = txn.kernel_amount(frame, amount)?;
+                    if amount.as_fixed().is_none() && value.is_negative() {
+                        return Err("negative shared base stat".into());
+                    }
+                    Ok(Some(value))
+                };
+                ResolvedChange::SetPowerToughness {
+                    power: stat(power)?,
+                    toughness: stat(toughness)?,
+                }
+            }
+            change => RulesTxn::fixed_resolved_change(change)?
+                .ok_or("unexpected continuous change operand")?,
+        });
+    }
+    Ok(Some(ResolvedEffectKind::Continuous {
+        targets,
+        changes: resolved,
+        announced_x,
+    }))
+}
+fn continuous_amount(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    amount: &Amount,
+) -> Result<Quantity, String> {
+    if let Some(value) = amount.as_fixed() {
+        return Ok(value.clone());
+    }
+    let (negated, magnitude) = amount.sign_split();
+    let mut value = txn.kernel_amount(frame, magnitude)?;
+    if value.is_negative() {
+        return Err("negative pump count".into());
+    }
+    if negated {
+        value = {
+            let mut result = Quantity::zero();
+            result.subtract(&value);
+            result
+        };
+    }
+    Ok(value)
+}
+fn kernel_continuous(
+    txn: &mut RulesTxn,
+    frame: Resolving,
+    verb: &Verb,
+    source_block: u32,
+) -> Result<(), String> {
+    let Verb::Continuous { until, .. } = verb else {
+        return Err("unexpected continuous effect verb".into());
+    };
+    let Some(kind) = txn.continuous_kind(&frame, verb)? else {
+        return txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
+    };
+    txn.commit_resolved_effect(frame, kind, until, source_block)
 }

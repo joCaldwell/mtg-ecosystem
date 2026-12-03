@@ -83,38 +83,51 @@ impl Game {
 impl RulesTxn {
     /// A stage starts with an empty delivery buffer. Publish its suffix only
     /// after success, keeping any undrained records from the parent first.
-    pub(in crate::engine) fn commit_staged_state(&mut self, mut staged: Self) {
-        self.state = staged.state;
-        self.trace = staged.trace;
-        self.cast_reversals = staged.cast_reversals;
-        self.actual_journal = staged.actual_journal;
-        self.stream_buffer.append(&mut staged.stream_buffer);
+    #[inline]
+    pub(in crate::engine) fn commit_staged_state(&mut self, staged: Self) {
+        commit_staged_state(self, staged)
     }
 
+    #[inline]
     fn execute_step(&mut self, coalesce: bool) -> Result<(), RuleError> {
-        self.in_rule_step = coalesce;
-        self.step()?;
-        let rules = self.rules_mut();
-        rules.rule_steps = rules
-            .rule_steps
-            .checked_add(1)
-            .ok_or_else(|| RuleError::resource("execution boundary resource limit"))?;
-        Ok(())
+        execute_step(self, coalesce)
     }
 
+    #[inline]
     fn accept_input(&mut self, input: PendingInput) -> Result<(), RuleError> {
-        let rules = self.rules_mut();
-        rules.revision = rules
-            .revision
-            .checked_add(1)
-            .ok_or_else(|| RuleError::resource("structural revision resource limit"))?;
-        rules.retained_auxiliary_charge = rules
-            .retained_auxiliary_charge
-            .saturating_add(stored_history::payload_charge(&input.input));
-        self.state.audit.journal.push(input.input.clone());
-        self.rules_mut().pending = Some(input);
-        Ok(())
+        accept_input(self, input)
     }
+}
+
+fn commit_staged_state(txn: &mut RulesTxn, mut staged: RulesTxn) {
+    txn.state = staged.state;
+    txn.trace = staged.trace;
+    txn.cast_reversals = staged.cast_reversals;
+    txn.actual_journal = staged.actual_journal;
+    txn.stream_buffer.append(&mut staged.stream_buffer);
+}
+fn execute_step(txn: &mut RulesTxn, coalesce: bool) -> Result<(), RuleError> {
+    txn.in_rule_step = coalesce;
+    txn.step()?;
+    let rules = txn.rules_mut();
+    rules.rule_steps = rules
+        .rule_steps
+        .checked_add(1)
+        .ok_or_else(|| RuleError::resource("execution boundary resource limit"))?;
+    Ok(())
+}
+fn accept_input(txn: &mut RulesTxn, input: PendingInput) -> Result<(), RuleError> {
+    let rules = txn.rules_mut();
+    rules.revision = rules
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| RuleError::resource("structural revision resource limit"))?;
+    rules.retained_auxiliary_charge = rules
+        .retained_auxiliary_charge
+        .saturating_add(stored_history::payload_charge(&input.input));
+    txn.state.audit.journal.push(input.input.clone());
+    txn.rules_mut().pending = Some(input);
+    Ok(())
 }
 
 impl Game {
@@ -219,34 +232,39 @@ impl Deref for PreEvent {
 }
 
 impl RulesTxn {
+    #[inline]
     pub(in crate::engine) fn pre_event(&self) -> PreEvent {
-        PreEvent(RulesTxn {
-            opening_library_sizes: self.opening_library_sizes,
-            prepared: self.prepared.clone(),
-            sampled_history_origin: self.sampled_history_origin,
-            definition_index: self.definition_index.clone(),
-            state: State {
-                rules: self.state.rules.clone(),
-                knowledge: self.state.knowledge.clone(),
-                audit: AuditState {
-                    external_inputs: History::default(),
-                    journal: History::default(),
-                },
-            },
-            cast_reversals: self.cast_reversals,
-            stream_buffer: Vec::new(),
-            trace: TraceEvidence::new(TraceMode::Off),
-            // A capture answers queries only; it never issues a receipt.
-            executor: self.executor.clone(),
-            state_token: self.state_token.clone(),
-            priority_cache: Default::default(),
-            in_rule_step: false,
-            published: None,
-            actual_journal: None,
-            prospective_entry: None,
-            replacement_answers: Arc::new([]),
-            replacement_request: None,
-            quantity_log: vec![],
-        })
+        pre_event(self)
     }
+}
+
+fn pre_event(txn: &RulesTxn) -> PreEvent {
+    PreEvent(RulesTxn {
+        opening_library_sizes: txn.opening_library_sizes,
+        prepared: txn.prepared.clone(),
+        sampled_history_origin: txn.sampled_history_origin,
+        definition_index: txn.definition_index.clone(),
+        state: State {
+            rules: txn.state.rules.clone(),
+            knowledge: txn.state.knowledge.clone(),
+            audit: AuditState {
+                external_inputs: History::default(),
+                journal: History::default(),
+            },
+        },
+        cast_reversals: txn.cast_reversals,
+        stream_buffer: Vec::new(),
+        trace: TraceEvidence::new(TraceMode::Off),
+        // A capture answers queries only; it never issues a receipt.
+        executor: txn.executor.clone(),
+        state_token: txn.state_token.clone(),
+        priority_cache: Default::default(),
+        in_rule_step: false,
+        published: None,
+        actual_journal: None,
+        prospective_entry: None,
+        replacement_answers: Arc::new([]),
+        replacement_request: None,
+        quantity_log: vec![],
+    })
 }

@@ -7,94 +7,125 @@ use super::*;
 use mtg_contracts::kir::Evaluated;
 
 impl RulesTxn {
+    #[inline]
     pub(super) fn evaluate_procedure(
         &mut self,
         task: Task,
         operands: Evaluated<'_>,
         block: u32,
     ) -> Result<(), String> {
-        let frame = self.begin_evaluated_procedure(task.clone())?;
-        match operands {
-            Evaluated::TapStatus { what, tap } => {
-                let objects = match self.evaluated_objects(&task, what)? {
-                    Resolved::Present(objects) => objects,
-                    Resolved::Absent(_) => vec![],
-                };
-                self.kernel_tap_objects(frame, objects, tap, block)
-            }
-            Evaluated::Counter { what } => self.execute_counter(frame, *what, block),
-            Evaluated::ChangeFace { .. } => self.kernel_change_source_face(frame, block),
-            Evaluated::Destroy { what, .. } => {
-                let objects = match self.evaluated_objects(&task, what)? {
-                    Resolved::Present(objects) => objects,
-                    Resolved::Absent(_) => vec![],
-                };
-                self.move_board_objects(frame, objects, wipes::SetMove::Destroy, block, false)
-            }
-            _ => Err("evaluated procedure requires a procedure verb".into()),
-        }
+        evaluate_procedure(self, task, operands, block)
     }
 
-    pub(super) fn begin_evaluated_procedure(
-        &mut self,
-        mut task: Task,
-    ) -> Result<Resolving, String> {
-        let mut frame = self.kernel_root()?.clone();
-        task.stage = Stage::AwaitProcedure;
-        frame.procedure = Some(self.save_frame(Frame::Kernel {
-            task: Box::new(task),
-        }));
-        Ok(frame)
+    #[inline]
+    pub(super) fn begin_evaluated_procedure(&mut self, task: Task) -> Result<Resolving, String> {
+        begin_evaluated_procedure(self, task)
     }
 
+    #[inline]
     pub(in crate::engine) fn finish_evaluated_procedure(
         &mut self,
         frame: Resolving,
         outcome: InstructionOutcome,
     ) -> Result<(), String> {
-        let link = frame.procedure.ok_or("missing procedure link")?;
-        let resume = self.procedure_task(link)?.resume;
-        // A responding departure can refresh a target's last-known facts
-        // while the native transaction holds the resolving frame.
-        let Some(Frame::Resolve { frame: root }) = self.rules_mut().frames.first_mut() else {
-            return Err("missing procedure invocation".into());
-        };
-        root.target_facts = frame.target_facts;
-        self.kernel_results()?.push(outcome);
-        self.return_kernel(resume)
+        finish_evaluated_procedure(self, frame, outcome)
     }
 
+    #[inline]
     pub(in crate::engine) fn procedure_player(
         &self,
         link: FrameLink,
         expression: &PlayerExpr,
     ) -> Result<Option<PlayerId>, String> {
-        self.chooser(self.procedure_task(link)?, expression)
+        procedure_player(self, link, expression)
     }
 
+    #[inline]
     pub(super) fn procedure_child(&self, depth: usize, verb: &Verb) -> bool {
-        let next = self
-            .state
-            .rules
-            .frames
-            .get(depth + 1)
-            .unwrap_or(&self.state.rules.frame);
-        let frame = match (next, verb) {
-            (
-                Frame::ResolutionChoice {
-                    frame,
-                    choice: ResolutionChoice::CopyTargets { .. },
-                },
-                Verb::CopySpell { .. },
-            ) => frame,
-            (Frame::SettleBatch { batch }, Verb::Destroy { .. }) => {
-                let BatchCompletion::Instruction { frame } = &batch.completion else {
-                    return false;
-                };
-                frame
-            }
-            _ => return false,
-        };
-        frame.procedure == Some(FrameLink(depth)) && self.validate_procedure_owner(frame).is_ok()
+        procedure_child(self, depth, verb)
     }
+}
+
+fn evaluate_procedure(
+    txn: &mut RulesTxn,
+    task: Task,
+    operands: Evaluated<'_>,
+    block: u32,
+) -> Result<(), String> {
+    let frame = txn.begin_evaluated_procedure(task.clone())?;
+    match operands {
+        Evaluated::TapStatus { what, tap } => {
+            let objects = match txn.evaluated_objects(&task, what)? {
+                Resolved::Present(objects) => objects,
+                Resolved::Absent(_) => vec![],
+            };
+            txn.kernel_tap_objects(frame, objects, tap, block)
+        }
+        Evaluated::Counter { what } => txn.execute_counter(frame, *what, block),
+        Evaluated::ChangeFace { .. } => txn.kernel_change_source_face(frame, block),
+        Evaluated::Destroy { what, .. } => {
+            let objects = match txn.evaluated_objects(&task, what)? {
+                Resolved::Present(objects) => objects,
+                Resolved::Absent(_) => vec![],
+            };
+            txn.move_board_objects(frame, objects, wipes::SetMove::Destroy, block, false)
+        }
+        _ => Err("evaluated procedure requires a procedure verb".into()),
+    }
+}
+fn begin_evaluated_procedure(txn: &mut RulesTxn, mut task: Task) -> Result<Resolving, String> {
+    let mut frame = txn.kernel_root()?.clone();
+    task.stage = Stage::AwaitProcedure;
+    frame.procedure = Some(txn.save_frame(Frame::Kernel {
+        task: Box::new(task),
+    }));
+    Ok(frame)
+}
+fn finish_evaluated_procedure(
+    txn: &mut RulesTxn,
+    frame: Resolving,
+    outcome: InstructionOutcome,
+) -> Result<(), String> {
+    let link = frame.procedure.ok_or("missing procedure link")?;
+    let resume = txn.procedure_task(link)?.resume;
+    // A responding departure can refresh a target's last-known facts
+    // while the native transaction holds the resolving frame.
+    let Some(Frame::Resolve { frame: root }) = txn.rules_mut().frames.first_mut() else {
+        return Err("missing procedure invocation".into());
+    };
+    root.target_facts = frame.target_facts;
+    txn.kernel_results()?.push(outcome);
+    txn.return_kernel(resume)
+}
+fn procedure_player(
+    txn: &RulesTxn,
+    link: FrameLink,
+    expression: &PlayerExpr,
+) -> Result<Option<PlayerId>, String> {
+    txn.chooser(txn.procedure_task(link)?, expression)
+}
+fn procedure_child(txn: &RulesTxn, depth: usize, verb: &Verb) -> bool {
+    let next = txn
+        .state
+        .rules
+        .frames
+        .get(depth + 1)
+        .unwrap_or(&txn.state.rules.frame);
+    let frame = match (next, verb) {
+        (
+            Frame::ResolutionChoice {
+                frame,
+                choice: ResolutionChoice::CopyTargets { .. },
+            },
+            Verb::CopySpell { .. },
+        ) => frame,
+        (Frame::SettleBatch { batch }, Verb::Destroy { .. }) => {
+            let BatchCompletion::Instruction { frame } = &batch.completion else {
+                return false;
+            };
+            frame
+        }
+        _ => return false,
+    };
+    frame.procedure == Some(FrameLink(depth)) && txn.validate_procedure_owner(frame).is_ok()
 }

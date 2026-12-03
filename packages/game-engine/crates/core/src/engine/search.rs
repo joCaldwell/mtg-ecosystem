@@ -134,63 +134,90 @@ fn unsupported(s: impl Into<String>) -> SearchRejection {
 }
 
 impl RulesTxn {
+    #[inline]
     pub(super) fn remember_library_action(
         &mut self,
         player: PlayerId,
         action: OwnKnowledgeAction,
     ) -> Result<(), String> {
-        self.rules_mut().retained_auxiliary_charge = self
-            .state
-            .rules
-            .retained_auxiliary_charge
-            .saturating_add(stored_history::payload_charge(&action));
-        self.check_history_capacity()?;
-        self.state.knowledge.visibility[player.0 as usize]
-            .own_knowledge
-            .push(action);
-        Ok(())
+        remember_library_action(self, player, action)
     }
 
+    #[inline]
     pub(super) fn remember_opening_redraw(&mut self, player: PlayerId) {
-        self.state.knowledge.visibility[player.0 as usize]
-            .own_knowledge
-            .push(OwnKnowledgeAction::OpeningRedraw);
+        remember_opening_redraw(self, player)
     }
+
+    #[inline]
     pub(super) fn remember_opening_bottom(
         &mut self,
         player: PlayerId,
         objects: &[ObjectId],
     ) -> Result<(), String> {
-        let sequence = self.state.knowledge.visibility[player.0 as usize]
-            .own_knowledge
-            .len();
-        let cards = objects
-            .iter()
-            .enumerate()
-            .map(|(i, o)| {
-                Ok(RememberedCard {
-                    memory_ref: format!("memory-{sequence}-{i}"),
-                    oracle_id: self
-                        .state
-                        .rules
-                        .cards
-                        .get(&o.card)
-                        .ok_or("bottom memory source")?
-                        .oracle_id
-                        .clone(),
-                })
-            })
-            .collect::<Result<_, String>>()?;
-        self.state.knowledge.visibility[player.0 as usize]
-            .own_knowledge
-            .push(OwnKnowledgeAction::OpeningBottom { cards });
-        Ok(())
+        remember_opening_bottom(self, player, objects)
     }
+
+    #[inline]
     pub(super) fn remember_draw(&mut self, owner: PlayerId, oracle_id: String) {
-        self.state.knowledge.visibility[owner.0 as usize]
-            .own_knowledge
-            .push(OwnKnowledgeAction::Drawn { oracle_id });
+        remember_draw(self, owner, oracle_id)
     }
+}
+
+fn remember_library_action(
+    txn: &mut RulesTxn,
+    player: PlayerId,
+    action: OwnKnowledgeAction,
+) -> Result<(), String> {
+    txn.rules_mut().retained_auxiliary_charge = txn
+        .state
+        .rules
+        .retained_auxiliary_charge
+        .saturating_add(stored_history::payload_charge(&action));
+    txn.check_history_capacity()?;
+    txn.state.knowledge.visibility[player.0 as usize]
+        .own_knowledge
+        .push(action);
+    Ok(())
+}
+fn remember_opening_redraw(txn: &mut RulesTxn, player: PlayerId) {
+    txn.state.knowledge.visibility[player.0 as usize]
+        .own_knowledge
+        .push(OwnKnowledgeAction::OpeningRedraw);
+}
+fn remember_opening_bottom(
+    txn: &mut RulesTxn,
+    player: PlayerId,
+    objects: &[ObjectId],
+) -> Result<(), String> {
+    let sequence = txn.state.knowledge.visibility[player.0 as usize]
+        .own_knowledge
+        .len();
+    let cards = objects
+        .iter()
+        .enumerate()
+        .map(|(i, o)| {
+            Ok(RememberedCard {
+                memory_ref: format!("memory-{sequence}-{i}"),
+                oracle_id: txn
+                    .state
+                    .rules
+                    .cards
+                    .get(&o.card)
+                    .ok_or("bottom memory source")?
+                    .oracle_id
+                    .clone(),
+            })
+        })
+        .collect::<Result<_, String>>()?;
+    txn.state.knowledge.visibility[player.0 as usize]
+        .own_knowledge
+        .push(OwnKnowledgeAction::OpeningBottom { cards });
+    Ok(())
+}
+fn remember_draw(txn: &mut RulesTxn, owner: PlayerId, oracle_id: String) {
+    txn.state.knowledge.visibility[owner.0 as usize]
+        .own_knowledge
+        .push(OwnKnowledgeAction::Drawn { oracle_id });
 }
 
 // Position proof uses completed owner actions, never current hidden library rows.
