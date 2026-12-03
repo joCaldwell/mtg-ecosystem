@@ -74,10 +74,7 @@ fn board_of(moves: Vec<Definition>, others: &[&str], seats: u8) -> Board {
 }
 
 fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    let snapshot = g.snapshot().unwrap();
-    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
-    assert_eq!(restored.snapshot().unwrap(), snapshot);
+    assert_restorable(g);
 }
 
 fn observation(g: &Game, seat: u8) -> Observation {
@@ -298,8 +295,7 @@ fn declining_restoration_angel_does_not_perform_either_move() {
     let ask = next_choice(&mut game);
     assert_eq!(ask.reason, Reason::OptionalEffect);
     assert_recoverable((&game).into());
-    let mut accepted =
-        Game::restore(game.prepared.as_ref().clone(), &game.snapshot().unwrap()).unwrap();
+    let mut accepted = restore_snapshot(&game, &game.snapshot().unwrap());
     for (game, flag) in [(&mut game, Flag::Decline), (&mut accepted, Flag::Accept)] {
         game.respond(
             ask.player,

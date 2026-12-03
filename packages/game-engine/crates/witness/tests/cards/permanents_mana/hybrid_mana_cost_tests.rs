@@ -46,10 +46,7 @@ fn board_with(cards: &[(&str, u8)], hand: &[&str]) -> Game {
 }
 
 fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    let snapshot = g.snapshot().unwrap();
-    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
-    assert_eq!(restored.snapshot().unwrap(), snapshot);
+    assert_restorable(g);
 }
 
 fn pool(g: &Game) -> BTreeMap<Color, Quantity> {

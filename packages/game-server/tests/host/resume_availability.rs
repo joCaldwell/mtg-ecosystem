@@ -57,7 +57,7 @@ impl Drop for ResumeOnDrop {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "explicit single actual API witness; requires systemd-user isolation"]
 async fn paused_committed_http_resume_during_held_clock_ipc() {
-    mtg_core::install_build_identity(mtg_server::ENGINE_BUILD).unwrap();
+    mtg_core::install_build_identity(*mtg_server::ENGINE_BUILD).unwrap();
     let evidence = std::path::PathBuf::from(
         std::env::var_os("MTG_RESUME_WITNESS_ROOT").expect("explicit new private witness root"),
     );

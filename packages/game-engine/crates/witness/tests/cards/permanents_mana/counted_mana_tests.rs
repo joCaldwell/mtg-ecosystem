@@ -52,7 +52,7 @@ fn activate(game: &mut Game, id: u32) {
 
 fn restored(game: &Game) -> Game {
     let snapshot = game.snapshot().unwrap();
-    let restored = Game::restore(game.prepared.as_ref().clone(), &snapshot).unwrap();
+    let restored = restore_snapshot(game, &snapshot);
     assert_eq!(restored.snapshot().unwrap(), snapshot);
     restored
 }

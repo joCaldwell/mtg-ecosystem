@@ -1,8 +1,9 @@
 //! Executable build identity. mtg-core never reads build-time environment: the
-//! executable edge (mtg-sim, mtg-server) computes the identity from production
-//! engine sources in its build script (`crates/build_identity.rs`) and installs
-//! it once at startup. Every snapshot, saved work and search artifact this
-//! process stamps or admits is fenced by the installed identity.
+//! leaf `mtg-build-id` crate computes the identity from production engine
+//! sources in its build script (`crates/build_identity.rs`), and the executable
+//! edge (mtg-sim, mtg-server) installs it once at startup. Every snapshot,
+//! saved work and search artifact this process stamps or admits is fenced by
+//! the installed identity.
 use std::sync::OnceLock;
 
 /// Engine code/toolchain identity of one executable build.
@@ -36,24 +37,6 @@ impl BuildIdentity {
         target: "test",
         rustflags: "",
         rustc: "test",
-    };
-}
-
-/// The identity a build script that runs `crates/build_identity.rs` emitted for
-/// the invoking crate. `env!` expands in that crate, never in mtg-core.
-#[macro_export]
-macro_rules! compiled_build_identity {
-    () => {
-        $crate::BuildIdentity {
-            id: env!("MTG_BUILD_ID"),
-            profile: env!("MTG_PROFILE"),
-            opt_level: env!("MTG_OPT_LEVEL"),
-            debug: env!("MTG_DEBUG"),
-            debug_assertions: env!("MTG_DEBUG_ASSERTIONS"),
-            target: env!("MTG_TARGET"),
-            rustflags: env!("MTG_CARGO_ENCODED_RUSTFLAGS"),
-            rustc: env!("MTG_RUSTC"),
-        }
     };
 }
 

@@ -231,6 +231,30 @@ class StructureTests(unittest.TestCase):
             self.assertIn('c_tests.rs', errors[1])
             self.assertIn('testkit module must be', errors[2])
 
+    def test_crates_that_skip_doctest_collection_reject_examples(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            members = [f'{structure.CRATES}/{name}' for name in ('core', 'x')]
+            (root / 'Cargo.toml').write_text(f'[workspace]\nmembers={members!r}\n'.replace("'", '"'))
+            for member in members:
+                (root / member / 'src').mkdir(parents=True)
+            (root / members[0] / 'src/lib.rs').write_text('/// ```compile_fail\n/// ```\npub struct Kept;\n')
+            (root / members[1] / 'src/lib.rs').write_text('//! Crate.\n#![cfg(not(doctest))]\nmod m;\n')
+            (root / members[1] / 'src/m.rs').write_text('/// Prose only.\npub struct Fine;\n')
+            self.assertEqual(structure.doctest_errors(root), [])
+            (root / members[1] / 'src/m.rs').write_text('/// Prose.\n///\n/// ```\n/// m::Fine;\n/// ```\npub struct Fine;\n')
+            errors = structure.doctest_errors(root)
+            self.assertEqual(2, len(errors))
+            self.assertIn('m.rs:3: this crate skips doctest collection', errors[0])
+            for source in ('/// ~~~\n/// m::Fine;\n/// ~~~\npub struct Fine;\n',
+                           '/**\n * ```\n * m::Fine;\n * ```\n */\npub struct Fine;\n',
+                           '#![doc = include_str!("../README.md")]\npub struct Fine;\n'):
+                with self.subTest(source=source):
+                    (root / members[1] / 'src/m.rs').write_text(source)
+                    self.assertTrue(structure.doctest_errors(root))
+            (root / members[1] / 'src/m.rs').write_text('/* ``` */\n/** Prose. */\npub struct Fine; // ```\n')
+            self.assertEqual(structure.doctest_errors(root), [])
+
     def test_rulestxn_methods_are_wrappers_outside_the_defining_module(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

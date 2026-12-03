@@ -4,6 +4,8 @@
 //! source, parse and typed AST mirror) -> `operands` (total operand lowerers)
 //! -> `rules` (verb and block lowerers) -> `assemble` (definition shell and
 //! admission). Composition selects a source authority before lowering.
+// Doctests belong to mtg-core alone; rustdoc's collection pass skips this crate.
+#![cfg(not(doctest))]
 pub use catalog::*;
 use mtg_contracts::kir::{
     Amount, Atom, Cmp, Context, Destination, EventPattern, PlayerExpr, Pred, Ref, SetExpr, Verb,

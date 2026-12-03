@@ -312,7 +312,16 @@ fn bounded_rollout_matches_across_worker_counts() {
     let ids = worker_ids(&right);
     left.advance(None).unwrap();
     right.advance(None).unwrap();
-    for tick in 0..64 {
+    // Any worker-count dependence shows on the first steps' identical
+    // storage; 24 steps cover the expensive opening ticks of every lane, and
+    // the slow tier (`MTG_RECOVERY=full`) walks all 64. mtg-env cannot use
+    // mtg-core's testkit `full_recovery()`, so it reads the variable here.
+    let ticks = if std::env::var("MTG_RECOVERY").as_deref() == Ok("full") {
+        64
+    } else {
+        24
+    };
+    for tick in 0..ticks {
         assert!(left.storage == right.storage);
         let moves: Vec<_> = (0..5)
             .map(|i| {

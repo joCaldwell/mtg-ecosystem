@@ -57,10 +57,7 @@ fn board(cards: &[(&str, Option<Tiers>)]) -> Board {
 
 /// State validation and an exact snapshot round trip.
 fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    let snapshot = g.snapshot().unwrap();
-    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
-    assert_eq!(restored.snapshot().unwrap(), snapshot);
+    assert_restorable(g);
 }
 
 /// The next decision, which must be `seat`'s `reason`, after a check.
@@ -820,10 +817,7 @@ fn reserved_counter_names_are_rejected_in_state_and_restore() {
     Driver::pay(&mut g, &[1, 2]);
     settle(&mut g);
     // The baseline is valid and restores exactly.
-    g.validate_state().unwrap();
-    let snapshot = g.snapshot().unwrap();
-    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
-    assert_eq!(restored.snapshot().unwrap(), snapshot);
+    assert_restorable(&g);
     assert_eq!(g.current(bears).unwrap().counters.len(), 1);
     for kind in forged_kinds() {
         let mut forged = g.fork();
@@ -887,10 +881,7 @@ fn retained_source_counter_facts_are_admitted() {
         name: "page".into(),
     };
     assert_eq!(entry.source_facts.as_ref().unwrap().counters[0].kind, page);
-    g.validate_state().unwrap();
-    let snapshot = g.snapshot().unwrap();
-    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
-    assert_eq!(restored.snapshot().unwrap(), snapshot);
+    assert_restorable(&g);
     let top = g.state.rules.stack.len() - 1;
     for kind in forged_kinds() {
         let mut forged = g.fork();
@@ -1058,7 +1049,7 @@ fn mana_undo_receipt_counter_kinds_are_admitted() {
     let index = receipt(&mut g).expect("Sol Ring's undo receipt");
     g.validate_state().unwrap();
     let snapshot = g.snapshot().unwrap();
-    Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
+    restore_snapshot(&g, &snapshot);
     for kind in forged_kinds() {
         let stack = CounterStack {
             kind: kind.clone(),

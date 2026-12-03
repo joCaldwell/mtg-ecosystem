@@ -233,12 +233,13 @@ pub fn full_recovery() -> bool {
 
 /// Prove that the case's recorded inputs recover its exact state.
 ///
-/// Per PR (the default) this replays to the boundary in Off and Detailed and
-/// compares each digest, drives the journal again in Detailed at quantum 1
-/// through the same decision ids, and restores and forks that game; trace
-/// mode never changes state, and the `recovery` corpus owns mode and budget
-/// invariance. `MTG_RECOVERY=full` (`npm run check:engine:slow`) runs every
-/// trace mode at quanta 1 and `u64::MAX` (Josh, 2026-12-02;
+/// Per PR (the default) this replays to the boundary in Off and compares its
+/// digest, drives the journal again in Detailed at quantum 1 through the same
+/// decision ids, and restores and forks that game; the restore's verifier is
+/// the Detailed replay, compared in state and trace. Trace mode never changes
+/// state, and the `recovery` corpus owns mode and budget invariance.
+/// `MTG_RECOVERY=full` (`npm run check:engine:slow`) also replays every trace
+/// mode at quanta 1 and `u64::MAX` (Josh, 2026-12-02;
 /// docs/game-engine-development.md#choose-focused-checks).
 pub fn assert_recoverable(case: JournalCase) {
     if full_recovery() {
@@ -253,7 +254,10 @@ pub fn assert_recoverable(case: JournalCase) {
     .unwrap();
     assert_eq!(off.state_digest().unwrap(), case.digest);
     assert!(off.trace.verification.is_none());
-    assert_recoverable_matrix(&case, &[TraceMode::Detailed], &[1]);
+    let game = recover_journal(&case, TraceMode::Detailed, 1);
+    assert_eq!(game.state_digest().unwrap(), case.digest);
+    assert!(game.trace.verification.is_some());
+    assert_restores_and_forks(&game);
 }
 
 /// A recovery checkpoint at a pending decision inside a scenario. Per PR only
@@ -302,14 +306,59 @@ fn assert_recoverable_matrix(case: &JournalCase, modes: &[TraceMode], quanta: &[
             let game = recover_journal(case, mode, quantum);
             assert_eq!(game.state, replay.state);
             assert_eq!(game.trace(), replay.trace());
-            let restored = Game::restore(case.prepared.clone(), &game.snapshot().unwrap()).unwrap();
-            assert_eq!(restored.state, game.state);
-            assert_eq!(restored.trace(), game.trace());
-            let fork = restored.fork();
-            assert_eq!(fork.state, game.state);
-            assert_eq!(fork.trace(), game.trace());
+            assert_restores_and_forks(&game);
         }
     }
+}
+
+fn assert_restores_and_forks(game: &Game) {
+    let restored = restore_snapshot(game, &game.snapshot().unwrap());
+    assert_eq!(restored.state, game.state);
+    assert_eq!(restored.trace(), game.trace());
+    let fork = restored.fork();
+    assert_eq!(fork.state, game.state);
+    assert_eq!(fork.trace(), game.trace());
+}
+
+/// Restore `snapshot` of `game` with every check of `Game::restore`: strict
+/// decode, identity and hash, state invariants, and an independent replay of
+/// its accepted inputs compared in state and trace. Per PR, successive
+/// snapshots of one run in a test share that trace mode's `SnapshotVerifier`,
+/// so each proof replays only the inputs after the previous one; core's
+/// `sequence_verification_matches_standalone_restore` proves the two agree.
+/// A snapshot of another run (or any sequence error) restarts its mode from a
+/// fresh verifier, whose verdict stands. `MTG_RECOVERY=full` always restores
+/// standalone.
+pub fn restore_snapshot(game: &Game, snapshot: &str) -> Game {
+    thread_local!(static VERIFIERS: std::cell::RefCell<Vec<(TraceMode, SnapshotVerifier)>> =
+        const { std::cell::RefCell::new(Vec::new()) });
+    let mode = game.trace.mode;
+    let fresh = || SnapshotVerifier::new(game.prepared.as_ref().clone(), mode);
+    if full_recovery() {
+        return fresh().verify(snapshot).unwrap();
+    }
+    VERIFIERS.with_borrow_mut(|verifiers| {
+        let shared = verifiers.iter_mut().find(|(m, _)| *m == mode);
+        if let Some(restored) = shared.and_then(|(_, v)| v.verify(snapshot).ok()) {
+            return restored;
+        }
+        let mut verifier = fresh();
+        let restored = verifier.verify(snapshot).unwrap();
+        verifiers.retain(|(m, _)| *m != mode);
+        verifiers.push((mode, verifier));
+        restored
+    })
+}
+
+/// A checkpoint inside a scenario: the state validates, and its snapshot
+/// restores (`restore_snapshot`) and re-encodes to the same bytes.
+pub fn assert_restorable(game: &Game) {
+    game.validate_state().unwrap();
+    let snapshot = game.snapshot().unwrap();
+    assert_eq!(
+        restore_snapshot(game, &snapshot).snapshot().unwrap(),
+        snapshot
+    );
 }
 
 impl Game {

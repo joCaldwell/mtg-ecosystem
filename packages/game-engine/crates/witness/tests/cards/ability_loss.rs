@@ -147,10 +147,7 @@ const H: Zone = Zone::Hand { owner: PlayerId(0) };
 const G: Zone = Zone::Graveyard { owner: PlayerId(0) };
 
 fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    let snapshot = g.snapshot().unwrap();
-    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
-    assert_eq!(restored.snapshot().unwrap(), snapshot);
+    assert_restorable(g);
     assert_recoverable(g.into());
 }
 
@@ -810,7 +807,7 @@ fn darksteel_mutation_keeps_its_own_grant() {
 
 /// A snapshot keeps each grant's place in the timestamp order (CR 613.7b).
 fn restored(g: &Game) -> Game {
-    Game::restore(g.prepared.as_ref().clone(), &g.snapshot().unwrap()).unwrap()
+    restore_snapshot(g, &g.snapshot().unwrap())
 }
 
 #[test]

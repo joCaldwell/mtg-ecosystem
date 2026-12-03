@@ -12,7 +12,8 @@ import unittest
 from unittest.mock import patch
 
 from rework_sweep_diagnostics import UNASSIGNED, families, other_class, rejection_phase
-from rework_sweep_guardrails import KIR_VARIANT_ENUMS, binder_guardrails, guardrails, single_producer_kir_variants
+from rework_sweep_guardrails import (KIR_VARIANT_ENUMS, binder_guardrails, compiler_raw_control_peel_sites, guardrails,
+                                     rust_source, single_producer_kir_variants)
 
 spec = importlib.util.spec_from_file_location('rework_sweep', Path(__file__).with_name('rework-sweep.py'))
 sweep = importlib.util.module_from_spec(spec)
@@ -1062,8 +1063,15 @@ fn lower(value: Verb, x: &X) -> Verb {
         self.assertEqual(guardrails(self.out)['compiler_raw_control_peel_sites'], {'count': 0, 'sites': []})
 
     def test_live_control_peel_has_no_raw_fields(self):
+        # This guardrail reads only compiler sources, so mask just those (as
+        # guardrails() does) instead of every crate; the full scan took ~4 s.
         crates = Path(__file__).resolve().parents[1] / 'packages/game-engine/crates'
-        self.assertEqual(guardrails(crates)['compiler_raw_control_peel_sites'], {'count': 0, 'sites': []})
+        sources, literals = {}, {}
+        for path in sorted(crates.glob('compiler/src/**/*.rs')):
+            name = path.relative_to(crates).as_posix()
+            sources[name], literals[name], _ = rust_source(path.read_bytes().decode())
+        self.assertIn('compiler/src/compose/control.rs', sources)
+        self.assertEqual(compiler_raw_control_peel_sites(sources, literals), {'count': 0, 'sites': []})
 
     def test_raw_restriction_guardrail_counts_raw_reads_shapes_and_printed_words(self):
         self.write_guardrail_sources(self.out)

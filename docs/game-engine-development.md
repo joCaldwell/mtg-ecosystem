@@ -41,8 +41,9 @@ arguments; inspect stderr too.
 [.node-version](../.node-version) and [rust-toolchain.toml](../rust-toolchain.toml)
 pin Node and Rust. `sh scripts/engine-env.sh COMMAND` selects the pinned bundle
 under `~/.local/share/mtg-ecosystem/engine-toolchains/` (override with an
-existing absolute `MTG_ENGINE_TOOLCHAIN_ROOT`), sets process-local paths and
-installs nothing. Native hosting requires Linux.
+existing absolute `MTG_ENGINE_TOOLCHAIN_ROOT`), pins `CARGO_TARGET_DIR` to the
+checkout's `target/engine` (unless explicitly overridden), sets process-local
+paths and installs nothing. Native hosting requires Linux.
 
 ## Choose focused checks
 
@@ -53,11 +54,13 @@ qualification and extra reviews unless requested or needed to diagnose a
 failure. Confirm the selector executed; skipped and unrun checks are omissions.
 
 Recovery has two tiers (Josh, 2026-12-02). Per PR, `assert_recoverable` replays
-to the boundary in Off and Detailed, recovers the journal once in Detailed at
-quantum 1 and restores and forks it; `assert_recoverable_pending` proves only the
-first pending decision, once per test. On demand, `MTG_RECOVERY=full` runs every
-trace mode at both quanta at every checkpoint and the full step counts of trimmed
-recovery tests (`full_recovery()`); `check:engine:slow` runs it with
+to the boundary in Off, recovers the journal once in Detailed at quantum 1 and
+restores (a Detailed replay) and forks it; `assert_recoverable_pending` proves
+only the first pending decision, once per test. Per PR, `restore_snapshot`
+verifies a test's successive snapshots incrementally with one `SnapshotVerifier`
+per trace mode. On demand, `MTG_RECOVERY=full` runs every trace mode at both
+quanta at every checkpoint, restores standalone and runs the full step counts of
+trimmed recovery tests (`full_recovery()`); `check:engine:slow` runs it with
 the slow-tier simulator games. There is no nightly run: run the slow tier when
 changing core recovery, snapshot or trace code, or `mtg-sim`'s `play`, `pods`,
 `analytics`, `paired`, `search_jobs` or `pod_cli` code.
@@ -98,14 +101,26 @@ sh scripts/engine-env.sh npm run check:engine:gate
 | Command | Executes |
 | --- | --- |
 | `npm run check:engine` | Live guards, formatting, workspace `cargo check` with `mtg-core/testkit`, production `mtg-server`/`mtg-sim` check |
-| `npm run check:engine:gate` | The above with Clippy `-D warnings`, the parser typecheck and archive agreement, every workspace unit, doc and integration test, and all harness self-tests |
+| `npm run check:engine:gate` | Two-stage overlapped gate ([check-engine-fast-gate.ts](../scripts/check-engine-fast-gate.ts)): Stage 0 overlaps `cargo test --no-run` with live guards, formatting and content-stamped parser checks and harness self-tests; Stage 1 runs every expected `(package, target)` test binary directly alongside Clippy `-D warnings`, the production `mtg-server`/`mtg-sim` check and full `cargo test --doc` |
 | `npm run check:engine:slow` | Live guards, the `#[ignore = "slow tier"]` simulator games, and every workspace test under `MTG_RECOVERY=full`; on demand, never per PR |
 | `npm run check:engine:tooling` | Harness self-tests and live guards; no Cargo |
 
 Prefix with `sh scripts/engine-env.sh`; `--plan` prints commands and omissions.
 Debug commands share one feature shape (`--workspace --features
-mtg-core/testkit`) and keep assertions and overflow checks. Whole-archive
-`engine:decks coverage --all` is an optional diagnostic, never a required check.
+mtg-core/testkit`) under `[profile.dev]` (`debug = 0`, `lto = "off"`), keeping
+assertions, overflow checks and panic `file:line`. Test threads keep libtest's
+default 2 MiB stack, as production threads do; the driver drops any inherited
+`RUST_MIN_STACK`, so a deeper stack fails the gate as it would in production.
+Stamps under `<CARGO_TARGET_DIR>/gate-stamps/` key each non-Cargo phase's
+listed files, tool executables, installed npm packages, relevant environment and
+worktree, and are written only after the end-of-run source identity matches the
+start; set `MTG_ENGINE_GATE_NO_CACHE=1` to bypass them or
+`MTG_ENGINE_GATE_LEGACY=1` for the sequential path. The archive agreement and
+`scripts/check-cached.py` guards also reuse an earlier pass from the deletable
+top-level cache (a key over every input byte and tool version, or tsc's build
+info); the same switch runs them fresh, reading and writing no record.
+Whole-archive `engine:decks coverage --all` is an optional diagnostic, never a
+required check.
 Python suites need explicit filenames.
 
 ### Engine test topology
@@ -226,7 +241,35 @@ archive=$(python3 scripts/inputs.py path "$CURRENT_ARCHIVE_NAME")
 python3 packages/game-engine/rl/poolb.py "$cache/mtgjson" RECORDS BLOCKERS OUT "$archive"
 ```
 
-`engine-cache.py status|list|check` reports and bounds the per-worktree Cargo
-cache. `engine-storage.py inventory` reports usage without following symlinks.
-Stop an inactive worktree's owner before removing its checkout and keep its
-branch. Preserve the input store, toolchains, unique evidence and user data.
+Every Cargo route, bare `cargo` included, builds in the worktree's
+`target/engine` ([.cargo/config.toml](../.cargo/config.toml)), which
+[engine-cache.py](../scripts/engine-cache.py) owns. `status|list|check` report
+and bound it: over `ENGINE_CACHE_MAX_GIB` (8), `check` evicts profiles other than
+the gate's `debug`, then incremental state, then the target. `engine:dev` and `check:engine*` run
+`prune` after Cargo. The
+regenerated `mtg-oracle-ast` crate keeps no incremental state, which little
+reuses. Eviction, prune and idle eviction act only inside the selected target,
+under its lock and Cargo's build locks; while a Cargo builds there, `check`
+evicts nothing. A unit is one Cargo compilation: its fingerprint and outputs. Prune
+deletes incremental sessions older than the newest finalized one, incremental
+crates untouched for `ENGINE_CACHE_STALE_HOURS` (6), units unused for those hours
+whose package target and output kinds have a more recently used build, and units
+unused for `ENGINE_CACHE_UNUSED_DAYS` (7). A fingerprint's access time records
+use; on a `noatime` mount no unit is pruned. Prune also starts one detached
+reaper per target, which deletes `incremental/` once no rustc session has started
+for `ENGINE_CACHE_IDLE_MINUTES` (1440, a day; 0 disables). `idle --now` evicts at once;
+the next build recompiles edited crates without incremental state.
+
+Prune publishes external dependency units to a shared seed at
+`~/.cache/mtg-ecosystem/engine-seed/<key>/` (`ENGINE_CACHE_SEED_DIR` moves it to
+a new or empty directory, never `/`, `HOME`, the repository or a symlinked path;
+`ENGINE_CACHE_SEED=0` disables), keyed by `Cargo.lock`, the toolchain pin,
+workspace manifests, Cargo config and rustflags, wrapper and profile variables;
+`check` seeds a fresh target from it. `.rlib`, `.rmeta` and `.so` outputs are
+hard links, which rustc and the linker replace by rename; fingerprints, dep-info
+and build-script output are copies. The newest `ENGINE_CACHE_SEED_KEEP` (3) generations survive, retired only while
+no worktree reads the seed;
+`seed` reports them, and deleting the seed costs only a rebuild.
+`engine-storage.py inventory` reports usage without following symlinks. Stop an
+inactive worktree's owner before removing its checkout and keep its branch.
+Preserve the input store, toolchains, unique evidence and user data.

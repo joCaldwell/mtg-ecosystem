@@ -114,10 +114,7 @@ fn conditional_entry_counts_only_existing_permanents_and_live_opponents() {
         let successor = Driver::object(&game, 0);
         assert_ne!(successor, object);
         assert_eq!(game.current(successor).unwrap().tapped, tapped, "{name}");
-        game.validate_state().unwrap();
-        let snapshot = game.snapshot().unwrap();
-        let restored = Game::restore(game.prepared.as_ref().clone(), &snapshot).unwrap();
-        assert_eq!(restored.snapshot().unwrap(), snapshot);
+        assert_restorable(&game);
         assert_recoverable(JournalCase::from(&game));
     }
 }
@@ -213,10 +210,7 @@ fn shockland_offer_is_recoverable_and_unpayable_entry_skips_the_offer() {
                 game.current(object).unwrap().zone,
                 Zone::Hand { owner: PlayerId(0) }
             );
-            game.validate_state().unwrap();
-            let snapshot = game.snapshot().unwrap();
-            let restored = Game::restore(game.prepared.as_ref().clone(), &snapshot).unwrap();
-            assert_eq!(restored.snapshot().unwrap(), snapshot);
+            assert_restorable(&game);
             assert_recoverable(JournalCase::from(&game));
             game.concede(PlayerId(3)).unwrap();
             let decision = Driver::request(&mut game, u64::MAX);
@@ -363,10 +357,7 @@ fn entry_reveal_offers_matching_hand_cards_and_publishes_the_reveal() {
                 panic!("an opponent observes")
             };
             assert!(theirs.decision.is_none());
-            game.validate_state().unwrap();
-            let snapshot = game.snapshot().unwrap();
-            let restored = Game::restore(game.prepared.as_ref().clone(), &snapshot).unwrap();
-            assert_eq!(restored.snapshot().unwrap(), snapshot);
+            assert_restorable(&game);
             assert_recoverable(JournalCase::from(&game));
             // Reveal the last offered card.
             let pick = if reveal {
