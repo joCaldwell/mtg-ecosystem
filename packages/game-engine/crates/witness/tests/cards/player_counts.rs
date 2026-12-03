@@ -511,12 +511,8 @@ fn listed_players_read_noncreature_owner_and_controller() {
         let draw = Node::Do(Verb::Draw {
             player: PlayerExpr::Union {
                 members: vec![
-                    PlayerExpr::OwnerOf {
-                        object: target.clone(),
-                    },
-                    PlayerExpr::ControllerOf {
-                        object: target.clone(),
-                    },
+                    PlayerExpr::OwnerOf { object: target },
+                    PlayerExpr::ControllerOf { object: target },
                 ],
             },
             amount: Amount::fixed(1),

@@ -243,7 +243,7 @@ impl Walk<'_, '_> {
                     },
                 ..
             } => Ok(()),
-            Amount::LifeOf { player } if self.evaluated_singleton(player) => {
+            Amount::LifeOf { player } if Self::evaluated_singleton(player) => {
                 self.audit_evaluated_player(player)
             }
             Amount::Times { factor, of } if *factor >= Quantity::from(1) => self.audit_quantity(of),
@@ -260,6 +260,7 @@ impl Walk<'_, '_> {
                 self.audit_quantity(subtrahend)
             }
             Amount::History { .. } => Ok(()),
+            Amount::CountPlayers { players } => self.audit_evaluated_player(players),
             amount => self.audit_verb_amount(amount),
         }
     }
@@ -275,14 +276,14 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Graveyard { of },
                 filter,
-            } if self.evaluated_singleton(of) => {
+            } if Self::evaluated_singleton(of) => {
                 self.audit_evaluated_player(of)?;
                 Self::audited_filter(&ZoneExpr::Graveyards, filter)
             }
             SetExpr::Matching {
                 zone: ZoneExpr::Hand { of },
                 filter,
-            } if self.evaluated_singleton(of) && filter.is_empty() => {
+            } if Self::evaluated_singleton(of) && filter.is_empty() => {
                 self.audit_evaluated_player(of)
             }
             _ => self.audit_verb_count(set),
@@ -295,7 +296,7 @@ impl Walk<'_, '_> {
         let mut rest = Vec::new();
         for atom in &filter.0 {
             match atom {
-                Atom::ControlledBy { player } if self.evaluated_singleton(player) => {}
+                Atom::ControlledBy { player } if Self::evaluated_singleton(player) => {}
                 Atom::IsNot {
                     object: Ref::Source,
                 } => {}
@@ -306,7 +307,7 @@ impl Walk<'_, '_> {
     }
 
     /// A player expression that denotes at most one player when read.
-    fn evaluated_singleton(&self, player: &PlayerExpr) -> bool {
+    fn evaluated_singleton(player: &PlayerExpr) -> bool {
         match player {
             PlayerExpr::Is { who } => matches!(
                 who,
@@ -323,9 +324,9 @@ impl Walk<'_, '_> {
                     | Ref::Target { .. }
                     | Ref::CostResult { .. }
             ),
-            PlayerExpr::Where { players, .. } => self.evaluated_singleton(players),
+            PlayerExpr::Where { players, .. } => Self::evaluated_singleton(players),
             PlayerExpr::Union { members } => {
-                matches!(members.as_slice(), [player] if self.evaluated_singleton(player))
+                matches!(members.as_slice(), [player] if Self::evaluated_singleton(player))
             }
             PlayerExpr::OpponentsOf { .. } | PlayerExpr::EachPlayer => false,
         }

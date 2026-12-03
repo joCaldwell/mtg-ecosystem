@@ -605,10 +605,9 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
                 i64::try_from(count).map_err(|_| "blocker count limit")?,
             ))
         }
-        Amount::CountPlayers { players } if players.is_opponents_of_you() => {
-            let controller = txn.entry(frame.stack_id)?.controller;
-            Ok(Quantity::from(txn.opponents(controller).len() as i64))
-        }
+        Amount::CountPlayers { players } if players.is_opponents_of_you() => Ok(Quantity::from(
+            txn.kernel_players(frame, players)?.len() as i64,
+        )),
         Amount::StatOf {
             object: Ref::Target { slot },
             stat: mtg_contracts::kir::Stat::ManaValue,

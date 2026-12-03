@@ -357,6 +357,7 @@ struct Walk<'a, 'e> {
     step_reads: BTreeSet<u32>,
     /// Variables bound by enclosing `ForEach`/`Choose` nodes, with their kind.
     bound: Vec<(u32, RefKind)>,
+    player_filter: bool,
     /// Completed steps of the innermost enclosing `Seq`.
     steps: Vec<Option<StepProducer>>,
     /// Whether each completed step of that `Seq` records a decision
@@ -434,6 +435,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             scan: false,
             event_subject: None,
             bound: vec![],
+            player_filter: false,
             steps: Vec::new(),
             decisions: Vec::new(),
             direct_sequence_member: false,
@@ -448,6 +450,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             scan: true,
             event_subject,
             bound: vec![],
+            player_filter: false,
             steps: Vec::new(),
             decisions: Vec::new(),
             direct_sequence_member: false,
@@ -724,7 +727,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             } => {
                 self.player(players)?;
                 self.bind(*var, RefKind::Player)?;
+                let outer_filter = std::mem::replace(&mut self.player_filter, true);
                 let result = self.condition(condition);
+                self.player_filter = outer_filter;
                 self.bound.pop();
                 result
             }
@@ -1170,18 +1175,18 @@ impl<'a, 'e> Walk<'a, 'e> {
             } => Ok(()),
             Amount::Count {
                 set: SetExpr::Matching { zone: ZoneExpr::Hand { of }, filter },
-            } if filter.is_empty()
+            } if self.player_filter && filter.is_empty()
                 && (of.is_you() || matches!(of, PlayerExpr::Is { who: Ref::BoundVar { id } } if self.bound_player(*id))) => Ok(()),
             Amount::Count {
                 set: SetExpr::Matching { zone: ZoneExpr::Battlefield, filter },
-            } if filter.0.iter().any(|atom| matches!(atom, Atom::ControlledBy { player: PlayerExpr::Is { who: Ref::BoundVar { id } } } if self.bound_player(*id))) => {
+            } if self.player_filter && filter.0.iter().any(|atom| matches!(atom, Atom::ControlledBy { player: PlayerExpr::Is { who: Ref::BoundVar { id } } } if self.bound_player(*id))) => {
                 self.audited_relative_filter(filter)
             }
             Amount::Count { set } => self.audit_control_set(set),
-            Amount::Sum { terms } if terms.len() >= 2 => {
+            Amount::Sum { terms } if self.player_filter && terms.len() >= 2 => {
                 terms.iter().try_for_each(|term| self.audit_control_amount(term))
             }
-            Amount::Difference { minuend, subtrahend } => {
+            Amount::Difference { minuend, subtrahend } if self.player_filter => {
                 self.audit_control_amount(minuend)?;
                 self.audit_control_amount(subtrahend)
             }
@@ -2385,7 +2390,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             | Amount::History { .. } => Ok(()),
             // CR 102.3, 608.2h: the controller's live opponents.
-            Amount::CountPlayers { players } => self.audit_evaluated_player(players),
+            Amount::CountPlayers { players } if players.is_opponents_of_you() => Ok(()),
             _ => unaudited("resolution count"),
         }
     }
@@ -2678,19 +2683,21 @@ impl ResolutionScope for Walk<'_, '_> {
         players: &PlayerExpr,
         negated: bool,
     ) -> Result<(), KirError> {
-        fn always_present(player: &PlayerExpr) -> bool {
+        fn always_present(player: &PlayerExpr, singleton: bool) -> bool {
             match player {
                 PlayerExpr::Is {
                     who: Ref::Controller { .. } | Ref::BoundVar { .. },
                 }
                 | PlayerExpr::EachPlayer => true,
-                PlayerExpr::OpponentsOf { player } => always_present(player),
-                PlayerExpr::Where { players, .. } => always_present(players),
-                PlayerExpr::Union { members } => members.iter().any(always_present),
+                PlayerExpr::OpponentsOf { player } => always_present(player, true),
+                PlayerExpr::Where { players, .. } => !singleton && always_present(players, false),
+                PlayerExpr::Union { members } => members
+                    .iter()
+                    .any(|member| always_present(member, singleton)),
                 _ => false,
             }
         }
-        if negated && (!always_present(player) || !always_present(players)) {
+        if negated && (!always_present(player, true) || !always_present(players, false)) {
             return unaudited("condition:negated_absent");
         }
         self.audit_evaluated_player(player)?;

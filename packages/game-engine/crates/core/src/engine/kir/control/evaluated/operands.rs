@@ -554,13 +554,11 @@ pub(in crate::engine::kir) fn denoted_players(
                 if frame.legal_targets.get(*slot as usize) != Some(&true) {
                     return Ok(Resolved::Absent(AbsentReason::IllegalTarget));
                 }
+                let target = txn.kernel_target_facts(frame, *slot)?;
                 vec![if owner {
-                    let id = txn
-                        .bound_object_target(entry, *slot as usize)
-                        .ok_or("missing target object")?;
-                    txn.state.rules.cards[&id.card].owner
+                    target.object().ok_or("missing target object facts")?.owner
                 } else {
-                    txn.kernel_target_facts(frame, *slot)?.controller()
+                    target.controller()
                 }]
             } else {
                 let Some(facts) = measured_object(txn, frame, task, object)? else {
