@@ -75,10 +75,7 @@ pub(super) fn game(sources: &[&str], cards: &[(&str, u8, Zone)]) -> Game {
 }
 
 pub(super) fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    let snapshot = g.snapshot().unwrap();
-    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
-    assert_eq!(restored.snapshot().unwrap(), snapshot);
+    assert_restorable(g);
 }
 
 /// Pass priority until a decision with `reason` is requested.

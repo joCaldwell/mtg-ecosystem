@@ -81,10 +81,7 @@ fn pt(g: &Game, card: u32) -> (Quantity, Quantity) {
 /// State validation, an exact snapshot round trip and journal recovery at
 /// both quanta in every trace mode.
 fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    let snapshot = g.snapshot().unwrap();
-    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
-    assert_eq!(restored.snapshot().unwrap(), snapshot);
+    assert_restorable(g);
     assert_recoverable(g.into());
 }
 

@@ -79,7 +79,7 @@ fn turn_history_second_spell_triggers_once_and_survives_restore() {
         .expect("removed cast must fail replay");
     assert!(error.contains("snapshot is not reachable"), "{error}");
     let snapshot = g.snapshot().unwrap();
-    let mut g = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
+    let mut g = restore_snapshot(&g, &snapshot);
 
     grow(&mut g, 2, monk, 5);
     assert_eq!(counters(&g, monk), 1.into());

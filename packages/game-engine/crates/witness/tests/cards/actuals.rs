@@ -98,10 +98,7 @@ fn settle(g: &mut Game) {
 }
 
 fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    let snapshot = g.snapshot().unwrap();
-    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
-    assert_eq!(restored.snapshot().unwrap(), snapshot);
+    assert_restorable(g);
 }
 
 /// Everything a family's parity gate compares at one boundary.
@@ -781,7 +778,7 @@ fn proliferate_actuals(mode: TraceMode, include_saga: bool) -> (Game, ActualJour
         if include_saga { 2 } else { 1 }
     );
     assert!(g.state.rules.stack.iter().any(|entry| entry.id == spell));
-    let paused = Game::restore(g.prepared.as_ref().clone(), &g.snapshot().unwrap()).unwrap();
+    let paused = restore_snapshot(&g, &g.snapshot().unwrap());
     assert_eq!(g.state_digest().unwrap(), paused.state_digest().unwrap());
     if mode == TraceMode::Detailed {
         assert_recoverable((&g).into());

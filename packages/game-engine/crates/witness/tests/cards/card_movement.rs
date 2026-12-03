@@ -47,15 +47,7 @@ fn board(cards: &[&str]) -> Board {
 }
 
 fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    let snapshot = g.snapshot().unwrap();
-    assert_eq!(
-        Game::restore(g.prepared.as_ref().clone(), &snapshot)
-            .unwrap()
-            .snapshot()
-            .unwrap(),
-        snapshot,
-    );
+    assert_restorable(g);
 }
 
 fn view(g: &Game, seat: u8) -> Observation {
@@ -137,7 +129,7 @@ fn careful_study_draws_before_the_controller_discards() {
     assert_eq!(objects(&d), [Driver::object(&g, 2), Driver::object(&g, 3)]);
     assert_hidden(&g, 1, hand);
     assert_recoverable((&g).into());
-    g = Game::restore(g.prepared.as_ref().clone(), &g.snapshot().unwrap()).unwrap();
+    g = restore_snapshot(&g, &g.snapshot().unwrap());
     g.respond(
         d.player,
         d.id,

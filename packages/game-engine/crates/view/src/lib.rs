@@ -1,4 +1,6 @@
 //! Player-permitted observation and decision wire contracts.
+// Doctests belong to mtg-core alone; rustdoc's collection pass skips this crate.
+#![cfg(not(doctest))]
 use mtg_contracts::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
