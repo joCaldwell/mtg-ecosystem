@@ -3360,12 +3360,11 @@ fn delayed_owner_return_requires_the_exile_and_its_bound_member() {
         kir::PlayerExpr::you(Context::Triggered),
         false,
     );
-    let error = kir::definition_tiers(&later_return).unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("exiled_capture_needs_the_next_end_step"),
-        "{error}"
+    assert_eq!(
+        kir::definition_tiers(&later_return),
+        Err(kir::KirError::Unaudited(
+            "exiled capture needs the next end step".into()
+        ))
     );
 
     let mut wrong_owner = definition;
