@@ -26,7 +26,12 @@ pub(super) fn lower(
         target: kir::Ref::Target { slot },
     };
     let affects = match what {
-        ast::ObjectRef::Target(_) => target(bind_creature_target(cx.program, cx.slots, what)?),
+        ast::ObjectRef::Target(_) => target(bind_printed_target(
+            cx.program,
+            cx.slots,
+            what,
+            TargetRequirement::AdmittedCreature,
+        )?),
         ast::ObjectRef::Each(_) | ast::ObjectRef::All(_) => {
             let set = lower_board_set(what, cx.context)?;
             match set.filter().map(|filter| filter.0.as_slice()) {
@@ -61,7 +66,8 @@ pub(super) fn lower(
         }
         ast::ObjectRef::Variant29(_) | ast::ObjectRef::Fortified(_) => {
             CombatProhibitionScope::Target {
-                target: attached_host(cx, what, true)?.expect("an attached host"),
+                target: attached_host(cx, what, TargetRequirement::AdmittedCreature)?
+                    .expect("an attached host"),
             }
         }
         other => return Err(operand("cant_recipient", variant(other))),
@@ -112,7 +118,12 @@ pub(super) fn lower_rule(
     }
     let target = match what {
         ast::ObjectRef::Target(_) => kir::Ref::Target {
-            slot: bind_creature_target(cx.program, cx.slots, what)?,
+            slot: bind_printed_target(
+                cx.program,
+                cx.slots,
+                what,
+                TargetRequirement::AdmittedCreature,
+            )?,
         },
         // CR 508.1a, 508.1d: a requirement binds the source whenever it is a
         // creature that could be declared.
@@ -122,7 +133,7 @@ pub(super) fn lower_rule(
             kir::Ref::Source
         }
         ast::ObjectRef::Variant29(_) | ast::ObjectRef::Fortified(_) => {
-            attached_host(cx, what, true)?.expect("an attached host")
+            attached_host(cx, what, TargetRequirement::AdmittedCreature)?.expect("an attached host")
         }
         other => return Err(operand("combat_rule_recipient", variant(other))),
     };

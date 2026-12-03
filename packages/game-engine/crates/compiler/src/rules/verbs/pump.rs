@@ -46,7 +46,7 @@ pub(super) fn lower(
         set
     } else if crate::references::names_source(what) && cx.context != Context::Spell {
         kir::SetExpr::source()
-    } else if let Some(object) = attached_host(cx, what, true)? {
+    } else if let Some(object) = attached_host(cx, what, TargetRequirement::AdmittedCreature)? {
         SetExpr::One { object }
     } else if let Some(set) = referent::pronoun(cx, what)? {
         set
@@ -54,7 +54,12 @@ pub(super) fn lower(
         // CR 608.2b: "they each get" names the announced group.
         set
     } else {
-        kir::SetExpr::target(bind_creature_target(cx.program, cx.slots, what)?)
+        kir::SetExpr::target(bind_printed_target(
+            cx.program,
+            cx.slots,
+            what,
+            TargetRequirement::AdmittedCreature,
+        )?)
     };
     let (power, toughness) = match (for_each, &bound) {
         (Some(_), Some(_)) => return Err(operand("forEach", "bound_x")),

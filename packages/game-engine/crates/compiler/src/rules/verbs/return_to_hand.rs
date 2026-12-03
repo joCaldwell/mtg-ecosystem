@@ -159,7 +159,7 @@ pub(super) fn lower(
             to: Destination::OwnerHand,
         }));
     }
-    if let Some(object) = attached_host(cx, what, false)? {
+    if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::One { object },
             to: Destination::OwnerHand,
@@ -173,10 +173,8 @@ pub(super) fn lower(
     }
     let slot = if matches!(what, ast::ObjectRef::Target(t) if t.filter.zone.is_some()) {
         bind_graveyard_target(cx.program, cx.slots, what, false)?
-    } else if is_creature_target(what) {
-        bind_creature_target(cx.program, cx.slots, what)?
     } else {
-        bind_permanent_target(cx.program, cx.slots, what)?
+        bind_printed_target(cx.program, cx.slots, what, TargetRequirement::Permanent)?
     };
     Ok(Instruction::move_target(
         slot,
