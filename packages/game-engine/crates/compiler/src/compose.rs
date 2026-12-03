@@ -100,9 +100,12 @@ enum TriggerBody<'a> {
 /// Where a static's quoted abilities lower: the static's block, its
 /// installed tree and printed line, and the block's variable ids.
 struct QuotedSite<'a> {
+    card: &'a Card<'a>,
     resolution: &'a resolution::Resolution,
     block: usize,
     tree: &'a ast::Ability,
+    /// The static's printed (pre-canonical) typed block.
+    typed: &'a ast::Ability,
     line: &'a SourceLine,
     vars: &'a VarIds,
 }
@@ -125,6 +128,9 @@ fn quoted_ability(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<Quote
 
 fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedAbility, Failure> {
     let quoted = || unsupported("static", "static:modifier:grant:quoted");
+    if let ast::Ability::Triggered(triggered) = ability {
+        return quoted_trigger(triggered, ability, site).map(QuotedAbility::Triggered);
+    }
     let immediate = is_mana_activation(ability)?;
     let ast::Ability::Activated(activated) = ability else {
         return Err(quoted());
@@ -192,6 +198,125 @@ fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedA
     env.granted = true;
     control::admitted(&peeled, &ability.program.instructions, &env)?;
     Ok(QuotedAbility::Activated(ability))
+}
+
+/// CR 113.10a, 603.1: a quoted triggered ability lowers as a printed
+/// trigger does, at its path in the static's account, and functions on the
+/// battlefield. What the holder's own trigger cannot represent rejects by
+/// name:
+/// - an ability word, an intervening "if" (CR 603.4), a limit (its use row
+///   is keyed by printed index), a modal body, or a turn window or ordinal;
+/// - an event naming the card (the grantor, CR 201.5a) or its attachment:
+///   the trigger's source is the holder, so neither reads the grantor;
+/// - an event that does not function on the battlefield (a cast of the
+///   source, mana spent).
+fn quoted_trigger(
+    triggered: &ast::AbilityTriggered,
+    ability: &ast::Ability,
+    site: &QuotedSite<'_>,
+) -> Result<TriggeredAbility, Failure> {
+    let reject =
+        |what: &str| unsupported("static", format!("static:modifier:grant:quoted:trigger:{what}"));
+    let ast::AbilityTriggered {
+        ability_word,
+        condition,
+        trigger: event,
+        effects,
+        limit,
+        variable_constraints,
+        action_limit,
+    } = triggered;
+    if ability_word.is_some() {
+        return Err(reject("ability_word"));
+    }
+    if condition.is_some() {
+        return Err(reject("intervening_if"));
+    }
+    if limit.is_some() {
+        return Err(reject("limit"));
+    }
+    if variable_constraints.is_some() || action_limit.is_some() {
+        return Err(reject("fields"));
+    }
+    if modal::declared(effects) {
+        return Err(reject("modal"));
+    }
+    let taken = event.clone().take_modifiers(false);
+    if taken.during.is_some() || taken.occurrence.is_some() {
+        return Err(reject("event_modifier"));
+    }
+    let path = quoted_path(ability, site)?;
+    let mut named = None;
+    ability.visit_operands(|at, node| {
+        if !(at == "/trigger" || at.starts_with("/trigger/")) {
+            return;
+        }
+        match node {
+            ast::AbilityNode::Object(ast::ObjectRef::SelfObject(_)) => {
+                named.get_or_insert("grantor_subject");
+            }
+            ast::AbilityNode::Object(ast::ObjectRef::Variant29(_)) => {
+                named.get_or_insert("attachment");
+            }
+            _ => {}
+        }
+    });
+    if let Some(what) = named {
+        return Err(reject(what));
+    }
+    let peeled = control::peel_at(effects, path)?;
+    let modifiers = ast::TriggerModifiers::default();
+    let lower = |sentences: &[ast::Sentence]| {
+        trigger(
+            site.card,
+            event,
+            &modifiers,
+            TriggerBody::Effects(sentences),
+            None,
+            site.block,
+            site.vars,
+        )
+    };
+    let mut lowered = lower(&peeled.sentences)?;
+    let pattern = lowered.condition.pattern();
+    if lowered.functioning_zone != FunctioningZone::Battlefield
+        || pattern
+            .alternatives()
+            .any(|event| matches!(event, EventPattern::ManaSpent { .. }))
+    {
+        return Err(reject("functioning_zone"));
+    }
+    if pattern.alternatives().any(|event| {
+        matches!(event, EventPattern::AttachedPlayerAttacked)
+            || event.object().is_some_and(|pred| pred.is_ref(Ref::AttachedTo))
+    }) {
+        return Err(reject("attachment"));
+    }
+    let control_site = control::Site {
+        resolution: site.resolution,
+        index: site.block,
+        typed: site.typed,
+        context: Context::Triggered,
+        vars: site.vars,
+    };
+    control::apply(
+        &peeled,
+        &control_site,
+        &mut lowered.program.instructions,
+        0,
+        |prefix| Ok(lower(prefix)?.program.instructions),
+    )?;
+    site.resolution
+        .quoted_target_slots(site.block, path, ability, &lowered.program.targets)?;
+    let mut env = control_env(
+        Context::Triggered,
+        lowered.functioning_zone,
+        &lowered.program.targets,
+        Some(&lowered.condition),
+    );
+    env.granted = true;
+    control::admitted(&peeled, &lowered.program.instructions, &env)?;
+    Ok(lowered)
 }
 
 fn quoted_unlocated() -> Failure {
@@ -1387,9 +1512,11 @@ fn compose_face(
                         return Ok(());
                     } else {
                         let site = QuotedSite {
+                            card: &card,
                             resolution,
                             block,
                             tree: installed,
+                            typed: &typed_blocks[block],
                             line: &result.lines[block],
                             vars: &vars,
                         };

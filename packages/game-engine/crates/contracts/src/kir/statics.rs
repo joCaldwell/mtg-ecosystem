@@ -1336,6 +1336,26 @@ pub fn granted_activated_supported(
             .has_source_object_cost(crate::ChosenCostAction::ExileFromGraveyard)
 }
 
+/// CR 113.10a, 603.1-603.4: a granted trigger functions on the battlefield
+/// under an unconditional static, and its source is the holder. A limit or
+/// turn window (use rows are keyed by printed index), an intervening "if",
+/// modes, a chapter and an event that reads an attachment are not granted.
+pub fn granted_triggered_supported(condition: Option<&Cond>, a: &crate::TriggeredAbility) -> bool {
+    condition.is_none()
+        && a.chapter.is_none()
+        && a.functioning_zone == crate::FunctioningZone::Battlefield
+        && a.modal.is_none()
+        && a.condition.intervening_if().is_none()
+        && !a.condition.once_each_turn()
+        && !a.condition.your_turn()
+        && !a.condition.pattern().alternatives().any(|event| {
+            matches!(
+                event,
+                super::EventPattern::ManaSpent { .. } | super::EventPattern::AttachedPlayerAttacked
+            ) || event.object().is_some_and(|pred| pred.is_ref(Ref::AttachedTo))
+        })
+}
+
 /// Whether a recipient filter reads tapped status.
 fn untap_status(filter: &Pred) -> bool {
     filter.0.iter().any(|atom| match atom {
@@ -1647,6 +1667,9 @@ impl crate::StaticAbility {
                         Change::GrantAbility {
                             ability: GrantedAbility::Activated(ability),
                         } => granted_activated_supported(affects, condition.as_ref(), ability),
+                        Change::GrantAbility {
+                            ability: GrantedAbility::Triggered(ability),
+                        } => granted_triggered_supported(condition.as_ref(), ability),
                         Change::Controller { .. } => false,
                         Change::RemoveKeywords { keywords }
                         | Change::ForbidKeywords { keywords } => {

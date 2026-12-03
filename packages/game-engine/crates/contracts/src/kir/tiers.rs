@@ -385,6 +385,25 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
     if !granted.is_empty() {
         tiers = Tiers::EXECUTES;
     }
+    // CR 113.10a, 603.1: a granted triggered ability checks as its holder's
+    // trigger.
+    let granted: Vec<_> = d.granted_triggered().collect();
+    for a in &granted {
+        for p in a.programs() {
+            add(
+                p,
+                Context::Triggered,
+                a.functioning_zone,
+                Some(&a.condition),
+                false,
+                false,
+                true,
+            )?;
+        }
+    }
+    if !granted.is_empty() {
+        tiers = Tiers::EXECUTES;
+    }
 
     for a in &d.mana_abilities {
         tiers = tiers.meet(mana_ability_tiers(a)?);
