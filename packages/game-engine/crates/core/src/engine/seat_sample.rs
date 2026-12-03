@@ -12,6 +12,7 @@ pub struct SeatSampleProgress {
 }
 
 impl RulesTxn {
+    #[inline]
     pub(super) fn validate_seat_sample(
         &self,
         player: PlayerId,
@@ -19,73 +20,93 @@ impl RulesTxn {
         count: &Quantity,
         progress: &SeatSampleProgress,
     ) -> Result<(), String> {
-        if !self.is_live(player)
-            || !self.state.rules.match_state.as_ref().is_some_and(|s| {
-                s.random.open.is_some_and(|p| p.stream == progress.stream)
-                    && s.random.seat_random[player.0 as usize]
-                        .checked_sub(1)
-                        .and_then(|n| setup::stream_id(setup::SEAT_RANDOM, player, n).ok())
-                        == Some(progress.stream)
-            })
-            || !progress.selected.windows(2).all(|pair| pair[0] < pair[1])
-            || !progress
-                .selected
-                .iter()
-                .all(|id| pool.binary_search(id).is_ok())
-            || Quantity::from(progress.selected.len() as i64) > *count
-            || *count >= Quantity::from(pool.len() as i64)
-        {
-            return Err("invalid random seat sample progress".into());
-        }
-        Ok(())
+        validate_seat_sample(self, player, pool, count, progress)
     }
 
     /// Sample without replacement using at most one word of the seat's seeded
     /// stream per engine step. Progress and card identities stay trusted.
+    #[inline]
     pub(super) fn advance_seat_sample(
         &mut self,
         player: PlayerId,
-        mut pool: Vec<ObjectId>,
+        pool: Vec<ObjectId>,
         count: &Quantity,
         saved: &mut Option<SeatSampleProgress>,
     ) -> Result<Option<Vec<ObjectId>>, String> {
-        let ongoing = saved.is_some();
-        let mut progress = saved.take().unwrap_or_default();
-        let objects = if *count >= Quantity::from(pool.len() as i64) {
-            pool
-        } else if *count == Quantity::from(progress.selected.len() as i64) {
-            progress.selected
-        } else {
-            // Each accepted word samples one rank among the remaining cards.
-            // Every ordered sample is equiprobable, hence so is its subset.
-            pool.retain(|id| progress.selected.binary_search(id).is_err());
-            let upper = u32::try_from(pool.len()).map_err(|_| "random sample range overflow")?;
-            if upper < 2 {
-                return Err("invalid random sampling range".into());
-            }
-            let random = &mut self
-                .rules_mut()
-                .match_state
-                .as_mut()
-                .ok_or("random selection requires a seeded match")?
-                .random;
-            if !ongoing {
-                let ordinal = &mut random.seat_random[player.0 as usize];
-                progress.stream = setup::stream_id(setup::SEAT_RANDOM, player, *ordinal)?;
-                *ordinal += 1;
-            }
-            if let Some(index) = setup::sample_bounded_word(random.word(progress.stream)?, upper) {
-                let id = pool[index as usize];
-                let position = progress.selected.partition_point(|selected| *selected < id);
-                progress.selected.insert(position, id);
-            }
-            *saved = Some(progress);
-            return Ok(None);
-        };
-
-        if ongoing {
-            self.rules_mut().match_state.as_mut().unwrap().random.open = None;
-        }
-        Ok(Some(objects))
+        advance_seat_sample(self, player, pool, count, saved)
     }
+}
+
+fn validate_seat_sample(
+    txn: &RulesTxn,
+    player: PlayerId,
+    pool: &[ObjectId],
+    count: &Quantity,
+    progress: &SeatSampleProgress,
+) -> Result<(), String> {
+    if !txn.is_live(player)
+        || !txn.state.rules.match_state.as_ref().is_some_and(|s| {
+            s.random.open.is_some_and(|p| p.stream == progress.stream)
+                && s.random.seat_random[player.0 as usize]
+                    .checked_sub(1)
+                    .and_then(|n| setup::stream_id(setup::SEAT_RANDOM, player, n).ok())
+                    == Some(progress.stream)
+        })
+        || !progress.selected.windows(2).all(|pair| pair[0] < pair[1])
+        || !progress
+            .selected
+            .iter()
+            .all(|id| pool.binary_search(id).is_ok())
+        || Quantity::from(progress.selected.len() as i64) > *count
+        || *count >= Quantity::from(pool.len() as i64)
+    {
+        return Err("invalid random seat sample progress".into());
+    }
+    Ok(())
+}
+fn advance_seat_sample(
+    txn: &mut RulesTxn,
+    player: PlayerId,
+    mut pool: Vec<ObjectId>,
+    count: &Quantity,
+    saved: &mut Option<SeatSampleProgress>,
+) -> Result<Option<Vec<ObjectId>>, String> {
+    let ongoing = saved.is_some();
+    let mut progress = saved.take().unwrap_or_default();
+    let objects = if *count >= Quantity::from(pool.len() as i64) {
+        pool
+    } else if *count == Quantity::from(progress.selected.len() as i64) {
+        progress.selected
+    } else {
+        // Each accepted word samples one rank among the remaining cards.
+        // Every ordered sample is equiprobable, hence so is its subset.
+        pool.retain(|id| progress.selected.binary_search(id).is_err());
+        let upper = u32::try_from(pool.len()).map_err(|_| "random sample range overflow")?;
+        if upper < 2 {
+            return Err("invalid random sampling range".into());
+        }
+        let random = &mut txn
+            .rules_mut()
+            .match_state
+            .as_mut()
+            .ok_or("random selection requires a seeded match")?
+            .random;
+        if !ongoing {
+            let ordinal = &mut random.seat_random[player.0 as usize];
+            progress.stream = setup::stream_id(setup::SEAT_RANDOM, player, *ordinal)?;
+            *ordinal += 1;
+        }
+        if let Some(index) = setup::sample_bounded_word(random.word(progress.stream)?, upper) {
+            let id = pool[index as usize];
+            let position = progress.selected.partition_point(|selected| *selected < id);
+            progress.selected.insert(position, id);
+        }
+        *saved = Some(progress);
+        return Ok(None);
+    };
+
+    if ongoing {
+        txn.rules_mut().match_state.as_mut().unwrap().random.open = None;
+    }
+    Ok(Some(objects))
 }

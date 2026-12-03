@@ -75,42 +75,22 @@ pub enum ResolutionChoice {
     CopyTargets { progress: spell_copy::CopyProgress },
 }
 impl RulesTxn {
+    #[inline]
     pub(super) fn opponents(&self, player: PlayerId) -> Vec<PlayerId> {
-        self.live_players()
-            .into_iter()
-            .filter(|p| *p != player)
-            .collect()
-    }
-    pub(super) fn bound_target_count(&self, entry: &StackInstance) -> usize {
-        entry.targets.len()
-            + entry.player_targets.len()
-            + entry.stack_targets.len()
-            + entry.entity_targets.len()
-    }
-    pub(super) fn top_has_target_domain(&self) -> Result<bool, String> {
-        let top = self.top()?;
-        if top.mode_mask.is_none()
-            && let Some(modal) = self.modal_declaration(top)?
-        {
-            let source = self.targeting_characteristics(top)?;
-            return self.modal_has_selection(
-                modal,
-                top.controller,
-                &source,
-                Some(top.source_id()?),
-            );
-        }
-        let program = self.program_for(top)?;
-        let source = self.targeting_source(
-            top,
-            program
-                .targets
-                .iter()
-                .any(mtg_contracts::TargetSpec::requires_source_power),
-        )?;
-        self.has_target_domain(program, top.controller, &source, Some(top.source_id()?))
+        opponents(self, player)
     }
 
+    #[inline]
+    pub(super) fn bound_target_count(&self, entry: &StackInstance) -> usize {
+        bound_target_count(self, entry)
+    }
+
+    #[inline]
+    pub(super) fn top_has_target_domain(&self) -> Result<bool, String> {
+        top_has_target_domain(self)
+    }
+
+    #[inline]
     pub(crate) fn has_target_domain(
         &self,
         program: &SpellProgram,
@@ -118,70 +98,12 @@ impl RulesTxn {
         source: &Characteristics,
         source_object: Option<ObjectId>,
     ) -> Result<bool, String> {
-        if program.minimum_target_count() == 0 || program.variable_target_count().is_some() {
-            return Ok(true);
-        }
-        let legal_object = |spec| -> Result<bool, String> {
-            for o in self.state.rules.objects.values() {
-                if self.object_target_legal_by(
-                    o.id,
-                    player,
-                    source,
-                    source_object,
-                    spec,
-                    XBound::Unannounced,
-                )? {
-                    return Ok(true);
-                }
-            }
-            Ok(false)
-        };
-        // CR 115.3, 601.2c: a counted occurrence needs that many distinct
-        // legal objects. Group domains are object domains only.
-        if let (Some(count), Some(spec)) = (program.target_group(), program.targets.first()) {
-            // The shared legality test the announcement and resolution use.
-            let mut eligible = 0usize;
-            for o in self.state.rules.objects.values() {
-                eligible += usize::from(self.object_target_legal_by(
-                    o.id,
-                    player,
-                    source,
-                    source_object,
-                    spec,
-                    XBound::Unannounced,
-                )?);
-            }
-            return Ok(eligible >= count);
-        }
-        let required = &program.targets[..program.minimum_target_count()];
-        if required
-            .iter()
-            .any(|spec| !spec.announcement.distinct_from.is_empty())
-        {
-            return self.has_distinct_targets(required, player, source, source_object, &mut vec![]);
-        }
-        for spec in required {
-            let present = match &spec.domain {
-                TargetDomain::PlayerGraveyardCards { .. } => false,
-                TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => {
-                    !self.live_players().is_empty() || legal_object(spec)?
-                }
-                domain @ (TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer) => {
-                    !self.eligible_players(domain, player).is_empty()
-                }
-                TargetDomain::Stack { .. } => !self
-                    .eligible_stack_targets_for(spec, player, None)
-                    .is_empty(),
-                _ => legal_object(spec)?,
-            };
-            if !present {
-                return Ok(false);
-            }
-        }
-        Ok(true)
+        has_target_domain(self, program, player, source, source_object)
     }
+
     /// CR 115.3, 601.2c: each required slot needs a compatible choice.
     /// Check the combination where individual availability is insufficient.
+    #[inline]
     fn has_distinct_targets(
         &self,
         specs: &[TargetSpec],
@@ -190,168 +112,45 @@ impl RulesTxn {
         source_object: Option<ObjectId>,
         selected: &mut Vec<ObjectId>,
     ) -> Result<bool, String> {
-        let Some(spec) = specs.get(selected.len()) else {
-            return Ok(true);
-        };
-        for object in self.state.rules.objects.values() {
-            if spec
-                .announcement
-                .distinct_from
-                .iter()
-                .any(|&prior| selected[prior as usize] == object.id)
-                || !self.object_target_legal_by(
-                    object.id,
-                    player,
-                    source,
-                    source_object,
-                    spec,
-                    XBound::Unannounced,
-                )?
-            {
-                continue;
-            }
-            selected.push(object.id);
-            let possible =
-                self.has_distinct_targets(specs, player, source, source_object, selected)?;
-            selected.pop();
-            if possible {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        has_distinct_targets(self, specs, player, source, source_object, selected)
     }
+
+    #[inline]
     pub(crate) fn announced_target_legality(
         &self,
         entry: &StackInstance,
     ) -> Result<Vec<bool>, String> {
-        if !entry.entity_targets.is_empty() {
-            entry
-                .entity_targets
-                .iter()
-                .map(|t| self.entity_target_legal(*t, entry))
-                .collect()
-        } else if !entry.stack_targets.is_empty() {
-            let program = self.program_for(entry)?;
-            Ok(entry
-                .stack_targets
-                .iter()
-                .enumerate()
-                .map(|(slot, target)| {
-                    *target != entry.id
-                        && program.targets.get(slot).is_some_and(|spec| {
-                            self.entry(*target).is_ok_and(|target| {
-                                self.stack_target_legal(target, entry.controller, &spec.domain)
-                            })
-                        })
-                })
-                .collect())
-        } else if !entry.player_targets.is_empty() {
-            Ok(entry
-                .player_targets
-                .iter()
-                .enumerate()
-                .map(|(slot, p)| self.player_target_legal(entry, slot, *p))
-                .collect())
-        } else {
-            entry
-                .targets
-                .iter()
-                .enumerate()
-                .map(|(slot, target)| self.object_target_legal(entry, slot, *target))
-                .collect()
-        }
+        announced_target_legality(self, entry)
     }
+
+    #[inline]
     pub(crate) fn controlled_creatures(&self, player: PlayerId) -> Result<Vec<ObjectId>, String> {
-        self.state
-            .rules
-            .objects
-            .values()
-            .filter(|o| o.controller == player)
-            .filter_map(|o| match self.is_battlefield_creature(o.id) {
-                Ok(true) => Some(Ok(o.id)),
-                Ok(false) => None,
-                Err(error) => Some(Err(error)),
-            })
-            .collect()
+        controlled_creatures(self, player)
     }
+
     // CR 603.3a/608.2c/701.9a-b/701.21a: the damaged player is frozen by the
     // actual trigger occurrence. The invocation's controller remains "you";
     // neither source control changes nor departures rebind either player.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    #[inline]
     pub(crate) fn action_hand(&self, player: PlayerId) -> Vec<ObjectId> {
-        self.state
-            .rules
-            .objects
-            .values()
-            .filter(|o| o.zone == (Zone::Hand { owner: player }))
-            .map(|o| o.id)
-            .collect()
+        action_hand(self, player)
     }
+
+    #[inline]
     pub(crate) fn validate_activation(
         &self,
         player: PlayerId,
         object: ObjectId,
         ability: u32,
     ) -> Result<(), String> {
-        if self.stack_restricts_actions() {
-            return Err("a spell on the stack prohibits nonmana activation".into());
-        }
-        let source = self.current(object)?;
-        let definition = self.copiable_definition(object)?;
-        let index = ability;
-        let ability = definition
-            .activated
-            .get(ability as usize)
-            .ok_or("unknown activated ability")?;
-        if !self.is_live(player)
-            || match ability.functioning_zone {
-                // CR 113.10, 305.7: a permanent without its abilities has
-                // none to activate.
-                FunctioningZone::Battlefield => {
-                    !source.present_on_battlefield()
-                        || source.controller != player
-                        || self.printed_abilities_lost(object)?
-                }
-                FunctioningZone::Hand => !self.hand_activation_source_payable(player, object),
-                FunctioningZone::Graveyard => {
-                    !self.graveyard_activation_source_payable(player, object)
-                }
-                FunctioningZone::Stack | FunctioningZone::Any => true,
-            }
-        {
-            return Err("invalid activated ability source/permission".into());
-        }
-        if ability.program.timing == SpellTiming::MainPhase && !self.main_phase_action(player) {
-            return Err("activation requires sorcery timing".into());
-        }
-        if ability
-            .restriction
-            .as_ref()
-            .is_some_and(|r| !self.activation_restriction_allows(player, object, index, r))
-        {
-            return Err("activation restriction is not met".into());
-        }
-        self.check_activation_source_terms(player, object, &ability.cost)?;
-        if let Some(cost) = ability.cost.chosen()
-            && !self.can_choose_cost(player, object, &ability.cost, cost)?
-        {
-            return Err("no payable chosen-object cost".into());
-        }
-        let source = self.color_layer(object)?;
-        if !match &ability.modal {
-            // CR 700.2a: a modal ability needs one selection with legal targets.
-            Some(modal) => self.modal_has_selection(modal, player, &source, Some(object))?,
-            None => {
-                self.has_target_domain(&ability.program, player, source.as_ref(), Some(object))?
-            }
-        } {
-            return Err("no eligible ability targets".into());
-        }
-        Ok(())
+        validate_activation(self, player, object, ability)
     }
+
     // CR 602.2, 113.7a/113.8: a nonmana ability is its own stack object;
     // sacrificing its source pays the cost without moving a card to the stack.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    #[inline]
     pub(super) fn activate_ability(
         &mut self,
         player: PlayerId,
@@ -359,183 +158,519 @@ impl RulesTxn {
         object: ObjectId,
         ability: u32,
     ) -> Result<(), String> {
-        self.check_stack_capacity(1)?;
-        self.validate_activation(player, object, ability)?;
-        self.announce_ability(player, decision_id, object, ability)
+        activate_ability(self, player, decision_id, object, ability)
     }
 
+    #[inline]
     pub(crate) fn actions_request(&self) -> Result<Option<Decision<Rules>>, String> {
-        match &self.state.rules.frame {
-            Frame::ResolutionChoice {
-                frame,
-                choice: ResolutionChoice::Subjects {},
-            } => self.subject_choice_request(frame),
-            Frame::ResolutionChoice {
-                frame,
-                choice: ResolutionChoice::CopyTargets { progress },
-            } => self.copy_target_request(frame, progress),
-            _ => Ok(None),
-        }
+        actions_request(self)
     }
 
+    #[inline]
     pub(super) fn actions_step(&mut self, frame: Frame) -> Result<(), String> {
-        match frame {
-            Frame::EntityTargets { cast } => self.bind_entity_targets(cast)?,
-            Frame::StackTargets { cast } => self.bind_stack_targets(cast)?,
-            Frame::PlayerTargets { cast } => {
-                let input = self
-                    .rules_mut()
-                    .pending
-                    .take()
-                    .ok_or("missing player targets")?;
-                let players = input.players()?;
-                self.rules_mut()
-                    .stack
-                    .last_mut()
-                    .ok_or("missing player-target stack entry")?
-                    .player_targets
-                    .extend(players);
-                if cast.origin == AnnouncementOrigin::Activated {
-                    self.continue_activation_after_targets(cast)?;
-                } else {
-                    self.rules_mut().frame = self.announcement_mana_frame(cast)?;
-                }
-            }
-            Frame::ResolutionChoice {
-                frame,
-                choice: ResolutionChoice::Subjects {},
-            } => {
-                return self.subject_choice_step(frame);
-            }
-            Frame::ResolutionChoice {
-                frame,
-                choice: ResolutionChoice::CopyTargets { progress },
-            } => {
-                return self.copy_target_step(frame, progress);
-            }
-            _ => return Err("action frame invariant".into()),
-        }
-        Ok(())
+        actions_step(self, frame)
     }
+
+    #[inline]
     pub(super) fn finish_instruction(
         &mut self,
-        mut frame: Resolving,
+        frame: Resolving,
         outcome: InstructionOutcome,
     ) -> Result<(), String> {
-        if frame.procedure.is_some() {
-            return self.finish_evaluated_procedure(frame, outcome);
-        }
-        frame.entrant_draw = None;
-        frame.fight = None;
-        frame.outcomes.push(outcome);
-        frame.cursor = frame
-            .cursor
-            .checked_add(1)
-            .ok_or("instruction cursor resource limit")?;
-        self.rules_mut().frame = Frame::Resolve { frame };
-        Ok(())
+        finish_instruction(self, frame, outcome)
     }
 
+    #[inline]
     pub(super) fn finish_ability(&mut self, id: StackId, resolved: bool) -> Result<(), String> {
-        self.finish_ability_with_children(id, resolved, &[])
+        finish_ability(self, id, resolved)
     }
 
+    #[inline]
     pub(super) fn finish_ability_with_children(
         &mut self,
         id: StackId,
         resolved: bool,
         children: &[StackId],
     ) -> Result<(), String> {
-        let triggered = matches!(self.entry(id)?.kind, StackKind::Triggered { .. });
-        if let Some(index) = self.resolving_entry_index_with_children(id, children)? {
-            self.unstack(index)?;
-        }
-        if triggered {
-            self.record_event(Event::TriggeredAbilityCompleted {
-                stack_id: id,
-                resolved,
-            })?;
-        } else {
-            self.record_event(Event::AbilityCompleted { stack_id: id })?;
-        }
-        self.rules_mut().frame = Frame::Priority;
-        self.rules_mut().priority = self
-            .state
-            .rules
-            .active
-            .or_else(|| self.next_live(self.state.rules.turn_owner))
-            .ok_or("no live player after ability")?;
-        Ok(self.stabilize()?)
-    }
-    /// The stack position of the resolving invocation `id`, with exactly its
-    /// completed children above it; `None` once a departure detached it.
-    pub(super) fn resolving_entry_index(&self, id: StackId) -> Result<Option<usize>, String> {
-        self.resolving_entry_index_with_children(id, &[])
+        finish_ability_with_children(self, id, resolved, children)
     }
 
+    /// The stack position of the resolving invocation `id`, with exactly its
+    /// completed children above it; `None` once a departure detached it.
+    #[inline]
+    pub(super) fn resolving_entry_index(&self, id: StackId) -> Result<Option<usize>, String> {
+        resolving_entry_index(self, id)
+    }
+
+    #[inline]
     fn resolving_entry_index_with_children(
         &self,
         id: StackId,
         children: &[StackId],
     ) -> Result<Option<usize>, String> {
-        if let Some(index) = self.state.rules.stack.iter().position(|s| s.id == id) {
-            // CR 608.2g: spells cast during this resolution sit above it first.
-            if !self.state.rules.stack[index + 1..]
-                .iter()
-                .map(|entry| entry.id)
-                .eq(self.state.rules.stack[index]
-                    .cast_children
-                    .iter()
-                    .chain(children)
-                    .copied())
-            {
-                return Err("exact resolving owner completion invariant".into());
-            }
-            return Ok(Some(index));
-        } else if self.invocation_lives(self.entry(id)?) {
-            return Err("missing live resolving owner".into());
-        }
-        Ok(None)
-    }
-    pub(super) fn invocation_lives(&self, entry: &StackInstance) -> bool {
-        if entry.kind.is_spell() {
-            let Some(source) = entry.source else {
-                return false;
-            };
-            self.state
-                .rules
-                .cards
-                .get(&source.card)
-                .is_some_and(|card| self.is_live(card.owner) && self.is_live(entry.controller))
-        } else {
-            self.is_live(entry.controller)
-        }
-    }
-    pub(crate) fn validate_resolving(&self, frame: &Resolving) -> Result<(), String> {
-        self.validate_resolving_children(frame, &[])
+        resolving_entry_index_with_children(self, id, children)
     }
 
+    #[inline]
+    pub(super) fn invocation_lives(&self, entry: &StackInstance) -> bool {
+        invocation_lives(self, entry)
+    }
+
+    #[inline]
+    pub(crate) fn validate_resolving(&self, frame: &Resolving) -> Result<(), String> {
+        validate_resolving(self, frame)
+    }
+
+    #[inline]
     pub(super) fn validate_resolving_children(
         &self,
         frame: &Resolving,
         children: &[StackId],
     ) -> Result<(), String> {
-        if frame.procedure.is_some() {
-            self.validate_procedure_owner(frame)?;
+        validate_resolving_children(self, frame, children)
+    }
+
+    #[inline]
+    pub(super) fn revalidate_actions_departure(&mut self) -> Result<(), String> {
+        revalidate_actions_departure(self)
+    }
+
+    #[inline]
+    pub(crate) fn validate_actions_state(&self) -> Result<(), String> {
+        validate_actions_state(self)
+    }
+}
+
+fn opponents(txn: &RulesTxn, player: PlayerId) -> Vec<PlayerId> {
+    txn.live_players()
+        .into_iter()
+        .filter(|p| *p != player)
+        .collect()
+}
+fn bound_target_count(_txn: &RulesTxn, entry: &StackInstance) -> usize {
+    entry.targets.len()
+        + entry.player_targets.len()
+        + entry.stack_targets.len()
+        + entry.entity_targets.len()
+}
+fn top_has_target_domain(txn: &RulesTxn) -> Result<bool, String> {
+    let top = txn.top()?;
+    if top.mode_mask.is_none()
+        && let Some(modal) = txn.modal_declaration(top)?
+    {
+        let source = txn.targeting_characteristics(top)?;
+        return txn.modal_has_selection(modal, top.controller, &source, Some(top.source_id()?));
+    }
+    let program = txn.program_for(top)?;
+    let source = txn.targeting_source(
+        top,
+        program
+            .targets
+            .iter()
+            .any(mtg_contracts::TargetSpec::requires_source_power),
+    )?;
+    txn.has_target_domain(program, top.controller, &source, Some(top.source_id()?))
+}
+fn has_target_domain(
+    txn: &RulesTxn,
+    program: &SpellProgram,
+    player: PlayerId,
+    source: &Characteristics,
+    source_object: Option<ObjectId>,
+) -> Result<bool, String> {
+    if program.minimum_target_count() == 0 || program.variable_target_count().is_some() {
+        return Ok(true);
+    }
+    let legal_object = |spec| -> Result<bool, String> {
+        for o in txn.state.rules.objects.values() {
+            if txn.object_target_legal_by(
+                o.id,
+                player,
+                source,
+                source_object,
+                spec,
+                XBound::Unannounced,
+            )? {
+                return Ok(true);
+            }
         }
-        self.validate_trigger_entry(self.entry(frame.stack_id)?)?;
-        self.validate_cost_lock(self.entry(frame.stack_id)?)?;
-        self.validate_additional_cost_entry(self.entry(frame.stack_id)?)?;
-        self.validate_condition_cache(frame)?;
-        self.validate_target_facts(frame)?;
-        let entry = self.entry(frame.stack_id)?;
-        let program = self.program_for(entry)?;
-        if frame.entrant_draw.is_some() {
-            return Err("unsupported resolving entrant choice".into());
+        Ok(false)
+    };
+    // CR 115.3, 601.2c: a counted occurrence needs that many distinct
+    // legal objects. Group domains are object domains only.
+    if let (Some(count), Some(spec)) = (program.target_group(), program.targets.first()) {
+        // The shared legality test the announcement and resolution use.
+        let mut eligible = 0usize;
+        for o in txn.state.rules.objects.values() {
+            eligible += usize::from(txn.object_target_legal_by(
+                o.id,
+                player,
+                source,
+                source_object,
+                spec,
+                XBound::Unannounced,
+            )?);
         }
-        if frame.fight.is_some()
-            && !self.state.rules.frames.iter()
-                .chain(std::iter::once(&self.state.rules.frame))
+        return Ok(eligible >= count);
+    }
+    let required = &program.targets[..program.minimum_target_count()];
+    if required
+        .iter()
+        .any(|spec| !spec.announcement.distinct_from.is_empty())
+    {
+        return txn.has_distinct_targets(required, player, source, source_object, &mut vec![]);
+    }
+    for spec in required {
+        let present = match &spec.domain {
+            TargetDomain::PlayerGraveyardCards { .. } => false,
+            TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => {
+                !txn.live_players().is_empty() || legal_object(spec)?
+            }
+            domain @ (TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer) => {
+                !txn.eligible_players(domain, player).is_empty()
+            }
+            TargetDomain::Stack { .. } => !txn
+                .eligible_stack_targets_for(spec, player, None)
+                .is_empty(),
+            _ => legal_object(spec)?,
+        };
+        if !present {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+fn has_distinct_targets(
+    txn: &RulesTxn,
+    specs: &[TargetSpec],
+    player: PlayerId,
+    source: &Characteristics,
+    source_object: Option<ObjectId>,
+    selected: &mut Vec<ObjectId>,
+) -> Result<bool, String> {
+    let Some(spec) = specs.get(selected.len()) else {
+        return Ok(true);
+    };
+    for object in txn.state.rules.objects.values() {
+        if spec
+            .announcement
+            .distinct_from
+            .iter()
+            .any(|&prior| selected[prior as usize] == object.id)
+            || !txn.object_target_legal_by(
+                object.id,
+                player,
+                source,
+                source_object,
+                spec,
+                XBound::Unannounced,
+            )?
+        {
+            continue;
+        }
+        selected.push(object.id);
+        let possible = txn.has_distinct_targets(specs, player, source, source_object, selected)?;
+        selected.pop();
+        if possible {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+fn announced_target_legality(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<bool>, String> {
+    if !entry.entity_targets.is_empty() {
+        entry
+            .entity_targets
+            .iter()
+            .map(|t| txn.entity_target_legal(*t, entry))
+            .collect()
+    } else if !entry.stack_targets.is_empty() {
+        let program = txn.program_for(entry)?;
+        Ok(entry
+            .stack_targets
+            .iter()
+            .enumerate()
+            .map(|(slot, target)| {
+                *target != entry.id
+                    && program.targets.get(slot).is_some_and(|spec| {
+                        txn.entry(*target).is_ok_and(|target| {
+                            txn.stack_target_legal(target, entry.controller, &spec.domain)
+                        })
+                    })
+            })
+            .collect())
+    } else if !entry.player_targets.is_empty() {
+        Ok(entry
+            .player_targets
+            .iter()
+            .enumerate()
+            .map(|(slot, p)| txn.player_target_legal(entry, slot, *p))
+            .collect())
+    } else {
+        entry
+            .targets
+            .iter()
+            .enumerate()
+            .map(|(slot, target)| txn.object_target_legal(entry, slot, *target))
+            .collect()
+    }
+}
+fn controlled_creatures(txn: &RulesTxn, player: PlayerId) -> Result<Vec<ObjectId>, String> {
+    txn.state
+        .rules
+        .objects
+        .values()
+        .filter(|o| o.controller == player)
+        .filter_map(|o| match txn.is_battlefield_creature(o.id) {
+            Ok(true) => Some(Ok(o.id)),
+            Ok(false) => None,
+            Err(error) => Some(Err(error)),
+        })
+        .collect()
+}
+fn action_hand(txn: &RulesTxn, player: PlayerId) -> Vec<ObjectId> {
+    txn.state
+        .rules
+        .objects
+        .values()
+        .filter(|o| o.zone == (Zone::Hand { owner: player }))
+        .map(|o| o.id)
+        .collect()
+}
+fn validate_activation(
+    txn: &RulesTxn,
+    player: PlayerId,
+    object: ObjectId,
+    ability: u32,
+) -> Result<(), String> {
+    if txn.stack_restricts_actions() {
+        return Err("a spell on the stack prohibits nonmana activation".into());
+    }
+    let source = txn.current(object)?;
+    let definition = txn.copiable_definition(object)?;
+    let index = ability;
+    let ability = definition
+        .activated
+        .get(ability as usize)
+        .ok_or("unknown activated ability")?;
+    if !txn.is_live(player)
+        || match ability.functioning_zone {
+            // CR 113.10, 305.7: a permanent without its abilities has
+            // none to activate.
+            FunctioningZone::Battlefield => {
+                !source.present_on_battlefield()
+                    || source.controller != player
+                    || txn.printed_abilities_lost(object)?
+            }
+            FunctioningZone::Hand => !txn.hand_activation_source_payable(player, object),
+            FunctioningZone::Graveyard => !txn.graveyard_activation_source_payable(player, object),
+            FunctioningZone::Stack | FunctioningZone::Any => true,
+        }
+    {
+        return Err("invalid activated ability source/permission".into());
+    }
+    if ability.program.timing == SpellTiming::MainPhase && !txn.main_phase_action(player) {
+        return Err("activation requires sorcery timing".into());
+    }
+    if ability
+        .restriction
+        .as_ref()
+        .is_some_and(|r| !txn.activation_restriction_allows(player, object, index, r))
+    {
+        return Err("activation restriction is not met".into());
+    }
+    txn.check_activation_source_terms(player, object, &ability.cost)?;
+    if let Some(cost) = ability.cost.chosen()
+        && !txn.can_choose_cost(player, object, &ability.cost, cost)?
+    {
+        return Err("no payable chosen-object cost".into());
+    }
+    let source = txn.color_layer(object)?;
+    if !match &ability.modal {
+        // CR 700.2a: a modal ability needs one selection with legal targets.
+        Some(modal) => txn.modal_has_selection(modal, player, &source, Some(object))?,
+        None => txn.has_target_domain(&ability.program, player, source.as_ref(), Some(object))?,
+    } {
+        return Err("no eligible ability targets".into());
+    }
+    Ok(())
+}
+fn activate_ability(
+    txn: &mut RulesTxn,
+    player: PlayerId,
+    decision_id: u64,
+    object: ObjectId,
+    ability: u32,
+) -> Result<(), String> {
+    txn.check_stack_capacity(1)?;
+    txn.validate_activation(player, object, ability)?;
+    txn.announce_ability(player, decision_id, object, ability)
+}
+fn actions_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
+    match &txn.state.rules.frame {
+        Frame::ResolutionChoice {
+            frame,
+            choice: ResolutionChoice::Subjects {},
+        } => txn.subject_choice_request(frame),
+        Frame::ResolutionChoice {
+            frame,
+            choice: ResolutionChoice::CopyTargets { progress },
+        } => txn.copy_target_request(frame, progress),
+        _ => Ok(None),
+    }
+}
+fn actions_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
+    match frame {
+        Frame::EntityTargets { cast } => txn.bind_entity_targets(cast)?,
+        Frame::StackTargets { cast } => txn.bind_stack_targets(cast)?,
+        Frame::PlayerTargets { cast } => {
+            let input = txn
+                .rules_mut()
+                .pending
+                .take()
+                .ok_or("missing player targets")?;
+            let players = input.players()?;
+            txn.rules_mut()
+                .stack
+                .last_mut()
+                .ok_or("missing player-target stack entry")?
+                .player_targets
+                .extend(players);
+            if cast.origin == AnnouncementOrigin::Activated {
+                txn.continue_activation_after_targets(cast)?;
+            } else {
+                txn.rules_mut().frame = txn.announcement_mana_frame(cast)?;
+            }
+        }
+        Frame::ResolutionChoice {
+            frame,
+            choice: ResolutionChoice::Subjects {},
+        } => {
+            return txn.subject_choice_step(frame);
+        }
+        Frame::ResolutionChoice {
+            frame,
+            choice: ResolutionChoice::CopyTargets { progress },
+        } => {
+            return txn.copy_target_step(frame, progress);
+        }
+        _ => return Err("action frame invariant".into()),
+    }
+    Ok(())
+}
+fn finish_instruction(
+    txn: &mut RulesTxn,
+    mut frame: Resolving,
+    outcome: InstructionOutcome,
+) -> Result<(), String> {
+    if frame.procedure.is_some() {
+        return txn.finish_evaluated_procedure(frame, outcome);
+    }
+    frame.entrant_draw = None;
+    frame.fight = None;
+    frame.outcomes.push(outcome);
+    frame.cursor = frame
+        .cursor
+        .checked_add(1)
+        .ok_or("instruction cursor resource limit")?;
+    txn.rules_mut().frame = Frame::Resolve { frame };
+    Ok(())
+}
+fn finish_ability(txn: &mut RulesTxn, id: StackId, resolved: bool) -> Result<(), String> {
+    txn.finish_ability_with_children(id, resolved, &[])
+}
+fn finish_ability_with_children(
+    txn: &mut RulesTxn,
+    id: StackId,
+    resolved: bool,
+    children: &[StackId],
+) -> Result<(), String> {
+    let triggered = matches!(txn.entry(id)?.kind, StackKind::Triggered { .. });
+    if let Some(index) = txn.resolving_entry_index_with_children(id, children)? {
+        txn.unstack(index)?;
+    }
+    if triggered {
+        txn.record_event(Event::TriggeredAbilityCompleted {
+            stack_id: id,
+            resolved,
+        })?;
+    } else {
+        txn.record_event(Event::AbilityCompleted { stack_id: id })?;
+    }
+    txn.rules_mut().frame = Frame::Priority;
+    txn.rules_mut().priority = txn
+        .state
+        .rules
+        .active
+        .or_else(|| txn.next_live(txn.state.rules.turn_owner))
+        .ok_or("no live player after ability")?;
+    Ok(txn.stabilize()?)
+}
+fn resolving_entry_index(txn: &RulesTxn, id: StackId) -> Result<Option<usize>, String> {
+    txn.resolving_entry_index_with_children(id, &[])
+}
+fn resolving_entry_index_with_children(
+    txn: &RulesTxn,
+    id: StackId,
+    children: &[StackId],
+) -> Result<Option<usize>, String> {
+    if let Some(index) = txn.state.rules.stack.iter().position(|s| s.id == id) {
+        // CR 608.2g: spells cast during this resolution sit above it first.
+        if !txn.state.rules.stack[index + 1..]
+            .iter()
+            .map(|entry| entry.id)
+            .eq(txn.state.rules.stack[index]
+                .cast_children
+                .iter()
+                .chain(children)
+                .copied())
+        {
+            return Err("exact resolving owner completion invariant".into());
+        }
+        return Ok(Some(index));
+    } else if txn.invocation_lives(txn.entry(id)?) {
+        return Err("missing live resolving owner".into());
+    }
+    Ok(None)
+}
+fn invocation_lives(txn: &RulesTxn, entry: &StackInstance) -> bool {
+    if entry.kind.is_spell() {
+        let Some(source) = entry.source else {
+            return false;
+        };
+        txn.state
+            .rules
+            .cards
+            .get(&source.card)
+            .is_some_and(|card| txn.is_live(card.owner) && txn.is_live(entry.controller))
+    } else {
+        txn.is_live(entry.controller)
+    }
+}
+fn validate_resolving(txn: &RulesTxn, frame: &Resolving) -> Result<(), String> {
+    txn.validate_resolving_children(frame, &[])
+}
+fn validate_resolving_children(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    children: &[StackId],
+) -> Result<(), String> {
+    if frame.procedure.is_some() {
+        txn.validate_procedure_owner(frame)?;
+    }
+    txn.validate_trigger_entry(txn.entry(frame.stack_id)?)?;
+    txn.validate_cost_lock(txn.entry(frame.stack_id)?)?;
+    txn.validate_additional_cost_entry(txn.entry(frame.stack_id)?)?;
+    txn.validate_condition_cache(frame)?;
+    txn.validate_target_facts(frame)?;
+    let entry = txn.entry(frame.stack_id)?;
+    let program = txn.program_for(entry)?;
+    if frame.entrant_draw.is_some() {
+        return Err("unsupported resolving entrant choice".into());
+    }
+    if frame.fight.is_some()
+            && !txn.state.rules.frames.iter()
+                .chain(std::iter::once(&txn.state.rules.frame))
                 .any(|retained| matches!(
                     retained, Frame::SettleBatch { batch } if matches!(
                         &batch.completion, BatchCompletion::Fight { frame: saved } if saved.as_ref() == frame
@@ -544,114 +679,107 @@ impl RulesTxn {
         {
             return Err("snapshot fight facts outside their damage frame".into());
         }
-        self.validate_damage_bindings(entry)?;
-        if entry.id != frame.stack_id
-            || entry.id.0 >= self.state.rules.next_stack_id
-            || !self.announced_target_count_valid(program, entry)
-            || !self.stack_entry_complete(entry)
-            || frame.cursor as usize > program.instructions.len()
-            || frame.outcomes.len() != frame.cursor as usize
-            || frame.legal_targets.len() != self.bound_target_count(entry)
-        {
-            return Err("snapshot resolving invocation invariant".into());
+    txn.validate_damage_bindings(entry)?;
+    if entry.id != frame.stack_id
+        || entry.id.0 >= txn.state.rules.next_stack_id
+        || !txn.announced_target_count_valid(program, entry)
+        || !txn.stack_entry_complete(entry)
+        || frame.cursor as usize > program.instructions.len()
+        || frame.outcomes.len() != frame.cursor as usize
+        || frame.legal_targets.len() != txn.bound_target_count(entry)
+    {
+        return Err("snapshot resolving invocation invariant".into());
+    }
+    for (instruction, outcome) in program.instructions.iter().zip(&frame.outcomes) {
+        txn.validate_library_reorder_outcome(frame, Some(instruction), outcome)?;
+        txn.validate_look_selection_outcome(frame, instruction, outcome)?;
+        txn.validate_counter_outcome(frame, instruction, outcome)?;
+        if matches!(
+            instruction.verb(),
+            Some(mtg_contracts::kir::Verb::Move {
+                to: mtg_contracts::kir::Destination::BattlefieldWithEffects { .. },
+                ..
+            })
+        ) {
+            RulesTxn::entry_move_outcome(entry, outcome)?;
         }
-        for (instruction, outcome) in program.instructions.iter().zip(&frame.outcomes) {
-            self.validate_library_reorder_outcome(frame, Some(instruction), outcome)?;
-            self.validate_look_selection_outcome(frame, instruction, outcome)?;
-            self.validate_counter_outcome(frame, instruction, outcome)?;
-            if matches!(
-                instruction.verb(),
-                Some(mtg_contracts::kir::Verb::Move {
-                    to: mtg_contracts::kir::Destination::BattlefieldWithEffects { .. },
-                    ..
-                })
-            ) {
-                Self::entry_move_outcome(entry, outcome)?;
-            }
-        }
-        if self
+    }
+    if txn.state.rules.stack.iter().any(|item| item.id == entry.id) {
+        let position = txn
             .state
             .rules
             .stack
             .iter()
-            .any(|item| item.id == entry.id)
-        {
-            let position = self
-                .state
-                .rules
-                .stack
+            .position(|s| s.id == entry.id)
+            .ok_or("missing resolving entry")?;
+        if txn.state.rules.detached.contains_key(&entry.id)
+            || !txn.state.rules.stack[position + 1..]
                 .iter()
-                .position(|s| s.id == entry.id)
-                .ok_or("missing resolving entry")?;
-            if self.state.rules.detached.contains_key(&entry.id)
-                || !self.state.rules.stack[position + 1..]
-                    .iter()
-                    .map(|s| s.id)
-                    .eq(entry.cast_children.iter().chain(children).copied())
-                || entry
-                    .cast_children
-                    .iter()
-                    .chain(children)
-                    .next()
-                    .is_some_and(|child| *child <= entry.id)
-            {
-                return Err("snapshot resolving owner/child binding".into());
-            }
-        } else if self.invocation_lives(entry) {
-            return Err("snapshot detached invocation invariant".into());
-        }
-        Ok(())
-    }
-    pub(super) fn revalidate_actions_departure(&mut self) -> Result<(), String> {
-        if (matches!(
-            self.state.rules.frame,
-            Frame::ResolutionChoice { .. } | Frame::SacrificeCost { .. }
-        ) || matches!(&self.state.rules.frame, Frame::Kernel { task } if task.has_library_choice() || task.has_play_choice()))
-            && self
-                .state
-                .rules
-                .pending
-                .as_ref()
-                .is_some_and(|input| self.validate_pending(input).is_err())
+                .map(|s| s.id)
+                .eq(entry.cast_children.iter().chain(children).copied())
+            || entry
+                .cast_children
+                .iter()
+                .chain(children)
+                .next()
+                .is_some_and(|child| *child <= entry.id)
         {
-            self.rules_mut().pending = None;
+            return Err("snapshot resolving owner/child binding".into());
         }
-        self.revalidate_search_departure()
+    } else if txn.invocation_lives(entry) {
+        return Err("snapshot detached invocation invariant".into());
     }
-    pub(crate) fn validate_actions_state(&self) -> Result<(), String> {
-        for entry in &self.state.rules.stack {
-            let StackKind::Activated {
-                ability,
-                source_handles,
-                condition,
-            } = &entry.kind
-            else {
-                continue;
-            };
-            self.validate_activated_entry(entry, *ability, source_handles)?;
-            self.validate_activation_condition_check(
-                entry.controller,
-                entry.source_id()?,
-                self.activated_condition(entry.source_id()?, entry.source_face, *ability)?
-                    .as_ref(),
-                condition.as_ref(),
-            )?;
-        }
-        if let Frame::ResolutionChoice {
-            frame,
-            choice: ResolutionChoice::Subjects {},
-        } = &self.state.rules.frame
-            && self.subject_choice_spec(frame).is_err()
-        {
-            return Err("snapshot resolution choice continuation invariant".into());
-        }
-        if let Frame::ResolutionChoice {
-            frame,
-            choice: ResolutionChoice::CopyTargets { progress },
-        } = &self.state.rules.frame
-        {
-            self.validate_copy_choice(frame, progress)?;
-        }
-        Ok(())
+    Ok(())
+}
+fn revalidate_actions_departure(txn: &mut RulesTxn) -> Result<(), String> {
+    if (matches!(
+        txn.state.rules.frame,
+        Frame::ResolutionChoice { .. } | Frame::SacrificeCost { .. }
+    ) || matches!(&txn.state.rules.frame, Frame::Kernel { task } if task.has_library_choice() || task.has_play_choice()))
+        && txn
+            .state
+            .rules
+            .pending
+            .as_ref()
+            .is_some_and(|input| txn.validate_pending(input).is_err())
+    {
+        txn.rules_mut().pending = None;
     }
+    txn.revalidate_search_departure()
+}
+fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
+    for entry in &txn.state.rules.stack {
+        let StackKind::Activated {
+            ability,
+            source_handles,
+            condition,
+        } = &entry.kind
+        else {
+            continue;
+        };
+        txn.validate_activated_entry(entry, *ability, source_handles)?;
+        txn.validate_activation_condition_check(
+            entry.controller,
+            entry.source_id()?,
+            txn.activated_condition(entry.source_id()?, entry.source_face, *ability)?
+                .as_ref(),
+            condition.as_ref(),
+        )?;
+    }
+    if let Frame::ResolutionChoice {
+        frame,
+        choice: ResolutionChoice::Subjects {},
+    } = &txn.state.rules.frame
+        && txn.subject_choice_spec(frame).is_err()
+    {
+        return Err("snapshot resolution choice continuation invariant".into());
+    }
+    if let Frame::ResolutionChoice {
+        frame,
+        choice: ResolutionChoice::CopyTargets { progress },
+    } = &txn.state.rules.frame
+    {
+        txn.validate_copy_choice(frame, progress)?;
+    }
+    Ok(())
 }

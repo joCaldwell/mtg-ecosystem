@@ -27,161 +27,209 @@ pub(in crate::engine) fn spell_program<'a>(
 }
 
 impl RulesTxn {
+    #[inline]
     pub(crate) fn history_charge(&self) -> Result<usize, String> {
-        // Charge actual retained allocations, independently of trace mode.
-        Ok(self.state.knowledge.visibility.iter().fold(
-            self.state
-                .rules
-                .retained_auxiliary_charge
-                .saturating_add(self.kernel_charge())
-                .saturating_add(self.cost_lock_charge())
-                .saturating_add(self.mana_continuation_charge()?)
-                .saturating_add(self.pending_batch_charge())
-                .saturating_add(self.counter_placement_charge())
-                .saturating_add(self.trigger_payload_charge())
-                .saturating_add(self.state.rules.history.charge()),
-            |n, k| n.saturating_add(k.history.retention_charge()),
-        ))
+        history_charge(self)
     }
+
+    #[inline]
     pub(crate) fn check_history_capacity(&mut self) -> Result<(), RuleError> {
-        let requested = self.history_charge()?;
-        if requested > capacities::HISTORY_LIMIT {
-            let fault = RuleFault::HistoryCapacityExceeded {
-                capacity: capacities::HISTORY_LIMIT,
-                requested,
-            };
-            return Err(RuleError::Resource {
-                reason: self.capacity_error(fault.clone()),
-                fault: Some(fault),
-            });
-        }
-        Ok(())
+        check_history_capacity(self)
     }
+
     // Dense by CardId. The row is whatever the catalog lookup itself returns, so
     // a hit below is that same lookup's answer while the Oracle IDs still agree.
     // Generated token IDs and untrusted oversized IDs stay on the lookup path.
+    #[inline]
     pub(in crate::engine) fn definition_index(
         catalog: &Catalog,
         cards: &BTreeMap<CardId, Card>,
     ) -> Arc<[u32]> {
-        pub(in crate::engine) const LIMIT: usize = 1 << 16;
-        let len = cards
-            .keys()
-            .rev()
-            .map(|card| card.0 as usize)
-            .find(|card| *card < LIMIT)
-            .map_or(0, |card| card + 1);
-        let mut index = vec![u32::MAX; len];
-        let mut rows = BTreeMap::<&str, u32>::new();
-        for (card, physical) in cards {
-            let Some(slot) = index.get_mut(card.0 as usize) else {
-                continue;
-            };
-            *slot = *rows.entry(&physical.oracle_id).or_insert_with(|| {
-                catalog
-                    .definition_by_oracle_id(&physical.oracle_id)
-                    .and_then(|found| {
-                        catalog
-                            .definitions
-                            .iter()
-                            .position(|definition| std::ptr::eq(definition, found))
-                    })
-                    .and_then(|row| u32::try_from(row).ok())
-                    .unwrap_or(u32::MAX)
-            });
-        }
-        index.into()
+        definition_index(catalog, cards)
     }
+
     /// Immutable physical card or generated token definition, independent of zone copies.
+    #[inline]
     pub(crate) fn definition(&self, card: CardId) -> Result<&Definition, RuleError> {
-        if let Some(token) = self.state.rules.tokens.get(&card) {
-            return Ok(&token.definition);
-        }
-        let physical = self
-            .state
-            .rules
-            .cards
-            .get(&card)
-            .ok_or("unknown physical card")?;
-        if let Some(definition) = self
-            .definition_index
-            .get(card.0 as usize)
-            .and_then(|row| self.prepared.catalog.definitions.get(*row as usize))
-            && definition.oracle_id == physical.oracle_id
-        {
-            return Ok(definition);
-        }
-        self.prepared
-            .catalog
-            .definition_by_oracle_id(&physical.oracle_id)
-            .ok_or_else(|| "missing admitted definition".into())
+        definition(self, card)
     }
+
+    #[inline]
     pub(crate) fn current(&self, id: ObjectId) -> Result<&Object, RuleError> {
-        self.state
-            .rules
-            .objects
-            .get(&id.card)
-            .filter(|o| o.id == id)
-            .ok_or_else(|| "stale or absent object incarnation".into())
+        current(self, id)
     }
+
     /// A present battlefield creature now. A missing or departed object is
     /// not one; a failed layer calculation is an error, never a "no".
+    #[inline]
     pub(crate) fn is_battlefield_creature(&self, id: ObjectId) -> Result<bool, String> {
-        if !self.current(id).is_ok_and(|o| o.present_on_battlefield()) {
-            return Ok(false);
-        }
-        Ok(self
-            .structural_characteristics(id)?
-            .has_type(CardKind::Creature))
+        is_battlefield_creature(self, id)
     }
+
+    #[inline]
     pub(crate) fn top(&self) -> Result<&StackInstance, RuleError> {
-        self.state
-            .rules
-            .stack
-            .last()
-            .ok_or_else(|| "missing stack frame".into())
+        top(self)
     }
+
+    #[inline]
     pub(crate) fn program(&self) -> Result<&SpellProgram, RuleError> {
-        self.program_for(self.top()?)
+        program(self)
     }
+
+    #[inline]
     pub(crate) fn program_for<'a>(
         &'a self,
         stack: &'a StackInstance,
     ) -> Result<&'a SpellProgram, RuleError> {
-        if let StackKind::Triggered {
-            ability: EffectiveTriggerAbility::Rule { ability },
-            ..
-        } = &stack.kind
-        {
-            return Ok(ability.program());
-        }
-        let definition = self.stack_definition(stack)?;
-        match &stack.kind {
-            StackKind::Spell => Ok(spell_program(
-                definition,
-                stack.mode_mask,
-                stack.selected_additional_costs.as_deref(),
-            )?),
-            StackKind::Triggered { ability, .. } => match *ability {
-                EffectiveTriggerAbility::Followup { creator } => {
-                    Ok(self.resolution_trigger_program(creator)?)
-                }
-                EffectiveTriggerAbility::Intrinsic { index } => {
-                    let ability = definition
-                        .triggered
-                        .get(index as usize)
-                        .ok_or_else(|| "missing triggered program".to_string())?;
-                    selected(&ability.program, ability.modal.as_ref(), stack.mode_mask)
-                }
-                EffectiveTriggerAbility::Rule { ability } => Ok(ability.program()),
-            },
-            StackKind::Activated { ability, .. } => {
+        program_for(self, stack)
+    }
+}
+
+fn history_charge(txn: &RulesTxn) -> Result<usize, String> {
+    // Charge actual retained allocations, independently of trace mode.
+    Ok(txn.state.knowledge.visibility.iter().fold(
+        txn.state
+            .rules
+            .retained_auxiliary_charge
+            .saturating_add(txn.kernel_charge())
+            .saturating_add(txn.cost_lock_charge())
+            .saturating_add(txn.mana_continuation_charge()?)
+            .saturating_add(txn.pending_batch_charge())
+            .saturating_add(txn.counter_placement_charge())
+            .saturating_add(txn.trigger_payload_charge())
+            .saturating_add(txn.state.rules.history.charge()),
+        |n, k| n.saturating_add(k.history.retention_charge()),
+    ))
+}
+fn check_history_capacity(txn: &mut RulesTxn) -> Result<(), RuleError> {
+    let requested = txn.history_charge()?;
+    if requested > capacities::HISTORY_LIMIT {
+        let fault = RuleFault::HistoryCapacityExceeded {
+            capacity: capacities::HISTORY_LIMIT,
+            requested,
+        };
+        return Err(RuleError::Resource {
+            reason: txn.capacity_error(fault.clone()),
+            fault: Some(fault),
+        });
+    }
+    Ok(())
+}
+fn definition_index(catalog: &Catalog, cards: &BTreeMap<CardId, Card>) -> Arc<[u32]> {
+    pub(in crate::engine) const LIMIT: usize = 1 << 16;
+    let len = cards
+        .keys()
+        .rev()
+        .map(|card| card.0 as usize)
+        .find(|card| *card < LIMIT)
+        .map_or(0, |card| card + 1);
+    let mut index = vec![u32::MAX; len];
+    let mut rows = BTreeMap::<&str, u32>::new();
+    for (card, physical) in cards {
+        let Some(slot) = index.get_mut(card.0 as usize) else {
+            continue;
+        };
+        *slot = *rows.entry(&physical.oracle_id).or_insert_with(|| {
+            catalog
+                .definition_by_oracle_id(&physical.oracle_id)
+                .and_then(|found| {
+                    catalog
+                        .definitions
+                        .iter()
+                        .position(|definition| std::ptr::eq(definition, found))
+                })
+                .and_then(|row| u32::try_from(row).ok())
+                .unwrap_or(u32::MAX)
+        });
+    }
+    index.into()
+}
+fn definition(txn: &RulesTxn, card: CardId) -> Result<&Definition, RuleError> {
+    if let Some(token) = txn.state.rules.tokens.get(&card) {
+        return Ok(&token.definition);
+    }
+    let physical = txn
+        .state
+        .rules
+        .cards
+        .get(&card)
+        .ok_or("unknown physical card")?;
+    if let Some(definition) = txn
+        .definition_index
+        .get(card.0 as usize)
+        .and_then(|row| txn.prepared.catalog.definitions.get(*row as usize))
+        && definition.oracle_id == physical.oracle_id
+    {
+        return Ok(definition);
+    }
+    txn.prepared
+        .catalog
+        .definition_by_oracle_id(&physical.oracle_id)
+        .ok_or_else(|| "missing admitted definition".into())
+}
+fn current(txn: &RulesTxn, id: ObjectId) -> Result<&Object, RuleError> {
+    txn.state
+        .rules
+        .objects
+        .get(&id.card)
+        .filter(|o| o.id == id)
+        .ok_or_else(|| "stale or absent object incarnation".into())
+}
+fn is_battlefield_creature(txn: &RulesTxn, id: ObjectId) -> Result<bool, String> {
+    if !txn.current(id).is_ok_and(|o| o.present_on_battlefield()) {
+        return Ok(false);
+    }
+    Ok(txn
+        .structural_characteristics(id)?
+        .has_type(CardKind::Creature))
+}
+fn top(txn: &RulesTxn) -> Result<&StackInstance, RuleError> {
+    txn.state
+        .rules
+        .stack
+        .last()
+        .ok_or_else(|| "missing stack frame".into())
+}
+fn program(txn: &RulesTxn) -> Result<&SpellProgram, RuleError> {
+    txn.program_for(txn.top()?)
+}
+fn program_for<'a>(
+    txn: &'a RulesTxn,
+    stack: &'a StackInstance,
+) -> Result<&'a SpellProgram, RuleError> {
+    if let StackKind::Triggered {
+        ability: EffectiveTriggerAbility::Rule { ability },
+        ..
+    } = &stack.kind
+    {
+        return Ok(ability.program());
+    }
+    let definition = txn.stack_definition(stack)?;
+    match &stack.kind {
+        StackKind::Spell => Ok(spell_program(
+            definition,
+            stack.mode_mask,
+            stack.selected_additional_costs.as_deref(),
+        )?),
+        StackKind::Triggered { ability, .. } => match *ability {
+            EffectiveTriggerAbility::Followup { creator } => {
+                Ok(txn.resolution_trigger_program(creator)?)
+            }
+            EffectiveTriggerAbility::Intrinsic { index } => {
                 let ability = definition
-                    .activated
-                    .get(*ability as usize)
-                    .ok_or_else(|| "missing activated program".to_string())?;
+                    .triggered
+                    .get(index as usize)
+                    .ok_or_else(|| "missing triggered program".to_string())?;
                 selected(&ability.program, ability.modal.as_ref(), stack.mode_mask)
             }
+            EffectiveTriggerAbility::Rule { ability } => Ok(ability.program()),
+        },
+        StackKind::Activated { ability, .. } => {
+            let ability = definition
+                .activated
+                .get(*ability as usize)
+                .ok_or_else(|| "missing activated program".to_string())?;
+            selected(&ability.program, ability.modal.as_ref(), stack.mode_mask)
         }
     }
 }

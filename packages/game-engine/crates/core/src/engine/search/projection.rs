@@ -286,272 +286,272 @@ fn history_rejection(path: impl Into<String>) -> SearchRejection {
 }
 
 impl RulesTxn {
+    #[inline]
     pub(super) fn project_sampled_world(
         &self,
         observation: &Observation,
     ) -> Result<SampledWorldProjection, SearchRejection> {
-        let rules = &self.state.rules;
-        let view = &observation.view;
-        if rules.history.combat.is_some() {
-            return Err(history_rejection("history.combat"));
-        }
-        for (populated, path) in [
-            (
-                rules
-                    .play_permission_uses
-                    .iter()
-                    .any(|uses| !uses.is_empty()),
-                "play_permission_uses",
-            ),
-            (!rules.activation_uses.is_empty(), "activation_uses"),
-            (!rules.trigger_uses.is_empty(), "trigger_uses"),
-            (!rules.mana_ability_uses.is_empty(), "mana_ability_uses"),
-            (!rules.resolution_triggers.is_empty(), "resolution_triggers"),
-        ] {
-            if populated {
-                return Err(history_rejection(path));
-            }
-        }
+        project_sampled_world(self, observation)
+    }
+}
 
-        let mut battlefield = BTreeMap::new();
-        let mut times = BTreeSet::new();
-        // Use only objects granted by this observation (CR 400.2, 708.5).
-        // Face-down and linked hidden objects have no search permission.
-        let visible: BTreeMap<_, _> = rules
-            .objects
-            .values()
-            .filter(|object| self.visible_to(view.viewer, object))
-            .map(|object| {
-                Ok((
-                    self.handle_for(view.viewer, object.id)
-                        .map_err(invariant)?
-                        .0,
-                    object,
-                ))
+fn project_sampled_world(
+    txn: &RulesTxn,
+    observation: &Observation,
+) -> Result<SampledWorldProjection, SearchRejection> {
+    let rules = &txn.state.rules;
+    let view = &observation.view;
+    if rules.history.combat.is_some() {
+        return Err(history_rejection("history.combat"));
+    }
+    for (populated, path) in [
+        (
+            rules
+                .play_permission_uses
+                .iter()
+                .any(|uses| !uses.is_empty()),
+            "play_permission_uses",
+        ),
+        (!rules.activation_uses.is_empty(), "activation_uses"),
+        (!rules.trigger_uses.is_empty(), "trigger_uses"),
+        (!rules.mana_ability_uses.is_empty(), "mana_ability_uses"),
+        (!rules.resolution_triggers.is_empty(), "resolution_triggers"),
+    ] {
+        if populated {
+            return Err(history_rejection(path));
+        }
+    }
+
+    let mut battlefield = BTreeMap::new();
+    let mut times = BTreeSet::new();
+    // Use only objects granted by this observation (CR 400.2, 708.5).
+    // Face-down and linked hidden objects have no search permission.
+    let visible: BTreeMap<_, _> = rules
+        .objects
+        .values()
+        .filter(|object| txn.visible_to(view.viewer, object))
+        .map(|object| {
+            Ok((
+                txn.handle_for(view.viewer, object.id).map_err(invariant)?.0,
+                object,
+            ))
+        })
+        .collect::<Result<_, SearchRejection>>()?;
+    for (i, row) in view.objects.iter().enumerate() {
+        if row.face_down
+            || row.exiled_by.is_some()
+            || matches!(row.zone, Zone::Library { .. } | Zone::Stack)
+            || matches!(row.zone, Zone::Hand { owner } if owner != view.viewer)
+        {
+            return Err(history_rejection(format!(
+                "observation.view.objects[{i}].visibility"
+            )));
+        }
+        let object = visible
+            .get(&row.handle.0)
+            .ok_or_else(|| invariant("visible root object"))?;
+        if row.phased_out
+            || row.token.is_some()
+            || object.transforms != 0
+            || object.adventure_player.is_some()
+            || object.id.face != CardFace::Front
+            || object.exile_on_leave
+            || object.entry_haste
+            || object.deathtouch_damage
+        {
+            return Err(history_rejection(format!(
+                "observation.view.objects[{i}].state"
+            )));
+        }
+        if row.zone != Zone::Battlefield {
+            continue;
+        }
+        if object
+            .attached_to
+            .and_then(AttachmentHost::object)
+            .is_some()
+            != row.attached_to.is_some()
+            || object.attached_to.and_then(AttachmentHost::player) != row.attached_player
+            || row.attached_to.as_ref().is_some_and(|target| {
+                visible
+                    .get(&target.0)
+                    .is_none_or(|o| o.zone != Zone::Battlefield)
             })
-            .collect::<Result<_, SearchRejection>>()?;
-        for (i, row) in view.objects.iter().enumerate() {
-            if row.face_down
-                || row.exiled_by.is_some()
-                || matches!(row.zone, Zone::Library { .. } | Zone::Stack)
-                || matches!(row.zone, Zone::Hand { owner } if owner != view.viewer)
-            {
-                return Err(history_rejection(format!(
-                    "observation.view.objects[{i}].visibility"
-                )));
-            }
-            let object = visible
-                .get(&row.handle.0)
-                .ok_or_else(|| invariant("visible root object"))?;
-            if row.phased_out
-                || row.token.is_some()
-                || object.transforms != 0
-                || object.adventure_player.is_some()
-                || object.id.face != CardFace::Front
-                || object.exile_on_leave
-                || object.entry_haste
-                || object.deathtouch_damage
-            {
-                return Err(history_rejection(format!(
-                    "observation.view.objects[{i}].state"
-                )));
-            }
-            if row.zone != Zone::Battlefield {
-                continue;
-            }
-            if object
-                .attached_to
-                .and_then(AttachmentHost::object)
-                .is_some()
-                != row.attached_to.is_some()
-                || object.attached_to.and_then(AttachmentHost::player) != row.attached_player
-                || row.attached_to.as_ref().is_some_and(|target| {
-                    visible
-                        .get(&target.0)
-                        .is_none_or(|o| o.zone != Zone::Battlefield)
-                })
-            {
-                return Err(history_rejection(format!(
-                    "observation.view.objects[{i}].attached_to"
-                )));
-            }
-            times.extend(
-                [
-                    object.keyword_timestamp,
-                    object.battlefield_entry_timestamp,
-                    object.attachment_timestamp,
-                ]
-                .into_iter()
-                .flatten(),
-            );
-            times.extend(object.counters.iter().map(|stack| stack.timestamp));
-            battlefield.insert(
-                row.handle.0.clone(),
-                BattlefieldHistory {
-                    attached_to: row.attached_to.clone(),
-                    attached_player: row.attached_player,
-                    attachment_timestamp: object.attachment_timestamp,
-                    battlefield_entry_timestamp: object.battlefield_entry_timestamp,
-                    battlefield_entry_turn: object.battlefield_entry_turn,
-                    keyword_timestamp: object.keyword_timestamp,
-                    keyword_rank: object.keyword_rank,
-                    control_upkeeps: object.control_upkeeps,
-                    plus_one_counters: row.plus_one_counters.clone(),
-                    loyalty_counters: row.loyalty_counters.clone(),
-                    loyalty_used_turn: row.loyalty_used_this_turn.then_some(view.turn.number),
-                    counters: object.counters.clone(),
+        {
+            return Err(history_rejection(format!(
+                "observation.view.objects[{i}].attached_to"
+            )));
+        }
+        times.extend(
+            [
+                object.keyword_timestamp,
+                object.battlefield_entry_timestamp,
+                object.attachment_timestamp,
+            ]
+            .into_iter()
+            .flatten(),
+        );
+        times.extend(object.counters.iter().map(|stack| stack.timestamp));
+        battlefield.insert(
+            row.handle.0.clone(),
+            BattlefieldHistory {
+                attached_to: row.attached_to.clone(),
+                attached_player: row.attached_player,
+                attachment_timestamp: object.attachment_timestamp,
+                battlefield_entry_timestamp: object.battlefield_entry_timestamp,
+                battlefield_entry_turn: object.battlefield_entry_turn,
+                keyword_timestamp: object.keyword_timestamp,
+                keyword_rank: object.keyword_rank,
+                control_upkeeps: object.control_upkeeps,
+                plus_one_counters: row.plus_one_counters.clone(),
+                loyalty_counters: row.loyalty_counters.clone(),
+                loyalty_used_turn: row.loyalty_used_this_turn.then_some(view.turn.number),
+                counters: object.counters.clone(),
+            },
+        );
+    }
+    // CR 613.7a,c,e,m: preserve relative order and the original APNAP
+    // rank of simultaneous timestamps. Remove gaps caused by other ops.
+    let ranks: BTreeMap<_, _> = times.into_iter().zip(1..).collect();
+    for object in battlefield.values_mut() {
+        let rank = |time: u64| ranks[&time];
+        object.keyword_timestamp = object.keyword_timestamp.map(rank);
+        object.battlefield_entry_timestamp = object.battlefield_entry_timestamp.map(rank);
+        object.attachment_timestamp = object.attachment_timestamp.map(rank);
+        for stack in &mut object.counters {
+            stack.timestamp = rank(stack.timestamp);
+        }
+    }
+    let players = view
+        .players
+        .iter()
+        .map(|row| PlayerHistory {
+            mana: row.mana.clone(),
+            // CR 106.4a-b and 106.6: the permitted pool includes the
+            // same bound restriction that future payments must apply.
+            restricted_mana: row.restricted_mana.clone(),
+            upkeeps: rules.players[usize::from(row.player.0)].upkeeps,
+        })
+        .collect::<Vec<_>>()
+        .try_into()
+        .map_err(|_| invariant("projection seat count"))?;
+    let known_objects: BTreeMap<_, _> = view
+        .objects
+        .iter()
+        .map(|row| {
+            let handle = &row.handle.0;
+            (visible[handle].id, handle)
+        })
+        .collect();
+    let mut combats = BTreeMap::new();
+    let history = rules
+        .history
+        .records
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let project = |fact: &HistoryAppearance, kind: &str| {
+                let handle = fact.object.and_then(|id| known_objects.get(&id));
+                // CR 400.2, 708.5: preserve only facts exposed in the
+                // appearance's own zone. A departed incarnation never
+                // links a historical public card to a hidden assignment.
+                let public_zone = matches!(
+                    fact.zone,
+                    Zone::Battlefield | Zone::Stack | Zone::Graveyard { .. } | Zone::Command { .. }
+                );
+                if fact.face_down || fact.transforms != 0 || !(public_zone || handle.is_some()) {
+                    return Err(history_rejection(format!(
+                        "history.records[{i}].{kind}.appearance (turn {})",
+                        row.turn
+                    )));
+                }
+                Ok(Box::new(ProjectedAppearance {
+                    object: handle.map(|handle| (*handle).clone()),
+                    controller: fact.controller,
+                    zone: fact.zone,
+                    characteristics: fact.characteristics.clone(),
+                }))
+            };
+            let fact = match &row.fact {
+                HistoryFact::Cast { cast } => ProjectedHistoryFact::Cast {
+                    spell: project(&cast.spell, "cast")?,
+                    from: cast.from,
+                    step: cast.step,
+                    active: cast.active,
+                    mana_value: cast.mana_value.clone(),
+                    spent: cast.spent.clone(),
+                    paid_costs: cast.paid_costs.clone(),
                 },
-            );
-        }
-        // CR 613.7a,c,e,m: preserve relative order and the original APNAP
-        // rank of simultaneous timestamps. Remove gaps caused by other ops.
-        let ranks: BTreeMap<_, _> = times.into_iter().zip(1..).collect();
-        for object in battlefield.values_mut() {
-            let rank = |time: u64| ranks[&time];
-            object.keyword_timestamp = object.keyword_timestamp.map(rank);
-            object.battlefield_entry_timestamp = object.battlefield_entry_timestamp.map(rank);
-            object.attachment_timestamp = object.attachment_timestamp.map(rank);
-            for stack in &mut object.counters {
-                stack.timestamp = rank(stack.timestamp);
-            }
-        }
-        let players = view
+                HistoryFact::Life { gain, amount } => ProjectedHistoryFact::Life {
+                    gain: *gain,
+                    amount: amount.clone(),
+                },
+                HistoryFact::Drew {} => ProjectedHistoryFact::Drew {},
+                HistoryFact::Discarded { cycled } => {
+                    ProjectedHistoryFact::Discarded { cycled: *cycled }
+                }
+                HistoryFact::CreatedToken {} => ProjectedHistoryFact::CreatedToken {},
+                HistoryFact::Activated { from } => ProjectedHistoryFact::Activated { from: *from },
+                HistoryFact::Moved {
+                    from,
+                    to,
+                    appearance,
+                    completing_spell,
+                    ..
+                } => ProjectedHistoryFact::Moved {
+                    from: *from,
+                    to: *to,
+                    appearance: project(appearance, "move")?,
+                    completing_x: completing_spell.as_ref().map(|spell| spell.x.clone()),
+                },
+                HistoryFact::Declared {
+                    role,
+                    participant,
+                    defender,
+                    counterparts,
+                } => ProjectedHistoryFact::Declared {
+                    role: *role,
+                    participant: project(participant, "declaration")?,
+                    defender: *defender,
+                    counterparts: counterparts
+                        .iter()
+                        .map(|appearance| {
+                            project(appearance, "declaration.counterparts").map(|facts| *facts)
+                        })
+                        .collect::<Result<_, _>>()?,
+                },
+                HistoryFact::Damaged {
+                    source,
+                    combat,
+                    amount,
+                } => ProjectedHistoryFact::Damaged {
+                    source: project(source, "damage")?,
+                    combat: *combat,
+                    amount: amount.clone(),
+                },
+            };
+            let next_combat = combats.len() as u64;
+            Ok(ProjectedHistoryRow {
+                turn: row.turn,
+                player: row.player,
+                combat: row
+                    .combat
+                    .map(|batch| *combats.entry(batch).or_insert(next_combat)),
+                fact,
+            })
+        })
+        .collect::<Result<_, SearchRejection>>()?;
+    Ok(SampledWorldProjection {
+        battlefield,
+        players,
+        history,
+        timestamp_count: ranks.len() as u64,
+        monarch: view
             .players
             .iter()
-            .map(|row| PlayerHistory {
-                mana: row.mana.clone(),
-                // CR 106.4a-b and 106.6: the permitted pool includes the
-                // same bound restriction that future payments must apply.
-                restricted_mana: row.restricted_mana.clone(),
-                upkeeps: rules.players[usize::from(row.player.0)].upkeeps,
-            })
-            .collect::<Vec<_>>()
-            .try_into()
-            .map_err(|_| invariant("projection seat count"))?;
-        let known_objects: BTreeMap<_, _> = view
-            .objects
-            .iter()
-            .map(|row| {
-                let handle = &row.handle.0;
-                (visible[handle].id, handle)
-            })
-            .collect();
-        let mut combats = BTreeMap::new();
-        let history = rules
-            .history
-            .records
-            .iter()
-            .enumerate()
-            .map(|(i, row)| {
-                let project = |fact: &HistoryAppearance, kind: &str| {
-                    let handle = fact.object.and_then(|id| known_objects.get(&id));
-                    // CR 400.2, 708.5: preserve only facts exposed in the
-                    // appearance's own zone. A departed incarnation never
-                    // links a historical public card to a hidden assignment.
-                    let public_zone = matches!(
-                        fact.zone,
-                        Zone::Battlefield
-                            | Zone::Stack
-                            | Zone::Graveyard { .. }
-                            | Zone::Command { .. }
-                    );
-                    if fact.face_down || fact.transforms != 0 || !(public_zone || handle.is_some())
-                    {
-                        return Err(history_rejection(format!(
-                            "history.records[{i}].{kind}.appearance (turn {})",
-                            row.turn
-                        )));
-                    }
-                    Ok(Box::new(ProjectedAppearance {
-                        object: handle.map(|handle| (*handle).clone()),
-                        controller: fact.controller,
-                        zone: fact.zone,
-                        characteristics: fact.characteristics.clone(),
-                    }))
-                };
-                let fact = match &row.fact {
-                    HistoryFact::Cast { cast } => ProjectedHistoryFact::Cast {
-                        spell: project(&cast.spell, "cast")?,
-                        from: cast.from,
-                        step: cast.step,
-                        active: cast.active,
-                        mana_value: cast.mana_value.clone(),
-                        spent: cast.spent.clone(),
-                        paid_costs: cast.paid_costs.clone(),
-                    },
-                    HistoryFact::Life { gain, amount } => ProjectedHistoryFact::Life {
-                        gain: *gain,
-                        amount: amount.clone(),
-                    },
-                    HistoryFact::Drew {} => ProjectedHistoryFact::Drew {},
-                    HistoryFact::Discarded { cycled } => {
-                        ProjectedHistoryFact::Discarded { cycled: *cycled }
-                    }
-                    HistoryFact::CreatedToken {} => ProjectedHistoryFact::CreatedToken {},
-                    HistoryFact::Activated { from } => {
-                        ProjectedHistoryFact::Activated { from: *from }
-                    }
-                    HistoryFact::Moved {
-                        from,
-                        to,
-                        appearance,
-                        completing_spell,
-                        ..
-                    } => ProjectedHistoryFact::Moved {
-                        from: *from,
-                        to: *to,
-                        appearance: project(appearance, "move")?,
-                        completing_x: completing_spell.as_ref().map(|spell| spell.x.clone()),
-                    },
-                    HistoryFact::Declared {
-                        role,
-                        participant,
-                        defender,
-                        counterparts,
-                    } => ProjectedHistoryFact::Declared {
-                        role: *role,
-                        participant: project(participant, "declaration")?,
-                        defender: *defender,
-                        counterparts: counterparts
-                            .iter()
-                            .map(|appearance| {
-                                project(appearance, "declaration.counterparts").map(|facts| *facts)
-                            })
-                            .collect::<Result<_, _>>()?,
-                    },
-                    HistoryFact::Damaged {
-                        source,
-                        combat,
-                        amount,
-                    } => ProjectedHistoryFact::Damaged {
-                        source: project(source, "damage")?,
-                        combat: *combat,
-                        amount: amount.clone(),
-                    },
-                };
-                let next_combat = combats.len() as u64;
-                Ok(ProjectedHistoryRow {
-                    turn: row.turn,
-                    player: row.player,
-                    combat: row
-                        .combat
-                        .map(|batch| *combats.entry(batch).or_insert(next_combat)),
-                    fact,
-                })
-            })
-            .collect::<Result<_, SearchRejection>>()?;
-        Ok(SampledWorldProjection {
-            battlefield,
-            players,
-            history,
-            timestamp_count: ranks.len() as u64,
-            monarch: view
-                .players
-                .iter()
-                .find(|player| player.monarch)
-                .map(|player| player.player),
-        })
-    }
+            .find(|player| player.monarch)
+            .map(|player| player.player),
+    })
 }
 
 #[cfg(all(test, feature = "testkit"))]

@@ -6,6 +6,7 @@ use super::*;
 use mtg_contracts::kir::VerbSignature;
 
 impl RulesTxn {
+    #[inline]
     pub(super) fn perform_step(
         &mut self,
         task: Task,
@@ -15,143 +16,7 @@ impl RulesTxn {
         block: u32,
         empty: InstructionOutcome,
     ) -> Result<(), String> {
-        let performed = StepResult {
-            amount: Some(Quantity::zero()),
-            ..StepResult::default()
-        };
-        match (signature.distribution, *operands) {
-            (Distribution::EachSimultaneous, Evaluated::Damage { source, to, .. }) => {
-                let Some((facts, controller)) = self.damage_source_facts(&task, source)? else {
-                    return self.complete_evaluated(&task, None, [empty]);
-                };
-                let recipients = self.evaluated_recipients(&task, to)?;
-                if amount == Quantity::zero() || recipients.is_empty() {
-                    return self.complete_evaluated(&task, Some(performed), [empty]);
-                }
-                self.propose_evaluated_damage(task, facts, controller, recipients, amount, block)
-            }
-            (Distribution::EachSimultaneous, Evaluated::Counters { on, counter, .. }) => {
-                let recipients = self.counter_recipients(&task, on)?;
-                if amount == Quantity::zero() || recipients.is_empty() {
-                    return self.complete_evaluated(&task, Some(performed), [empty]);
-                }
-                self.begin_kernel_counters(task, counter.clone(), recipients, amount, block)
-            }
-            (
-                Distribution::CollectThenSimultaneous,
-                Evaluated::Discard {
-                    player,
-                    amount: mode,
-                    random,
-                },
-            ) => {
-                let Some(players) = Self::present_operand(
-                    &signature.slots[0],
-                    self.evaluated_players(&task, player)?,
-                )?
-                else {
-                    return self.complete_evaluated(&task, None, [empty]);
-                };
-                self.begin_discard(task, players, mode.map(|_| amount), random, block)
-            }
-            (Distribution::CollectThenSimultaneous, Evaluated::Sacrifice { player, .. }) => {
-                let recipient = &signature.slots[0];
-                let Some(players) =
-                    Self::present_operand(recipient, self.evaluated_players(&task, player)?)?
-                else {
-                    return self.complete_evaluated(&task, None, [empty]);
-                };
-                if operands.amount().is_none() {
-                    // CR 701.21a: "sacrifices all ... they control": every
-                    // qualifying permanent each player controls, without a
-                    // choice, in one event.
-                    let mut chosen = vec![];
-                    for player in players {
-                        for object in self.kernel_sacrifice_candidates(&task, operands, player)? {
-                            chosen.push((player, object));
-                        }
-                    }
-                    return self.commit_kernel_moves(task, chosen, block);
-                }
-                if amount == Quantity::zero() || players.is_empty() {
-                    return self.complete_evaluated(&task, Some(performed), [empty]);
-                }
-                if let Some(object) = operands.designated() {
-                    // CR 701.21a: a player sacrifices only a permanent they
-                    // control; a new incarnation is not "it" (CR 400.7).
-                    let Resolved::Present(object) = self.evaluated_object(&task, object)? else {
-                        return self.complete_evaluated(&task, Some(performed), [empty]);
-                    };
-                    let chosen: Vec<_> = players
-                        .into_iter()
-                        .filter(|p| self.sacrificeable(*p, object))
-                        .take(1)
-                        .map(|p| (p, object))
-                        .collect();
-                    return self.commit_kernel_moves(task, chosen, block);
-                }
-                let mut task = task;
-                task.stage = Stage::Step(StepProgress::Collect {
-                    remaining: players,
-                    chosen: vec![],
-                    count: amount,
-                    private: false,
-                });
-                self.install_kernel(task);
-                Ok(())
-            }
-            (
-                Distribution::Single,
-                Evaluated::Tokens {
-                    controller,
-                    token,
-                    tapped,
-                    ..
-                },
-            ) => {
-                let Some(players) = Self::present_operand(
-                    &signature.slots[0],
-                    self.evaluated_players(&task, controller)?,
-                )?
-                else {
-                    return self.complete_evaluated(&task, None, [empty]);
-                };
-                let [controller] = players.as_slice() else {
-                    return Err("token creation names one player".into());
-                };
-                let cause = self.instruction_cause(self.kernel_root()?, block)?;
-                let actual =
-                    self.create_evaluated_tokens(*controller, &amount, token, tapped, cause)?;
-                // CR 111.1, 614.1: the step's objects are the tokens it
-                // created, however many a replacement made.
-                let mut result = performed;
-                for &object in actual
-                    .as_ref()
-                    .and_then(|actual| actual.creation.as_ref())
-                    .map_or(&[][..], |creation| &creation.objects)
-                {
-                    result
-                        .amount
-                        .as_mut()
-                        .expect("token count")
-                        .add(&Quantity::from(1));
-                    result.objects.push(ResultObject {
-                        prior: object,
-                        successor: None,
-                        controller_before: *controller,
-                        destination: None,
-                        public_card: None,
-                        last_known: None,
-                    });
-                }
-                self.complete_evaluated(
-                    &task,
-                    Some(result),
-                    [InstructionOutcome::Effect { actual }],
-                )
-            }
-            _ => Err("unsupported evaluated distribution".into()),
-        }
+        perform_step(self, task, signature, operands, amount, block, empty)
     }
 
     /// CR 120.1, 608.2h: the object that deals the damage, with its current
@@ -161,811 +26,1104 @@ impl RulesTxn {
     /// artifact. That artifact deals damage ...") deals it as it most
     /// recently existed (CR 608.2h, last sentence), from the target facts
     /// refreshed on every step.
+    #[inline]
     pub(in crate::engine::kir::control) fn damage_source_facts(
         &self,
         task: &Task,
         source: &Ref,
     ) -> Result<Option<(ObjectBefore, PlayerId)>, String> {
-        let frame = self.kernel_root()?;
-        let entry = self.entry(frame.stack_id)?;
-        Ok(Some(match source {
-            Ref::Source => (self.source_facts(entry)?, entry.controller),
-            Ref::EventObject { .. } => {
-                let binding = entry.kind.event_binding()?;
-                let Some(facts) = binding.object.as_deref() else {
-                    return Ok(None);
-                };
-                let facts = self
-                    .current_source_facts(facts.object)
-                    .unwrap_or_else(|_| binding.last_known.as_deref().unwrap_or(facts).clone());
-                let controller = facts.controller;
-                (facts, controller)
-            }
-            Ref::Target { .. } | Ref::BoundVar { .. } => {
-                let Resolved::Present(object) = self.evaluated_object(task, source)? else {
-                    return Ok(None);
-                };
-                let facts = if self
-                    .current(object)
-                    .is_ok_and(|o| o.id == object && o.present_on_battlefield())
-                {
-                    self.object_before(object)?
-                } else if let Ref::Target { slot } = source {
-                    let Some(last) = self.kernel_target_facts(frame, *slot)?.object() else {
-                        return Ok(None);
-                    };
-                    last.clone()
-                } else {
-                    return Ok(None);
-                };
-                let controller = facts.controller;
-                (facts, controller)
-            }
-            _ => return Err("unsupported damage source".into()),
-        }))
+        damage_source_facts(self, task, source)
     }
 
     /// CR 120.1, 120.3, 608.2b: the players and permanents the step deals
     /// damage to, each once, in written order. A player who has left or an
     /// object that is no longer a creature or planeswalker is skipped.
+    #[inline]
     pub(in crate::engine::kir::control) fn evaluated_recipients(
         &self,
         task: &Task,
         to: &DamageTo,
     ) -> Result<Vec<TargetEntity>, String> {
-        let mut out = Vec::new();
-        self.collect_recipients(task, to, &mut out)?;
-        Ok(out)
+        evaluated_recipients(self, task, to)
     }
 
+    #[inline]
     fn collect_recipients(
         &self,
         task: &Task,
         to: &DamageTo,
         out: &mut Vec<TargetEntity>,
     ) -> Result<(), String> {
-        let frame = self.kernel_root()?;
-        let entry = self.entry(frame.stack_id)?;
-        let push = |recipient: TargetEntity, out: &mut Vec<TargetEntity>| {
-            let legal = match recipient {
-                TargetEntity::Player { player } => self.is_live(player),
-                TargetEntity::Object { object } => self.is_permanent_damage_recipient(object)?,
-            };
-            if legal && !out.contains(&recipient) {
-                out.push(recipient);
-            }
-            Ok::<(), String>(())
-        };
-        match to {
-            DamageTo::Ref {
-                who: Ref::Target { slot },
-            } => {
-                if frame.legal_targets.get(*slot as usize) == Some(&true) {
-                    let target = self.directed_damage_target(entry, *slot)?;
-                    if self.entity_legal(target)? {
-                        push(target, out)?;
-                    }
-                }
-            }
-            DamageTo::Ref {
-                who:
-                    who @ (Ref::Controller { .. }
-                    | Ref::EventPlayer { .. }
-                    | Ref::StepResult {
-                        role: StepRole::Player,
-                        ..
-                    }
-                    | Ref::CostResult {
-                        role: StepRole::Player,
-                    }),
-            } => {
-                if let Resolved::Present(players) =
-                    self.evaluated_players(task, &PlayerExpr::Is { who: *who })?
-                {
-                    for player in players {
-                        push(TargetEntity::Player { player }, out)?;
-                    }
-                }
-            }
-            DamageTo::Ref {
-                who: Ref::BoundVar { id },
-            } if matches!(task.bindings.get(id), Some(Binding::Player(_))) => {
-                let Some(Binding::Player(player)) = task.bindings.get(id) else {
-                    unreachable!("bound player");
-                };
-                push(TargetEntity::Player { player: *player }, out)?;
-            }
-            DamageTo::Ref { who } => {
-                if let Resolved::Present(object) = self.evaluated_object(task, who)?
-                    && self.current(object).is_ok_and(|o| o.id == object)
-                {
-                    push(TargetEntity::Object { object }, out)?;
-                }
-            }
-            DamageTo::Players { players } => {
-                if let Resolved::Present(players) = self.evaluated_players(task, players)? {
-                    for player in players {
-                        push(TargetEntity::Player { player }, out)?;
-                    }
-                }
-            }
-            DamageTo::Objects { set } => {
-                if let Resolved::Present(objects) = self.evaluated_objects(task, set)? {
-                    for object in objects {
-                        if self.current(object).is_ok_and(|o| o.id == object) {
-                            push(TargetEntity::Object { object }, out)?;
-                        }
-                    }
-                }
-            }
-            DamageTo::All { parts } => {
-                for part in parts {
-                    self.collect_recipients(task, part, out)?;
-                }
-            }
-        }
-        Ok(())
+        collect_recipients(self, task, to, out)
     }
 
     /// The handles every viewer saw for the damage source when the invocation
     /// began, or handles for another public object that deals the damage.
+    #[inline]
     fn damage_source_handles(
         &mut self,
         source: &ObjectBefore,
     ) -> Result<Vec<publish::StoredObjectHandle>, String> {
-        let entry = self.entry(self.kernel_root()?.stack_id)?;
-        if source.object == entry.source_id()? {
-            return Ok(match &entry.kind {
-                StackKind::Activated { source_handles, .. }
-                | StackKind::Triggered { source_handles, .. } => source_handles.clone(),
-                StackKind::Spell => entry.effect_source_handles.clone(),
-            });
-        }
-        if let StackKind::Triggered { binding, .. } = &entry.kind
-            && !binding.object_handles.is_empty()
-            && binding
-                .object
-                .as_ref()
-                .is_some_and(|facts| facts.object == source.object)
-        {
-            return Ok(binding.object_handles.clone());
-        }
-        self.capture_trigger_source_handles(source.object)
+        damage_source_handles(self, source)
     }
 
+    #[inline]
     fn propose_evaluated_damage(
         &mut self,
-        mut task: Task,
+        task: Task,
         source: ObjectBefore,
         controller: PlayerId,
         recipients: Vec<TargetEntity>,
         amount: Quantity,
         block: u32,
     ) -> Result<(), String> {
-        let handles = self.damage_source_handles(&source)?;
-        let entries = recipients
-            .iter()
-            .enumerate()
-            .map(|(n, recipient)| effects::PreparedDamage {
-                source_appearance: None,
-                source_handles: handles.clone(),
-                id: DamageId(n as u32),
-                source: source.clone(),
-                controller,
-                recipient: match *recipient {
-                    TargetEntity::Player { player } => DamageRecipient::Player { player },
-                    TargetEntity::Object { object } => DamageRecipient::Permanent { object },
-                },
-                original_amount: amount.clone(),
-                amount: amount.clone(),
-                applied: vec![],
-            })
-            .collect();
-        let cause = self.instruction_cause(self.kernel_root()?, block)?;
-        task.stage = Stage::Step(StepProgress::Damage { recipients, amount });
-        let resume = self.save_frame(Frame::Kernel {
-            task: Box::new(task),
-        });
-        self.propose_damage(
-            DamageKind::Noncombat,
-            entries,
-            cause,
-            BatchCompletion::Evaluated { resume },
-        )
+        propose_evaluated_damage(self, task, source, controller, recipients, amount, block)
     }
 
     /// CR 120.3, 120.4: record the damage actually dealt, after prevention.
+    #[inline]
     pub(in crate::engine) fn complete_evaluated_damage(
         &mut self,
         resume: FrameLink,
         batch: &CommittedBatch,
         journal: &ActualJournal,
     ) -> Result<(), String> {
-        let Frame::Kernel { task } = self.saved_frame(resume)?.clone() else {
-            return Err("missing kernel damage task".into());
-        };
-        let [receipt] = batch.occurrences.as_slice() else {
-            return Err("unexpected kernel damage receipt".into());
-        };
-        let mut result = StepResult {
-            events: vec![receipt.id.clone()],
-            amount: Some(Quantity::zero()),
-            ..StepResult::default()
-        };
-        for hit in &journal.actuals {
-            let Some(Facet::Damage { hit: damage, .. }) = hit.facet(FacetKind::Damage) else {
-                continue;
-            };
-            result
-                .amount
-                .as_mut()
-                .expect("damage projection")
-                .add(&damage.amount);
-            match damage.recipient {
-                DamageRecipient::Player { player } => {
-                    if !result.players.contains(&player) {
-                        result.players.push(player);
-                    }
-                }
-                DamageRecipient::Permanent { object } => {
-                    if !result.objects.iter().any(|o| o.prior == object) {
-                        result.objects.push(ResultObject {
-                            prior: object,
-                            successor: None,
-                            controller_before: self.current(object)?.controller,
-                            destination: None,
-                            public_card: None,
-                            last_known: None,
-                        });
-                    }
-                }
-            }
-        }
-        let outcome = InstructionOutcome::Damage {
-            actual: Some(receipt.actual.clone()),
-        };
-        self.complete_evaluated(&task, Some(result), [outcome])
+        complete_evaluated_damage(self, resume, batch, journal)
     }
 
     /// A damage transaction that resumes a task deals the damage its saved
     /// step read: the same source, amount and a subset of its recipients.
+    #[inline]
     pub(in crate::engine) fn validate_evaluated_damage(
         &self,
         tx: &DamageGroup,
         cause: &BatchCause,
         resume: FrameLink,
     ) -> Result<(), String> {
-        let Frame::Kernel { task } = self.saved_frame(resume)? else {
-            return Err("missing kernel damage task".into());
-        };
-        let Stage::Step(StepProgress::Damage { recipients, amount }) = &task.stage else {
-            return Err("kernel damage task is not dealing damage".into());
-        };
-        let (node, block) = self.node_at(task)?;
-        let Some((
-            _,
-            Evaluated::Damage {
-                source,
-                to,
-                amount: expression,
-            },
-        )) = node.verb().and_then(Verb::evaluated)
-        else {
-            return Err("kernel damage task does not name damage".into());
-        };
-        let frame = self.kernel_root()?;
-        if tx.kind != DamageKind::Noncombat
-            || *cause != self.instruction_cause(frame, block)?
-            || *amount <= Quantity::zero()
-            || recipients.is_empty()
-            || recipients.len() > self.damage_limit()
-            || recipients.iter().collect::<BTreeSet<_>>().len() != recipients.len()
-            || tx.entries.len() != recipients.len()
-        {
-            return Err("invalid kernel damage transaction".into());
-        }
-        let invocation = self.entry(frame.stack_id)?;
-        let (source_id, controller) = if matches!(source, Ref::Source) {
-            (invocation.source, Some(invocation.controller))
-        } else {
-            (
-                match self.evaluated_object(task, source)? {
-                    Resolved::Present(object) => Some(object),
-                    Resolved::Absent(_) => None,
-                },
-                None,
-            )
-        };
-        for (n, (entry, recipient)) in tx.entries.iter().zip(recipients).enumerate() {
-            if entry.id != DamageId(n as u32)
-                || Some(entry.source.object) != source_id
-                || entry.controller != controller.unwrap_or(entry.source.controller)
-                || entry.original_amount != *amount
-                || entry.recipient.entity() != *recipient
-            {
-                return Err("kernel damage entry differs from its step".into());
-            }
-        }
-        // CR 800.4a: removed seats and incarnations may still occur in the
-        // proposal. The live portion must still agree with the step's scope.
-        let mut surviving = vec![];
-        for recipient in recipients.iter().copied() {
-            if match recipient {
-                TargetEntity::Player { player } => self.is_live(player),
-                TargetEntity::Object { object } => self.is_permanent_damage_recipient(object)?,
-            } {
-                surviving.push(recipient);
-            }
-        }
-        let surviving = surviving.into_iter();
-        if !surviving.eq(self.evaluated_recipients(task, to)?) {
-            return Err("kernel damage recipient differs from its step".into());
-        }
-        let departure = self
-            .state
-            .rules
-            .original_seating
-            .iter()
-            .any(|p| !self.is_live(*p));
-        if departure && expression.is_resolution_count() {
-            if crate::engine::kir::resolution_count_bound(expression)
-                .is_some_and(|bound| *amount > bound)
-            {
-                return Err("kernel damage amount exceeds its step's bound".into());
-            }
-        } else if matches!(expression, Amount::Fixed { .. } | Amount::Var { .. })
-            && self.evaluated_amount(task, expression)? != Resolved::Present(amount.clone())
-        {
-            return Err("kernel damage amount differs from its step".into());
-        }
-        Ok(())
+        validate_evaluated_damage(self, tx, cause, resume)
     }
 
     /// CR 122.1, 122.6: the live permanents that can receive this kind now.
+    #[inline]
     pub(in crate::engine::kir::control) fn counter_recipients(
         &self,
         task: &Task,
         on: &SetExpr,
     ) -> Result<Vec<ObjectId>, String> {
-        let Resolved::Present(objects) = self.evaluated_objects(task, on)? else {
-            return Ok(vec![]);
-        };
-        let mut out = Vec::new();
-        for object in objects {
-            if self.current(object).is_ok_and(|o| o.id == object)
-                && self.counter_recipient(object)
-                && !out.contains(&object)
-            {
-                out.push(object);
-            }
-        }
-        Ok(out)
+        counter_recipients(self, task, on)
     }
 
+    #[inline]
     fn begin_kernel_counters(
         &mut self,
-        mut task: Task,
+        task: Task,
         counter: kir::CounterKind,
         recipients: Vec<ObjectId>,
         amount: Quantity,
         block: u32,
     ) -> Result<(), String> {
-        let cause = self.instruction_cause(self.kernel_root()?, block)?;
-        let allocations = recipients.iter().map(|o| (*o, amount.clone())).collect();
-        task.stage = Stage::Step(StepProgress::Counters { recipients, amount });
-        let resume = self.save_frame(Frame::Kernel {
-            task: Box::new(task),
-        });
-        let frame = self.kernel_root()?.clone();
-        self.begin_kernel_counter_placements(frame, counter, allocations, cause, resume)
+        begin_kernel_counters(self, task, counter, recipients, amount, block)
     }
 
     /// CR 122.6: record the counters actually put on each permanent.
+    #[inline]
     pub(in crate::engine) fn finish_kernel_counters<'a>(
         &mut self,
         resume: FrameLink,
         actuals: impl IntoIterator<Item = &'a Actual>,
     ) -> Result<(), String> {
-        let Frame::Kernel { task } = self.saved_frame(resume)?.clone() else {
-            return Err("missing kernel counter task".into());
-        };
-        let mut result = StepResult::default();
-        let mut amount = Quantity::zero();
-        let mut events = vec![];
-        for actual in actuals {
-            let Some(change) = actual.counters() else {
-                return Err("counter step received a non-counter actual".into());
-            };
-            let CounterHolder::Permanent { object, controller } = change.holder else {
-                return Err("counter step received a player counter".into());
-            };
-            let delta = change.delta();
-            if delta <= Quantity::zero() {
-                return Err("counter step received a non-placement".into());
-            }
-            amount.add(&delta);
-            events.push(actual.id.clone());
-            if result.events.last() != Some(&actual.id.occurrence) {
-                result.events.push(actual.id.occurrence.clone());
-            }
-            if !result.objects.iter().any(|o| o.prior == object) {
-                result.objects.push(ResultObject {
-                    prior: object,
-                    successor: None,
-                    controller_before: controller,
-                    destination: None,
-                    public_card: None,
-                    last_known: None,
-                });
-            }
-        }
-        result.amount = Some(amount);
-        self.complete_evaluated(
-            &task,
-            Some(result),
-            [InstructionOutcome::CounterPlacements { events }],
-        )
+        finish_kernel_counters(self, resume, actuals)
     }
 
     /// The counter placement a task saved is the one its step read.
+    #[inline]
     pub(in crate::engine) fn validate_kernel_counters(
         &self,
         members: &[crate::engine::counter_placement::CounterPlacementMember],
         cause: &BatchCause,
         resume: FrameLink,
     ) -> Result<(), String> {
-        let Frame::Kernel { task } = self.saved_frame(resume)? else {
-            return Err("missing kernel counter task".into());
-        };
-        let Stage::Step(StepProgress::Counters { recipients, amount }) = &task.stage else {
-            return Err("kernel counter task is not placing counters".into());
-        };
-        let (node, block) = self.node_at(task)?;
-        let Some((_, Evaluated::Counters { counter, .. })) = node.verb().and_then(Verb::evaluated)
-        else {
-            return Err("kernel counter task does not name counters".into());
-        };
-        if *cause != self.instruction_cause(self.kernel_root()?, block)?
-            || *amount <= Quantity::zero()
-            || members.len() != recipients.len()
-            || members
-                .iter()
-                .zip(recipients)
-                .any(|(m, r)| m.object != *r || m.counter != *counter || m.amount != *amount)
-        {
-            return Err("kernel counter placement differs from its step".into());
-        }
-        Ok(())
+        validate_kernel_counters(self, members, cause, resume)
     }
 
     /// CR 701.21a: whether `player` can sacrifice `object` now.
+    #[inline]
     fn sacrificeable(&self, player: PlayerId, object: ObjectId) -> bool {
-        self.is_live(player)
-            && self.current(object).is_ok_and(|o| {
-                o.id == object && o.present_on_battlefield() && o.controller == player
-            })
+        sacrificeable(self, player, object)
     }
 
     /// CR 701.21a, 608.2h: the permanents `player` may choose to sacrifice:
     /// those they control that match the filter now, or only the ones with
     /// the greatest power among them, every tie included.
+    #[inline]
     pub(in crate::engine::kir::control) fn kernel_sacrifice_candidates(
         &self,
         task: &Task,
         operands: &Evaluated<'_>,
         player: PlayerId,
     ) -> Result<Vec<ObjectId>, String> {
-        let Evaluated::Sacrifice {
-            filter,
-            greatest_power,
-            ..
-        } = *operands
-        else {
-            return Err("sacrifice candidates outside a sacrifice".into());
-        };
-        if !self.is_live(player) {
-            return Ok(vec![]);
-        }
-        if let Some(object) = operands.designated() {
-            return Ok(match self.evaluated_object(task, object)? {
-                Resolved::Present(object) if self.sacrificeable(player, object) => vec![object],
-                _ => vec![],
-            });
-        }
-        let Resolved::Present(objects) =
-            self.evaluated_set(task, &ZoneExpr::Battlefield, filter)?
-        else {
-            return Ok(vec![]);
-        };
-        let options: Vec<ObjectId> = objects
-            .into_iter()
-            .filter(|object| self.sacrificeable(player, *object))
-            .collect();
-        if !greatest_power {
-            return Ok(options);
-        }
-        let mut powers = Vec::new();
-        for object in options {
-            let power = self.characteristics(object)?.power.unwrap_or_default();
-            powers.push((object, power));
-        }
-        let Some(greatest) = powers.iter().map(|(_, power)| power.clone()).max() else {
-            return Ok(vec![]);
-        };
-        Ok(powers
-            .into_iter()
-            .filter(|(_, power)| *power == greatest)
-            .map(|(object, _)| object)
-            .collect())
+        kernel_sacrifice_candidates(self, task, operands, player)
     }
 
+    #[inline]
     pub(in crate::engine::kir::control) fn collect_request(
         &self,
         task: &Task,
     ) -> Result<Option<Decision<Rules>>, String> {
-        let Stage::Step(StepProgress::Collect {
-            remaining,
-            chosen,
-            count,
-            ..
-        }) = &task.stage
-        else {
-            return Ok(None);
-        };
-        let Some(&player) = remaining.first().filter(|p| self.is_live(**p)) else {
-            return Ok(None);
-        };
-        let (node, _) = self.node_at(task)?;
-        let (_, operands) = node
-            .verb()
-            .and_then(Verb::evaluated)
-            .ok_or("missing collection signature")?;
-        let options = self.collection_candidates(task, &operands, player)?;
-        let count = (count.to_u32().unwrap_or(u32::MAX) as usize).min(options.len());
-        let reason = match operands {
-            Evaluated::Discard { .. } => Reason::ResolveDiscard,
-            Evaluated::Sacrifice {
-                player: PlayerExpr::EachPlayer | PlayerExpr::EachOpponent,
-                ..
-            } => Reason::ForcedSacrifice {
-                previous: chosen.clone(),
-            },
-            _ => Reason::Sacrifice,
-        };
-        Ok((count != 0).then(|| self.pick_objects(player, reason, options, count)))
+        collect_request(self, task)
     }
 
+    #[inline]
     fn collection_candidates(
         &self,
         task: &Task,
         operands: &Evaluated<'_>,
         player: PlayerId,
     ) -> Result<Vec<ObjectId>, String> {
-        match operands {
-            Evaluated::Discard { .. } => Ok(if self.is_live(player) {
-                self.action_hand(player)
-            } else {
-                vec![]
-            }),
-            Evaluated::Sacrifice { .. } => self.kernel_sacrifice_candidates(task, operands, player),
-            _ => Err("unsupported collection operands".into()),
-        }
+        collection_candidates(self, task, operands, player)
     }
 
     /// CR 101.4: collect each player's choice, then commit the live
     /// selected objects in one event.
+    #[inline]
     pub(in crate::engine::kir::control) fn step_collect(
         &mut self,
-        mut task: Task,
+        task: Task,
     ) -> Result<(), String> {
-        let (node, block) = self.node_at(&task)?;
-        let node = node.clone();
-        let (_, operands) = node
-            .verb()
-            .and_then(Verb::evaluated)
-            .ok_or("missing collection signature")?;
-        let Stage::Step(StepProgress::Collect {
-            mut remaining,
-            mut chosen,
-            count,
-            private,
-        }) = task.stage.clone()
-        else {
-            return Err("missing sacrifice collection".into());
-        };
-        let Some(player) = remaining.first().copied() else {
-            chosen.retain(|(player, object)| {
-                if private {
-                    self.is_live(*player)
-                        && self.zone(*object) == Some(Zone::Hand { owner: *player })
-                } else {
-                    self.sacrificeable(*player, *object)
-                }
-            });
-            return self.commit_kernel_moves(task, chosen, block);
-        };
-        let input = self.rules_mut().pending.take();
-        let options = self.collection_candidates(&task, &operands, player)?;
-        if !options.is_empty() {
-            let objects = input.ok_or("missing object choice")?.objects()?;
-            let wanted = (count.to_u32().unwrap_or(u32::MAX) as usize).min(options.len());
-            if objects.len() != wanted
-                || objects.iter().any(|o| !options.contains(o))
-                || objects.iter().collect::<BTreeSet<_>>().len() != objects.len()
-            {
-                return Err("ineligible object choice".into());
-            }
-            chosen.extend(objects.into_iter().map(|object| (player, object)));
-        }
-        remaining.remove(0);
-        task.stage = Stage::Step(StepProgress::Collect {
-            remaining,
-            chosen,
-            count,
-            private,
-        });
-        self.install_kernel(task);
-        Ok(())
+        step_collect(self, task)
     }
 
+    #[inline]
     pub(super) fn commit_kernel_moves(
         &mut self,
         task: Task,
         chosen: Vec<(PlayerId, ObjectId)>,
         block: u32,
     ) -> Result<(), String> {
-        if chosen.is_empty() {
-            return self.finish_moves(&task, None);
-        }
-        let verb = self
-            .node_at(&task)?
-            .0
-            .verb()
-            .ok_or("missing movement verb")?;
-        let mut occurrences: Vec<_> = chosen
-            .iter()
-            .map(|&(player, object)| Self::propose_kernel_move(verb, player, object))
-            .collect::<Result<_, _>>()?;
-        let group = if occurrences.len() == 1 && matches!(verb, Verb::Sacrifice { .. }) {
-            EventGroup::Occurrence {
-                proposed: occurrences.remove(0),
-            }
-        } else {
-            EventGroup::Simultaneous { occurrences }
-        };
-        let cause = self.instruction_cause(self.kernel_root()?, block)?;
-        let batch = self.commit_batch(cause, group)?;
-        self.finish_moves(&task, Some(&batch))
+        commit_kernel_moves(self, task, chosen, block)
     }
 
+    #[inline]
     fn propose_kernel_move(
         verb: &Verb,
         player: PlayerId,
         object: ObjectId,
     ) -> Result<ProposedEvent, String> {
-        match verb {
-            Verb::Discard { .. } => Ok(ProposedEvent::DiscardCard { player, object }),
-            Verb::Sacrifice { .. } => Ok(ProposedEvent::Sacrifice { player, object }),
-            _ => Err("unexpected kernel movement verb".into()),
-        }
+        propose_kernel_move(verb, player, object)
     }
 
     /// CR 400.7, 701.9, 701.21: a committed movement supplies its exact prior
     /// and succeeding incarnations. Public decisions never read this result.
+    #[inline]
     fn finish_moves(&mut self, task: &Task, batch: Option<&CommittedBatch>) -> Result<(), String> {
-        let mut result = StepResult {
-            amount: Some(Quantity::zero()),
-            ..StepResult::default()
-        };
-        let mut outcomes = Vec::new();
-        let mut discarded = Vec::new();
-        for receipt in batch.into_iter().flat_map(|batch| &batch.occurrences) {
-            let EventFacts {
-                movements,
-                action: Some(action),
-                ..
-            } = &receipt.actual
-            else {
-                return Err("unexpected kernel movement receipt".into());
-            };
-            let [movement] = movements.as_slice() else {
-                return Err("unexpected kernel movement cardinality".into());
-            };
-            let (player, facts) = match action {
-                ZoneAction::Sacrifice { player } => {
-                    outcomes.push(InstructionOutcome::Sacrificed {
-                        player: *player,
-                        movement: Some(movement.clone()),
-                    });
-                    (*player, None)
-                }
-                ZoneAction::Discard { player, .. } => {
-                    discarded.push(movement.clone());
-                    (*player, self.public_move_characteristics(movement, batch)?)
-                }
-                ZoneAction::Mill { .. } => return Err("unexpected kernel movement action".into()),
-            };
-            result.events.push(receipt.id.clone());
-            result.record_move(player, movement, facts, departed_facts(movement, batch));
-        }
-        if let Some(Verb::Discard { player, .. }) = self.node_at(task)?.0.verb()
-            && !matches!(player, PlayerExpr::EachPlayer | PlayerExpr::EachOpponent)
-            && let Resolved::Present(players) = self.evaluated_players(task, player)?
-            && let [player] = players.as_slice()
-        {
-            outcomes.push(InstructionOutcome::Discarded {
-                player: *player,
-                movements: discarded,
-            });
-        }
-        if outcomes.is_empty() {
-            outcomes.push(InstructionOutcome::Effect { actual: None });
-        }
-        self.complete_evaluated(task, Some(result), outcomes)
+        finish_moves(self, task, batch)
     }
 
+    #[inline]
     pub(in crate::engine::kir::control) fn validate_collect(
         &self,
         task: &Task,
         progress: &StepProgress,
     ) -> Result<(), String> {
-        let StepProgress::Collect {
-            remaining,
-            chosen,
-            count,
-            private,
-        } = progress
-        else {
-            return Err("missing sacrifice collection".into());
-        };
-        let (node, _) = self.node_at(task)?;
-        let (_, operands) = node
-            .verb()
-            .and_then(Verb::evaluated)
-            .ok_or("missing collection signature")?;
-        let player = match operands {
-            Evaluated::Sacrifice { player, .. } if !private => player,
+        validate_collect(self, task, progress)
+    }
+}
+
+fn perform_step(
+    txn: &mut RulesTxn,
+    task: Task,
+    signature: &'static VerbSignature,
+    operands: &Evaluated<'_>,
+    amount: Quantity,
+    block: u32,
+    empty: InstructionOutcome,
+) -> Result<(), String> {
+    let performed = StepResult {
+        amount: Some(Quantity::zero()),
+        ..StepResult::default()
+    };
+    match (signature.distribution, *operands) {
+        (Distribution::EachSimultaneous, Evaluated::Damage { source, to, .. }) => {
+            let Some((facts, controller)) = txn.damage_source_facts(&task, source)? else {
+                return txn.complete_evaluated(&task, None, [empty]);
+            };
+            let recipients = txn.evaluated_recipients(&task, to)?;
+            if amount == Quantity::zero() || recipients.is_empty() {
+                return txn.complete_evaluated(&task, Some(performed), [empty]);
+            }
+            txn.propose_evaluated_damage(task, facts, controller, recipients, amount, block)
+        }
+        (Distribution::EachSimultaneous, Evaluated::Counters { on, counter, .. }) => {
+            let recipients = txn.counter_recipients(&task, on)?;
+            if amount == Quantity::zero() || recipients.is_empty() {
+                return txn.complete_evaluated(&task, Some(performed), [empty]);
+            }
+            txn.begin_kernel_counters(task, counter.clone(), recipients, amount, block)
+        }
+        (
+            Distribution::CollectThenSimultaneous,
             Evaluated::Discard {
                 player,
-                amount: Some(amount),
-                random: false,
-            } if *private => {
-                return self
-                    .validate_private_choices(task, player, remaining, chosen, count, amount);
+                amount: mode,
+                random,
+            },
+        ) => {
+            let Some(players) = RulesTxn::present_operand(
+                &signature.slots[0],
+                txn.evaluated_players(&task, player)?,
+            )?
+            else {
+                return txn.complete_evaluated(&task, None, [empty]);
+            };
+            txn.begin_discard(task, players, mode.map(|_| amount), random, block)
+        }
+        (Distribution::CollectThenSimultaneous, Evaluated::Sacrifice { player, .. }) => {
+            let recipient = &signature.slots[0];
+            let Some(players) =
+                RulesTxn::present_operand(recipient, txn.evaluated_players(&task, player)?)?
+            else {
+                return txn.complete_evaluated(&task, None, [empty]);
+            };
+            if operands.amount().is_none() {
+                // CR 701.21a: "sacrifices all ... they control": every
+                // qualifying permanent each player controls, without a
+                // choice, in one event.
+                let mut chosen = vec![];
+                for player in players {
+                    for object in txn.kernel_sacrifice_candidates(&task, operands, player)? {
+                        chosen.push((player, object));
+                    }
+                }
+                return txn.commit_kernel_moves(task, chosen, block);
             }
-            _ => return Err("invalid object collection mode".into()),
-        };
-        let seating = &self.state.rules.original_seating;
-        let order = self.apnap_seats().collect::<Vec<_>>();
-        let position = |p: &PlayerId| order.iter().position(|q| q == p);
-        let per_player = count.to_u32().unwrap_or(u32::MAX) as usize;
-        if *count <= Quantity::zero()
-            || operands.designated().is_some()
-            || remaining
-                .iter()
-                .chain(chosen.iter().map(|(p, _)| p))
-                .any(|p| !seating.contains(p))
-            || remaining
-                .windows(2)
-                .any(|w| position(&w[0]) >= position(&w[1]))
-            || chosen.iter().any(|(p, _)| remaining.contains(p))
-            || chosen
-                .chunk_by(|a, b| a.0 == b.0)
-                .any(|group| group.len() > per_player)
-            || chosen.iter().map(|(_, o)| o).collect::<BTreeSet<_>>().len() != chosen.len()
-            || chosen
-                .iter()
-                .any(|(_, o)| !self.state.rules.cards.contains_key(&o.card))
-        {
-            return Err("invalid object collection".into());
+            if amount == Quantity::zero() || players.is_empty() {
+                return txn.complete_evaluated(&task, Some(performed), [empty]);
+            }
+            if let Some(object) = operands.designated() {
+                // CR 701.21a: a player sacrifices only a permanent they
+                // control; a new incarnation is not "it" (CR 400.7).
+                let Resolved::Present(object) = txn.evaluated_object(&task, object)? else {
+                    return txn.complete_evaluated(&task, Some(performed), [empty]);
+                };
+                let chosen: Vec<_> = players
+                    .into_iter()
+                    .filter(|p| txn.sacrificeable(*p, object))
+                    .take(1)
+                    .map(|p| (p, object))
+                    .collect();
+                return txn.commit_kernel_moves(task, chosen, block);
+            }
+            let mut task = task;
+            task.stage = Stage::Step(StepProgress::Collect {
+                remaining: players,
+                chosen: vec![],
+                count: amount,
+                private: false,
+            });
+            txn.install_kernel(task);
+            Ok(())
         }
-        if let Resolved::Present(players) = self.evaluated_players(task, player)?
-            && remaining
-                .iter()
-                .any(|p| !players.contains(p) && self.is_live(*p))
-        {
-            return Err("object collection names another player".into());
+        (
+            Distribution::Single,
+            Evaluated::Tokens {
+                controller,
+                token,
+                tapped,
+                ..
+            },
+        ) => {
+            let Some(players) = RulesTxn::present_operand(
+                &signature.slots[0],
+                txn.evaluated_players(&task, controller)?,
+            )?
+            else {
+                return txn.complete_evaluated(&task, None, [empty]);
+            };
+            let [controller] = players.as_slice() else {
+                return Err("token creation names one player".into());
+            };
+            let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+            let actual = txn.create_evaluated_tokens(*controller, &amount, token, tapped, cause)?;
+            // CR 111.1, 614.1: the step's objects are the tokens it
+            // created, however many a replacement made.
+            let mut result = performed;
+            for &object in actual
+                .as_ref()
+                .and_then(|actual| actual.creation.as_ref())
+                .map_or(&[][..], |creation| &creation.objects)
+            {
+                result
+                    .amount
+                    .as_mut()
+                    .expect("token count")
+                    .add(&Quantity::from(1));
+                result.objects.push(ResultObject {
+                    prior: object,
+                    successor: None,
+                    controller_before: *controller,
+                    destination: None,
+                    public_card: None,
+                    last_known: None,
+                });
+            }
+            txn.complete_evaluated(&task, Some(result), [InstructionOutcome::Effect { actual }])
         }
-        Ok(())
+        _ => Err("unsupported evaluated distribution".into()),
     }
+}
+fn damage_source_facts(
+    txn: &RulesTxn,
+    task: &Task,
+    source: &Ref,
+) -> Result<Option<(ObjectBefore, PlayerId)>, String> {
+    let frame = txn.kernel_root()?;
+    let entry = txn.entry(frame.stack_id)?;
+    Ok(Some(match source {
+        Ref::Source => (txn.source_facts(entry)?, entry.controller),
+        Ref::EventObject { .. } => {
+            let binding = entry.kind.event_binding()?;
+            let Some(facts) = binding.object.as_deref() else {
+                return Ok(None);
+            };
+            let facts = txn
+                .current_source_facts(facts.object)
+                .unwrap_or_else(|_| binding.last_known.as_deref().unwrap_or(facts).clone());
+            let controller = facts.controller;
+            (facts, controller)
+        }
+        Ref::Target { .. } | Ref::BoundVar { .. } => {
+            let Resolved::Present(object) = txn.evaluated_object(task, source)? else {
+                return Ok(None);
+            };
+            let facts = if txn
+                .current(object)
+                .is_ok_and(|o| o.id == object && o.present_on_battlefield())
+            {
+                txn.object_before(object)?
+            } else if let Ref::Target { slot } = source {
+                let Some(last) = txn.kernel_target_facts(frame, *slot)?.object() else {
+                    return Ok(None);
+                };
+                last.clone()
+            } else {
+                return Ok(None);
+            };
+            let controller = facts.controller;
+            (facts, controller)
+        }
+        _ => return Err("unsupported damage source".into()),
+    }))
+}
+fn evaluated_recipients(
+    txn: &RulesTxn,
+    task: &Task,
+    to: &DamageTo,
+) -> Result<Vec<TargetEntity>, String> {
+    let mut out = Vec::new();
+    txn.collect_recipients(task, to, &mut out)?;
+    Ok(out)
+}
+fn collect_recipients(
+    txn: &RulesTxn,
+    task: &Task,
+    to: &DamageTo,
+    out: &mut Vec<TargetEntity>,
+) -> Result<(), String> {
+    let frame = txn.kernel_root()?;
+    let entry = txn.entry(frame.stack_id)?;
+    let push = |recipient: TargetEntity, out: &mut Vec<TargetEntity>| {
+        let legal = match recipient {
+            TargetEntity::Player { player } => txn.is_live(player),
+            TargetEntity::Object { object } => txn.is_permanent_damage_recipient(object)?,
+        };
+        if legal && !out.contains(&recipient) {
+            out.push(recipient);
+        }
+        Ok::<(), String>(())
+    };
+    match to {
+        DamageTo::Ref {
+            who: Ref::Target { slot },
+        } => {
+            if frame.legal_targets.get(*slot as usize) == Some(&true) {
+                let target = txn.directed_damage_target(entry, *slot)?;
+                if txn.entity_legal(target)? {
+                    push(target, out)?;
+                }
+            }
+        }
+        DamageTo::Ref {
+            who:
+                who @ (Ref::Controller { .. }
+                | Ref::EventPlayer { .. }
+                | Ref::StepResult {
+                    role: StepRole::Player,
+                    ..
+                }
+                | Ref::CostResult {
+                    role: StepRole::Player,
+                }),
+        } => {
+            if let Resolved::Present(players) =
+                txn.evaluated_players(task, &PlayerExpr::Is { who: *who })?
+            {
+                for player in players {
+                    push(TargetEntity::Player { player }, out)?;
+                }
+            }
+        }
+        DamageTo::Ref {
+            who: Ref::BoundVar { id },
+        } if matches!(task.bindings.get(id), Some(Binding::Player(_))) => {
+            let Some(Binding::Player(player)) = task.bindings.get(id) else {
+                unreachable!("bound player");
+            };
+            push(TargetEntity::Player { player: *player }, out)?;
+        }
+        DamageTo::Ref { who } => {
+            if let Resolved::Present(object) = txn.evaluated_object(task, who)?
+                && txn.current(object).is_ok_and(|o| o.id == object)
+            {
+                push(TargetEntity::Object { object }, out)?;
+            }
+        }
+        DamageTo::Players { players } => {
+            if let Resolved::Present(players) = txn.evaluated_players(task, players)? {
+                for player in players {
+                    push(TargetEntity::Player { player }, out)?;
+                }
+            }
+        }
+        DamageTo::Objects { set } => {
+            if let Resolved::Present(objects) = txn.evaluated_objects(task, set)? {
+                for object in objects {
+                    if txn.current(object).is_ok_and(|o| o.id == object) {
+                        push(TargetEntity::Object { object }, out)?;
+                    }
+                }
+            }
+        }
+        DamageTo::All { parts } => {
+            for part in parts {
+                txn.collect_recipients(task, part, out)?;
+            }
+        }
+    }
+    Ok(())
+}
+fn damage_source_handles(
+    txn: &mut RulesTxn,
+    source: &ObjectBefore,
+) -> Result<Vec<publish::StoredObjectHandle>, String> {
+    let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+    if source.object == entry.source_id()? {
+        return Ok(match &entry.kind {
+            StackKind::Activated { source_handles, .. }
+            | StackKind::Triggered { source_handles, .. } => source_handles.clone(),
+            StackKind::Spell => entry.effect_source_handles.clone(),
+        });
+    }
+    if let StackKind::Triggered { binding, .. } = &entry.kind
+        && !binding.object_handles.is_empty()
+        && binding
+            .object
+            .as_ref()
+            .is_some_and(|facts| facts.object == source.object)
+    {
+        return Ok(binding.object_handles.clone());
+    }
+    txn.capture_trigger_source_handles(source.object)
+}
+fn propose_evaluated_damage(
+    txn: &mut RulesTxn,
+    mut task: Task,
+    source: ObjectBefore,
+    controller: PlayerId,
+    recipients: Vec<TargetEntity>,
+    amount: Quantity,
+    block: u32,
+) -> Result<(), String> {
+    let handles = txn.damage_source_handles(&source)?;
+    let entries = recipients
+        .iter()
+        .enumerate()
+        .map(|(n, recipient)| effects::PreparedDamage {
+            source_appearance: None,
+            source_handles: handles.clone(),
+            id: DamageId(n as u32),
+            source: source.clone(),
+            controller,
+            recipient: match *recipient {
+                TargetEntity::Player { player } => DamageRecipient::Player { player },
+                TargetEntity::Object { object } => DamageRecipient::Permanent { object },
+            },
+            original_amount: amount.clone(),
+            amount: amount.clone(),
+            applied: vec![],
+        })
+        .collect();
+    let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+    task.stage = Stage::Step(StepProgress::Damage { recipients, amount });
+    let resume = txn.save_frame(Frame::Kernel {
+        task: Box::new(task),
+    });
+    txn.propose_damage(
+        DamageKind::Noncombat,
+        entries,
+        cause,
+        BatchCompletion::Evaluated { resume },
+    )
+}
+fn complete_evaluated_damage(
+    txn: &mut RulesTxn,
+    resume: FrameLink,
+    batch: &CommittedBatch,
+    journal: &ActualJournal,
+) -> Result<(), String> {
+    let Frame::Kernel { task } = txn.saved_frame(resume)?.clone() else {
+        return Err("missing kernel damage task".into());
+    };
+    let [receipt] = batch.occurrences.as_slice() else {
+        return Err("unexpected kernel damage receipt".into());
+    };
+    let mut result = StepResult {
+        events: vec![receipt.id.clone()],
+        amount: Some(Quantity::zero()),
+        ..StepResult::default()
+    };
+    for hit in &journal.actuals {
+        let Some(Facet::Damage { hit: damage, .. }) = hit.facet(FacetKind::Damage) else {
+            continue;
+        };
+        result
+            .amount
+            .as_mut()
+            .expect("damage projection")
+            .add(&damage.amount);
+        match damage.recipient {
+            DamageRecipient::Player { player } => {
+                if !result.players.contains(&player) {
+                    result.players.push(player);
+                }
+            }
+            DamageRecipient::Permanent { object } => {
+                if !result.objects.iter().any(|o| o.prior == object) {
+                    result.objects.push(ResultObject {
+                        prior: object,
+                        successor: None,
+                        controller_before: txn.current(object)?.controller,
+                        destination: None,
+                        public_card: None,
+                        last_known: None,
+                    });
+                }
+            }
+        }
+    }
+    let outcome = InstructionOutcome::Damage {
+        actual: Some(receipt.actual.clone()),
+    };
+    txn.complete_evaluated(&task, Some(result), [outcome])
+}
+fn validate_evaluated_damage(
+    txn: &RulesTxn,
+    tx: &DamageGroup,
+    cause: &BatchCause,
+    resume: FrameLink,
+) -> Result<(), String> {
+    let Frame::Kernel { task } = txn.saved_frame(resume)? else {
+        return Err("missing kernel damage task".into());
+    };
+    let Stage::Step(StepProgress::Damage { recipients, amount }) = &task.stage else {
+        return Err("kernel damage task is not dealing damage".into());
+    };
+    let (node, block) = txn.node_at(task)?;
+    let Some((
+        _,
+        Evaluated::Damage {
+            source,
+            to,
+            amount: expression,
+        },
+    )) = node.verb().and_then(Verb::evaluated)
+    else {
+        return Err("kernel damage task does not name damage".into());
+    };
+    let frame = txn.kernel_root()?;
+    if tx.kind != DamageKind::Noncombat
+        || *cause != txn.instruction_cause(frame, block)?
+        || *amount <= Quantity::zero()
+        || recipients.is_empty()
+        || recipients.len() > txn.damage_limit()
+        || recipients.iter().collect::<BTreeSet<_>>().len() != recipients.len()
+        || tx.entries.len() != recipients.len()
+    {
+        return Err("invalid kernel damage transaction".into());
+    }
+    let invocation = txn.entry(frame.stack_id)?;
+    let (source_id, controller) = if matches!(source, Ref::Source) {
+        (invocation.source, Some(invocation.controller))
+    } else {
+        (
+            match txn.evaluated_object(task, source)? {
+                Resolved::Present(object) => Some(object),
+                Resolved::Absent(_) => None,
+            },
+            None,
+        )
+    };
+    for (n, (entry, recipient)) in tx.entries.iter().zip(recipients).enumerate() {
+        if entry.id != DamageId(n as u32)
+            || Some(entry.source.object) != source_id
+            || entry.controller != controller.unwrap_or(entry.source.controller)
+            || entry.original_amount != *amount
+            || entry.recipient.entity() != *recipient
+        {
+            return Err("kernel damage entry differs from its step".into());
+        }
+    }
+    // CR 800.4a: removed seats and incarnations may still occur in the
+    // proposal. The live portion must still agree with the step's scope.
+    let mut surviving = vec![];
+    for recipient in recipients.iter().copied() {
+        if match recipient {
+            TargetEntity::Player { player } => txn.is_live(player),
+            TargetEntity::Object { object } => txn.is_permanent_damage_recipient(object)?,
+        } {
+            surviving.push(recipient);
+        }
+    }
+    let surviving = surviving.into_iter();
+    if !surviving.eq(txn.evaluated_recipients(task, to)?) {
+        return Err("kernel damage recipient differs from its step".into());
+    }
+    let departure = txn
+        .state
+        .rules
+        .original_seating
+        .iter()
+        .any(|p| !txn.is_live(*p));
+    if departure && expression.is_resolution_count() {
+        if crate::engine::kir::resolution_count_bound(expression)
+            .is_some_and(|bound| *amount > bound)
+        {
+            return Err("kernel damage amount exceeds its step's bound".into());
+        }
+    } else if matches!(expression, Amount::Fixed { .. } | Amount::Var { .. })
+        && txn.evaluated_amount(task, expression)? != Resolved::Present(amount.clone())
+    {
+        return Err("kernel damage amount differs from its step".into());
+    }
+    Ok(())
+}
+fn counter_recipients(txn: &RulesTxn, task: &Task, on: &SetExpr) -> Result<Vec<ObjectId>, String> {
+    let Resolved::Present(objects) = txn.evaluated_objects(task, on)? else {
+        return Ok(vec![]);
+    };
+    let mut out = Vec::new();
+    for object in objects {
+        if txn.current(object).is_ok_and(|o| o.id == object)
+            && txn.counter_recipient(object)
+            && !out.contains(&object)
+        {
+            out.push(object);
+        }
+    }
+    Ok(out)
+}
+fn begin_kernel_counters(
+    txn: &mut RulesTxn,
+    mut task: Task,
+    counter: kir::CounterKind,
+    recipients: Vec<ObjectId>,
+    amount: Quantity,
+    block: u32,
+) -> Result<(), String> {
+    let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+    let allocations = recipients.iter().map(|o| (*o, amount.clone())).collect();
+    task.stage = Stage::Step(StepProgress::Counters { recipients, amount });
+    let resume = txn.save_frame(Frame::Kernel {
+        task: Box::new(task),
+    });
+    let frame = txn.kernel_root()?.clone();
+    txn.begin_kernel_counter_placements(frame, counter, allocations, cause, resume)
+}
+fn finish_kernel_counters<'a>(
+    txn: &mut RulesTxn,
+    resume: FrameLink,
+    actuals: impl IntoIterator<Item = &'a Actual>,
+) -> Result<(), String> {
+    let Frame::Kernel { task } = txn.saved_frame(resume)?.clone() else {
+        return Err("missing kernel counter task".into());
+    };
+    let mut result = StepResult::default();
+    let mut amount = Quantity::zero();
+    let mut events = vec![];
+    for actual in actuals {
+        let Some(change) = actual.counters() else {
+            return Err("counter step received a non-counter actual".into());
+        };
+        let CounterHolder::Permanent { object, controller } = change.holder else {
+            return Err("counter step received a player counter".into());
+        };
+        let delta = change.delta();
+        if delta <= Quantity::zero() {
+            return Err("counter step received a non-placement".into());
+        }
+        amount.add(&delta);
+        events.push(actual.id.clone());
+        if result.events.last() != Some(&actual.id.occurrence) {
+            result.events.push(actual.id.occurrence.clone());
+        }
+        if !result.objects.iter().any(|o| o.prior == object) {
+            result.objects.push(ResultObject {
+                prior: object,
+                successor: None,
+                controller_before: controller,
+                destination: None,
+                public_card: None,
+                last_known: None,
+            });
+        }
+    }
+    result.amount = Some(amount);
+    txn.complete_evaluated(
+        &task,
+        Some(result),
+        [InstructionOutcome::CounterPlacements { events }],
+    )
+}
+fn validate_kernel_counters(
+    txn: &RulesTxn,
+    members: &[crate::engine::counter_placement::CounterPlacementMember],
+    cause: &BatchCause,
+    resume: FrameLink,
+) -> Result<(), String> {
+    let Frame::Kernel { task } = txn.saved_frame(resume)? else {
+        return Err("missing kernel counter task".into());
+    };
+    let Stage::Step(StepProgress::Counters { recipients, amount }) = &task.stage else {
+        return Err("kernel counter task is not placing counters".into());
+    };
+    let (node, block) = txn.node_at(task)?;
+    let Some((_, Evaluated::Counters { counter, .. })) = node.verb().and_then(Verb::evaluated)
+    else {
+        return Err("kernel counter task does not name counters".into());
+    };
+    if *cause != txn.instruction_cause(txn.kernel_root()?, block)?
+        || *amount <= Quantity::zero()
+        || members.len() != recipients.len()
+        || members
+            .iter()
+            .zip(recipients)
+            .any(|(m, r)| m.object != *r || m.counter != *counter || m.amount != *amount)
+    {
+        return Err("kernel counter placement differs from its step".into());
+    }
+    Ok(())
+}
+fn sacrificeable(txn: &RulesTxn, player: PlayerId, object: ObjectId) -> bool {
+    txn.is_live(player)
+        && txn
+            .current(object)
+            .is_ok_and(|o| o.id == object && o.present_on_battlefield() && o.controller == player)
+}
+fn kernel_sacrifice_candidates(
+    txn: &RulesTxn,
+    task: &Task,
+    operands: &Evaluated<'_>,
+    player: PlayerId,
+) -> Result<Vec<ObjectId>, String> {
+    let Evaluated::Sacrifice {
+        filter,
+        greatest_power,
+        ..
+    } = *operands
+    else {
+        return Err("sacrifice candidates outside a sacrifice".into());
+    };
+    if !txn.is_live(player) {
+        return Ok(vec![]);
+    }
+    if let Some(object) = operands.designated() {
+        return Ok(match txn.evaluated_object(task, object)? {
+            Resolved::Present(object) if txn.sacrificeable(player, object) => vec![object],
+            _ => vec![],
+        });
+    }
+    let Resolved::Present(objects) = txn.evaluated_set(task, &ZoneExpr::Battlefield, filter)?
+    else {
+        return Ok(vec![]);
+    };
+    let options: Vec<ObjectId> = objects
+        .into_iter()
+        .filter(|object| txn.sacrificeable(player, *object))
+        .collect();
+    if !greatest_power {
+        return Ok(options);
+    }
+    let mut powers = Vec::new();
+    for object in options {
+        let power = txn.characteristics(object)?.power.unwrap_or_default();
+        powers.push((object, power));
+    }
+    let Some(greatest) = powers.iter().map(|(_, power)| power.clone()).max() else {
+        return Ok(vec![]);
+    };
+    Ok(powers
+        .into_iter()
+        .filter(|(_, power)| *power == greatest)
+        .map(|(object, _)| object)
+        .collect())
+}
+fn collect_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, String> {
+    let Stage::Step(StepProgress::Collect {
+        remaining,
+        chosen,
+        count,
+        ..
+    }) = &task.stage
+    else {
+        return Ok(None);
+    };
+    let Some(&player) = remaining.first().filter(|p| txn.is_live(**p)) else {
+        return Ok(None);
+    };
+    let (node, _) = txn.node_at(task)?;
+    let (_, operands) = node
+        .verb()
+        .and_then(Verb::evaluated)
+        .ok_or("missing collection signature")?;
+    let options = txn.collection_candidates(task, &operands, player)?;
+    let count = (count.to_u32().unwrap_or(u32::MAX) as usize).min(options.len());
+    let reason = match operands {
+        Evaluated::Discard { .. } => Reason::ResolveDiscard,
+        Evaluated::Sacrifice {
+            player: PlayerExpr::EachPlayer | PlayerExpr::EachOpponent,
+            ..
+        } => Reason::ForcedSacrifice {
+            previous: chosen.clone(),
+        },
+        _ => Reason::Sacrifice,
+    };
+    Ok((count != 0).then(|| txn.pick_objects(player, reason, options, count)))
+}
+fn collection_candidates(
+    txn: &RulesTxn,
+    task: &Task,
+    operands: &Evaluated<'_>,
+    player: PlayerId,
+) -> Result<Vec<ObjectId>, String> {
+    match operands {
+        Evaluated::Discard { .. } => Ok(if txn.is_live(player) {
+            txn.action_hand(player)
+        } else {
+            vec![]
+        }),
+        Evaluated::Sacrifice { .. } => txn.kernel_sacrifice_candidates(task, operands, player),
+        _ => Err("unsupported collection operands".into()),
+    }
+}
+fn step_collect(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
+    let (node, block) = txn.node_at(&task)?;
+    let node = node.clone();
+    let (_, operands) = node
+        .verb()
+        .and_then(Verb::evaluated)
+        .ok_or("missing collection signature")?;
+    let Stage::Step(StepProgress::Collect {
+        mut remaining,
+        mut chosen,
+        count,
+        private,
+    }) = task.stage.clone()
+    else {
+        return Err("missing sacrifice collection".into());
+    };
+    let Some(player) = remaining.first().copied() else {
+        chosen.retain(|(player, object)| {
+            if private {
+                txn.is_live(*player) && txn.zone(*object) == Some(Zone::Hand { owner: *player })
+            } else {
+                txn.sacrificeable(*player, *object)
+            }
+        });
+        return txn.commit_kernel_moves(task, chosen, block);
+    };
+    let input = txn.rules_mut().pending.take();
+    let options = txn.collection_candidates(&task, &operands, player)?;
+    if !options.is_empty() {
+        let objects = input.ok_or("missing object choice")?.objects()?;
+        let wanted = (count.to_u32().unwrap_or(u32::MAX) as usize).min(options.len());
+        if objects.len() != wanted
+            || objects.iter().any(|o| !options.contains(o))
+            || objects.iter().collect::<BTreeSet<_>>().len() != objects.len()
+        {
+            return Err("ineligible object choice".into());
+        }
+        chosen.extend(objects.into_iter().map(|object| (player, object)));
+    }
+    remaining.remove(0);
+    task.stage = Stage::Step(StepProgress::Collect {
+        remaining,
+        chosen,
+        count,
+        private,
+    });
+    txn.install_kernel(task);
+    Ok(())
+}
+fn commit_kernel_moves(
+    txn: &mut RulesTxn,
+    task: Task,
+    chosen: Vec<(PlayerId, ObjectId)>,
+    block: u32,
+) -> Result<(), String> {
+    if chosen.is_empty() {
+        return txn.finish_moves(&task, None);
+    }
+    let verb = txn
+        .node_at(&task)?
+        .0
+        .verb()
+        .ok_or("missing movement verb")?;
+    let mut occurrences: Vec<_> = chosen
+        .iter()
+        .map(|&(player, object)| RulesTxn::propose_kernel_move(verb, player, object))
+        .collect::<Result<_, _>>()?;
+    let group = if occurrences.len() == 1 && matches!(verb, Verb::Sacrifice { .. }) {
+        EventGroup::Occurrence {
+            proposed: occurrences.remove(0),
+        }
+    } else {
+        EventGroup::Simultaneous { occurrences }
+    };
+    let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+    let batch = txn.commit_batch(cause, group)?;
+    txn.finish_moves(&task, Some(&batch))
+}
+fn propose_kernel_move(
+    verb: &Verb,
+    player: PlayerId,
+    object: ObjectId,
+) -> Result<ProposedEvent, String> {
+    match verb {
+        Verb::Discard { .. } => Ok(ProposedEvent::DiscardCard { player, object }),
+        Verb::Sacrifice { .. } => Ok(ProposedEvent::Sacrifice { player, object }),
+        _ => Err("unexpected kernel movement verb".into()),
+    }
+}
+fn finish_moves(
+    txn: &mut RulesTxn,
+    task: &Task,
+    batch: Option<&CommittedBatch>,
+) -> Result<(), String> {
+    let mut result = StepResult {
+        amount: Some(Quantity::zero()),
+        ..StepResult::default()
+    };
+    let mut outcomes = Vec::new();
+    let mut discarded = Vec::new();
+    for receipt in batch.into_iter().flat_map(|batch| &batch.occurrences) {
+        let EventFacts {
+            movements,
+            action: Some(action),
+            ..
+        } = &receipt.actual
+        else {
+            return Err("unexpected kernel movement receipt".into());
+        };
+        let [movement] = movements.as_slice() else {
+            return Err("unexpected kernel movement cardinality".into());
+        };
+        let (player, facts) = match action {
+            ZoneAction::Sacrifice { player } => {
+                outcomes.push(InstructionOutcome::Sacrificed {
+                    player: *player,
+                    movement: Some(movement.clone()),
+                });
+                (*player, None)
+            }
+            ZoneAction::Discard { player, .. } => {
+                discarded.push(movement.clone());
+                (*player, txn.public_move_characteristics(movement, batch)?)
+            }
+            ZoneAction::Mill { .. } => return Err("unexpected kernel movement action".into()),
+        };
+        result.events.push(receipt.id.clone());
+        result.record_move(player, movement, facts, departed_facts(movement, batch));
+    }
+    if let Some(Verb::Discard { player, .. }) = txn.node_at(task)?.0.verb()
+        && !matches!(player, PlayerExpr::EachPlayer | PlayerExpr::EachOpponent)
+        && let Resolved::Present(players) = txn.evaluated_players(task, player)?
+        && let [player] = players.as_slice()
+    {
+        outcomes.push(InstructionOutcome::Discarded {
+            player: *player,
+            movements: discarded,
+        });
+    }
+    if outcomes.is_empty() {
+        outcomes.push(InstructionOutcome::Effect { actual: None });
+    }
+    txn.complete_evaluated(task, Some(result), outcomes)
+}
+fn validate_collect(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Result<(), String> {
+    let StepProgress::Collect {
+        remaining,
+        chosen,
+        count,
+        private,
+    } = progress
+    else {
+        return Err("missing sacrifice collection".into());
+    };
+    let (node, _) = txn.node_at(task)?;
+    let (_, operands) = node
+        .verb()
+        .and_then(Verb::evaluated)
+        .ok_or("missing collection signature")?;
+    let player = match operands {
+        Evaluated::Sacrifice { player, .. } if !private => player,
+        Evaluated::Discard {
+            player,
+            amount: Some(amount),
+            random: false,
+        } if *private => {
+            return txn.validate_private_choices(task, player, remaining, chosen, count, amount);
+        }
+        _ => return Err("invalid object collection mode".into()),
+    };
+    let seating = &txn.state.rules.original_seating;
+    let order = txn.apnap_seats().collect::<Vec<_>>();
+    let position = |p: &PlayerId| order.iter().position(|q| q == p);
+    let per_player = count.to_u32().unwrap_or(u32::MAX) as usize;
+    if *count <= Quantity::zero()
+        || operands.designated().is_some()
+        || remaining
+            .iter()
+            .chain(chosen.iter().map(|(p, _)| p))
+            .any(|p| !seating.contains(p))
+        || remaining
+            .windows(2)
+            .any(|w| position(&w[0]) >= position(&w[1]))
+        || chosen.iter().any(|(p, _)| remaining.contains(p))
+        || chosen
+            .chunk_by(|a, b| a.0 == b.0)
+            .any(|group| group.len() > per_player)
+        || chosen.iter().map(|(_, o)| o).collect::<BTreeSet<_>>().len() != chosen.len()
+        || chosen
+            .iter()
+            .any(|(_, o)| !txn.state.rules.cards.contains_key(&o.card))
+    {
+        return Err("invalid object collection".into());
+    }
+    if let Resolved::Present(players) = txn.evaluated_players(task, player)?
+        && remaining
+            .iter()
+            .any(|p| !players.contains(p) && txn.is_live(*p))
+    {
+        return Err("object collection names another player".into());
+    }
+    Ok(())
 }

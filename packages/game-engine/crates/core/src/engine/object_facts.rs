@@ -11,24 +11,37 @@ pub struct DerivedObject<'a> {
 }
 
 impl RulesTxn {
+    #[inline]
     pub(crate) fn object_facts<'a>(&'a self, object: &'a Object) -> DerivedObject<'a> {
-        DerivedObject {
-            game: self,
-            object,
-            proposed_face: None,
-        }
+        object_facts(self, object)
     }
 
+    #[inline]
     pub(super) fn proposed_face_facts<'a>(
         &'a self,
         object: &'a Object,
         face: &'a Definition,
     ) -> DerivedObject<'a> {
-        DerivedObject {
-            game: self,
-            object,
-            proposed_face: Some(face),
-        }
+        proposed_face_facts(self, object, face)
+    }
+}
+
+fn object_facts<'a>(txn: &'a RulesTxn, object: &'a Object) -> DerivedObject<'a> {
+    DerivedObject {
+        game: txn,
+        object,
+        proposed_face: None,
+    }
+}
+fn proposed_face_facts<'a>(
+    txn: &'a RulesTxn,
+    object: &'a Object,
+    face: &'a Definition,
+) -> DerivedObject<'a> {
+    DerivedObject {
+        game: txn,
+        object,
+        proposed_face: Some(face),
     }
 }
 

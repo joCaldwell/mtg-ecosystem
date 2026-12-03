@@ -1,0 +1,643 @@
+use super::*;
+
+impl RulesTxn {
+    /// Layer 4 (CR 613.1d). A printed characteristic-defining ability
+    /// (changeling, CR 702.73a) is already in the copiable values and
+    /// applies first (CR 613.3); resolved animations and admitted static
+    /// type changes then apply in timestamp order (CR 613.7), so a later
+    /// creature-subtype replacement removes every creature type and a later
+    /// "is every creature type" restores them.
+    #[inline]
+    pub(in crate::engine) fn structural_characteristics(
+        &self,
+        object: ObjectId,
+    ) -> Result<std::borrow::Cow<'_, Characteristics>, String> {
+        structural_characteristics(self, object)
+    }
+
+    #[inline]
+    pub(crate) fn color_layer(
+        &self,
+        object: ObjectId,
+    ) -> Result<std::borrow::Cow<'_, Characteristics>, String> {
+        color_layer(self, object)
+    }
+
+    #[inline]
+    pub(super) fn color_layer_with_sources(
+        &self,
+        object: ObjectId,
+        sources: Option<&[CardId]>,
+    ) -> Result<std::borrow::Cow<'_, Characteristics>, String> {
+        color_layer_with_sources(self, object, sources)
+    }
+
+    /// CR 604.3, 613.4a, 208.2a: layer 7a. The object's own
+    /// characteristic-defining power and toughness apply in every zone and
+    /// are read each time the value is looked at. Counts read only layers
+    /// 1-6 of other objects (`kir::statics`), so no CDA reads another's
+    /// layer-7 result.
+    #[inline]
+    pub(in crate::engine) fn characteristic_power_toughness(
+        &self,
+        object: ObjectId,
+        c: &mut Characteristics,
+    ) -> Result<(), String> {
+        characteristic_power_toughness(self, object, c)
+    }
+
+    /// `recipient` is the object a static's member is bound to while its
+    /// change applies (CR 611.3a), with that member's variable.
+    #[inline]
+    pub(super) fn characteristic_amount(
+        &self,
+        source: &Object,
+        amount: &Amount,
+        recipient: Option<(u32, ObjectId)>,
+    ) -> Result<Quantity, String> {
+        characteristic_amount(self, source, amount, recipient)
+    }
+
+    /// The objects a characteristic-defining count reads, with their
+    /// layer 1-5 characteristics. Tokens cease to exist in graveyards
+    /// (CR 111.7); phased-out permanents are treated as though they don't
+    /// exist (CR 702.26b).
+    #[inline]
+    pub(in crate::engine) fn characteristic_set(
+        &self,
+        source: &Object,
+        set: &SetExpr,
+    ) -> Result<Vec<(ObjectId, Characteristics)>, String> {
+        characteristic_set(self, source, set)
+    }
+
+    #[cfg(feature = "testkit")]
+    #[inline]
+    pub(crate) fn derived_characteristics(
+        &self,
+        object: ObjectId,
+    ) -> Result<Characteristics, String> {
+        derived_characteristics(self, object)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn derived_characteristics_with_sources(
+        &self,
+        object: ObjectId,
+        sources: Option<&[CardId]>,
+    ) -> Result<Characteristics, String> {
+        derived_characteristics_with_sources(self, object, sources)
+    }
+
+    /// A resolved effect row and whether it is pending (CR 611.2b).
+    #[inline]
+    pub(super) fn effect_row(&self, id: EffectId) -> Option<(&ResolvedEffect, bool)> {
+        effect_row(self, id)
+    }
+
+    /// Every resolved effect a player can see, including one pending
+    /// during the resolution that created it (CR 611.2b). Rules readers use
+    /// `live_effect_keys`, which never holds a pending effect.
+    #[inline]
+    pub(crate) fn published_effect_keys(&self) -> Vec<EffectKey> {
+        published_effect_keys(self)
+    }
+
+    #[inline]
+    pub(crate) fn live_effect_keys(&self) -> Vec<EffectKey> {
+        live_effect_keys(self)
+    }
+
+    /// CR 603.10: the exact incarnation the resolving trigger's event bound.
+    #[inline]
+    pub(in crate::engine) fn event_object_target(
+        &self,
+        frame: &Resolving,
+    ) -> Result<ObjectId, String> {
+        event_object_target(self, frame)
+    }
+
+    #[inline]
+    pub(super) fn instruction_replacement(
+        &self,
+        frame: &Resolving,
+        rule: &mtg_contracts::kir::ReplacementRule,
+    ) -> Result<Option<ResolvedEffectKind>, String> {
+        instruction_replacement(self, frame, rule)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn install_replacement(
+        &mut self,
+        frame: Resolving,
+        rule: &mtg_contracts::kir::ReplacementRule,
+        until: &Until,
+        source_block: u32,
+    ) -> Result<(), String> {
+        install_replacement(self, frame, rule, until, source_block)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn commit_resolved_effect(
+        &mut self,
+        frame: Resolving,
+        kind: ResolvedEffectKind,
+        until: &Until,
+        block: u32,
+    ) -> Result<(), String> {
+        commit_resolved_effect(self, frame, kind, until, block)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn create_resolved_effect(
+        &mut self,
+        frame: &Resolving,
+        kind: ResolvedEffectKind,
+        until: &Until,
+        block: u32,
+    ) -> Result<EventFacts, String> {
+        create_resolved_effect(self, frame, kind, until, block)
+    }
+}
+
+fn structural_characteristics(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> Result<std::borrow::Cow<'_, Characteristics>, String> {
+    Ok(txn.type_layer(object)?.facts)
+}
+
+fn color_layer(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> Result<std::borrow::Cow<'_, Characteristics>, String> {
+    txn.color_layer_with_sources(object, None)
+}
+
+fn color_layer_with_sources<'txn>(
+    txn: &'txn RulesTxn,
+    object: ObjectId,
+    sources: Option<&[CardId]>,
+) -> Result<std::borrow::Cow<'txn, Characteristics>, String> {
+    let mut facts = txn.structural_characteristics(object)?;
+    let statics = txn.static_changes_by_source(object, Layer::Color, sources)?;
+    let colors = statics
+        .into_iter()
+        .filter_map(|(time, source, change, _)| match change {
+            Change::SetColors { colors } => Some(((time, Some(txn.source_rank(source))), colors)),
+            _ => None,
+        });
+    let resolved = txn
+        .resolved_changes(object)
+        .filter_map(|(time, change)| match change {
+            ResolvedChange::SetColors { colors } => Some(((time, None), colors)),
+            _ => None,
+        });
+    // CR 613.8a: static color scopes cannot read colors, and a
+    // resolved setter always affects its captured objects.
+    if let Some(colors) = latest_setter(colors.chain(resolved))? {
+        facts.to_mut().colors.clone_from(colors);
+    }
+    Ok(facts)
+}
+
+fn characteristic_power_toughness(
+    txn: &RulesTxn,
+    object: ObjectId,
+    c: &mut Characteristics,
+) -> Result<(), String> {
+    let Ok(source) = txn.current(object) else {
+        return Ok(());
+    };
+    let mut lost = None;
+    for effect in txn.static_abilities_in(source, FunctioningZone::Any) {
+        let StaticEffect::DefinePowerToughness { power, toughness } = effect else {
+            continue;
+        };
+        // CR 613.1f, 613.4a: a CDA removed in layer 6 no longer defines
+        // the stat, which keeps its printed value (`*` is 0, CR 208.2a).
+        if lost.is_none() {
+            lost = Some(txn.printed_abilities_lost(object)?);
+        }
+        if lost == Some(true) {
+            return Ok(());
+        }
+        for (amount, stat) in [(power, &mut c.power), (toughness, &mut c.toughness)] {
+            if let (Some(amount), Some(stat)) = (amount, stat.as_mut()) {
+                *stat = txn.characteristic_amount(source, amount, None)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn characteristic_amount(
+    txn: &RulesTxn,
+    source: &Object,
+    amount: &Amount,
+    recipient: Option<(u32, ObjectId)>,
+) -> Result<Quantity, String> {
+    Ok(match amount {
+        Amount::Fixed { value } => value.clone(),
+        // CR 202.3, 707.2, 708.2: mana value is a copiable value, read
+        // from the recipient's copiable values (its face-down values
+        // while face down; for a split card, both halves'). No KIR
+        // change is a layer-1 copy effect (`Change::layer`), so no copy
+        // effect changes it.
+        Amount::StatOf {
+            object: Ref::BoundVar { id },
+            stat: mtg_contracts::kir::Stat::ManaValue,
+        } => {
+            let (_, object) = recipient
+                .filter(|(member, _)| member == id)
+                .ok_or("static member read without its recipient")?;
+            txn.copiable_characteristics(txn.current(object)?)?
+                .printed_mana_value()
+        }
+        Amount::History { query } if query.command_zone_casts() => txn.read_history(
+            query,
+            history_query::HistoryContext::for_controller(source.controller),
+        )?,
+        Amount::Count { set } => {
+            let count = txn.characteristic_set(source, set)?.len();
+            Quantity::from(i64::try_from(count).map_err(|_| "CDA count exceeds object limit")?)
+        }
+        Amount::Times { factor, of } => {
+            let mut value = txn.characteristic_amount(source, of, recipient)?;
+            value.multiply(factor);
+            value
+        }
+        Amount::Sum { terms } => {
+            let mut sum = Quantity::zero();
+            for term in terms {
+                sum.add(&txn.characteristic_amount(source, term, recipient)?);
+            }
+            sum
+        }
+        // CR 202.3: zero when no permanent matches (CR 208.2a).
+        Amount::Greatest {
+            set,
+            stat: mtg_contracts::kir::Stat::ManaValue,
+        } => txn
+            .characteristic_set(source, set)?
+            .into_iter()
+            .map(|(_, c)| c.printed_mana_value())
+            .fold(Quantity::zero(), Quantity::max),
+        Amount::Devotion { player, colors } if *player == PlayerExpr::static_controller() => {
+            txn.devotion(source.controller, colors)?
+        }
+        Amount::Distinct {
+            set,
+            characteristic,
+        } => {
+            use mtg_contracts::kir::DistinctCharacteristic as D;
+            let mut seen = BTreeSet::new();
+            // CR 205.2a: card types are counted over every represented
+            // type (`CardKind::CARD_TYPES`, exhaustive by construction).
+            let mut types = [false; CardKind::CARD_TYPES.len()];
+            for (_, c) in txn.characteristic_set(source, set)? {
+                match characteristic {
+                    D::CardType => {
+                        for kind in
+                            std::iter::once(c.kind).chain(c.additional_types.iter().copied())
+                        {
+                            types[kind.card_type_index()] = true;
+                        }
+                    }
+                    // CR 205.3i: the five basic land types.
+                    D::BasicLandType => seen.extend(
+                        c.subtypes
+                            .iter()
+                            .filter(|s| {
+                                matches!(
+                                    s.as_str(),
+                                    "Plains" | "Island" | "Swamp" | "Mountain" | "Forest"
+                                )
+                            })
+                            .cloned(),
+                    ),
+                    // CR 105.1: colorless is not a color.
+                    D::Color => seen.extend(
+                        c.colors
+                            .iter()
+                            .filter(|color| **color != Color::C)
+                            .map(|color| format!("{color:?}")),
+                    ),
+                }
+            }
+            let card_types = types.iter().filter(|counted| **counted).count();
+            Quantity::from((seen.len() + card_types) as i64)
+        }
+        _ => return Err("characteristic-defining amount has no evaluation".into()),
+    })
+}
+
+fn characteristic_set(
+    txn: &RulesTxn,
+    source: &Object,
+    set: &SetExpr,
+) -> Result<Vec<(ObjectId, Characteristics)>, String> {
+    let SetExpr::Matching { zone, filter } = set else {
+        return Err("characteristic-defining set has no evaluation".into());
+    };
+    let mut members = Vec::new();
+    for target in txn.objects_for_static_counts() {
+        let present = match (zone, target.zone) {
+            (ZoneExpr::Battlefield, _) => target.present_on_battlefield(),
+            (ZoneExpr::Graveyards, Zone::Graveyard { .. }) => true,
+            (ZoneExpr::Graveyard { of }, Zone::Graveyard { owner })
+            | (ZoneExpr::Hand { of }, Zone::Hand { owner }) => {
+                txn.static_player(of, source.controller, owner)
+            }
+            _ => false,
+        };
+        if !present
+            || (target.zone != Zone::Battlefield
+                && txn.state.rules.tokens.contains_key(&target.id.card))
+        {
+            continue;
+        }
+        let characteristics = txn.color_layer(target.id)?;
+        if txn.static_predicate(filter, source, target, &characteristics, target.controller) {
+            members.push((target.id, characteristics.into_owned()));
+        }
+    }
+    Ok(members)
+}
+
+#[cfg(feature = "testkit")]
+fn derived_characteristics(txn: &RulesTxn, object: ObjectId) -> Result<Characteristics, String> {
+    txn.derived_characteristics_with_sources(object, None)
+}
+
+fn derived_characteristics_with_sources(
+    txn: &RulesTxn,
+    object: ObjectId,
+    sources: Option<&[CardId]>,
+) -> Result<Characteristics, String> {
+    let mut c = txn.color_layer_with_sources(object, sources)?.into_owned();
+    // CR 208.3, 301.7a–b: outside the battlefield, retain printed
+    // stats. On the battlefield, layer 4 determines their availability.
+    if txn.current(object)?.zone == Zone::Battlefield && !c.has_type(CardKind::Creature) {
+        c.power = None;
+        c.toughness = None;
+    }
+    txn.characteristic_power_toughness(object, &mut c)?;
+    if c.has_type(CardKind::Creature) {
+        let statics = txn.static_changes_by_source(object, Layer::PowerToughnessSet, sources)?;
+        // CR 613.4b: a setter can leave either characteristic alone.
+        // A setter is fixed or reads its recipient's mana value (CR
+        // 611.3a), so none reads a layer-7 result (CR 613.8a).
+        let base = |power_stat| -> Result<Option<Quantity>, String> {
+            let mut setters = Vec::new();
+            for (time, source, change, member) in &statics {
+                let Change::SetPowerToughness { power, toughness } = change else {
+                    continue;
+                };
+                let Some(amount) = (if power_stat { power } else { toughness }) else {
+                    continue;
+                };
+                let value = match amount.as_fixed() {
+                    Some(value) => value.clone(),
+                    None => txn.characteristic_amount(
+                        txn.current(*source)?,
+                        amount,
+                        member.map(|member| (member, object)),
+                    )?,
+                };
+                setters.push(((*time, Some(txn.source_rank(*source))), value));
+            }
+            let resolved = txn.resolved_changes(object).filter_map(|(time, change)| {
+                let ResolvedChange::SetPowerToughness { power, toughness } = change else {
+                    return None;
+                };
+                Some((
+                    (time, None),
+                    if power_stat { power } else { toughness }.as_ref()?.clone(),
+                ))
+            });
+            latest_setter(setters.into_iter().chain(resolved))
+        };
+        if let Some(power) = base(true)? {
+            c.power = Some(power);
+        }
+        if let Some(toughness) = base(false)? {
+            c.toughness = Some(toughness);
+        }
+    }
+    // CR 122.1a / 613.4c: counters and additive effects share layer 7c.
+    if let Ok(o) = txn.current(object) {
+        let minus = o.counter_count(&mtg_contracts::kir::CounterKind::MinusOneMinusOne);
+        if let Some(p) = c.power.as_mut() {
+            p.add(&o.plus_one_counters);
+            p.subtract(&minus);
+        }
+        if let Some(t) = c.toughness.as_mut() {
+            t.add(&o.plus_one_counters);
+            t.subtract(&minus);
+        }
+    }
+    for (_, source, change, member) in
+        txn.static_changes_by_source(object, Layer::PowerToughnessModify, sources)?
+    {
+        if let Change::PowerToughness { power, toughness } = change {
+            // CR 608.2h, 611.3a, 613.4c: a counted modification ("+1/+1
+            // for each ...") is recounted whenever the stat is read. Its
+            // count reads only layers 1-5 of the counted objects
+            // (`kir::statics`), so it never reads a layer-7 result.
+            let source = txn.current(source)?;
+            let delta = |amount: &Amount| match amount.as_fixed() {
+                Some(value) => Ok(value.clone()),
+                None => {
+                    txn.characteristic_amount(source, amount, member.map(|member| (member, object)))
+                }
+            };
+            c.power.as_mut().ok_or("static power")?.add(&delta(power)?);
+            c.toughness
+                .as_mut()
+                .ok_or("static toughness")?
+                .add(&delta(toughness)?);
+        }
+    }
+    for e in &txn.state.rules.effects {
+        // CR 611.2c, 613.4c: a resolved modification applies to its
+        // captured incarnation while that object is a creature.
+        let ResolvedEffectKind::Continuous {
+            targets, changes, ..
+        } = &e.kind
+        else {
+            continue;
+        };
+        if !targets.contains(&object) || !c.has_type(CardKind::Creature) {
+            continue;
+        }
+        for change in changes {
+            if let ResolvedChange::PowerToughness { power, toughness } = change {
+                c.power.as_mut().ok_or("modified power")?.add(power);
+                c.toughness
+                    .as_mut()
+                    .ok_or("modified toughness")?
+                    .add(toughness);
+            }
+        }
+    }
+    Ok(c)
+}
+
+fn effect_row(txn: &RulesTxn, id: EffectId) -> Option<(&ResolvedEffect, bool)> {
+    let rules = &txn.state.rules;
+    let started = rules.effects.iter().find(|e| e.id == id);
+    started.map(|e| (e, false)).or_else(|| {
+        let pending = rules.pending_effects.iter().find(|e| e.id == id);
+        pending.map(|e| (e, true))
+    })
+}
+
+fn published_effect_keys(txn: &RulesTxn) -> Vec<EffectKey> {
+    let rules = &txn.state.rules;
+    let mut ids: Vec<_> = rules
+        .effects
+        .iter()
+        .chain(&rules.pending_effects)
+        .map(|e| e.id)
+        .collect();
+    ids.sort();
+    ids.into_iter()
+        .map(|id| EffectKey::Resolved { id })
+        .collect()
+}
+
+fn live_effect_keys(txn: &RulesTxn) -> Vec<EffectKey> {
+    txn.state
+        .rules
+        .effects
+        .iter()
+        .map(|e| EffectKey::Resolved { id: e.id })
+        .collect()
+}
+
+fn event_object_target(txn: &RulesTxn, frame: &Resolving) -> Result<ObjectId, String> {
+    txn.entry(frame.stack_id)?
+        .kind
+        .event_binding()?
+        .object
+        .as_ref()
+        .map(|facts| facts.object)
+        .ok_or_else(|| "missing event object binding".into())
+}
+
+fn instruction_replacement(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    rule: &mtg_contracts::kir::ReplacementRule,
+) -> Result<Option<ResolvedEffectKind>, String> {
+    use mtg_contracts::kir::ReplacementRule;
+    match rule {
+        ReplacementRule::Damage { prevention } => txn.prevention_kind(frame, prevention),
+        ReplacementRule::Destruction { what } => Ok(txn
+            .regeneration_target(frame, what)?
+            .map(|target| ResolvedEffectKind::RegenerationShield { target })),
+        ReplacementRule::Move { .. } => Err("resolving move replacement is unsupported".into()),
+    }
+}
+
+fn install_replacement(
+    txn: &mut RulesTxn,
+    frame: Resolving,
+    rule: &mtg_contracts::kir::ReplacementRule,
+    until: &Until,
+    source_block: u32,
+) -> Result<(), String> {
+    match txn.instruction_replacement(&frame, rule)? {
+        Some(kind) => txn.commit_resolved_effect(frame, kind, until, source_block),
+        None => txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None }),
+    }
+}
+
+fn commit_resolved_effect(
+    txn: &mut RulesTxn,
+    frame: Resolving,
+    kind: ResolvedEffectKind,
+    until: &Until,
+    block: u32,
+) -> Result<(), String> {
+    let actual = txn.create_resolved_effect(&frame, kind, until, block)?;
+    txn.finish_instruction(
+        frame,
+        InstructionOutcome::Effect {
+            actual: Some(actual),
+        },
+    )
+}
+
+fn create_resolved_effect(
+    txn: &mut RulesTxn,
+    frame: &Resolving,
+    kind: ResolvedEffectKind,
+    until: &Until,
+    block: u32,
+) -> Result<EventFacts, String> {
+    let handles = match &txn.entry(frame.stack_id)?.kind {
+        StackKind::Activated { source_handles, .. }
+        | StackKind::Triggered { source_handles, .. } => source_handles.clone(),
+        StackKind::Spell => txn.entry(frame.stack_id)?.effect_source_handles.clone(),
+    };
+    let target_handles = match &kind {
+        ResolvedEffectKind::Continuous { targets, .. }
+        | ResolvedEffectKind::PlayPermission {
+            objects: targets, ..
+        } => {
+            let capacity = txn.event_group_limit();
+            if targets.len() > capacity {
+                return Err(txn.capacity_error(RuleFault::EventGroupCapacityExceeded {
+                    capacity,
+                    requested: targets.len(),
+                }));
+            }
+            let mut handles = Vec::new();
+            for target in targets {
+                handles.extend(txn.capture_trigger_source_handles(*target)?);
+            }
+            handles
+        }
+        ResolvedEffectKind::RegenerationShield { target }
+        | ResolvedEffectKind::CombatProhibition {
+            affects: CombatProhibitionScope::Target { target },
+            ..
+        } => txn.capture_trigger_source_handles(*target)?,
+        kind @ ResolvedEffectKind::PreventDamage { .. } => {
+            match RulesTxn::prevention_object(kind) {
+                Some(object) => txn.capture_trigger_source_handles(object)?,
+                None => vec![],
+            }
+        }
+
+        _ => vec![],
+    };
+    let effect = ResolvedEffect {
+        target_handles,
+        id: EffectId(txn.state.rules.next_effect_id),
+        timestamp: txn.state.rules.timestamps.next(),
+        origin: EffectOrigin {
+            activated_ability: txn.entry(frame.stack_id)?.kind.activated_index(),
+            source_face: txn.entry(frame.stack_id)?.program_face(),
+            stack_id: frame.stack_id,
+            source: txn.entry(frame.stack_id)?.source_id()?,
+            controller: txn.entry(frame.stack_id)?.controller,
+            source_handles: handles,
+            cursor: frame.cursor,
+            source_block: block,
+        },
+        duration: EffectDuration {
+            until: until.clone(),
+            turn: txn.state.rules.turn.number,
+        },
+        kind,
+    };
+    txn.commit(
+        ProposedEvent::CreateEffect {
+            effect: Box::new(effect),
+        },
+        txn.instruction_cause(frame, block)?,
+    )
+}
