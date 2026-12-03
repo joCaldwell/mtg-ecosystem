@@ -545,7 +545,7 @@ impl RulesTxn {
                 use mtg_contracts::kir::VariableTargetCount::*;
                 let eligible =
                     u32::try_from(candidates.len()).map_err(|_| "target choice limit")?;
-                let announced = entry.x.as_ref().and_then(Quantity::to_u32);
+                let announced = self.announced_x(entry)?.as_ref().and_then(Quantity::to_u32);
                 match variable {
                     Any => (0, eligible),
                     ExactlyX => {

@@ -1891,6 +1891,16 @@ pub struct Definition {
     pub provenance: SourceProvenance,
 }
 impl Definition {
+    /// CR 107.3m: an ability that triggers when this permanent enters reads
+    /// the X of the spell that became it as it resolved. Any other entry,
+    /// and every other triggered ability, has no announced X.
+    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    pub fn entry_trigger_reads_x(&self, ability: &TriggeredAbility) -> bool {
+        self.x_mana_cost
+            && ability.functioning_zone == FunctioningZone::Battlefield
+            && *ability.condition.pattern() == kir::EventPattern::self_enters()
+    }
+
     pub fn can_cast_from_graveyard(&self) -> bool {
         self.flashback.is_some()
             || self.retrace

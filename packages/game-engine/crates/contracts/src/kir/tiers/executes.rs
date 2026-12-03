@@ -1273,7 +1273,7 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
                 Context::Triggered,
                 a.functioning_zone,
                 Some(&a.condition),
-                false,
+                d.entry_trigger_reads_x(a),
             )?;
         }
     }

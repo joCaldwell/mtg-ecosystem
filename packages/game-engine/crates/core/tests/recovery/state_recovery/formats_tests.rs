@@ -34,7 +34,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "51606c691b9c2d9eb1f674f4501e97981839ad6bde06ee0773af75206054b878",
+    "086f98340bf0d189ad492958a809dad64ce9c0497c0f79722822e7f72c640887",
 );
 const WORK_PIN: (u32, &str) = (
     71,

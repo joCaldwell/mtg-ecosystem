@@ -162,7 +162,7 @@ impl RulesTxn {
             return Ok(None);
         }
         let announced_x = if changes.iter().any(Self::reads_announced_x) {
-            let x = entry.x.clone().ok_or("missing announced X")?;
+            let x = self.announced_x(entry)?.ok_or("missing announced X")?;
             if x.is_negative() {
                 return Err("negative announced X".into());
             }
