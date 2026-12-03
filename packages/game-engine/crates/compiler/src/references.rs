@@ -321,6 +321,14 @@ pub(crate) fn player(node: &ast::PlayerRef) -> Option<Resolved> {
     lookup(Node::Player(node))
 }
 
+/// The printed node which introduces a group's lexical member.
+pub(crate) fn player_path(node: &ast::PlayerRef) -> Option<String> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        Some(block.as_ref()?.held(Node::Player(node))?.path.clone())
+    })
+}
+
 /// The account's entry for an amount mention in the block lowering now.
 pub(crate) fn amount(node: &ast::Amount) -> Option<Resolved> {
     lookup(Node::Amount(node))

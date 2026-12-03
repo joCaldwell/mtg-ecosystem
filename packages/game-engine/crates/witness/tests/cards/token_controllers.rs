@@ -458,11 +458,11 @@ fn slaughter_specialists_opponents_create_together() {
 
 /// Zodiark's "they" still requires a per-member quantity and chooser.
 #[test]
-fn zodiarks_evaluated_players_stay_located() {
+fn zodiarks_unavailable_member_stays_located() {
     match mtg_witness::compile_pinned(ZODIARK) {
         mtg_compiler::CompileResult::Unsupported { path, reason } => {
             assert!(!path.is_empty());
-            assert_eq!(reason, "operand:player:evaluated");
+            assert_eq!(reason, "operand:ref:member_out_of_scope");
         }
         other => panic!("expected a located rejection: {other:?}"),
     }

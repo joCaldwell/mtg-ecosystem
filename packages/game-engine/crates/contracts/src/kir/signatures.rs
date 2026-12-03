@@ -984,6 +984,70 @@ pub fn step_producer(node: &Node) -> Option<(&'static VerbSignature, Option<u32>
     Some((producer_signature(verb)?, child))
 }
 
+/// CR 608.2e–f: the straight-line player bodies the executor can perform
+/// one action at a time, across all members. Draws whose quantities are
+/// already settled read them in APNAP order (CR 121.2c).
+pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
+    let member = |player: &PlayerExpr| matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if *id == var);
+    let steps = match body {
+        Node::Seq(steps) => steps.as_slice(),
+        body => std::slice::from_ref(body),
+    };
+    !steps.is_empty()
+        && steps.iter().all(|step| {
+            let Node::Do(verb) = step else { return false };
+            match verb {
+                Verb::CreateTokens {
+                    controller,
+                    token: TokenSpec::Creature { .. } | TokenSpec::Predefined { .. },
+                    ..
+                } => member(controller),
+                Verb::Draw { player, amount } => member(player) && settled_player_quantity(amount),
+                Verb::Discard { player, amount, .. }
+                | Verb::Sacrifice {
+                    player,
+                    count: amount,
+                    ..
+                } => {
+                    member(player)
+                        && amount
+                            .as_ref()
+                            .is_none_or(|amount| amount.as_fixed().is_some())
+                }
+                Verb::Damage { amount, .. } => amount.as_fixed().is_some(),
+                Verb::GainLife { player, amount }
+                | Verb::LoseLife { player, amount }
+                | Verb::Mill { player, amount, .. } => {
+                    member(player) && amount.as_fixed().is_some()
+                }
+                _ => false,
+            }
+        })
+        && steps
+            .iter()
+            .filter(|step| matches!(step, Node::Do(Verb::CreateTokens { .. })))
+            .count()
+            <= 1
+}
+
+fn settled_player_quantity(amount: &Amount) -> bool {
+    match amount {
+        Amount::Fixed { .. }
+        | Amount::Var {
+            of:
+                Ref::StepResult {
+                    role: StepRole::Amount,
+                    ..
+                },
+        } => true,
+        Amount::Difference {
+            minuend,
+            subtrahend,
+        } => settled_player_quantity(minuend) && settled_player_quantity(subtrahend),
+        _ => false,
+    }
+}
+
 /// The signature whose projections a step of `verb` records: an evaluated
 /// verb's, or a continuous effect's captured set.
 pub fn producer_signature(verb: &Verb) -> Option<&'static VerbSignature> {

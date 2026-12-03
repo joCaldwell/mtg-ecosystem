@@ -24,6 +24,10 @@ impl Walk<'_, '_> {
         );
         match controller {
             _ if you => {}
+            PlayerExpr::Is {
+                who: Ref::BoundVar { id },
+            } if self.player_group == Some(*id) => {}
+
             player if self.supplies_event_player(player) => {}
             PlayerExpr::ControllerOf {
                 object: Ref::Target { slot },

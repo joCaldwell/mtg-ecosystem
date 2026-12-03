@@ -279,8 +279,7 @@ pub(super) fn defending_player(event: EventRoles) -> bool {
 /// except where the account's object is the trigger's event object and
 /// the relation is its controller: the trigger's description names that
 /// player as the event occurred (CR 603.2, 603.10a), which the event
-/// records. A player the account bound to a step's result or to a
-/// quantifier's variable is not named here (`player:bound_var`).
+/// records. A quantified member is available within its lexical scope.
 fn answer(cx: &StepCx<'_>, resolved: &Resolved) -> Result<PlayerExpr, Failure> {
     match &resolved.entry {
         RefEntry::Ref(entry) => match &*entry.r#ref {
@@ -290,7 +289,9 @@ fn answer(cx: &StepCx<'_>, resolved: &Resolved) -> Result<PlayerExpr, Failure> {
                 .player
                 .map(PlayerExpr::event)
                 .ok_or_else(|| operand("player", "event_player:unbound")),
-            ResolvedRef::BoundVar(_) => Err(operand("player", "bound_var")),
+            ResolvedRef::BoundVar(bound) => Ok(PlayerExpr::Is {
+                who: bound_ref(cx, bound)?,
+            }),
             ResolvedRef::StepResult(_) => Err(operand("player", "step_result")),
             _ => Err(operand("player", "referent")),
         },
@@ -321,6 +322,17 @@ fn answer(cx: &StepCx<'_>, resolved: &Resolved) -> Result<PlayerExpr, Failure> {
         }
         RefEntry::Evaluated(_) => Err(operand("player", "evaluated")),
     }
+}
+
+fn bound_ref(
+    cx: &StepCx<'_>,
+    bound: &crate::resolution::vocabulary::ResolvedRefBoundVar,
+) -> Result<Ref, Failure> {
+    let id = cx
+        .vars
+        .named(&bound.id)
+        .ok_or_else(|| operand("ref", "member_out_of_scope"))?;
+    Ok(Ref::BoundVar { id })
 }
 
 /// The object a related player's relation reads.

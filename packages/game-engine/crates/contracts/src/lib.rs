@@ -811,6 +811,17 @@ impl Instruction {
                 ..
             } => then.as_ref(),
             Node::Seq(nodes) => nodes.first()?,
+            Node::ForEach {
+                var,
+                over: kir::Domain::Players { .. },
+                body,
+                ..
+            } if kir::distributes_player_actions(*var, body) => match body.as_ref() {
+                Node::Seq(nodes) => nodes
+                    .iter()
+                    .find(|node| matches!(node, Node::Do(Verb::CreateTokens { .. })))?,
+                body => body,
+            },
             node => node,
         };
         match body {

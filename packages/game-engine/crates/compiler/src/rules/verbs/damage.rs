@@ -6,6 +6,57 @@ pub(super) fn lower(
     cx: &mut StepCx<'_>,
     damage: &ast::EffectDamage,
 ) -> Result<Instruction, Failure> {
+    if let Some((who, path)) = recipient_member(&damage.to) {
+        let players = pilot_player(cx, who)?;
+        let member = cx.vars.bind_named(&path);
+        let Instruction::Kernel { node, source_block } = lower_damage(cx, damage)?;
+        return Ok(Instruction::Kernel {
+            node: kir::Node::ForEach {
+                var: member.id(),
+                over: kir::Domain::Players { players },
+                body: Box::new(node),
+            },
+            source_block,
+        });
+    }
+    lower_damage(cx, damage)
+}
+
+/// CR 608.2c, 608.2f: the account identifies the player group named by
+/// another recipient's controller. The action reads each member and
+/// their qualifying objects in the same damage event.
+fn recipient_member(to: &ast::DamageTarget) -> Option<(&ast::PlayerRef, String)> {
+    use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
+    use ast::AmountCounterCountOn::{ObjectRef, PlayerRef};
+
+    let ast::DamageTarget::Each(to) = to else {
+        return None;
+    };
+    let mut groups = to.refs.iter().filter_map(|part| {
+        let PlayerRef(player) = part else { return None };
+        let path = crate::references::player_path(player)?;
+        to.refs
+            .iter()
+            .filter_map(|part| match part {
+                ObjectRef(object) => match object.as_ref() {
+                    ast::ObjectRef::All(set) => set.filter.controlled_by.as_deref(),
+                    ast::ObjectRef::Each(set) => set.filter.controlled_by.as_deref(),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .filter_map(crate::references::player)
+            .any(|resolved| {
+                matches!(resolved.entry, RefEntry::Ref(row)
+                    if matches!(&*row.r#ref, ResolvedRef::BoundVar(bound) if bound.id == path))
+            })
+            .then_some((player.as_ref(), path))
+    });
+    let group = groups.next()?;
+    groups.next().is_none().then_some(group)
+}
+
+fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instruction, Failure> {
     let ast::EffectDamage {
         optional,
         decided_by,
@@ -92,7 +143,7 @@ pub(super) fn lower(
                 )?,
             },
         },
-        ast::DamageTarget::Object(to) => recipient_object(cx, &to.r#ref, None)?,
+        ast::DamageTarget::Object(to) => recipient_object(cx, &to.r#ref)?,
         ast::DamageTarget::Player(to) => match relative {
             Some(players) => kir::DamageTo::Players { players },
             None => recipient_player(cx, &to.r#ref)?,
@@ -101,24 +152,13 @@ pub(super) fn lower(
         // resolves.
         ast::DamageTarget::Them(_) => return Err(operand("damage_recipient", "them")),
         ast::DamageTarget::Each(to) => {
-            // CR 608.2c: "each opponent and each permanent they control"
-            // supplies a relative player domain to the second conjunct.
-            // Only the exact pair gives a unique preceding player mention.
             use ast::AmountCounterCountOn::{ObjectRef, PlayerRef};
-            let relative_player = match to.refs.as_slice() {
-                [PlayerRef(player), ObjectRef(_)]
-                    if matches!(&**player, ast::PlayerRef::EachOpponent(_)) =>
-                {
-                    Some(PlayerExpr::opponents(cx.context))
-                }
-                _ => None,
-            };
             let mut parts = to
                 .refs
                 .iter()
                 .map(|part| match part {
                     PlayerRef(player) => recipient_player(cx, player),
-                    ObjectRef(object) => recipient_object(cx, object, relative_player.as_ref()),
+                    ObjectRef(object) => recipient_object(cx, object),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             if parts.len() == 1 {
@@ -170,11 +210,10 @@ fn count_reads_recipient(amount: &ast::Amount, who: &ast::PlayerRef) -> bool {
 fn recipient_object(
     cx: &mut StepCx<'_>,
     object: &ast::ObjectRef,
-    relative_player: Option<&PlayerExpr>,
 ) -> Result<kir::DamageTo, Failure> {
     if is_set(object) {
         return Ok(kir::DamageTo::Objects {
-            set: pilot_board_set(cx, object, relative_player)?,
+            set: pilot_board_set(cx, object, None)?,
         });
     }
     let who = match object {
