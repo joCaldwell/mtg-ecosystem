@@ -396,17 +396,31 @@ pub(super) fn verify(
         };
         let path = reference.path.as_str();
         let ResolvedRef::Target(target) = &*reference.r#ref else {
-            // An event subject gets its own typed proof. A proved local
-            // object result supplies the operand without an announced slot.
-            if paths.needs_announced_object(path)
-                && !matches!(&*reference.r#ref, ResolvedRef::EventObject(_))
-                && !matches!(&*reference.r#ref, ResolvedRef::StepResult(result)
-                    if paths.step_result(path, result))
-            {
-                return Err(unsupported(
-                    "resolution",
-                    format!("object follow-up {path} needs an announced target"),
-                ));
+            if !paths.needs_announced_object(path) {
+                continue;
+            }
+            match &*reference.r#ref {
+                // CR 608.2c: the pronoun names one object without an
+                // announced slot: the event's subject, the source or its
+                // host. Each gets its own typed proof as the step lowers.
+                ResolvedRef::EventObject(_)
+                | ResolvedRef::Source(_)
+                | ResolvedRef::AttachedTo(_) => {}
+                // A proved local object result supplies the operand.
+                ResolvedRef::StepResult(result) if paths.step_result(path, result) => {}
+                // A member of a bound set has no last-known facts yet.
+                ResolvedRef::BoundVar(_) => {
+                    return Err(unsupported(
+                        "resolution",
+                        format!("object follow-up {path} names a bound member"),
+                    ));
+                }
+                _ => {
+                    return Err(unsupported(
+                        "resolution",
+                        format!("object follow-up {path} needs an announced target"),
+                    ));
+                }
             }
             continue;
         };

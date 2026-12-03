@@ -79,8 +79,8 @@ pub(super) fn lower(
         SetExpr::source()
     } else if let Some(object) = attached_host(cx, what, true)? {
         SetExpr::One { object }
-    } else if let Some(slot) = continuous::followup_target(cx, what) {
-        SetExpr::target(slot)
+    } else if let Some(set) = referent::pronoun(cx, what)? {
+        set
     } else {
         SetExpr::target(bind_creature_target(cx.program, cx.slots, what)?)
     };
