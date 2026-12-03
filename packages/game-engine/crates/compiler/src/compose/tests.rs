@@ -3347,6 +3347,27 @@ fn delayed_owner_return_requires_the_exile_and_its_bound_member() {
         "{error}"
     );
 
+    let mut later_return = definition.clone();
+    let Instruction::Kernel {
+        node: kir::Node::Delayed { event, .. },
+        ..
+    } = &mut later_return.triggered[0].program.instructions[1]
+    else {
+        panic!("missing delayed owner return");
+    };
+    *event = kir::DelayedEvent::step(
+        mtg_contracts::BeginningStep::Upkeep,
+        kir::PlayerExpr::you(Context::Triggered),
+        false,
+    );
+    let error = kir::definition_tiers(&later_return).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("exiled_capture_needs_the_next_end_step"),
+        "{error}"
+    );
+
     let mut wrong_owner = definition;
     let Instruction::Kernel {
         node: kir::Node::Delayed { program, .. },

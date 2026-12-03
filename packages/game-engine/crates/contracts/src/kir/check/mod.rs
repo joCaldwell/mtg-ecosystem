@@ -2280,6 +2280,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                 let child = resolution_trigger_body(program)?;
                 match (capture_from, child) {
                     (Some(_), child) if child.returns_captured_members() => {
+                        // CR 603.7c: restore proves the exiled identities
+                        // from recent movement history. The next global end
+                        // step keeps that producer within the retained turns.
+                        if *event
+                            != DelayedEvent::step(BeginningStep::End, PlayerExpr::EachPlayer, false)
+                        {
+                            return unaudited("exiled capture needs the next end step");
+                        }
                         self.resolution_trigger_child(program, child, true)?;
                     }
                     // CR 603.7c: the enclosing program proves the capture's
