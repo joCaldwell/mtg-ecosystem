@@ -978,7 +978,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     // CR 107.3a, 602.2b: a spell or activated ability announces its X.
     let x_spell = match entry.kind {
         StackKind::Spell => txn.stack_definition(entry)?.x_mana_cost,
-        StackKind::Activated { .. } => txn.entry_activated(entry).is_ok_and(|a| a.x_mana_cost),
+        StackKind::Activated { .. } => txn.entry_activated(entry)?.x_mana_cost,
         _ => false,
     };
     let announcing_x =
