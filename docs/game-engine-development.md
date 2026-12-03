@@ -243,8 +243,8 @@ Every Cargo route, bare `cargo` included, builds in the worktree's
 `target/engine` ([.cargo/config.toml](../.cargo/config.toml)), which
 [engine-cache.py](../scripts/engine-cache.py) owns. `status|list|check` report
 and bound it; `engine:dev` and `check:engine*` run `prune` after Cargo. The
-gate's Clippy and production check and the regenerated `mtg-oracle-ast` crate
-keep no incremental state, which nothing reuses. Prune and idle
+gate's Clippy and the regenerated `mtg-oracle-ast` crate keep no incremental
+state, which little reuses. Prune and idle
 eviction act only inside the selected target, under its lock and Cargo's build
 locks. A unit is one Cargo compilation: its fingerprint and outputs. Prune
 deletes incremental sessions older than the newest finalized one, incremental
