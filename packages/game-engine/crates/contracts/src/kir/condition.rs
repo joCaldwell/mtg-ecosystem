@@ -180,6 +180,8 @@ impl Checker<'_> {
                 players,
                 condition,
             } => {
+                // Keep this site list aligned with the engine's CondCtx check:
+                // Duration is evaluated through CondCtx::Effect.
                 require(!matches!(self.site, CondSite::Duration), "player_domain")?;
                 require(designation_domain(players), "player_domain")?;
                 require(!self.vars.contains(var), "player_domain")?;

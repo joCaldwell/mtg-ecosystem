@@ -44,20 +44,32 @@ pub(super) fn lower(
                     None => pilot_amount(cx, &cards.count)?,
                 })
             }
-            ast::ObjectRef::All(cards) if matches!(who.as_ref(), ast::PlayerRef::You(_)) => {
+            ast::ObjectRef::All(cards) => {
                 let filter = &cards.filter;
                 if filter.cls != Some(ast::ObjectFilterCls::Card)
                     || present_fields(filter) != ["cls", "zone"]
-                    || !matches!(
-                        filter.zone.as_deref(),
-                        Some(ast::ZoneRef {
-                            zone: ast::Zone::Hand,
-                            owner: Some(owner),
-                            position: None,
-                            depth: None,
-                        }) if **owner == ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your
-                    )
                 {
+                    return Err(step("discard", "whole_hand_filter"));
+                }
+                let Some(ast::ZoneRef {
+                    zone: ast::Zone::Hand,
+                    owner: Some(owner),
+                    position: None,
+                    depth: None,
+                }) = filter.zone.as_deref()
+                else {
+                    return Err(step("discard", "whole_hand_filter"));
+                };
+                use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+                let same_hand = match owner.as_ref() {
+                    Owner::Your => matches!(who.as_ref(), ast::PlayerRef::You(_)),
+                    Owner::Their | Owner::ThatPlayer => {
+                        !player.is_group()
+                            && referent::zone_owner(cx, filter)?.as_ref() == Some(&player)
+                    }
+                    _ => false,
+                };
+                if !same_hand {
                     return Err(step("discard", "whole_hand_filter"));
                 }
                 None

@@ -396,10 +396,8 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 Some(ast::TriggerDealsDamageTo::PlayerRef(to))
                     if matches!(**to, ast::PlayerRef::AnOpponent(_))
             );
-            let combat_any = damage.combat == Some(true)
-                && damage.grouping.is_none()
-                && damage.recipients.is_none()
-                && to_any;
+            let to_one_player = to_any && damage.grouping.is_none() && damage.recipients.is_none();
+            let combat_any = damage.combat == Some(true) && to_one_player;
             let what = shaped(&damage.what, Shape::Damage);
             let attached = match &what {
                 Ok(Subject::Equipped(noun)) if combat_any => {
@@ -410,11 +408,15 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 }
                 _ => None,
             };
-            let typed = if combat_any {
+            // CR 120.3a, 603.2: a source dealing damage to a player
+            // supplies that player and the recorded damage amount.
+            let source_damage =
+                damage.combat.is_none() && to_one_player && matches!(what, Ok(Subject::Source));
+            let typed = if combat_any || source_damage {
                 what.and_then(|what| {
                     Ok(EventPattern::DealsDamage {
                         source: lower_damage_subject(&what)?,
-                        combat: true,
+                        combat: combat_any,
                         recipient: Some(PlayerExpr::EachPlayer),
                     })
                 })
