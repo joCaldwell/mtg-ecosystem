@@ -3797,6 +3797,28 @@ fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
 }
 
 #[test]
+fn a_step_watch_cannot_read_an_unbound_enclosing_event_object() {
+    let wall =
+        include_str!("../../../../tests/fixtures/cards/16128b90-9b81-476e-8999-3ef498728c39.json");
+    let edited = edit_source(wall, |row| {
+        let oracle =
+            "Defender\nWhenever a creature you control blocks, destroy it at end of combat.";
+        row["source"]["oracle_text"] = json!(oracle);
+        let face = &mut row["faces"][0]["result"];
+        face["abilities"][1]["trigger"]["what"] = json!({
+            "ref": "filter",
+            "filter": {"types": ["creature"], "control": "you"},
+            "count": {"amount": "fixed", "value": 1}
+        });
+        face["lines"][1]["text"] = json!(oracle.lines().nth(1).unwrap());
+        face["lines"][1]["ability"] = face["abilities"][1].clone();
+    });
+    let failure = lower_current(&edited).unwrap_err();
+    assert_eq!(failure.path, "operand");
+    assert_eq!(failure.reason, "operand:object:event_object:unbound");
+}
+
+#[test]
 fn typed_delayed_departure_requires_an_event_and_capture() {
     let lucius =
         include_str!("../../../../tests/fixtures/cards/fa726aac-f4ae-4e34-ac08-36c1f50215f3.json");

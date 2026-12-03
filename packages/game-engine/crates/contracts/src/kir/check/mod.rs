@@ -1417,13 +1417,12 @@ impl<'a, 'e> Walk<'a, 'e> {
         };
         let controller = *active == PlayerExpr::you(self.env.context);
         let everyone = *active == PlayerExpr::EachPlayer;
-        if !(match step {
-            BeginningStep::Upkeep => everyone || controller,
-            BeginningStep::End => everyone || controller,
+        let admitted = match step {
+            BeginningStep::Upkeep | BeginningStep::End => everyone || controller,
             BeginningStep::EndOfCombat => everyone,
             _ => false,
-        }) || event.next_turn_only && (!everyone || *step != BeginningStep::Upkeep)
-        {
+        };
+        if !admitted || event.next_turn_only && (!everyone || *step != BeginningStep::Upkeep) {
             return unaudited("delayed trigger step or player");
         }
         self.player(active)
@@ -2271,8 +2270,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                     return Ok(());
                 }
-                if in_control || !program.targets.is_empty() {
+                if in_control {
                     return unaudited("nested delayed trigger");
+                }
+                if !program.targets.is_empty() {
+                    return unaudited("delayed trigger targets");
                 }
                 self.delayed(event)?;
                 let child = resolution_trigger_body(program)?;

@@ -37,13 +37,15 @@ pub(crate) fn delayed(
     }
     use ast::{PhaseName, Trigger, TriggerAnyOfInPhasePhase, TriggerVariant37Whose, TurnOwner};
     let trigger = effect.trigger.as_ref();
+    // CR 511.2, 603.7b: "at end of combat" names the first such step
+    // to begin after registration, without a printed "next".
+    if effect.next_only.is_none()
+        && !matches!(trigger, Trigger::Variant37(phase) if phase.phase == PhaseName::EndOfCombat)
+    {
+        return Err(reject("nextOnly"));
+    }
     let event = match trigger {
         Trigger::Variant37(phase) if trigger.first_unread_field(&["phase", "whose"]).is_none() => {
-            // CR 511.2, 603.7b: "at end of combat" names the first such
-            // step to begin after registration, without a printed "next".
-            if effect.next_only.is_none() && phase.phase != PhaseName::EndOfCombat {
-                return Err(reject("nextOnly"));
-            }
             let step = match phase.phase {
                 PhaseName::EndStep => BeginningStep::End,
                 PhaseName::Upkeep => BeginningStep::Upkeep,
@@ -55,8 +57,7 @@ pub(crate) fn delayed(
                 TriggerVariant37Whose::TurnOwner(TurnOwner::Your) => PlayerExpr::you(context),
                 _ => return Err(reject("trigger")),
             };
-            // Preserve the admitted clock expressions. In particular,
-            // the end-of-combat occurrence can belong to any player's turn.
+            // The admitted end-of-combat wording has no player filter.
             if step == BeginningStep::EndOfCombat && active != PlayerExpr::EachPlayer {
                 return Err(reject("trigger"));
             }
@@ -67,9 +68,6 @@ pub(crate) fn delayed(
                 && phase.phase == TriggerAnyOfInPhasePhase::Upkeep
                 && matches!(phase.turn.as_ref(), ast::TurnRef::Next(next) if next.whose.is_none()) =>
         {
-            if effect.next_only.is_none() {
-                return Err(reject("nextOnly"));
-            }
             DelayedEvent::step(BeginningStep::Upkeep, PlayerExpr::EachPlayer, true)
         }
         _ => return Err(reject("trigger")),

@@ -184,6 +184,9 @@ impl PendingBatch {
                 };
                 let targets = match what {
                     SetExpr::One {
+                        object: Ref::Source,
+                    } => Some(vec![game.entry(frame.stack_id)?.source_id()?]),
+                    SetExpr::One {
                         object: Ref::Target { slot },
                     } => Some(game.legal_kernel_object_targets(frame, std::slice::from_ref(slot))?),
                     SetExpr::Targets { slots } => {

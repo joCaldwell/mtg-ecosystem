@@ -1375,6 +1375,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     if !reached
                         || !seated(*owner)
                         || active.is_some_and(|p| p != *owner)
+                        || (turn.number == row.turn && *owner != row.turn_owner)
                         || (turn.number == rules.turn.number && *owner != rules.turn_owner)
                         || (turn.number, turn.step) > (rules.turn.number, rules.turn.step)
                         || event_id.batch >= rules.next_batch_id
