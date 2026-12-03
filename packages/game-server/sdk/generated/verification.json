@@ -12,7 +12,7 @@
     "esbuild": "0.28.2",
     "playwright": "1.65.0"
   },
-  "generation_manifest_sha256": "817dbfbf3425acbd9eb85d7a15a21c04256a38dc85eced2325874abd537b257b",
+  "generation_manifest_sha256": "cc9034c8c3e33a11127dd2f49666a015d95c5b4a5ba0f57dfb917293d3004bbd",
   "generation": {
     "protocol_version": 2,
     "routes": [
@@ -73,7 +73,7 @@
       "unreachableDefinitions": true
     },
     "schema_dialect": "Draft7",
-    "schema_sha256": "b409e805ff0984b2969df20fea3507447e1f8afcb845d610b1bf9c2e0ce30e47",
+    "schema_sha256": "053c037872c8873397172c4cf9d7b1b1ceec82fec8a649b884f29af89666137b",
     "files": [
       {
         "path": "command.d.ts",
@@ -81,7 +81,7 @@
       },
       {
         "path": "stream.d.ts",
-        "sha256": "6833a02accc595bb1fb7dd095e2fde43eea0c4970f79b370a136d02a789fb20a"
+        "sha256": "170c9b1a4eb74e7bcf57a1bb16aaae98bd5493d634de8d911821148d0cf064a1"
       },
       {
         "path": "submission.d.ts",
@@ -97,7 +97,7 @@
       },
       {
         "path": "resume.d.ts",
-        "sha256": "1ece3a6b32c19ffcce98af8c4dd924df58ed7295ed09934be9d2da5a5e80bd3d"
+        "sha256": "b2e9831f383e3672019c37e0224beefa1ec03f9a8e3cce51f5412d1a9728a2be"
       },
       {
         "path": "bootstrap.d.ts",
@@ -121,7 +121,7 @@
       },
       {
         "path": "validators.js",
-        "sha256": "850ffb3d30eb21db1f9100406d6acafdd2a20ea906d9c9e1ffd5a13e83aa185c"
+        "sha256": "bf64e00f77c6ac2adcb241d4f73ead1d9660ed868460403bc2a71cc7cb037a1a"
       },
       {
         "path": "validators.d.ts",
@@ -305,7 +305,7 @@
       "signal": null
     }
   ],
-  "log_sha256": "3879332f466a206edba46bca37ebaafa96909c087267dcac5e0ede63c41e55a4",
+  "log_sha256": "a14df44c9905b5d572612830e2cce5274dd0ba3b34f512041ce98a93d3d96d88",
   "source_files": [
     {
       "path": ".gitignore",
