@@ -3227,7 +3227,8 @@ fn delayed_registration_and_tokens_share_the_typed_effect_path() {
 /// S3-D D4: "Exile it at the beginning of the next end step" after a
 /// creation names the created set through the account's step result (CR
 /// 111.1, 603.7c, 608.2c). Rakdos Guildmage (activated) and Daring Piracy
-/// (triggered) use ordinary exile. Tidal Wave uses ordinary sacrifice.
+/// (triggered) use ordinary exile. Elemental Mastery's granted activation
+/// names the same kind of set with "them". Tidal Wave uses ordinary sacrifice.
 /// The edited hand return still lacks an account-proved owner, and the
 /// earlier creation cannot be read across another instruction.
 #[test]
@@ -3236,6 +3237,8 @@ fn delayed_move_of_a_created_token_captures_its_creation() {
         include_str!("../../../../tests/fixtures/cards/650949ca-609b-46c5-bc6b-6f782cdcb6d2.json");
     const DARING_PIRACY: &str =
         include_str!("../../../../tests/fixtures/cards/ae74efc6-4649-4783-a3a5-7a34d4667f64.json");
+    const ELEMENTAL_MASTERY: &str =
+        include_str!("../../../../tests/fixtures/cards/4234f07e-583f-40db-8b47-7e16c7316e19.json");
     const TIDAL_WAVE: &str =
         include_str!("../../../../tests/fixtures/cards/c5f5b7e5-af1e-4c8a-8d44-3e2152955d4e.json");
     #[track_caller]
@@ -3249,6 +3252,11 @@ fn delayed_move_of_a_created_token_captures_its_creation() {
             .spell_programs()
             .chain(definition.activated.iter().map(|ability| &ability.program))
             .chain(definition.triggered.iter().map(|ability| &ability.program))
+            .chain(
+                definition
+                    .granted_activated()
+                    .map(|ability| &ability.program),
+            )
             .find(|program| program.instructions.len() == 2)
             .unwrap();
         let [
@@ -3290,6 +3298,7 @@ fn delayed_move_of_a_created_token_captures_its_creation() {
     };
     assert_eq!(captured(RAKDOS_GUILDMAGE), exile);
     assert_eq!(captured(DARING_PIRACY), exile);
+    assert_eq!(captured(ELEMENTAL_MASTERY), exile);
     assert_eq!(
         captured(TIDAL_WAVE),
         kir::Verb::Sacrifice {

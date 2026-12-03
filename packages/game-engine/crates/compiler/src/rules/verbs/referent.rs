@@ -119,16 +119,16 @@ pub(super) fn pronoun(
     object: &ast::ObjectRef,
 ) -> Result<Option<SetExpr>, Failure> {
     match object {
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => {
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
             if cx.captured_result.is_some_and(|producer| {
                 references::objects_result_instruction(object) == Some(producer as usize)
-            }) {
-                return Ok(Some(SetExpr::Captured {}));
-            }
-            Ok(Some(SetExpr::One {
-                object: permanent(cx, object)?,
-            }))
+            }) =>
+        {
+            Ok(Some(SetExpr::Captured {}))
         }
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => Ok(Some(SetExpr::One {
+            object: permanent(cx, object)?,
+        })),
         _ => Ok(None),
     }
 }

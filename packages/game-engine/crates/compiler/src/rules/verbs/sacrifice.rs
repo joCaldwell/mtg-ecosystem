@@ -37,20 +37,18 @@ pub(super) fn lower(
         return all(cx, who, player, &set.filter, optional.is_some());
     }
     let ast::ObjectRef::Filter(selection) = what.as_ref() else {
-        if !matches!(
-            what.as_ref(),
-            ast::ObjectRef::It(_)
-                | ast::ObjectRef::That(_)
-                | ast::ObjectRef::SelfObject(_)
-                | ast::ObjectRef::This(_)
-        ) {
-            return Err(step("sacrifice", "subject"));
-        }
         let subjects = match referent::pronoun(cx, what)? {
             Some(subjects) => subjects,
-            None => SetExpr::One {
-                object: pilot_object(cx, what)?,
-            },
+            None if matches!(
+                what.as_ref(),
+                ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
+            ) =>
+            {
+                SetExpr::One {
+                    object: pilot_object(cx, what)?,
+                }
+            }
+            None => return Err(step("sacrifice", "subject")),
         };
         let count = (!matches!(subjects, SetExpr::Captured {})).then(|| Amount::fixed(1));
         return Ok(wrap(

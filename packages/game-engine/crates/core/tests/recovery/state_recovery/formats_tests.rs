@@ -2273,7 +2273,9 @@ fn token_identity_shapes() -> String {
 fn spell_capture_shape() -> String {
     let game = registered_move_capture();
     let mut value: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    let registrations = value["state"]["resolution_triggers"].as_object_mut().unwrap();
+    let registrations = value["state"]["resolution_triggers"]
+        .as_object_mut()
+        .unwrap();
     let registration = registrations.values_mut().next().unwrap();
     registration["creator_program"] =
         serde_json::json!({"kind": "spell", "mode": null, "alternate": true});
