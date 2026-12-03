@@ -74,6 +74,11 @@ pub enum HistoryFact {
         /// CR 400.7c, 608.3: the cast of the spell that became this permanent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         completed_cast: Option<StackId>,
+        /// CR 608.3f, 707.10: the spell, cast or copied, whose resolution
+        /// made this permanent; present exactly on a Stack-to-battlefield
+        /// entry. Its X is the X an entry trigger reads (CR 107.3m).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        completing_spell: Option<CompletedSpell>,
     },
     Declared {
         role: HistoryCombatRole,
@@ -97,6 +102,15 @@ pub enum HistoryFact {
         cycled: bool,
     },
     CreatedToken {},
+}
+
+/// CR 107.3m, 608.3f, 707.10: the resolving spell that became a permanent
+/// and the value of X chosen for it (zero when none was chosen).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompletedSpell {
+    pub stack_id: StackId,
+    pub x: Quantity,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,6 +198,7 @@ impl HistoryLedger {
                 to: Some(Zone::Battlefield),
                 appearance,
                 completed_cast: Some(stack_id),
+                ..
             } = &row.fact
             else {
                 return None;
@@ -193,6 +208,37 @@ impl HistoryLedger {
                 && self.cast(*stack_id)?.spell.object == Some(change.previous))
             .then_some(*stack_id)
         })
+    }
+
+    /// CR 107.3m: the X an ability triggered by this exact battlefield
+    /// entry reads. A spell's resolution supplies its own X, cast or copied
+    /// (CR 608.3f, 707.10); any other entry supplies zero.
+    pub(super) fn entry_x(
+        &self,
+        member: &EventId,
+        change: &MoveOutcome,
+    ) -> Result<Quantity, String> {
+        let row = self
+            .records
+            .iter()
+            .rev()
+            .find_map(|row| match &row.fact {
+                HistoryFact::Moved {
+                    to: Some(Zone::Battlefield),
+                    appearance,
+                    completing_spell,
+                    ..
+                } if matches!(&row.id, HistoryId::Actual(id) if id == member)
+                    && appearance.object == Some(change.successor) =>
+                {
+                    Some(completing_spell)
+                }
+                _ => None,
+            })
+            .ok_or("missing witnessed entry history")?;
+        Ok(row
+            .as_ref()
+            .map_or_else(Quantity::zero, |spell| spell.x.clone()))
     }
 
     pub(super) fn charge(&self) -> usize {
@@ -283,6 +329,7 @@ impl RulesTxn {
         let mut seen = BTreeSet::new();
         let mut casts = BTreeMap::new();
         let mut completed = BTreeSet::new();
+        let mut carriers = BTreeSet::new();
         for record in history.records.iter() {
             if record.turn < previous_turn || record.turn > turn || !valid_player(record.player) {
                 return Err(invalid());
@@ -305,7 +352,17 @@ impl RulesTxn {
                             );
                         }
                     }
-                    casts.insert(*id, (record.turn, cast.spell.object));
+                    casts.insert(
+                        *id,
+                        (
+                            record.turn,
+                            cast.spell.object,
+                            (
+                                cast.spell.characteristics.printed_mana_value(),
+                                &cast.mana_value,
+                            ),
+                        ),
+                    );
                     id.0 < rules.next_stack_id
                         && cast.spell.zone == Zone::Stack
                         && cast.spell.controller == record.player
@@ -387,6 +444,7 @@ impl RulesTxn {
                             to,
                             appearance,
                             completed_cast,
+                            completing_spell,
                         } if (from == &Some(Zone::Battlefield))
                             != (to == &Some(Zone::Battlefield))
                             && appearance.zone == Zone::Battlefield
@@ -396,7 +454,7 @@ impl RulesTxn {
                             if let Some(stack_id) = completed_cast {
                                 let valid = *from == Some(Zone::Stack)
                                     && *to == Some(Zone::Battlefield)
-                                    && casts.get(stack_id).is_some_and(|&(cast_turn, spell)| {
+                                    && casts.get(stack_id).is_some_and(|&(cast_turn, spell, _)| {
                                         cast_turn == record.turn
                                             && spell.zip(appearance.object).is_some_and(
                                                 |(spell, entrant)| {
@@ -412,6 +470,30 @@ impl RulesTxn {
                                         "snapshot history completed cast movement invariant".into(),
                                     );
                                 }
+                            }
+                            // CR 608.3f, 707.10: exactly a Stack-to-battlefield
+                            // entry names its completing spell, once, and a
+                            // retained cast join names the same spell. A
+                            // retained cast's mana value fixes its X (CR 202.3e).
+                            let resolved =
+                                *from == Some(Zone::Stack) && *to == Some(Zone::Battlefield);
+                            let carrier = completing_spell.as_ref().is_some_and(|spell| {
+                                spell.stack_id.0 < rules.next_stack_id
+                                    && !spell.x.is_negative()
+                                    && completed_cast.is_none_or(|cast| cast == spell.stack_id)
+                                    && casts.get(&spell.stack_id).is_none_or(
+                                        |(_, _, (printed, mana_value))| {
+                                            let mut value = printed.clone();
+                                            value.add(&spell.x);
+                                            &&value == mana_value
+                                        },
+                                    )
+                                    && carriers.insert(spell.stack_id)
+                            });
+                            if resolved != carrier || (completing_spell.is_some() && !resolved) {
+                                return Err(
+                                    "snapshot history completing spell movement invariant".into()
+                                );
                             }
                             0
                         }

@@ -328,7 +328,7 @@ impl RulesTxn {
             resolved
                 .0
                 .retain(|a| *a != other && !matches!(a, Atom::History { .. }));
-            bind_bounds(&mut resolved, entry.x.as_ref())?;
+            bind_bounds(&mut resolved, self.announced_x(entry)?.as_ref())?;
             bound = resolved;
             &bound
         } else {
@@ -527,6 +527,29 @@ impl RulesTxn {
         Ok(greatest.unwrap_or_default())
     }
 
+    /// The X an entry's instructions read. CR 107.3m: an ability triggered
+    /// by its source's entry reads the X of the spell whose resolution made
+    /// that entry (cast or copied, CR 707.10); any other entry, including a
+    /// created token's, supplies 0 (CR 107.3g). A spell or activated ability
+    /// reads its own announced X; any other trigger has none.
+    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    pub(crate) fn announced_x(&self, entry: &StackInstance) -> Result<Option<Quantity>, String> {
+        match &entry.kind {
+            StackKind::Triggered {
+                witness: TriggerEventWitness::ZoneChange { member, change },
+                ..
+            } if entry.source == Some(change.successor) => {
+                self.state.rules.history.entry_x(member, change).map(Some)
+            }
+            StackKind::Triggered {
+                witness: TriggerEventWitness::TokenEntered { object },
+                ..
+            } if entry.source == Some(*object) => Ok(Some(Quantity::zero())),
+            StackKind::Triggered { .. } => Ok(None),
+            _ => Ok(entry.x.clone()),
+        }
+    }
+
     pub(super) fn kernel_amount(
         &self,
         frame: &Resolving,
@@ -537,9 +560,7 @@ impl RulesTxn {
             Amount::Var {
                 of: Ref::AnnouncedX,
             } => self
-                .entry(frame.stack_id)?
-                .x
-                .clone()
+                .announced_x(self.entry(frame.stack_id)?)?
                 .ok_or("missing announced X".into()),
             // CR 608.2h: the number of matching battlefield objects now.
             Amount::Count {
