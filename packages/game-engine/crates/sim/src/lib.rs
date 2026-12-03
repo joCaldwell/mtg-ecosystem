@@ -33,10 +33,25 @@ pub mod policy;
 mod smoke;
 
 /// Build identity for native consumers using this simulation library.
-pub const SIM_BUILD: mtg_core::BuildIdentity = mtg_core::compiled_build_identity!();
+pub static SIM_BUILD: std::sync::LazyLock<mtg_core::BuildIdentity> =
+    std::sync::LazyLock::new(|| {
+        let (id, profile, opt_level, debug, debug_assertions, target, rustflags, rustc) =
+            mtg_build_id::fields();
+        mtg_core::BuildIdentity {
+            id,
+            profile,
+            opt_level,
+            debug,
+            debug_assertions,
+            target,
+            rustflags,
+            rustc,
+        }
+    });
 
 #[cfg(test)]
-const BUILD: mtg_core::BuildIdentity = mtg_core::compiled_build_identity!();
+static BUILD: std::sync::LazyLock<mtg_core::BuildIdentity> =
+    std::sync::LazyLock::new(|| *SIM_BUILD);
 #[cfg(test)]
 mod tests {
     use super::*;

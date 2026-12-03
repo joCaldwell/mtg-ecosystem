@@ -656,6 +656,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mtg-build-id"
+version = "0.1.0"
+dependencies = [
+ "sha2",
+]
+
+[[package]]
 name = "mtg-compiler"
 version = "0.1.0"
 dependencies = [
@@ -735,6 +742,7 @@ dependencies = [
  "axum",
  "getrandom 0.4.3",
  "jsonschema",
+ "mtg-build-id",
  "mtg-contracts",
  "mtg-core",
  "rusqlite",
@@ -751,6 +759,7 @@ name = "mtg-sim"
 version = "0.1.0"
 dependencies = [
  "core_affinity",
+ "mtg-build-id",
  "mtg-compiler",
  "mtg-contracts",
  "mtg-core",
@@ -758,7 +767,6 @@ dependencies = [
  "rand_core",
  "serde",
  "serde_json",
- "sha2",
 ]
 
 [[package]]

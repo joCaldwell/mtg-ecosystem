@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "packages/game-engine/crates/build-id",
     "packages/game-engine/crates/compiler",
     "packages/game-engine/crates/contracts",
     "packages/game-engine/crates/core",
@@ -33,6 +34,7 @@ num-bigint = "0.4"
 num-traits = "0.2"
 sha2 = "0.10"
 mtg-contracts = { path = "packages/game-engine/crates/contracts" }
+mtg-build-id = { path = "packages/game-engine/crates/build-id" }
 mtg-oracle-ast = { path = "packages/game-engine/crates/oracle-ast" }
 mtg-compiler = { path = "packages/game-engine/crates/compiler" }
 mtg-core = { path = "packages/game-engine/crates/core" }
@@ -52,10 +54,18 @@ overflow-checks = true
 
 # One debug profile for check, Clippy, tests and the edit loop: `test` inherits
 # `dev`, so every command shares dependency artifacts and incremental state.
-# Line tables keep backtrace locations; full debug info cost ~18% compiler CPU.
-# https://doc.rust-lang.org/cargo/reference/profiles.html
+# `debug = 0` skips DWARF/line tables (`panic!` keeps file:line and backtraces
+# keep symbol names); `lto = "off"` disables ThinLocal LTO across CGUs when
+# package overrides set `opt-level >= 1` (`mtg-core`, `mtg-contracts`), preventing
+# 136-CGU rebuild storms. Measured on 32T 9950X: warm `mtg-core` build
+# 57.6 -> 19.5 s, `mtg-compiler` 21.0 -> 6.9 s, cold 3m21s -> 1m31s, disk
+# 11 -> 8.4 GiB. `lto = "off"` deepens debug frames; the gate still runs tests at
+# libtest's default 2 MiB thread stack, so a test that outgrows it fails there.
+# https://doc.rust-lang.org/cargo/reference/profiles.html#debug
+# https://doc.rust-lang.org/cargo/reference/profiles.html#lto
 [profile.dev]
-debug = "line-tables-only"
+debug = 0
+lto = "off"
 
 # External packages are optimized once per worktree and carry no debug info.
 # https://doc.rust-lang.org/cargo/reference/profiles.html#overrides

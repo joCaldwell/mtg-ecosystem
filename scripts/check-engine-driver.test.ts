@@ -5,7 +5,19 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { testThreads, engineCheckPlans, parseCheckArguments, runCheckPhases, measuredCommand, nativeEnvironment, nativeLock, sourceIdentity, withAdvisoryLock } from "./check-engine-driver.ts";
+import { type CheckPhase, testThreads, engineCheckPlans, expectedTestTargets, parseCheckArguments, runCheckPhases, measuredCommand, nativeEnvironment, nativeLock, sourceIdentity, withAdvisoryLock } from "./check-engine-driver.ts";
+import {
+  CLOSED_INPUTS,
+  cargoRuntimeEnv,
+  commitGateStamps,
+  computePhaseStamp,
+  missingExpectedTargets,
+  parsePackageId,
+  parsePassedCount,
+  probeStampContext,
+  runFastGate,
+  validateHarnessResults,
+} from "./check-engine-fast-gate.ts";
 
 test("one feature shape, a production-only dead-code check and no release build in any plan", () => {
   const { mode } = parseCheckArguments([]);
@@ -28,10 +40,14 @@ test("one feature shape, a production-only dead-code check and no release build 
     ["test", "--locked", "-p", "mtg-sim", "--features", "testkit,mtg-core/testkit", "--lib", "--bins", "--", "--ignored", testThreads],
     ["test", ...shape, "--tests", "--", testThreads],
   ]);
-  // Only the slow tier's full-recovery run selects the full matrix.
+  // Only the slow tier's full-recovery run selects the full matrix, and no
+  // phase raises the 2 MiB test-thread stack production threads also get.
   for (const [mode, plan] of Object.entries(engineCheckPlans)) {
-    const full = plan.phases.filter((phase: { env?: Record<string, string> }) => phase.env).map(phase => [phase.label, (phase as { env?: Record<string, string> }).env]);
-    assert.deepEqual(full, mode === "slow" ? [["full-recovery-tests", { MTG_RECOVERY: "full" }]] : []);
+    const recovery = plan.phases
+      .filter((phase: { env?: Record<string, string> }) => phase.env?.MTG_RECOVERY)
+      .map(phase => [phase.label, (phase as { env?: Record<string, string> }).env?.MTG_RECOVERY]);
+    assert.deepEqual(recovery, mode === "slow" ? [["full-recovery-tests", "full"]] : []);
+    assert.ok(!plan.phases.some((phase: { env?: Record<string, string> }) => phase.env && "RUST_MIN_STACK" in phase.env));
   }
   const gate = engineCheckPlans.gate.phases;
   assert.deepEqual(gate.find(phase => phase.label === "archive-parser")?.args, ["--test", "packages/oracle-parser/test/engine-archive-agreement.test.ts"]);
@@ -110,7 +126,7 @@ function withCheckCli(work: (fixture: {
   try {
     fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
     fs.mkdirSync(bin);
-    for (const name of ["check-engine.ts", "check-engine-driver.ts", "check-engine-command.py"]) {
+    for (const name of ["check-engine.ts", "check-engine-driver.ts", "check-engine-fast-gate.ts", "check-engine-command.py"]) {
       fs.copyFileSync(fileURLToPath(new URL(name, import.meta.url)), path.join(root, "scripts", name));
     }
     fs.writeFileSync(path.join(root, "rust-toolchain.toml"), 'channel = "1.99.0"\n');
@@ -328,6 +344,8 @@ test("worktrees select isolated targets and locks; a shared target still seriali
     const [envA, envB] = [first, second].map(root => nativeEnvironment(root, base));
     assert.equal(envA.CARGO_TARGET_DIR, path.join(first, "target/engine"));
     assert.equal(envB.CARGO_TARGET_DIR, path.join(second, "target/engine"));
+    // Checks run tests at libtest's default stack even under an inherited override.
+    assert.equal("RUST_MIN_STACK" in nativeEnvironment(first, { ...base, RUST_MIN_STACK: "16777216" }), false);
     assert.equal("CARGO_INCREMENTAL" in envA, false, "profiles choose incrementality; release stays non-incremental");
     const [lockA, lockB] = [nativeLock(first, envA), nativeLock(second, envB)];
     assert.notEqual(lockA, lockB);
@@ -361,8 +379,31 @@ test("worktree identity detects unstaged and untracked source changes", () => {
     const unstaged = sourceIdentity(directory);
     assert.equal(original.git_head, unstaged.git_head);
     assert.notEqual(original.worktree_inventory_sha256, unstaged.worktree_inventory_sha256);
+    // Staging a modified file while changing the worktree again changes the index diff.
+    git("add", "source.rs");
+    const staged = sourceIdentity(directory);
+    assert.notEqual(unstaged.worktree_inventory_sha256, staged.worktree_inventory_sha256);
     fs.writeFileSync(path.join(directory, "new.rs"), "new\n");
-    assert.notEqual(unstaged.worktree_inventory_sha256, sourceIdentity(directory).worktree_inventory_sha256);
+    const untracked = sourceIdentity(directory);
+    assert.notEqual(staged.worktree_inventory_sha256, untracked.worktree_inventory_sha256);
+    // Dangling symlinks must hash their link target rather than collapsing to "missing".
+    fs.symlinkSync("missing-a", path.join(directory, "dangling"));
+    const linkA = sourceIdentity(directory);
+    fs.unlinkSync(path.join(directory, "dangling"));
+    fs.symlinkSync("missing-b", path.join(directory, "dangling"));
+    const linkB = sourceIdentity(directory);
+    assert.notEqual(linkA.worktree_inventory_sha256, linkB.worktree_inventory_sha256);
+    // Git status hides assume-unchanged and skip-worktree edits; the identity must not.
+    for (const flag of ["--assume-unchanged", "--skip-worktree"]) {
+      git("add", "-A");
+      git("-c", "commit.gpgsign=false", "-c", "user.name=Focused test", "-c", "user.email=focused@example.invalid", "commit", "--quiet", "-m", flag);
+      git("update-index", flag, "source.rs");
+      const hidden = sourceIdentity(directory);
+      fs.writeFileSync(path.join(directory, "source.rs"), `edited under ${flag}\n`);
+      assert.equal(spawnSync("git", ["status", "--porcelain"], { cwd: directory, encoding: "utf8" }).stdout, "");
+      assert.notEqual(sourceIdentity(directory).worktree_inventory_sha256, hidden.worktree_inventory_sha256, flag);
+      git("update-index", flag.replace("--", "--no-"), "source.rs");
+    }
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
 
@@ -440,4 +481,285 @@ test("Cargo must execute each named harness and both authority doctests", async 
     const result = await measuredCommand(label, process.execPath, ["-e", emit, JSON.stringify(lines)], { cwd: process.cwd(), record() {} });
     assert.equal(result.code, expected);
   }
+});
+
+
+test("closed-input stamps key inputs, tools, installed packages, ambient env and worktree; null on doubt", () => {
+  const gate = engineCheckPlans.gate.phases;
+  const rustLabels = new Set(["cache-preflight", "clippy", "production-check", "workspace-tests", "doc-tests"]);
+  const liveAlways = new Set(["structure-guard", "format", "documentation-guard"]);
+  assert.deepEqual(Object.keys(CLOSED_INPUTS).sort(), gate.filter(p => !rustLabels.has(p.label) && !liveAlways.has(p.label)).map(p => p.label).sort());
+
+  const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "mtg-engine-stamp-test-")));
+  const [first, second, bin] = ["first", "second", "bin"].map(name => path.join(directory, name));
+  const phase = (label: string) => gate.find(p => p.label === label)!;
+  const storage = phase("storage-safety");
+  const typecheck = phase("parser-typecheck");
+  const lockfile = path.join(first, "node_modules/.package-lock.json");
+  try {
+    for (const root of [first, second]) {
+      fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
+      fs.mkdirSync(path.join(root, "node_modules"), { recursive: true });
+      fs.writeFileSync(path.join(root, ".gitignore"), "node_modules/\n");
+      fs.writeFileSync(path.join(root, "scripts/test-engine-storage.py"), "print('ok')\n");
+      fs.writeFileSync(path.join(root, "node_modules/.package-lock.json"), '{"packages":{}}\n');
+      assert.equal(spawnSync("git", ["init", "--quiet"], { cwd: root }).status, 0);
+    }
+    const key = (target: CheckPhase, root = first, env: NodeJS.ProcessEnv = process.env) => computePhaseStamp(probeStampContext(root, env), target);
+    const base = key(storage);
+    assert.ok(base);
+    assert.equal(key(storage), base);
+    // Live phases, unlisted phases, missing tools and an unkeyable npm inventory all run.
+    const context = probeStampContext(first);
+    for (const label of ["structure-guard", "format", "documentation-guard"]) assert.equal(computePhaseStamp(context, phase(label)), null);
+    assert.equal(computePhaseStamp(context, { ...storage, label: "unlisted-future-check" }), null);
+    assert.equal(computePhaseStamp({ ...context, tools: { ...context.tools, python3: null } }, storage), null);
+    const installed = key(typecheck);
+    assert.ok(installed);
+    fs.rmSync(lockfile);
+    assert.equal(key(typecheck), null);
+    // Installing another package (an @types global, say) changes Node phase keys only.
+    fs.writeFileSync(lockfile, '{"packages":{"node_modules/@types/react":{}}}\n');
+    assert.notEqual(key(typecheck), installed);
+    assert.equal(key(storage), base);
+    // Contents, ambient variables, the executable a tool name resolves to and the worktree all count.
+    fs.writeFileSync(path.join(first, "scripts/test-engine-storage.py"), "print('changed')\n");
+    assert.notEqual(key(storage), base);
+    fs.writeFileSync(path.join(first, "scripts/test-engine-storage.py"), "print('ok')\n");
+    assert.equal(key(storage), base);
+    assert.notEqual(key(storage, first, { ...process.env, PYTHONPATH: "/elsewhere" }), base);
+    assert.equal(key(storage, first, { ...process.env, MTG_ENGINE_TIMING_FILE: "/elsewhere.jsonl" }), base);
+    fs.mkdirSync(bin);
+    const python = spawnSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).stdout.trim();
+    fs.writeFileSync(path.join(bin, "python3"), `#!/bin/sh\nexec ${python} "$@"\n`, { mode: 0o755 });
+    assert.notEqual(key(storage, first, { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` }), base);
+    assert.notEqual(key(storage, second), base);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("parallel test runner enforces every expected (package, target) and >0 passed tests", () => {
+  const allBins = expectedTestTargets.map(([pkgName, name]) => ({ pkgName, name, kind: [name.startsWith("mtg_") ? "lib" : "test"] }));
+  assert.deepEqual(missingExpectedTargets(allBins), []);
+  assert.deepEqual(missingExpectedTargets(allBins.filter(b => b.name !== "recovery")), ["mtg-core/recovery"]);
+  // Another package's target of the same name does not stand in for the expected one.
+  assert.deepEqual(missingExpectedTargets(allBins.map(b => (b.name === "rules" ? { ...b, pkgName: "mtg-sim" } : b))), ["mtg-core/rules"]);
+
+  const okResults = allBins.map(b => ({ ...b, code: 0, signal: null, passed: 2, wallSeconds: 0.1 }));
+  assert.equal(validateHarnessResults(allBins, okResults).ok, true);
+  // Missing a built binary fails immediately.
+  assert.equal(validateHarnessResults(allBins.filter(b => b.name !== "cards"), okResults.filter(r => r.name !== "cards")).ok, false);
+  // Zero passed tests in any binary (including non-ordinary harnesses) fails.
+  const zeroField = okResults.map(r => (r.name === "field_inventory" ? { ...r, passed: 0 } : r));
+  assert.equal(validateHarnessResults(allBins, zeroField).failed, "missing:mtg-oracle-ast/field_inventory");
+  // Nonzero exit reports the failing harness rather than a spurious missing error.
+  const failedCards = okResults.map(r => (r.name === "cards" ? { ...r, code: 101, passed: 0 } : r));
+  const failure = validateHarnessResults(allBins, failedCards);
+  assert.equal(failure.ok, false);
+  assert.equal(failure.failed, "test:cards");
+  // parsePassedCount takes the last summary line (enclosing libtest over subprocess output).
+  assert.equal(parsePassedCount("test result: ok. 1 passed; 0 failed;\ntest result: ok. 7 passed; 0 failed;\n"), 7);
+});
+
+test("Cargo package ids name the package, and direct test runs get cargo test's runtime variables", () => {
+  assert.deepEqual(parsePackageId("path+file:///w/packages/game-engine/crates/core#mtg-core@0.1.0"), { name: "mtg-core", version: "0.1.0" });
+  assert.deepEqual(parsePackageId("path+file:///w/packages/mtg-server#0.1.0"), { name: "mtg-server", version: "0.1.0" });
+  assert.deepEqual(parsePackageId("registry+https://github.com/rust-lang/crates.io-index#serde@1.0.229"), { name: "serde", version: "1.0.229" });
+  assert.deepEqual(parsePackageId("mtg-core 0.1.0 (path+file:///w/core)"), { name: "mtg-core", version: "0.1.0" });
+  assert.equal(parsePackageId("not a package id"), null);
+  const bin = { name: "recovery", kind: ["test"], pkgName: "mtg-core", pkgVersion: "1.2.3-beta.1", executable: "/t/debug/deps/recovery-abc", manifestPath: "/w/core/Cargo.toml" };
+  // Matches what cargo test 1.99 exports to a test process (checked with a probe crate).
+  assert.deepEqual(cargoRuntimeEnv(bin, { cargo: "/usr/bin/cargo", hostLib: "/usr/lib/rustlib/x/lib" }, { LD_LIBRARY_PATH: "/opt/lib" }), {
+    CARGO: "/usr/bin/cargo",
+    CARGO_MANIFEST_DIR: "/w/core",
+    CARGO_MANIFEST_PATH: "/w/core/Cargo.toml",
+    CARGO_PKG_NAME: "mtg-core",
+    CARGO_PKG_VERSION: "1.2.3-beta.1",
+    CARGO_PKG_VERSION_MAJOR: "1",
+    CARGO_PKG_VERSION_MINOR: "2",
+    CARGO_PKG_VERSION_PATCH: "3",
+    CARGO_PKG_VERSION_PRE: "beta.1",
+    LD_LIBRARY_PATH: "/t/debug:/usr/lib/rustlib/x/lib:/opt/lib",
+  });
+});
+
+test("fast gate overlaps stages, always runs doc tests, and stamps only what stayed unchanged", async () => {
+  const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "mtg-engine-fast-gate-")));
+  const root = path.join(directory, "repo");
+  const targetDir = path.join(directory, "target-engine");
+  const binDir = path.join(directory, "bin");
+  const testBinDir = path.join(directory, "test-bins");
+  const trace = path.join(directory, "trace.jsonl");
+  const stampDir = path.join(targetDir, "gate-stamps");
+  const python = spawnSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).stdout.trim();
+  const git = (...args: string[]) => assert.equal(spawnSync("git", args, { cwd: root }).status, 0);
+  try {
+    for (const dir of ["scripts", "packages/oracle-parser/src", "packages/game-engine/crates/oracle-ast/src", "packages/game-engine/tests/fixtures", "packages/game-server/src", "node_modules"]) {
+      fs.mkdirSync(path.join(root, dir), { recursive: true });
+    }
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.mkdirSync(testBinDir, { recursive: true });
+    for (const [name, text] of [
+      [".gitignore", "node_modules/\n"],
+      ["package.json", "{}\n"],
+      ["package-lock.json", "{}\n"],
+      ["tsconfig.base.json", "{}\n"],
+      ["inputs.lock.json", "{}\n"],
+      ["rust-toolchain.toml", 'channel = "1.99.0"\n'],
+      [".node-version", "26.11.1\n"],
+      ["packages/oracle-parser/package.json", "{}\n"],
+      ["node_modules/.package-lock.json", '{"packages":{}}\n'],
+      ["scripts/test-engine-storage.py", "print('ok')\n"],
+    ]) fs.writeFileSync(path.join(root, name), text);
+
+    // Real package ids name the directory, and the package after `#` unless they match.
+    const targets = expectedTestTargets.map(([pkg, name]) => {
+      const crate = path.join(root, "crates", pkg === "mtg-server" ? pkg : pkg.replace(/^mtg-/, ""));
+      fs.mkdirSync(crate, { recursive: true });
+      const id = path.basename(crate) === pkg ? `path+file://${crate}#0.1.0` : `path+file://${crate}#${pkg}@0.1.0`;
+      return { pkg, name, id, manifest: path.join(crate, "Cargo.toml") };
+    });
+    // Each fake test binary requires libtest's default stack and cargo test's runtime variables.
+    for (const { pkg, name } of targets) {
+      fs.writeFileSync(path.join(testBinDir, name), `#!${process.execPath}\n` + String.raw`
+const fs = require("node:fs");
+if ("RUST_MIN_STACK" in process.env) process.exit(88);
+if (process.env.CARGO_PKG_NAME !== ${JSON.stringify(pkg)} || process.env.CARGO_PKG_VERSION !== "0.1.0" || process.cwd() !== process.env.CARGO_MANIFEST_DIR) process.exit(89);
+fs.appendFileSync(${JSON.stringify(trace)}, JSON.stringify({ kind: "test", name: ${JSON.stringify(name)} }) + "\n");
+if (process.env.TEST_CRASH_BIN === ${JSON.stringify(name)}) { console.log("fatal runtime error: stack overflow"); process.kill(process.pid, "SIGTERM"); setInterval(() => {}, 1000); }
+else console.log("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out");
+`, { mode: 0o755 });
+    }
+
+    const fakeBinScript = `#!${process.execPath}\n` + String.raw`
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const cmd = path.basename(process.argv[1]);
+const args = process.argv.slice(2);
+if (cmd === "python3" && args[0] && (args[0] === "-c" || args[0].endsWith("check-engine-command.py"))) {
+  const r = spawnSync(process.env.TEST_REAL_PYTHON, args, { stdio: "inherit" });
+  process.exit(r.status ?? 99);
+}
+if (args[0] === "--version") {
+  console.log(cmd + " 1.0.0");
+  process.exit(0);
+}
+if (cmd === "rustc") process.exit(1);
+fs.appendFileSync(process.env.TEST_TRACE, JSON.stringify({ cmd, args }) + "\n");
+if (cmd === "cargo" && args[0] === "test" && args.includes("--no-run")) {
+  for (const { pkg, name, id, manifest } of JSON.parse(process.env.TEST_TARGETS)) {
+    if (name === process.env.TEST_OMIT_BIN) continue;
+    const packageId = name === process.env.TEST_MOVE_BIN ? id.replace(pkg, "mtg-sim") : id;
+    console.log(JSON.stringify({ reason: "compiler-artifact", package_id: packageId, target: { name, kind: [name.startsWith("mtg_") ? "lib" : "test"] }, profile: { test: true }, executable: path.join(process.env.TEST_BIN_DIR, name), manifest_path: manifest }));
+  }
+  process.exit(0);
+}
+if (cmd === "cargo" && args[0] === "test" && args.includes("--doc")) {
+  fs.writeSync(2, "Doc-tests mtg_core\n");
+  fs.writeSync(1, "test src/engine/api/decision/model.rs - engine::api::decision::model::Rules (line 4) - compile fail ... ok\n");
+  fs.writeSync(1, "test src/engine/player_session.rs - engine::player_session::PlayerSession (line 15) - compile fail ... ok\n");
+  fs.writeSync(1, "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n");
+  if (process.env.TEST_DOC_FAIL) {
+    // A crate-level #![doc = include_str!(..)] example: only rustdoc finds it.
+    fs.writeSync(2, "Doc-tests mtg_view\n");
+    fs.writeSync(1, "test packages/game-engine/crates/view/src/lib.rs - (line 1) ... FAILED\n");
+    fs.writeSync(1, "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n");
+    process.exit(101);
+  }
+  process.exit(0);
+}
+if (process.env.TEST_FAIL_ARG && args.includes(process.env.TEST_FAIL_ARG)) process.exit(9);
+process.exit(0);
+`;
+    for (const name of ["node", "python3", "cargo", "rustc", "flock"]) {
+      fs.writeFileSync(path.join(binDir, name), fakeBinScript, { mode: 0o755 });
+    }
+    git("init", "--quiet");
+    git("add", ".");
+    git("-c", "commit.gpgsign=false", "-c", "user.name=Focused test", "-c", "user.email=focused@example.invalid", "commit", "--quiet", "-m", "fixture");
+
+    const baseEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: `${binDir}${path.delimiter}${process.env.PATH}`,
+      CARGO_TARGET_DIR: targetDir,
+      TEST_TRACE: trace,
+      TEST_REAL_PYTHON: python,
+      TEST_BIN_DIR: testBinDir,
+      TEST_TARGETS: JSON.stringify(targets),
+    };
+    delete baseEnv.RUST_MIN_STACK;
+    const stampable = Object.keys(CLOSED_INPUTS).sort();
+
+    // Commit stamps as check-engine.ts does once the source identity held.
+    const runOnce = async (extraEnv: NodeJS.ProcessEnv = {}, beforeCommit = () => {}) => {
+      fs.writeFileSync(trace, "");
+      const records: any[] = [];
+      const env = { ...baseEnv, ...extraEnv };
+      const res = await runFastGate({ cwd: root, env, record: r => records.push(r) });
+      beforeCommit();
+      const committed = commitGateStamps(root, res.pendingStamps, env);
+      const calls = fs.readFileSync(trace, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l));
+      const docRuns = calls.filter(c => c.cmd === "cargo" && c.args.includes("--doc")).length;
+      return { res, records, calls, committed, docRuns };
+    };
+
+    // 1. A failing phase is never stamped.
+    const failRun = await runOnce({ TEST_FAIL_ARG: "scripts/test-check-docs.py" });
+    assert.equal(failRun.res.code, 9);
+    assert.equal(failRun.res.failed, "documentation-tests");
+    assert.ok(!failRun.res.pendingStamps.some(s => s.label === "documentation-tests"));
+    assert.equal(fs.existsSync(path.join(stampDir, "documentation-tests.json")), false);
+
+    // 2. Cold run: everything runs and every stampable phase is committed.
+    fs.rmSync(stampDir, { recursive: true, force: true });
+    const cold = await runOnce();
+    assert.equal(cold.res.code, 0, JSON.stringify(cold.res));
+    assert.equal(cold.calls.filter(c => c.kind === "test").length, expectedTestTargets.length);
+    assert.equal(cold.docRuns, 1);
+    assert.deepEqual([...cold.committed.written].sort(), stampable);
+    assert.deepEqual(cold.committed.stale, []);
+    assert.equal(cold.records.find(r => r.label === "storage-safety").driver_command_concurrency, "overlapped:stage0");
+    assert.equal(cold.records.find(r => r.label === "doc-tests").driver_command_concurrency, "overlapped:stage1");
+
+    // 3. Warm rerun: every stampable phase hits; live guards and full doc tests still run.
+    const warm = await runOnce();
+    assert.equal(warm.res.code, 0, JSON.stringify(warm.res));
+    assert.deepEqual(warm.records.filter(r => r.cache_hit === true).map(r => r.label).sort(), stampable);
+    assert.equal(warm.docRuns, 1);
+    assert.equal(warm.calls.filter(c => c.cmd === "cargo" && c.args[0] === "fmt").length, 1);
+    for (const script of ["scripts/engine-structure-check.py", "scripts/check-docs.py"]) {
+      assert.equal(warm.calls.filter(c => c.cmd === "python3" && c.args.includes(script)).length, 1, script);
+    }
+
+    // 4. Regression: a doctest that no hand scanner sees still runs, and fails the gate.
+    const docFail = await runOnce({ TEST_DOC_FAIL: "1" });
+    assert.equal(docFail.res.code, 101);
+    assert.equal(docFail.res.failed, "doc-tests");
+
+    // 5. An input edited while the gate ran leaves that phase unstamped.
+    fs.rmSync(stampDir, { recursive: true, force: true });
+    const edited = await runOnce({}, () => fs.writeFileSync(path.join(root, "scripts/test-engine-storage.py"), "print('edited mid-run')\n"));
+    assert.equal(edited.res.code, 0);
+    assert.ok(edited.committed.stale.includes("storage-safety"));
+    assert.ok(edited.committed.written.includes("generated-step-visitor-guard"));
+    assert.equal(fs.existsSync(path.join(stampDir, "storage-safety.json")), false);
+
+    // 6. The inventory is keyed by package: a missing or relocated target fails before tests run.
+    for (const [extra, failed] of [[{ TEST_OMIT_BIN: "recovery" }, "missing:mtg-core/recovery"], [{ TEST_MOVE_BIN: "rules" }, "missing:mtg-core/rules"]] as const) {
+      const run = await runOnce(extra);
+      assert.equal(run.res.code, 1);
+      assert.equal(run.res.failed, failed);
+      assert.equal(run.calls.filter(c => c.kind === "test").length, 0);
+    }
+
+    // 7. A binary killed by a signal fails the gate and its output is shown.
+    const shown: string[] = [];
+    const write = process.stderr.write;
+    process.stderr.write = ((chunk: string | Uint8Array) => { shown.push(String(chunk)); return true; }) as typeof process.stderr.write;
+    let crash;
+    try { crash = await runOnce({ TEST_CRASH_BIN: "recovery" }); } finally { process.stderr.write = write; }
+    assert.equal(crash.res.code, 143);
+    assert.equal(crash.res.failed, "test:recovery");
+    assert.match(shown.join(""), /FAILED harness mtg-core\/recovery \(SIGTERM\)[\s\S]*stack overflow/);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });

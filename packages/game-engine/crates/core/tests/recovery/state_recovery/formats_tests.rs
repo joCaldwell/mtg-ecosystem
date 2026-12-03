@@ -2111,9 +2111,12 @@ fn token_creation_proposal_round_trips_and_rejects_split_tags() {
 
 #[test]
 fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
+    // Games are chained as heap `Vec`s, never inline arrays: an inline array
+    // rides inside every adapter of this chain, and unoptimized frames copied
+    // ~32 games per adapter past libtest's 2 MiB thread stack.
     let samples = representatives()
         .into_iter()
-        .chain([
+        .chain(Vec::from([
             mid_resolution(),
             suspended_battlefield_entry(),
             suspended_proliferate(),
@@ -2136,17 +2139,17 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             suspended_attack_payment(),
             source_grouped_damage_shape(),
             crate::search_work::search::shared_history_tests::block_history_shape(),
-        ])
-        .chain(suspended_replacement_order())
+        ]))
+        .chain(Vec::from(suspended_replacement_order()))
         .chain(suspended_activation_orders())
-        .chain([suspended_cast_order()])
+        .chain(Vec::from([suspended_cast_order()]))
         .chain(mana_riders())
-        .chain([granted_mana()])
+        .chain(Vec::from([granted_mana()]))
         .chain(chosen_cost_shapes())
         .chain(activation_condition_shapes())
         .chain(suspended_mana_replacements())
-        .chain(repeatable_cost_shapes())
-        .chain(targetless_cost_shapes())
+        .chain(Vec::from(repeatable_cost_shapes()))
+        .chain(Vec::from(targetless_cost_shapes()))
         .map(|g| g.snapshot().unwrap())
         .chain(library_entry_shapes())
         .chain(kernel_choice_shapes())
