@@ -251,6 +251,8 @@ impl Walk<'_, '_, '_> {
                 players,
                 condition,
             } => {
+                // Keep this site list aligned with the KIR CondSite check:
+                // CondCtx::Effect is the reader for Duration.
                 if matches!(self.ctx, CondCtx::Effect { .. }) {
                     return Err("player domain has no reader at this site".into());
                 }
