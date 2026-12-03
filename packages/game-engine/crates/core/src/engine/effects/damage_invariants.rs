@@ -1,0 +1,706 @@
+use super::*;
+
+impl RulesTxn {
+    #[inline]
+    pub(super) fn catalog_verbs(&self) -> impl Iterator<Item = &mtg_contracts::kir::Verb> {
+        catalog_verbs(self)
+    }
+
+    /// Every change a continuous static ability of the catalog can make.
+    #[inline]
+    pub(super) fn static_change_vocabulary(&self) -> impl Iterator<Item = &Change> {
+        static_change_vocabulary(self)
+    }
+
+    /// Every change a resolving continuous effect of the catalog can make.
+    #[inline]
+    pub(super) fn resolved_change_vocabulary(&self) -> impl Iterator<Item = &Change> {
+        resolved_change_vocabulary(self)
+    }
+
+    /// Every change a static or resolving continuous effect can make.
+    #[inline]
+    pub(super) fn continuous_change_vocabulary(&self) -> impl Iterator<Item = &Change> {
+        continuous_change_vocabulary(self)
+    }
+
+    // CR 510.2, 613.1f: the captured keywords include resolved and static
+    // grants. A static grant can disappear after capture. Admission bounds
+    // the historical vocabulary, and restore replays the actual capture.
+    #[inline]
+    pub(super) fn historical_granted_keyword(&self, keyword: KeywordAbility) -> bool {
+        historical_granted_keyword(self, keyword)
+    }
+
+    /// Structural lower bound for witnesses that retain only an identity.
+    /// The replay journal authenticates the exact layer-4 history.
+    #[inline]
+    pub(in crate::engine) fn historical_creature_possible(
+        &self,
+        printed: &Characteristics,
+    ) -> bool {
+        historical_creature_possible(self, printed)
+    }
+
+    /// `historical_creature_possible` for one object: also a card with morph,
+    /// which may have been a face-down 2/2 creature when the history was
+    /// made (CR 708.2a, 708.8). Replay authenticates which it was.
+    #[inline]
+    pub(in crate::engine) fn object_creature_possible(
+        &self,
+        object: ObjectId,
+    ) -> Result<bool, String> {
+        object_creature_possible(self, object)
+    }
+
+    /// `validate_characteristic_identity` for captured facts, whose transform
+    /// count names the face they were captured with (CR 712.18).
+    /// CR 122.1, 608.2h: retained counters feed last-known reads, so they
+    /// hold only admitted kinds, exactly as a permanent's own counters do.
+    #[inline]
+    pub(crate) fn validate_fact_counters(fact: &ObjectBefore) -> Result<(), String> {
+        validate_fact_counters(fact)
+    }
+
+    #[inline]
+    pub(crate) fn validate_fact_identity(&self, fact: &ObjectBefore) -> Result<(), String> {
+        validate_fact_identity(self, fact)
+    }
+
+    // Copiable identity is immutable within each incarnation except for the
+    // face a transforming permanent has up, which `transforms` records.
+    // Independent replay proves the continuous changes present at the
+    // capture boundary.
+    #[inline]
+    pub(crate) fn validate_characteristic_identity(
+        &self,
+        source: ObjectId,
+        transforms: u32,
+        face_down: bool,
+        zone: Zone,
+        c: &Characteristics,
+    ) -> Result<(), String> {
+        validate_characteristic_identity(self, source, transforms, face_down, zone, c)
+    }
+
+    // CR 104.3a/800.4a, 510.2, 608.2h: from attachments-v1 an Aura owned by
+    // another player can leave with its conceding owner while prepared damage
+    // awaits a choice. The frozen characteristics and keywords stay
+    // authoritative; departure-invariant facts must still match.
+    #[inline]
+    pub(in crate::engine) fn frozen_damage_source_matches(
+        &self,
+        frozen: &ObjectBefore,
+        current: ObjectBefore,
+    ) -> bool {
+        frozen_damage_source_matches(self, frozen, current)
+    }
+
+    #[inline]
+    pub(super) fn validate_source_appearance(
+        &self,
+        damage: &PreparedDamage,
+        fact: &ObjectBefore,
+    ) -> Result<(), String> {
+        validate_source_appearance(self, damage, fact)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn prepared_damage_source_matches(
+        &self,
+        damage: &PreparedDamage,
+        current: ObjectBefore,
+    ) -> bool {
+        prepared_damage_source_matches(self, damage, current)
+    }
+
+    #[inline]
+    pub(crate) fn validate_damage_group(&self, tx: &DamageGroup) -> Result<(), String> {
+        validate_damage_group(self, tx)
+    }
+}
+
+fn catalog_verbs(txn: &RulesTxn) -> impl Iterator<Item = &mtg_contracts::kir::Verb> {
+    txn.prepared.catalog.definitions.iter().flat_map(|d| {
+        d.spell_programs()
+            .chain(d.activated.iter().flat_map(|ability| ability.programs()))
+            .chain(d.triggered.iter().flat_map(|ability| ability.programs()))
+            .flat_map(|p| &p.instructions)
+            .filter_map(Instruction::verb)
+    })
+}
+
+fn static_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change> {
+    txn.prepared
+        .catalog
+        .definitions
+        .iter()
+        .flat_map(|d| &d.static_abilities)
+        .filter_map(|a| match &a.effect {
+            StaticEffect::Continuous { changes, .. } => Some(changes),
+            _ => None,
+        })
+        .flatten()
+}
+
+fn resolved_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change> {
+    txn.catalog_verbs()
+        .filter_map(|verb| match verb {
+            Verb::Continuous { changes, .. } => Some(changes),
+            _ => None,
+        })
+        .flatten()
+}
+
+fn continuous_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change> {
+    txn.static_change_vocabulary()
+        .chain(txn.resolved_change_vocabulary())
+}
+
+fn historical_granted_keyword(txn: &RulesTxn, keyword: KeywordAbility) -> bool {
+    txn.continuous_change_vocabulary().any(
+        |change| matches!(change, Change::AddKeywords { keywords } if keywords.contains(&keyword)),
+    )
+}
+
+fn historical_creature_possible(txn: &RulesTxn, printed: &Characteristics) -> bool {
+    printed.has_type(CardKind::Creature)
+            || (!matches!(printed.kind, CardKind::Instant | CardKind::Sorcery)
+                && txn.continuous_change_vocabulary().any(|change| {
+                    matches!(change, Change::AddTypes { kinds } if kinds.contains(&CardKind::Creature))
+                }))
+}
+
+fn object_creature_possible(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
+    Ok(
+        txn.historical_creature_possible(&txn.copiable_definition(object)?.characteristics)
+            || txn.definition(object.card)?.face_down.is_some(),
+    )
+}
+
+fn validate_fact_counters(fact: &ObjectBefore) -> Result<(), String> {
+    if !tokens::counter_kinds_admitted(&fact.counters) {
+        return Err("captured counter kind admission".into());
+    }
+    if fact.plus_one_counters.is_negative()
+        || fact.loyalty_counters.is_negative()
+        || !tokens::counter_stacks_valid(&fact.counters)
+    {
+        return Err("captured counter facts".into());
+    }
+    Ok(())
+}
+
+fn validate_fact_identity(txn: &RulesTxn, fact: &ObjectBefore) -> Result<(), String> {
+    RulesTxn::validate_fact_counters(fact)?;
+    txn.validate_characteristic_identity(
+        fact.object,
+        fact.transforms,
+        fact.face_down,
+        fact.zone,
+        &fact.characteristics,
+    )
+}
+
+fn validate_characteristic_identity(
+    txn: &RulesTxn,
+    source: ObjectId,
+    transforms: u32,
+    face_down: bool,
+    zone: Zone,
+    c: &Characteristics,
+) -> Result<(), String> {
+    let definition = txn.definition(source.card)?;
+    if transforms > 0 && !definition.transforms() {
+        return Err("captured facts transformed a card that does not transform".into());
+    }
+    // CR 708.2: face-down facts have the face-down copiable values.
+    if face_down && (transforms > 0 || definition.face_down.is_none()) {
+        return Err("captured face-down facts for a card that cannot be face down".into());
+    }
+    let face = txn.fact_definition(source, transforms, face_down)?;
+    let mut base = if definition.layout == FaceLayout::Split && zone != Zone::Stack {
+        if source.face != CardFace::Front {
+            return Err("captured split half outside the stack".into());
+        }
+        definition.card_characteristics().into_owned()
+    } else {
+        face.characteristics.clone()
+    };
+    let has_stats =
+        c.has_type(CardKind::Creature) || (zone != Zone::Battlefield && base.power.is_some());
+    if has_stats != c.power.is_some() || c.power.is_some() != c.toughness.is_some() {
+        return Err("modified source has invalid stat shape".into());
+    }
+    // Replay authenticates which provider existed at the original capture.
+    base.power = c.power.clone();
+    base.toughness = c.toughness.clone();
+    let vocabulary = || txn.continuous_change_vocabulary();
+    let creature_subtypes_set = || {
+        vocabulary().any(|change| {
+            matches!(
+                change,
+                Change::Subtypes {
+                    op: SubtypeOp::Set,
+                    family: SubtypeFamily::Creature,
+                    ..
+                }
+            )
+        })
+    };
+    // CR 205.1a, 305.7: admitted type replacement can change any card
+    // type or subtype to one its vocabulary names; replay proves which.
+    fn replaced(change: &Change) -> Option<(&[CardKind], &[String])> {
+        match change {
+            Change::SetCardTypes { kinds } => Some((kinds.as_slice(), &[])),
+            Change::Subtypes {
+                op: SubtypeOp::Set,
+                subtypes,
+                ..
+            } => Some((&[], subtypes.as_slice())),
+            Change::RemoveCardTypes { .. } => Some((&[], &[])),
+            _ => None,
+        }
+    }
+    if vocabulary().any(|change| replaced(change).is_some()) {
+        let kinds_ok = std::iter::once(c.kind)
+            .chain(c.additional_types.iter().copied())
+            .all(|kind| {
+                base.has_type(kind)
+                    || vocabulary().any(|change| match change {
+                        Change::AddTypes { kinds } => kinds.contains(&kind),
+                        other => replaced(other).is_some_and(|(k, _)| k.contains(&kind)),
+                    })
+            });
+        let subtypes_ok = c.subtypes.iter().all(|s| {
+            base.subtypes.contains(s)
+                || vocabulary().any(|change| match change {
+                    Change::Subtypes {
+                        op: SubtypeOp::Add,
+                        subtypes,
+                        ..
+                    } => subtypes.contains(s),
+                    other => replaced(other).is_some_and(|(_, names)| names.contains(s)),
+                })
+        });
+        if !kinds_ok
+            || !subtypes_ok
+            || c.additional_types.contains(&c.kind)
+            || c.additional_types
+                .windows(2)
+                .any(|kinds| kinds[0] >= kinds[1])
+        {
+            return Err("historical type outside admitted type replacement".into());
+        }
+        base.kind = c.kind;
+        base.additional_types.clone_from(&c.additional_types);
+        base.subtypes.clone_from(&c.subtypes);
+        base.all_creature_types = c.all_creature_types;
+    }
+    if (base.additional_types != c.additional_types || base.colors != c.colors)
+            && (base.additional_types.iter().any(|kind| !c.has_type(*kind))
+                || c.additional_types.contains(&c.kind)
+                || c.additional_types.windows(2).any(|kinds| kinds[0] >= kinds[1])
+                || c.additional_types.iter().any(|kind| {
+                    !base.has_type(*kind)
+                        && !vocabulary().any(|change| matches!(change, Change::AddTypes { kinds } if kinds.contains(kind)))
+                })
+                || (base.colors != c.colors
+                    && !vocabulary().any(|change| matches!(change, Change::SetColors { colors } if *colors == c.colors))))
+        {
+            return Err("historical type or color outside admitted static changes".into());
+        }
+    if base.subtypes != c.subtypes {
+        if !c.has_type(CardKind::Creature)
+                || c.subtypes.iter().any(|s| {
+                    !base.subtypes.contains(s)
+                        && !vocabulary().any(|change| {
+                            matches!(change, Change::Subtypes { family: SubtypeFamily::Creature, subtypes, .. } if subtypes.contains(s))
+                        })
+                })
+                || base.subtypes.iter().any(|s| {
+                    !c.subtypes.contains(s)
+                        && (!mtg_contracts::kir::is_creature_subtype(s) || !creature_subtypes_set())
+                })
+            {
+                return Err("historical subtype outside admitted animation".into());
+            }
+        base.subtypes.clone_from(&c.subtypes);
+    }
+    // CR 613.1d: a layer-4 static can make the object every creature
+    // type, and a resolved creature-subtype replacement can remove it.
+    if base.all_creature_types != c.all_creature_types {
+        let gained = c.all_creature_types
+            && vocabulary().any(|change| matches!(change, Change::AllCreatureTypes));
+        let lost = !c.all_creature_types && creature_subtypes_set();
+        if !gained && !lost {
+            return Err("historical creature types outside admitted changes".into());
+        }
+        base.all_creature_types = c.all_creature_types;
+    }
+    base.additional_types.clone_from(&c.additional_types);
+    base.colors.clone_from(&c.colors);
+    if base != *c {
+        return Err("modified source changed printed identity".into());
+    }
+    Ok(())
+}
+
+fn frozen_damage_source_matches(
+    _txn: &RulesTxn,
+    frozen: &ObjectBefore,
+    current: ObjectBefore,
+) -> bool {
+    ObjectBefore {
+        transforms: frozen.transforms,
+        face_down: frozen.face_down,
+        characteristics: frozen.characteristics.clone(),
+        keywords: frozen.keywords.clone(),
+        plus_one_counters: frozen.plus_one_counters.clone(),
+        counters: frozen.counters.clone(),
+        // Reversible-row facts outside the damage source's consumed identity.
+        loyalty_counters: frozen.loyalty_counters.clone(),
+        loyalty_used_turn: frozen.loyalty_used_turn,
+        attached_to: frozen.attached_to,
+        attachment_timestamp: frozen.attachment_timestamp,
+        phased_out: frozen.phased_out,
+        hideaway: frozen.hideaway.clone(),
+        adventure_player: frozen.adventure_player,
+        ..current
+    } == *frozen
+}
+
+fn validate_source_appearance(
+    txn: &RulesTxn,
+    damage: &PreparedDamage,
+    fact: &ObjectBefore,
+) -> Result<(), String> {
+    txn.validate_fact_identity(fact)?;
+    if fact.controller.0 >= 4
+        || fact.default_controller.0 >= 4
+        || fact.marked_damage.is_negative()
+        || txn
+            .state
+            .rules
+            .cards
+            .get(&fact.object.card)
+            .is_none_or(|c| c.owner != fact.owner)
+        || (fact.attack_ready && !damage.source.attack_ready)
+        || (fact.controller != damage.source.controller && fact.zone != Zone::Battlefield)
+        || (ObjectBefore {
+            transforms: fact.transforms,
+            face_down: fact.face_down,
+            controller: fact.controller,
+            // CR 702.30a: a control change restarts control history.
+            control_upkeeps: fact.control_upkeeps,
+            attack_ready: fact.attack_ready,
+            characteristics: fact.characteristics.clone(),
+            keywords: fact.keywords.clone(),
+            plus_one_counters: fact.plus_one_counters.clone(),
+            counters: fact.counters.clone(),
+            loyalty_counters: fact.loyalty_counters.clone(),
+            loyalty_used_turn: fact.loyalty_used_turn,
+            attached_to: fact.attached_to,
+            attachment_timestamp: fact.attachment_timestamp,
+            phased_out: fact.phased_out,
+            hideaway: fact.hideaway.clone(),
+            adventure_player: fact.adventure_player,
+            ..damage.source.clone()
+        }) != *fact
+    {
+        return Err("invalid replacement source identity/consumed facts".into());
+    }
+    Ok(())
+}
+
+fn prepared_damage_source_matches(
+    txn: &RulesTxn,
+    damage: &PreparedDamage,
+    current: ObjectBefore,
+) -> bool {
+    if txn.frozen_damage_source_matches(&damage.source, current.clone()) {
+        return true;
+    }
+    // Only the bounded fact refreshed by a typed ControlChanged can
+    // justify changed control/readiness. Every other consumed fact remains
+    // bound, and coherent historical lies still require input replay.
+    damage.source_appearance.as_deref().is_some_and(|latest| {
+        txn.validate_source_appearance(damage, latest).is_ok()
+            && txn.frozen_damage_source_matches(latest, current)
+    })
+}
+
+fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String> {
+    let existing_limit = txn
+        .damage_limit()
+        .saturating_mul(txn.effect_limit().saturating_add(2));
+    // Static damage abilities are bounded by the unique (event, ability)
+    // prefix below; each needs a distinct live battlefield ability.
+    let applications = tx
+        .applications
+        .iter()
+        .filter(|a| !matches!(a.effect, EffectKey::StaticAbility { .. }))
+        .count();
+    if tx.entries.is_empty()
+            || tx.entries.len() > txn.damage_limit()
+            // At most one additional intrinsic source per original occurrence.
+            || applications > existing_limit.saturating_add(tx.entries.len())
+            || (applications > existing_limit && tx.applications.iter().filter(|a|
+                !matches!(a.effect, EffectKey::IntrinsicProtectionFromEverything { .. }
+                    | EffectKey::IntrinsicProtectionFromColor { .. }
+                    | EffectKey::StaticAbility { .. })
+            ).count() > existing_limit)
+
+            || tx.id.0 >= txn.state.rules.next_damage_transaction_id
+    {
+        return Err("damage transaction resource/identity invariant".into());
+    }
+    if tx.kind == DamageKind::Combat {
+        RulesTxn::validate_combat_player_members(
+            tx.entries.iter().map(|d| (d.source.object, &d.recipient)),
+        )?;
+    }
+    for (i, d) in tx.entries.iter().enumerate() {
+        let physical = txn
+            .state
+            .rules
+            .cards
+            .get(&d.source.object.card)
+            .ok_or("missing damage physical source")?;
+        if d.id != DamageId(i as u32)
+            || d.source.owner != physical.owner
+            || d.controller.0 >= 4
+            || d.source.controller.0 >= 4
+            || d.source.default_controller.0 >= 4
+            || d.source_handles.len() != 4
+            || d.original_amount <= Quantity::zero()
+            || d.amount.is_negative()
+        {
+            return Err("damage source identity/quantity invariant".into());
+        }
+        txn.validate_fact_identity(&d.source)?;
+        if let Some(fact) = &d.source_appearance {
+            txn.validate_source_appearance(d, fact)?;
+        }
+        // CR 712.18: the face the damage source had when its facts were
+        // captured.
+        let source_definition =
+            txn.fact_definition(d.source.object, d.source.transforms, d.source.face_down)?;
+        let expected_keywords = source_definition.keywords.as_slice();
+        let battlefield_creature = d.source.zone == Zone::Battlefield
+            && d.source.characteristics.has_type(CardKind::Creature);
+        // CR 113.10, 305.7: an admitted static or resolved effect can
+        // remove printed keywords.
+        let removable = d.source.zone == Zone::Battlefield
+            && (txn.static_change_vocabulary().any(|c| {
+                matches!(
+                    c,
+                    Change::RemoveAllAbilities { .. }
+                        | Change::RemoveKeywords { .. }
+                        | Change::ForbidKeywords { .. }
+                        | Change::Subtypes {
+                            op: SubtypeOp::Set,
+                            family: SubtypeFamily::Land,
+                            ..
+                        }
+                )
+            }) || txn
+                .resolved_change_vocabulary()
+                .any(|c| matches!(c, Change::RemoveAllAbilities { .. })));
+        let keywords_valid = expected_keywords
+                .iter()
+                .all(|k| removable || d.source.keywords.contains(k))
+                && d.source
+                    .keywords
+                    .iter()
+                    .enumerate()
+                    .all(|(index, keyword)| {
+                        !d.source.keywords[..index].contains(keyword)
+                            && (expected_keywords.contains(keyword)
+                                || (d.source.zone == Zone::Battlefield
+                                    && (txn.historical_granted_keyword(*keyword)
+                                        // CR 122.1b: a keyword counter it had.
+                                        || d.source.counters.iter().any(|stack| {
+                                            stack.kind
+                                                == mtg_contracts::kir::CounterKind::Keyword {
+                                                    keyword: *keyword,
+                                                }
+                                        })
+                                        // CR 702.84a, 702.109a: haste granted at entry.
+                                        || (*keyword == KeywordAbility::Haste && d.source.entry_haste))))
+                    });
+        if !keywords_valid {
+            return Err(
+                "damage source keyword LKI outside admitted intrinsic/granted abilities".into(),
+            );
+        }
+        if let Ok(current) = txn.current_source_facts(d.source.object)
+            && !txn.prepared_damage_source_matches(d, current)
+        {
+            return Err("prepared damage source changed consumed facts".into());
+        }
+        if tx.kind == DamageKind::Combat
+            && (!battlefield_creature || d.source.controller != d.controller)
+        {
+            return Err("invalid assigned combat source".into());
+        }
+    }
+    let mut amounts = tx
+        .entries
+        .iter()
+        .map(|d| (d.id, d.original_amount.clone()))
+        .collect::<BTreeMap<_, _>>();
+    let mut used: BTreeMap<DamageId, Vec<EffectKey>> = BTreeMap::new();
+    let mut shields: BTreeMap<EffectId, Quantity> = BTreeMap::new();
+    for a in &tx.applications {
+        let d = tx
+            .entries
+            .iter()
+            .find(|d| d.id == a.damage)
+            .ok_or("unknown application occurrence")?;
+        let before = amounts
+            .get_mut(&a.damage)
+            .ok_or("missing application amount")?;
+        let uses = used.entry(a.damage).or_default();
+        if *before != a.before || a.before <= Quantity::zero() || uses.contains(&a.effect) {
+            return Err("repeated/out-of-order damage effect prefix".into());
+        }
+        let (after, prevented) = match &a.effect {
+            EffectKey::IntrinsicProtectionFromEverything { source } => {
+                // The recipient may since have departed. The original
+                // occurrence binds its incarnation and retained copiable
+                // identity. Restore replays the accepted inputs.
+                if d.recipient != (DamageRecipient::Permanent { object: *source })
+                    || !txn.printed_protection_from_everything(*source)?
+                    || a.qualification.is_some()
+                {
+                    return Err("invalid intrinsic prevention prefix".into());
+                }
+                (Quantity::zero(), a.before.clone())
+            }
+            EffectKey::IntrinsicProtectionFromColor { source, color } => {
+                let qualification = a
+                    .qualification
+                    .as_deref()
+                    .ok_or("missing consumed fixed-color protection facts")?;
+                let protector = &qualification.effect_source;
+                txn.validate_fact_identity(protector)?;
+                txn.validate_source_appearance(d, &qualification.damage_source)?;
+                // Replay proves the already-consumed recipient and damage-time
+                // colors even when either object or its color provider left.
+                if d.recipient != (DamageRecipient::Permanent { object: *source })
+                    || protector.object != *source
+                    || protector.zone != Zone::Battlefield
+                    || !protector.characteristics.has_type(CardKind::Creature)
+                    || protector.controller.0 >= 4
+                    || protector.default_controller.0 >= 4
+                    || protector.marked_damage.is_negative()
+                    || txn
+                        .state
+                        .rules
+                        .cards
+                        .get(&source.card)
+                        .is_none_or(|card| card.owner != protector.owner)
+                    || !protector
+                        .keywords
+                        .iter()
+                        .any(|k| k.fixed_protection_color() == Some(*color))
+                    || !qualification
+                        .damage_source
+                        .characteristics
+                        .colors
+                        .contains(color)
+                {
+                    return Err("invalid fixed-color prevention prefix".into());
+                }
+                (Quantity::zero(), a.before.clone())
+            }
+            EffectKey::Resolved { id } => {
+                if a.qualification.is_some() {
+                    return Err(
+                        "resolved damage effect cannot carry protection qualification".into(),
+                    );
+                }
+                let e = txn
+                    .state
+                    .rules
+                    .effects
+                    .iter()
+                    .find(|e| e.id == *id)
+                    .ok_or("missing applied resolved effect")?;
+                match &e.kind {
+                    kind if RulesTxn::grant_prevents_damage(kind, d) => {
+                        (Quantity::zero(), a.before.clone())
+                    }
+                    ResolvedEffectKind::PreventDamage { remaining, .. } => {
+                        // CR 615.7: the shield's value before this
+                        // transaction less what earlier members used.
+                        let prevented = match remaining {
+                            None => a.before.clone(),
+                            Some(left) => {
+                                let mut left = left.clone();
+                                left.subtract(&shields.get(id).cloned().unwrap_or_default());
+                                left.min(a.before.clone())
+                            }
+                        };
+                        if prevented <= Quantity::zero() {
+                            return Err("overdrawn prevention shield prefix".into());
+                        }
+                        shields.entry(*id).or_default().add(&prevented);
+                        let mut after = a.before.clone();
+                        after.subtract(&prevented);
+                        (after, prevented)
+                    }
+
+                    _ => return Err("applied effect wrong domain".into()),
+                }
+            }
+            EffectKey::StaticAbility { source, ability } => {
+                // The consumed static source may since have departed;
+                // its consumed facts bind the applied ability.
+                let qualification = a
+                    .qualification
+                    .as_deref()
+                    .ok_or("missing consumed static damage facts")?;
+                let holder = &qualification.effect_source;
+                txn.validate_fact_identity(holder)?;
+                txn.validate_source_appearance(d, &qualification.damage_source)?;
+                if holder.object != *source || holder.zone != Zone::Battlefield {
+                    return Err("invalid static damage prefix".into());
+                }
+                // CR 712.18: the face the holder had up when its
+                // ability applied, even after it departed (CR 800.4a).
+                let definition = txn.fact_definition(
+                    ObjectId {
+                        card: source.card,
+                        ..holder.object
+                    },
+                    holder.transforms,
+                    holder.face_down,
+                )?;
+                let Some(StaticEffect::Rule { rule, .. }) = definition
+                    .static_abilities
+                    .get(*ability as usize)
+                    .map(|a| &a.effect)
+                else {
+                    return Err("static damage prefix names no rule".into());
+                };
+                RulesTxn::static_rule_amounts(rule, &a.before)?
+            }
+        };
+        if a.after != after || a.prevented != prevented {
+            return Err("invalid transformed amount prefix".into());
+        }
+        *before = after;
+        uses.push(a.effect.clone());
+    }
+    for d in &tx.entries {
+        if amounts.get(&d.id) != Some(&d.amount)
+            || used.get(&d.id).cloned().unwrap_or_default() != d.applied
+        {
+            return Err("damage ledger/prefix mismatch".into());
+        }
+    }
+
+    Ok(())
+}

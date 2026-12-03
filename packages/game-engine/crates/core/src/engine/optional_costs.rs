@@ -48,6 +48,7 @@ impl RulesTxn {
     /// CR 702.137a, 800.4: count settled loss by any opponent this turn,
     /// including one who has subsequently left the game.
     /// https://magic.wizards.com/en/news/feature/ravnica-remastered-release-notes
+    #[inline]
     pub(super) fn alternative_cost_offer<'a>(
         &self,
         definition: &'a Definition,
@@ -55,155 +56,205 @@ impl RulesTxn {
         player: PlayerId,
         ordinary_graveyard: bool,
     ) -> Option<&'a OptionalAdditionalManaCost> {
-        alternative_cost_in_zone(definition, zone, ordinary_graveyard).filter(|cost| {
-            cost.identity != mtg_contracts::SPECTACLE_COST
-                || self
-                    .read_history(
-                        &mtg_contracts::kir::HistoryQuery {
-                            aggregate: mtg_contracts::kir::HistoryAggregate::Exists {},
-                            ..mtg_contracts::kir::HistoryQuery::count(
-                                mtg_contracts::kir::HistoryWindow::Turn,
-                                mtg_contracts::kir::HistoryEvent::Life { gain: false },
-                                mtg_contracts::kir::HistoryPlayer::Opponents,
-                            )
-                        },
-                        history_query::HistoryContext::for_controller(player),
-                    )
-                    .is_ok_and(|count| count > Quantity::zero())
-        })
+        alternative_cost_offer(self, definition, zone, player, ordinary_graveyard)
     }
 
     /// CR 118.9, 601.2b: the printed alternative cost an original cast may
     /// announce under its zone permission. A graveyard cast already uses
     /// its casting route (CR 118.9a). A copy retains the original's
     /// announcement (CR 707.10).
+    #[inline]
     pub(super) fn offered_alternative_cost(
         &self,
         entry: &StackInstance,
     ) -> Result<Option<&OptionalAdditionalManaCost>, String> {
-        if !entry.kind.is_spell() {
-            return Ok(None);
-        }
-        let definition = self.stack_definition(entry)?;
-        Ok(if entry.without_mana_cost {
-            // CR 118.9a: casting without paying the mana cost is already
-            // this spell's one alternative cost.
-            None
-        } else if self.is_spell_copy(entry) {
-            definition.alternative_cost.as_ref()
-        } else {
-            self.alternative_cost_offer(
-                definition,
-                entry.cast_from,
-                entry.controller,
-                entry.play_permission.is_some(),
-            )
-        })
+        offered_alternative_cost(self, entry)
     }
 
     /// CR 601.2b–c: a targetless alternative can be the only legal way to
     /// announce this spell. Offer its cost in a required slot in that case.
+    #[inline]
     pub(super) fn required_alternative_cost<'a>(
         &'a self,
         entry: &StackInstance,
     ) -> Result<Option<&'a str>, String> {
-        let definition = self.stack_definition(entry)?;
-        if definition.alternative_spell.is_none() {
-            return Ok(None);
-        }
-        let base = definition.spell.as_ref().ok_or("missing spell program")?;
-        let alternative = self.offered_alternative_cost(entry)?;
-        if let Some(alternative) = alternative
-            && self
-                .spell_proposal_obstacle(base, entry.controller, &definition.characteristics)?
-                .is_some()
-        {
-            return Ok(Some(&alternative.identity));
-        }
-        Ok(None)
+        required_alternative_cost(self, entry)
     }
+
     /// CR 601.2b: every optional cost this invocation announces at once:
     /// its additional costs, then any offered alternative cost.
+    #[inline]
     pub(super) fn optional_cost_declarations<'a>(
         &'a self,
         entry: &'a StackInstance,
     ) -> Result<Vec<&'a OptionalAdditionalManaCost>, String> {
-        let mut declarations = self
-            .program_for(entry)?
-            .optional_additional_costs
-            .iter()
-            .collect::<Vec<_>>();
-        declarations.extend(self.offered_alternative_cost(entry)?);
-        Ok(declarations)
+        optional_cost_declarations(self, entry)
     }
+
+    #[inline]
     pub(super) fn validate_additional_cost_selection(
         &self,
         player: PlayerId,
         selected: &[String],
     ) -> Result<(), String> {
-        let top = self.top()?;
-        let declarations = self.optional_cost_declarations(top)?;
-        if top.controller != player
-            || !top.kind.is_spell()
-            || declarations.is_empty()
-            || top.selected_additional_costs.is_some()
-        {
-            return Err("stale optional cost selection".into());
-        }
-        if self
-            .required_alternative_cost(top)?
-            .is_some_and(|id| !selected.iter().any(|selected| selected == id))
-        {
-            return Err("a legal announcement requires the alternative cost".into());
-        }
-        validate_cost_selections(declarations, selected)
-    }
-    pub(super) fn bind_additional_costs(&mut self, cast: Casting) -> Result<(), String> {
-        let input = self
-            .rules_mut()
-            .pending
-            .take()
-            .ok_or("missing optional cost input")?;
-        let selected = input.additional_costs()?;
-        self.validate_additional_cost_selection(input.player, &selected)?;
-        self.rules_mut()
-            .stack
-            .last_mut()
-            .ok_or("missing optional cost invocation")?
-            .selected_additional_costs = Some(selected);
-        self.rules_mut().frame = self.spell_announcement_frame(cast)?;
-        Ok(())
+        validate_additional_cost_selection(self, player, selected)
     }
 
+    #[inline]
+    pub(super) fn bind_additional_costs(&mut self, cast: Casting) -> Result<(), String> {
+        bind_additional_costs(self, cast)
+    }
+
+    #[inline]
     pub(super) fn validate_additional_cost_entry(
         &self,
         entry: &StackInstance,
     ) -> Result<(), String> {
-        let declarations = self.optional_cost_declarations(entry)?;
-        if declarations.is_empty() {
-            return if entry.selected_additional_costs.is_none() {
-                Ok(())
-            } else {
-                Err("optional cost selection without source declaration".into())
-            };
-        }
-        let Some(selected) = &entry.selected_additional_costs else {
-            return if entry.paid.is_none()
-                && !self.is_spell_copy(entry)
-                && (matches!(&self.state.rules.frame, Frame::AdditionalCosts {cast} if cast.stack_id == entry.id)
-                    || matches!(
-                        self.state.rules.frame,
-                        Frame::Fault { .. } | Frame::Finished { .. }
-                    ))
-            {
-                Ok(())
-            } else {
-                Err("missing optional cost announcement identity".into())
-            };
-        };
-        if !entry.kind.is_spell() {
-            return Err("optional cost declaration/selection/locked total invariant".into());
-        }
-        validate_cost_selections(declarations, selected)
+        validate_additional_cost_entry(self, entry)
     }
+}
+
+fn alternative_cost_offer<'a>(
+    txn: &RulesTxn,
+    definition: &'a Definition,
+    zone: Zone,
+    player: PlayerId,
+    ordinary_graveyard: bool,
+) -> Option<&'a OptionalAdditionalManaCost> {
+    alternative_cost_in_zone(definition, zone, ordinary_graveyard).filter(|cost| {
+        cost.identity != mtg_contracts::SPECTACLE_COST
+            || txn
+                .read_history(
+                    &mtg_contracts::kir::HistoryQuery {
+                        aggregate: mtg_contracts::kir::HistoryAggregate::Exists {},
+                        ..mtg_contracts::kir::HistoryQuery::count(
+                            mtg_contracts::kir::HistoryWindow::Turn,
+                            mtg_contracts::kir::HistoryEvent::Life { gain: false },
+                            mtg_contracts::kir::HistoryPlayer::Opponents,
+                        )
+                    },
+                    history_query::HistoryContext::for_controller(player),
+                )
+                .is_ok_and(|count| count > Quantity::zero())
+    })
+}
+fn offered_alternative_cost<'txn>(
+    txn: &'txn RulesTxn,
+    entry: &StackInstance,
+) -> Result<Option<&'txn OptionalAdditionalManaCost>, String> {
+    if !entry.kind.is_spell() {
+        return Ok(None);
+    }
+    let definition = txn.stack_definition(entry)?;
+    Ok(if entry.without_mana_cost {
+        // CR 118.9a: casting without paying the mana cost is already
+        // this spell's one alternative cost.
+        None
+    } else if txn.is_spell_copy(entry) {
+        definition.alternative_cost.as_ref()
+    } else {
+        txn.alternative_cost_offer(
+            definition,
+            entry.cast_from,
+            entry.controller,
+            entry.play_permission.is_some(),
+        )
+    })
+}
+fn required_alternative_cost<'a>(
+    txn: &'a RulesTxn,
+    entry: &StackInstance,
+) -> Result<Option<&'a str>, String> {
+    let definition = txn.stack_definition(entry)?;
+    if definition.alternative_spell.is_none() {
+        return Ok(None);
+    }
+    let base = definition.spell.as_ref().ok_or("missing spell program")?;
+    let alternative = txn.offered_alternative_cost(entry)?;
+    if let Some(alternative) = alternative
+        && txn
+            .spell_proposal_obstacle(base, entry.controller, &definition.characteristics)?
+            .is_some()
+    {
+        return Ok(Some(&alternative.identity));
+    }
+    Ok(None)
+}
+fn optional_cost_declarations<'a>(
+    txn: &'a RulesTxn,
+    entry: &'a StackInstance,
+) -> Result<Vec<&'a OptionalAdditionalManaCost>, String> {
+    let mut declarations = txn
+        .program_for(entry)?
+        .optional_additional_costs
+        .iter()
+        .collect::<Vec<_>>();
+    declarations.extend(txn.offered_alternative_cost(entry)?);
+    Ok(declarations)
+}
+fn validate_additional_cost_selection(
+    txn: &RulesTxn,
+    player: PlayerId,
+    selected: &[String],
+) -> Result<(), String> {
+    let top = txn.top()?;
+    let declarations = txn.optional_cost_declarations(top)?;
+    if top.controller != player
+        || !top.kind.is_spell()
+        || declarations.is_empty()
+        || top.selected_additional_costs.is_some()
+    {
+        return Err("stale optional cost selection".into());
+    }
+    if txn
+        .required_alternative_cost(top)?
+        .is_some_and(|id| !selected.iter().any(|selected| selected == id))
+    {
+        return Err("a legal announcement requires the alternative cost".into());
+    }
+    validate_cost_selections(declarations, selected)
+}
+fn bind_additional_costs(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
+    let input = txn
+        .rules_mut()
+        .pending
+        .take()
+        .ok_or("missing optional cost input")?;
+    let selected = input.additional_costs()?;
+    txn.validate_additional_cost_selection(input.player, &selected)?;
+    txn.rules_mut()
+        .stack
+        .last_mut()
+        .ok_or("missing optional cost invocation")?
+        .selected_additional_costs = Some(selected);
+    txn.rules_mut().frame = txn.spell_announcement_frame(cast)?;
+    Ok(())
+}
+fn validate_additional_cost_entry(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
+    let declarations = txn.optional_cost_declarations(entry)?;
+    if declarations.is_empty() {
+        return if entry.selected_additional_costs.is_none() {
+            Ok(())
+        } else {
+            Err("optional cost selection without source declaration".into())
+        };
+    }
+    let Some(selected) = &entry.selected_additional_costs else {
+        return if entry.paid.is_none()
+            && !txn.is_spell_copy(entry)
+            && (matches!(&txn.state.rules.frame, Frame::AdditionalCosts {cast} if cast.stack_id == entry.id)
+                || matches!(
+                    txn.state.rules.frame,
+                    Frame::Fault { .. } | Frame::Finished { .. }
+                ))
+        {
+            Ok(())
+        } else {
+            Err("missing optional cost announcement identity".into())
+        };
+    };
+    if !entry.kind.is_spell() {
+        return Err("optional cost declaration/selection/locked total invariant".into());
+    }
+    validate_cost_selections(declarations, selected)
 }

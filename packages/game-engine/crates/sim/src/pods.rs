@@ -960,7 +960,7 @@ mod tests {
         let mut options =
             Options::parse(&["--games", "4", "--threads", "1"].map(String::from)).unwrap();
         options.analytics_out = Some(directory.clone());
-        let error = run(crate::BUILD, PodSource::Embedded(&profile), &options).unwrap_err();
+        let error = run(*crate::BUILD, PodSource::Embedded(&profile), &options).unwrap_err();
         assert!(error.contains("headless-qualified"), "{error}");
         assert!(!directory.exists());
     }
@@ -993,11 +993,12 @@ mod tests {
                 assert_eq!(config.decks[seat], profile.decks[case.deck_slot(seat)]);
             }
         }
-        let (serial, verified) = run(crate::BUILD, PodSource::Embedded(profile), &options).unwrap();
+        let (serial, verified) =
+            run(*crate::BUILD, PodSource::Embedded(profile), &options).unwrap();
         assert!(verified, "{}", serial["proofs"]);
         options.threads = 4;
         let (parallel, verified) =
-            run(crate::BUILD, PodSource::Embedded(profile), &options).unwrap();
+            run(*crate::BUILD, PodSource::Embedded(profile), &options).unwrap();
         assert!(verified, "{}", parallel["proofs"]);
         assert_eq!(parallel["budget_capped"], 4);
         assert_eq!(parallel["rows"], serial["rows"]);
@@ -1006,7 +1007,7 @@ mod tests {
         let directory = test_output("capped");
         options.analytics_out = Some(directory.clone());
         let (instrumented, verified) =
-            run(crate::BUILD, PodSource::Embedded(profile), &options).unwrap();
+            run(*crate::BUILD, PodSource::Embedded(profile), &options).unwrap();
         let analytics: serde_json::Value =
             serde_json::from_slice(&fs::read(directory.join("analytics.json")).unwrap()).unwrap();
         fs::remove_dir_all(&directory).unwrap();
@@ -1046,7 +1047,7 @@ mod tests {
         };
         let directory = test_output("terminal");
         options.analytics_out = Some(directory.clone());
-        let (enabled, verified) = run(crate::BUILD, source, &options).unwrap();
+        let (enabled, verified) = run(*crate::BUILD, source, &options).unwrap();
         let analytics: serde_json::Value =
             serde_json::from_slice(&fs::read(directory.join("analytics.json")).unwrap()).unwrap();
         let markdown = fs::read_to_string(directory.join("summary.md")).unwrap();

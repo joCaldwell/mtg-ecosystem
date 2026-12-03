@@ -40,428 +40,528 @@ fn update_source_appearances(entries: &mut [effects::PreparedDamage], fact: &Obj
 impl RulesTxn {
     /// The typed control transition owns this refresh. A changed controller
     /// cannot be excused merely by recomputing or discarding assignment facts.
+    #[inline]
     pub(super) fn retain_damage_control_facts(&mut self, fact: &ObjectBefore) {
-        let rules = self.rules_mut();
-        rules
-            .frame
-            .for_each_held_mut(&mut rules.frames, &mut |held| match held {
-                frame::HeldMut::Damage(entries) => update_source_appearances(entries, fact),
-                frame::HeldMut::Invocation(_) => {}
-            });
+        retain_damage_control_facts(self, fact)
     }
+
+    #[inline]
     pub(crate) fn object_before(&self, object: ObjectId) -> Result<ObjectBefore, String> {
-        let o = self.current(object)?;
-        Ok(ObjectBefore {
-            entry_selection: o.entry_selection,
-            transforms: o.transforms,
-            face_down: o.face_down,
-            battlefield_entry_turn: o.battlefield_entry_turn,
-            battlefield_entry_timestamp: o.battlefield_entry_timestamp,
-            control_upkeeps: o.control_upkeeps,
-            exile_on_leave: o.exile_on_leave,
-            entry_haste: o.entry_haste,
-            keyword_timestamp: o.keyword_timestamp,
-            keyword_rank: o.keyword_rank,
-            keywords: self.current_keywords(object)?,
-            deathtouch_damage: o.deathtouch_damage,
-            plus_one_counters: o.plus_one_counters.clone(),
-            counters: o.counters.clone(),
-            loyalty_counters: o.loyalty_counters.clone(),
-            loyalty_used_turn: o.loyalty_used_turn,
-            attached_to: o.attached_to,
-            attachment_timestamp: o.attachment_timestamp,
-            phased_out: o.phased_out,
-            hideaway: o.hideaway.clone(),
-            adventure_player: o.adventure_player,
-            object,
-            owner: self
-                .state
-                .rules
-                .cards
-                .get(&object.card)
-                .ok_or("missing source card")?
-                .owner,
-            controller: o.controller,
-            default_controller: o.default_controller,
-            zone: o.zone,
-            tapped: o.tapped,
-            marked_damage: o.marked_damage.clone(),
-            attack_ready: o.attack_ready,
-            characteristics: self.characteristics(object)?,
-        })
+        object_before(self, object)
     }
+
     // CR 608.2h/113.7a: retain the exact last-known incarnation before it
     // leaves, including paid tap state; a successor cannot become this source.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    #[inline]
     pub(crate) fn retain_source_lki(&mut self, object: ObjectId) -> Result<(), String> {
-        // This exile incarnation has no printed or activated source characteristics.
-        if self.current(object)?.hideaway.is_some() {
-            return Ok(());
-        }
-        let fact = self.object_before(object)?;
-        self.retain_source_facts(&fact);
-        Ok(())
+        retain_source_lki(self, object)
     }
+
     // CR 608.2h/113.7a: every pending trigger and every invocation's single
     // owner (its stack entry, or the detached entry a frame still resolves)
     // receives a departure's last-known facts. A frame holds no invocation.
+    #[inline]
     pub(crate) fn retain_source_facts(&mut self, fact: &ObjectBefore) {
-        let object = fact.object;
-        let rules = self.rules_mut();
-        // CR 603.7e: a departing producer's trigger mana still in a pool
-        // keeps the facts its delayed trigger's source is read with.
-        if triggers::pools_mana_from(rules, object) {
-            let ledger = &mut rules.mana_origin_facts;
-            match ledger.binary_search_by_key(&object, |kept| kept.object) {
-                Ok(at) => ledger[at] = fact.clone(),
-                Err(at) => ledger.insert(at, fact.clone()),
-            }
-        }
-        if !rules.resolution_triggers.is_empty() {
-            for row in rules.resolution_triggers.values_mut() {
-                row.refresh_source(fact);
-            }
-        }
-        for trigger in &mut rules.pending_triggers {
-            trigger.binding.refresh(&trigger.witness, fact);
-            if trigger.source == Some(object) {
-                trigger.source_facts = Some(fact.clone());
-            }
-        }
-        // The stack is shared with the staged copy's origin: write it only
-        // when an entry holds facts of this object.
-        if rules
-            .stack
-            .iter()
-            .any(|entry| reads_last_known(entry, fact))
-        {
-            for entry in rules.stack.iter_mut() {
-                update_entry(entry, fact);
-            }
-        }
-        for entry in rules.detached.values_mut() {
-            update_entry(entry, fact);
-        }
-        // CR 608.2h/702.2e/702.15c: every prepared damage source the frame
-        // holds retains this departure's actual last appearance. The
-        // simultaneous event path then replaces appearances with its common
-        // prior view. Assigned damage keeps its frozen facts.
-        rules
-            .frame
-            .for_each_held_mut(&mut rules.frames, &mut |held| match held {
-                frame::HeldMut::Invocation(_) => {}
-                frame::HeldMut::Damage(entries) => update_source_appearances(entries, fact),
-            });
-    }
-    /// CR 608.2h/702.26b: a phased-out source is unavailable even though
-    /// its incarnation still has a battlefield row. Read LKI at the caller.
-    pub(super) fn current_source_facts(&self, source: ObjectId) -> Result<ObjectBefore, String> {
-        if self.current(source)?.phased_out.is_some() {
-            return Err("phased-out source has no current facts".into());
-        }
-        self.object_before(source)
+        retain_source_facts(self, fact)
     }
 
-    pub(crate) fn source_facts(&self, entry: &StackInstance) -> Result<ObjectBefore, String> {
-        self.current_source_facts(entry.source_id()?).or_else(|_| {
-            entry
-                .source_facts
-                .clone()
-                .ok_or("missing last-known damage source".into())
-        })
+    /// CR 608.2h/702.26b: a phased-out source is unavailable even though
+    /// its incarnation still has a battlefield row. Read LKI at the caller.
+    #[inline]
+    pub(super) fn current_source_facts(&self, source: ObjectId) -> Result<ObjectBefore, String> {
+        current_source_facts(self, source)
     }
+
+    #[inline]
+    pub(crate) fn source_facts(&self, entry: &StackInstance) -> Result<ObjectBefore, String> {
+        source_facts(self, entry)
+    }
+
     /// CR 301.5f, 303.4m, 608.2h, 113.7a: the object the source is attached
     /// to, as last known once the source has left. A host that has itself
     /// left is that incarnation, which no longer exists (CR 400.7).
+    #[inline]
     pub(crate) fn source_host(&self, entry: &StackInstance) -> Result<Option<ObjectId>, String> {
-        Ok(self
-            .source_facts(entry)?
-            .attached_to
-            .and_then(AttachmentHost::object))
+        source_host(self, entry)
     }
+
+    #[inline]
     pub(crate) fn eligible_players(
         &self,
         domain: &TargetDomain,
         controller: PlayerId,
     ) -> Vec<PlayerId> {
-        self.live_players()
-            .into_iter()
-            .filter(|p| domain == &TargetDomain::AnyPlayer || *p != controller)
-            .collect()
+        eligible_players(self, domain, controller)
     }
+
+    #[inline]
     pub(super) fn player_target_legal(
         &self,
         entry: &StackInstance,
         slot: usize,
         player: PlayerId,
     ) -> bool {
-        self.program_for(entry).is_ok_and(|p| {
-            p.targets.get(slot).is_some_and(|spec| {
-                matches!(
-                    spec.domain,
-                    TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
-                ) && self
-                    .eligible_players(&spec.domain, entry.controller)
-                    .contains(&player)
-            })
-        })
+        player_target_legal(self, entry, slot, player)
     }
+
     // CR 120.3c,e: planeswalkers lose loyalty through the counter facet;
     // marked damage keeps its damage receipt.
+    #[inline]
     pub(super) fn apply_permanent_damage(
         &mut self,
         object: ObjectId,
         amount: &Quantity,
     ) -> Result<Option<DamageResult>, String> {
-        let planeswalker = self.is_battlefield_planeswalker(object);
-        let permanent = self
-            .rules_mut()
-            .objects
-            .get_mut(&object.card)
-            .ok_or("missing damage object")?;
-        if planeswalker {
-            permanent.remove_counters(&mtg_contracts::kir::CounterKind::Loyalty, amount);
-            return Ok(None);
-        }
-        let previous = permanent.marked_damage.clone();
-        permanent.marked_damage.add(amount);
-        Ok(Some(DamageResult {
-            recipient: DamageRecipient::Permanent { object },
-            previous,
-            current: permanent.marked_damage.clone(),
-        }))
+        apply_permanent_damage(self, object, amount)
     }
 
+    #[inline]
     pub(crate) fn entity_legal(&self, target: TargetEntity) -> Result<bool, String> {
-        match target {
-            TargetEntity::Player { player } => Ok(self.is_live(player)),
-            TargetEntity::Object { object } => self.is_permanent_damage_recipient(object),
-        }
+        entity_legal(self, target)
     }
+
+    #[inline]
     pub(super) fn eligible_entities(&self) -> Result<Vec<TargetEntity>, String> {
-        let mut out: Vec<TargetEntity> = self
-            .live_players()
-            .into_iter()
-            .map(|player| TargetEntity::Player { player })
-            .collect();
-        if let Ok(entry) = self.top() {
-            for o in self.state.rules.objects.values() {
-                let target = TargetEntity::Object { object: o.id };
-                if self.entity_target_legal(target, entry)? {
-                    out.push(target);
-                }
-            }
-        }
-        Ok(out)
+        eligible_entities(self)
     }
+
+    #[inline]
     pub(super) fn validate_entity_targets(
         &self,
         player: PlayerId,
         entities: &[TargetEntity],
     ) -> Result<(), String> {
-        let top = self.top()?;
-        let program = self.program()?;
+        validate_entity_targets(self, player, entities)
+    }
 
-        let mut legal = true;
-        for target in entities {
-            legal &= self.entity_target_legal(*target, top)?;
-        }
-        if player != top.controller
-            || entities.len() != program.targets.len()
-            || !legal
-            || entities.iter().enumerate().any(|(slot, _)| {
-                !matches!(
-                    program.targets[slot].domain,
-                    TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker
-                )
-            })
-        {
-            return Err("invalid damage targets".into());
-        }
-        Ok(())
-    }
+    #[inline]
     pub(super) fn bind_entity_targets(&mut self, cast: Casting) -> Result<(), String> {
-        let input = self
-            .rules_mut()
-            .pending
-            .take()
-            .ok_or("missing entity targets")?;
-        let entities = input.entities()?;
-        self.validate_entity_targets(input.player, &entities)?;
-        let announced = (0..4)
-            .map(|viewer| {
-                entities
-                    .iter()
-                    .map(|target| match target {
-                        TargetEntity::Player { .. } => Ok(None),
-                        TargetEntity::Object { object } => self
-                            .object_handle_id(PlayerId(viewer), *object)
-                            .cloned()
-                            .map(Some),
-                    })
-                    .collect::<Result<Vec<_>, String>>()
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let top = self
-            .rules_mut()
-            .stack
-            .last_mut()
-            .ok_or("missing targeted invocation")?;
-        top.entity_targets.extend(entities);
-        if top.announced_entity_targets.is_empty() {
-            top.announced_entity_targets = announced;
-        } else {
-            for (old, new) in top.announced_entity_targets.iter_mut().zip(announced) {
-                old.extend(new);
-            }
-        }
-        self.stage_target_triggers()?;
-        if cast.origin.is_spell() {
-            self.rules_mut().frame = self.announcement_mana_frame(cast)?;
-        } else {
-            self.continue_activation_after_targets(cast)?;
-        }
-        Ok(())
+        bind_entity_targets(self, cast)
     }
+
+    #[inline]
     pub(super) fn continue_activation_after_targets(
         &mut self,
-        mut cast: Casting,
+        cast: Casting,
     ) -> Result<(), String> {
-        let entry = self.top()?;
-        let terms = self
-            .stack_cost_terms(entry)
-            .ok_or("missing activation terms")?;
-        // CR 601.2g: only a locked cost requiring mana opens a mana window.
-        if entry.total_cost != zero_mana_cost() {
-            self.rules_mut().frame = self.announcement_mana_frame(cast)?;
-        } else {
-            cast.spending = Some(BTreeMap::new());
-            if let Some(chosen) = terms.chosen() {
-                self.rules_mut().frame = if chosen.action == ChosenCostAction::Sacrifice {
-                    Frame::SacrificeCost { cast }
-                } else {
-                    Self::chosen_cost_frame(cast)
-                };
-            } else {
-                self.rules_mut().frame = Frame::Payment { cast, order: None };
-            }
-        }
-        Ok(())
+        continue_activation_after_targets(self, cast)
     }
+
+    #[inline]
     pub(super) fn validate_damage_bindings(&self, entry: &StackInstance) -> Result<(), String> {
-        if let Some(fact) = &entry.source_facts {
-            if fact.object != entry.source_id()? {
-                return Err("stack source fact identity mismatch".into());
-            }
-            self.validate_fact_identity(fact)?;
-        }
-        if entry.kind.is_spell() {
-            if entry.effect_source_handles.len() != 4 {
-                return Err("missing public spell source references".into());
-            }
-        } else if !entry.effect_source_handles.is_empty() {
-            return Err("unexpected spell effect source references".into());
-        }
-        let program = self.program_for(entry)?;
-        let damage = program.targets.iter().any(|t| {
-            matches!(
-                t.domain,
-                TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker
-            )
-        });
-        if entry.source.is_some() {
-            let fact = entry
-                .source_facts
-                .as_ref()
-                .ok_or("snapshot missing source facts")?;
-            let card = self
-                .state
-                .rules
-                .cards
-                .get(&entry.source_id()?.card)
-                .ok_or("snapshot unknown source")?;
-            if fact.object != entry.source_id()?
-                || fact.owner != card.owner
-                || fact.controller.0 >= 4
-                || fact.default_controller.0 >= 4
-            {
-                return Err("snapshot damage source facts invariant".into());
-            }
-        }
-        if !entry.entity_targets.is_empty() {
-            if !damage
-                || !entry.targets.is_empty()
-                || !entry.player_targets.is_empty()
-                || !entry.stack_targets.is_empty()
-                || entry.entity_targets.len() > program.targets.len()
-                || entry.announced_entity_targets.len() != 4
-                || entry.announced_entity_targets.iter().any(|row| {
-                    row.len() != entry.entity_targets.len()
-                        || row
-                            .iter()
-                            .zip(&entry.entity_targets)
-                            .any(|(h, t)| h.is_some() != matches!(t, TargetEntity::Object { .. }))
-                })
-                || entry.entity_targets.iter().any(|t| match t {
-                    TargetEntity::Player { player } => player.0 >= 4,
-                    TargetEntity::Object { object } => {
-                        !self.state.rules.cards.contains_key(&object.card)
-                    }
-                })
-            {
-                return Err("snapshot entity binding invariant".into());
-            }
-        } else if !entry.announced_entity_targets.is_empty() {
-            return Err("snapshot entity announcement invariant".into());
-        }
-        if damage
-            && (!entry.targets.is_empty()
-                || !entry.player_targets.is_empty()
-                || !entry.stack_targets.is_empty())
-        {
-            return Err("snapshot wrong damage binding domain".into());
-        }
-        Ok(())
+        validate_damage_bindings(self, entry)
     }
+
+    #[inline]
     pub(super) fn directed_damage_target(
         &self,
         spell: &StackInstance,
         slot: u32,
     ) -> Result<TargetEntity, String> {
-        let index = slot as usize;
-        let spec = self.program_for(spell)?.targets.get(index);
-        let target = match spec.map(|spec| &spec.domain) {
-            Some(TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker) => *self
-                .bound_damage_target(spell, index)
-                .ok_or("missing damage binding")?,
-            Some(domain @ (TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer)) => {
-                let player = *spell
-                    .player_targets
-                    .get(index)
-                    .ok_or("missing opponent damage binding")?;
-                if (domain == &TargetDomain::OpponentPlayer && player == spell.controller)
-                    || player.0 >= 4
-                {
-                    return Err("invalid announced opponent damage binding".into());
-                }
-                TargetEntity::Player { player }
-            }
-            Some(
-                TargetDomain::BattlefieldCreature
-                | TargetDomain::ControlledBattlefieldCreature
-                | TargetDomain::BlockingBattlefieldCreature
-                | TargetDomain::CreatureOrPlaneswalker
-                | TargetDomain::BattlefieldPermanent
-                | TargetDomain::ControlledBattlefieldPermanent,
-            ) => TargetEntity::Object {
-                object: *spell
-                    .targets
-                    .get(index)
-                    .ok_or("missing creature damage binding")?,
-            },
-
-            _ => return Err("unsupported directed damage target domain".into()),
-        };
-        Ok(target)
+        directed_damage_target(self, spell, slot)
     }
+}
+
+fn retain_damage_control_facts(txn: &mut RulesTxn, fact: &ObjectBefore) {
+    let rules = txn.rules_mut();
+    rules
+        .frame
+        .for_each_held_mut(&mut rules.frames, &mut |held| match held {
+            frame::HeldMut::Damage(entries) => update_source_appearances(entries, fact),
+            frame::HeldMut::Invocation(_) => {}
+        });
+}
+fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, String> {
+    let o = txn.current(object)?;
+    Ok(ObjectBefore {
+        entry_selection: o.entry_selection,
+        transforms: o.transforms,
+        face_down: o.face_down,
+        battlefield_entry_turn: o.battlefield_entry_turn,
+        battlefield_entry_timestamp: o.battlefield_entry_timestamp,
+        control_upkeeps: o.control_upkeeps,
+        exile_on_leave: o.exile_on_leave,
+        entry_haste: o.entry_haste,
+        keyword_timestamp: o.keyword_timestamp,
+        keyword_rank: o.keyword_rank,
+        keywords: txn.current_keywords(object)?,
+        deathtouch_damage: o.deathtouch_damage,
+        plus_one_counters: o.plus_one_counters.clone(),
+        counters: o.counters.clone(),
+        loyalty_counters: o.loyalty_counters.clone(),
+        loyalty_used_turn: o.loyalty_used_turn,
+        attached_to: o.attached_to,
+        attachment_timestamp: o.attachment_timestamp,
+        phased_out: o.phased_out,
+        hideaway: o.hideaway.clone(),
+        adventure_player: o.adventure_player,
+        object,
+        owner: txn
+            .state
+            .rules
+            .cards
+            .get(&object.card)
+            .ok_or("missing source card")?
+            .owner,
+        controller: o.controller,
+        default_controller: o.default_controller,
+        zone: o.zone,
+        tapped: o.tapped,
+        marked_damage: o.marked_damage.clone(),
+        attack_ready: o.attack_ready,
+        characteristics: txn.characteristics(object)?,
+    })
+}
+fn retain_source_lki(txn: &mut RulesTxn, object: ObjectId) -> Result<(), String> {
+    // This exile incarnation has no printed or activated source characteristics.
+    if txn.current(object)?.hideaway.is_some() {
+        return Ok(());
+    }
+    let fact = txn.object_before(object)?;
+    txn.retain_source_facts(&fact);
+    Ok(())
+}
+fn retain_source_facts(txn: &mut RulesTxn, fact: &ObjectBefore) {
+    let object = fact.object;
+    let rules = txn.rules_mut();
+    // CR 603.7e: a departing producer's trigger mana still in a pool
+    // keeps the facts its delayed trigger's source is read with.
+    if triggers::pools_mana_from(rules, object) {
+        let ledger = &mut rules.mana_origin_facts;
+        match ledger.binary_search_by_key(&object, |kept| kept.object) {
+            Ok(at) => ledger[at] = fact.clone(),
+            Err(at) => ledger.insert(at, fact.clone()),
+        }
+    }
+    if !rules.resolution_triggers.is_empty() {
+        for row in rules.resolution_triggers.values_mut() {
+            row.refresh_source(fact);
+        }
+    }
+    for trigger in &mut rules.pending_triggers {
+        trigger.binding.refresh(&trigger.witness, fact);
+        if trigger.source == Some(object) {
+            trigger.source_facts = Some(fact.clone());
+        }
+    }
+    // The stack is shared with the staged copy's origin: write it only
+    // when an entry holds facts of this object.
+    if rules
+        .stack
+        .iter()
+        .any(|entry| reads_last_known(entry, fact))
+    {
+        for entry in rules.stack.iter_mut() {
+            update_entry(entry, fact);
+        }
+    }
+    for entry in rules.detached.values_mut() {
+        update_entry(entry, fact);
+    }
+    // CR 608.2h/702.2e/702.15c: every prepared damage source the frame
+    // holds retains this departure's actual last appearance. The
+    // simultaneous event path then replaces appearances with its common
+    // prior view. Assigned damage keeps its frozen facts.
+    rules
+        .frame
+        .for_each_held_mut(&mut rules.frames, &mut |held| match held {
+            frame::HeldMut::Invocation(_) => {}
+            frame::HeldMut::Damage(entries) => update_source_appearances(entries, fact),
+        });
+}
+fn current_source_facts(txn: &RulesTxn, source: ObjectId) -> Result<ObjectBefore, String> {
+    if txn.current(source)?.phased_out.is_some() {
+        return Err("phased-out source has no current facts".into());
+    }
+    txn.object_before(source)
+}
+fn source_facts(txn: &RulesTxn, entry: &StackInstance) -> Result<ObjectBefore, String> {
+    txn.current_source_facts(entry.source_id()?).or_else(|_| {
+        entry
+            .source_facts
+            .clone()
+            .ok_or("missing last-known damage source".into())
+    })
+}
+fn source_host(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<ObjectId>, String> {
+    Ok(txn
+        .source_facts(entry)?
+        .attached_to
+        .and_then(AttachmentHost::object))
+}
+fn eligible_players(txn: &RulesTxn, domain: &TargetDomain, controller: PlayerId) -> Vec<PlayerId> {
+    txn.live_players()
+        .into_iter()
+        .filter(|p| domain == &TargetDomain::AnyPlayer || *p != controller)
+        .collect()
+}
+fn player_target_legal(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    slot: usize,
+    player: PlayerId,
+) -> bool {
+    txn.program_for(entry).is_ok_and(|p| {
+        p.targets.get(slot).is_some_and(|spec| {
+            matches!(
+                spec.domain,
+                TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
+            ) && txn
+                .eligible_players(&spec.domain, entry.controller)
+                .contains(&player)
+        })
+    })
+}
+fn apply_permanent_damage(
+    txn: &mut RulesTxn,
+    object: ObjectId,
+    amount: &Quantity,
+) -> Result<Option<DamageResult>, String> {
+    let planeswalker = txn.is_battlefield_planeswalker(object);
+    let permanent = txn
+        .rules_mut()
+        .objects
+        .get_mut(&object.card)
+        .ok_or("missing damage object")?;
+    if planeswalker {
+        permanent.remove_counters(&mtg_contracts::kir::CounterKind::Loyalty, amount);
+        return Ok(None);
+    }
+    let previous = permanent.marked_damage.clone();
+    permanent.marked_damage.add(amount);
+    Ok(Some(DamageResult {
+        recipient: DamageRecipient::Permanent { object },
+        previous,
+        current: permanent.marked_damage.clone(),
+    }))
+}
+fn entity_legal(txn: &RulesTxn, target: TargetEntity) -> Result<bool, String> {
+    match target {
+        TargetEntity::Player { player } => Ok(txn.is_live(player)),
+        TargetEntity::Object { object } => txn.is_permanent_damage_recipient(object),
+    }
+}
+fn eligible_entities(txn: &RulesTxn) -> Result<Vec<TargetEntity>, String> {
+    let mut out: Vec<TargetEntity> = txn
+        .live_players()
+        .into_iter()
+        .map(|player| TargetEntity::Player { player })
+        .collect();
+    if let Ok(entry) = txn.top() {
+        for o in txn.state.rules.objects.values() {
+            let target = TargetEntity::Object { object: o.id };
+            if txn.entity_target_legal(target, entry)? {
+                out.push(target);
+            }
+        }
+    }
+    Ok(out)
+}
+fn validate_entity_targets(
+    txn: &RulesTxn,
+    player: PlayerId,
+    entities: &[TargetEntity],
+) -> Result<(), String> {
+    let top = txn.top()?;
+    let program = txn.program()?;
+
+    let mut legal = true;
+    for target in entities {
+        legal &= txn.entity_target_legal(*target, top)?;
+    }
+    if player != top.controller
+        || entities.len() != program.targets.len()
+        || !legal
+        || entities.iter().enumerate().any(|(slot, _)| {
+            !matches!(
+                program.targets[slot].domain,
+                TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker
+            )
+        })
+    {
+        return Err("invalid damage targets".into());
+    }
+    Ok(())
+}
+fn bind_entity_targets(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
+    let input = txn
+        .rules_mut()
+        .pending
+        .take()
+        .ok_or("missing entity targets")?;
+    let entities = input.entities()?;
+    txn.validate_entity_targets(input.player, &entities)?;
+    let announced = (0..4)
+        .map(|viewer| {
+            entities
+                .iter()
+                .map(|target| match target {
+                    TargetEntity::Player { .. } => Ok(None),
+                    TargetEntity::Object { object } => txn
+                        .object_handle_id(PlayerId(viewer), *object)
+                        .cloned()
+                        .map(Some),
+                })
+                .collect::<Result<Vec<_>, String>>()
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let top = txn
+        .rules_mut()
+        .stack
+        .last_mut()
+        .ok_or("missing targeted invocation")?;
+    top.entity_targets.extend(entities);
+    if top.announced_entity_targets.is_empty() {
+        top.announced_entity_targets = announced;
+    } else {
+        for (old, new) in top.announced_entity_targets.iter_mut().zip(announced) {
+            old.extend(new);
+        }
+    }
+    txn.stage_target_triggers()?;
+    if cast.origin.is_spell() {
+        txn.rules_mut().frame = txn.announcement_mana_frame(cast)?;
+    } else {
+        txn.continue_activation_after_targets(cast)?;
+    }
+    Ok(())
+}
+fn continue_activation_after_targets(txn: &mut RulesTxn, mut cast: Casting) -> Result<(), String> {
+    let entry = txn.top()?;
+    let terms = txn
+        .stack_cost_terms(entry)
+        .ok_or("missing activation terms")?;
+    // CR 601.2g: only a locked cost requiring mana opens a mana window.
+    if entry.total_cost != zero_mana_cost() {
+        txn.rules_mut().frame = txn.announcement_mana_frame(cast)?;
+    } else {
+        cast.spending = Some(BTreeMap::new());
+        if let Some(chosen) = terms.chosen() {
+            txn.rules_mut().frame = if chosen.action == ChosenCostAction::Sacrifice {
+                Frame::SacrificeCost { cast }
+            } else {
+                RulesTxn::chosen_cost_frame(cast)
+            };
+        } else {
+            txn.rules_mut().frame = Frame::Payment { cast, order: None };
+        }
+    }
+    Ok(())
+}
+fn validate_damage_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
+    if let Some(fact) = &entry.source_facts {
+        if fact.object != entry.source_id()? {
+            return Err("stack source fact identity mismatch".into());
+        }
+        txn.validate_fact_identity(fact)?;
+    }
+    if entry.kind.is_spell() {
+        if entry.effect_source_handles.len() != 4 {
+            return Err("missing public spell source references".into());
+        }
+    } else if !entry.effect_source_handles.is_empty() {
+        return Err("unexpected spell effect source references".into());
+    }
+    let program = txn.program_for(entry)?;
+    let damage = program.targets.iter().any(|t| {
+        matches!(
+            t.domain,
+            TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker
+        )
+    });
+    if entry.source.is_some() {
+        let fact = entry
+            .source_facts
+            .as_ref()
+            .ok_or("snapshot missing source facts")?;
+        let card = txn
+            .state
+            .rules
+            .cards
+            .get(&entry.source_id()?.card)
+            .ok_or("snapshot unknown source")?;
+        if fact.object != entry.source_id()?
+            || fact.owner != card.owner
+            || fact.controller.0 >= 4
+            || fact.default_controller.0 >= 4
+        {
+            return Err("snapshot damage source facts invariant".into());
+        }
+    }
+    if !entry.entity_targets.is_empty() {
+        if !damage
+            || !entry.targets.is_empty()
+            || !entry.player_targets.is_empty()
+            || !entry.stack_targets.is_empty()
+            || entry.entity_targets.len() > program.targets.len()
+            || entry.announced_entity_targets.len() != 4
+            || entry.announced_entity_targets.iter().any(|row| {
+                row.len() != entry.entity_targets.len()
+                    || row
+                        .iter()
+                        .zip(&entry.entity_targets)
+                        .any(|(h, t)| h.is_some() != matches!(t, TargetEntity::Object { .. }))
+            })
+            || entry.entity_targets.iter().any(|t| match t {
+                TargetEntity::Player { player } => player.0 >= 4,
+                TargetEntity::Object { object } => {
+                    !txn.state.rules.cards.contains_key(&object.card)
+                }
+            })
+        {
+            return Err("snapshot entity binding invariant".into());
+        }
+    } else if !entry.announced_entity_targets.is_empty() {
+        return Err("snapshot entity announcement invariant".into());
+    }
+    if damage
+        && (!entry.targets.is_empty()
+            || !entry.player_targets.is_empty()
+            || !entry.stack_targets.is_empty())
+    {
+        return Err("snapshot wrong damage binding domain".into());
+    }
+    Ok(())
+}
+fn directed_damage_target(
+    txn: &RulesTxn,
+    spell: &StackInstance,
+    slot: u32,
+) -> Result<TargetEntity, String> {
+    let index = slot as usize;
+    let spec = txn.program_for(spell)?.targets.get(index);
+    let target = match spec.map(|spec| &spec.domain) {
+        Some(TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker) => *txn
+            .bound_damage_target(spell, index)
+            .ok_or("missing damage binding")?,
+        Some(domain @ (TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer)) => {
+            let player = *spell
+                .player_targets
+                .get(index)
+                .ok_or("missing opponent damage binding")?;
+            if (domain == &TargetDomain::OpponentPlayer && player == spell.controller)
+                || player.0 >= 4
+            {
+                return Err("invalid announced opponent damage binding".into());
+            }
+            TargetEntity::Player { player }
+        }
+        Some(
+            TargetDomain::BattlefieldCreature
+            | TargetDomain::ControlledBattlefieldCreature
+            | TargetDomain::BlockingBattlefieldCreature
+            | TargetDomain::CreatureOrPlaneswalker
+            | TargetDomain::BattlefieldPermanent
+            | TargetDomain::ControlledBattlefieldPermanent,
+        ) => TargetEntity::Object {
+            object: *spell
+                .targets
+                .get(index)
+                .ok_or("missing creature damage binding")?,
+        },
+
+        _ => return Err("unsupported directed damage target domain".into()),
+    };
+    Ok(target)
 }

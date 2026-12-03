@@ -174,6 +174,23 @@ test("launcher rejects a mismatched Node pin without executing the command", t =
   assert.equal(result.stdout, "");
 });
 
+test("launcher pins CARGO_TARGET_DIR to target/engine and leaves the test stack at its default", () => {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.CARGO_TARGET_DIR;
+  delete env.RUST_MIN_STACK;
+  const result = spawnSync("sh", [path.join(root, "scripts/engine-env.sh"), "node", "-e",
+    'console.log(JSON.stringify({target:process.env.CARGO_TARGET_DIR, stack:process.env.RUST_MIN_STACK}))'], { encoding: "utf8", env });
+  assert.equal(result.status, 0, result.stderr);
+  const actual = JSON.parse(result.stdout);
+  assert.equal(actual.target, path.join(root, "target/engine"));
+  assert.equal(actual.stack, undefined);
+  // An ad hoc caller's own choice still passes through; the check driver drops it.
+  const override = spawnSync("sh", [path.join(root, "scripts/engine-env.sh"), "node", "-e",
+    'console.log(process.env.RUST_MIN_STACK)'], { encoding: "utf8", env: { ...env, RUST_MIN_STACK: "16777216" } });
+  assert.equal(override.status, 0, override.stderr);
+  assert.equal(override.stdout.trim(), "16777216");
+});
+
 test("unavailable rustup toolchain does not block source-only commands", t => {
   const directory = fixture(t);
   fs.copyFileSync(path.join(root, "scripts/engine-cache.py"), path.join(directory, "scripts/engine-cache.py"));
@@ -183,9 +200,14 @@ test("unavailable rustup toolchain does not block source-only commands", t => {
   fs.writeFileSync(path.join(bundle, "usr/bin/rustc"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const env: NodeJS.ProcessEnv = { ...process.env, MTG_ENGINE_TOOLCHAIN_ROOT: bundle };
   delete env.CARGO_TARGET_DIR;
-  const result = spawnSync("sh", [path.join(directory, "scripts/engine-env.sh"), "node", "-e", 'console.log("source-only works")'], { env, encoding: "utf8" });
+  delete env.RUST_MIN_STACK;
+  const result = spawnSync("sh", [path.join(directory, "scripts/engine-env.sh"), "node", "-e", 'console.log(JSON.stringify({ok:"source-only works", target:process.env.CARGO_TARGET_DIR, stack:process.env.RUST_MIN_STACK}))'], { env, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.trim(), "source-only works");
+  const actual = JSON.parse(result.stdout);
+  assert.equal(actual.ok, "source-only works");
+  assert.equal(actual.target, path.join(directory, "target/engine"));
+  assert.equal(actual.stack, undefined);
+  assert.equal(fs.existsSync(path.join(directory, "target")), false);
 });
 
 test("doctor JSON includes a versioned failure envelope for bad arguments and configuration", t => {

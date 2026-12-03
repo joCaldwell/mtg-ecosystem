@@ -77,7 +77,7 @@ impl VecEnv {
         seed: u64,
         config: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
-        mtg_core::install_build_identity(mtg_sim::SIM_BUILD).map_err(PyRuntimeError::new_err)?;
+        mtg_core::install_build_identity(*mtg_sim::SIM_BUILD).map_err(PyRuntimeError::new_err)?;
         let mut settings = Config::default();
         let mut pin = None;
         if let Some(config) = config {

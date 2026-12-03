@@ -164,7 +164,7 @@ async fn serve(
     Ok(())
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    mtg_core::install_build_identity(mtg_server::ENGINE_BUILD)?;
+    mtg_core::install_build_identity(*mtg_server::ENGINE_BUILD)?;
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     match args.first().and_then(|a|a.to_str()) {
         Some("schema") if args.len()==1=>schema(),

@@ -107,7 +107,7 @@ fn mirror_artifact() -> (BulkArtifact, [Vec<DynamicDeckEntry>; 4]) {
 fn pod_replays_bind_the_staged_admission_and_seed() {
     let (artifact, decks) = mirror_artifact();
     let template = DynamicPodTemplate::admit(&artifact, &decks).unwrap();
-    let build = crate::BUILD;
+    let build = *crate::BUILD;
     mtg_core::install_build_identity(build).unwrap();
     let starting_player = PlayerId(1);
     let seed = play::seed_for("commander-deck-isamaru-mirror-v1", 17);

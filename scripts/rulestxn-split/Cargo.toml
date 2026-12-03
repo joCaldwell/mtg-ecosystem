@@ -1,0 +1,13 @@
+# Standalone tool (not a workspace member): scripts/rulestxn-split.sh builds it.
+[package]
+name = "rulestxn-split"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+proc-macro2 = { version = "1.0.107", default-features = false, features = ["span-locations"] }
+quote = { version = "1.0.47", default-features = false }
+syn = { version = "2.0.119", default-features = false, features = ["full", "parsing", "printing", "visit", "clone-impls"] }
+
+[workspace]

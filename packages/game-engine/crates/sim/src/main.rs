@@ -2,12 +2,13 @@ use mtg_contracts::{canonical, strict_read};
 use mtg_core::PlayerId;
 use mtg_sim::{play, policy::Policy};
 use std::{fs, path::Path, time::Instant};
-/// This executable's engine build identity: build.rs hashes the production
-/// engine source closure (`crates/build_identity.rs`). `main` installs it into
-/// mtg-core before any engine use. Unit tests leave core at
+/// This executable's engine build identity: the `mtg-build-id` build script
+/// hashes the production engine source closure (`crates/build_identity.rs`).
+/// `main` installs it into mtg-core before any engine use. Unit tests leave core at
 /// `BuildIdentity::TEST`, and nothing here compares that test identity with
 /// this compiled one.
-pub(crate) const BUILD: mtg_core::BuildIdentity = mtg_core::compiled_build_identity!();
+pub(crate) static BUILD: std::sync::LazyLock<mtg_core::BuildIdentity> =
+    std::sync::LazyLock::new(|| *mtg_sim::SIM_BUILD);
 
 mod coverage_cli;
 mod pod_cli;
@@ -162,7 +163,7 @@ fn catalog(args: &[String]) -> Result<serde_json::Value, Box<dyn std::error::Err
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    mtg_core::install_build_identity(BUILD)?;
+    mtg_core::install_build_identity(*BUILD)?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("catalog")
@@ -178,10 +179,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "{}",
             serde_json::to_string_pretty(&mtg_contracts::catalog_schema())?
         ),
-        Some("deck-inspect") => pod_cli::inspect(BUILD, &args)?,
-        Some("pod-match") => pod_cli::match_command(BUILD, &args[1..])?,
-        Some("bench-pair") => pod_cli::pair(BUILD, &args[1..])?,
-        Some("bench-pods") => pod_cli::bench(BUILD, &args[1..])?,
+        Some("deck-inspect") => pod_cli::inspect(*BUILD, &args)?,
+        Some("pod-match") => pod_cli::match_command(*BUILD, &args[1..])?,
+        Some("bench-pair") => pod_cli::pair(*BUILD, &args[1..])?,
+        Some("bench-pods") => pod_cli::bench(*BUILD, &args[1..])?,
         Some("match-game") if args.len() == 5 && args[3] == "--journal-dir" => {
             let index: u32 = args[2].parse()?;
             let config = mtg_core::MatchConfig::for_profile(
@@ -192,7 +193,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let profile = mtg_core::match_profile(&args[1]).ok_or("unknown match profile")?;
             recorded_game(Path::new(&args[4]), |record| {
                 play::run(
-                    BUILD,
+                    *BUILD,
                     profile.catalog(),
                     config,
                     Policy::Develop,
@@ -217,7 +218,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!(
                 "{}",
                 canonical(&play::replay_live(
-                    BUILD,
+                    *BUILD,
                     &args[1],
                     mtg_core::match_profile(&args[1])
                         .ok_or("unknown match profile")?

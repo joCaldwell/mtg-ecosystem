@@ -47,53 +47,52 @@ pub enum TriggerPlacementFailure {
 }
 
 impl RulesTxn {
+    #[inline]
     pub(super) fn bound_player_target<'a>(
         &self,
         entry: &'a StackInstance,
         slot: usize,
     ) -> Option<&'a PlayerId> {
-        entry.player_targets.get(slot)
+        bound_player_target(self, entry, slot)
     }
+
+    #[inline]
     pub(super) fn bound_damage_target<'a>(
         &self,
         entry: &'a StackInstance,
         slot: usize,
     ) -> Option<&'a TargetEntity> {
-        entry.entity_targets.get(slot)
+        bound_damage_target(self, entry, slot)
     }
+
+    #[inline]
     pub(super) fn bound_object_target<'a>(
         &self,
         entry: &'a StackInstance,
         slot: usize,
     ) -> Option<&'a ObjectId> {
-        entry.targets.get(slot)
+        bound_object_target(self, entry, slot)
     }
 
+    #[inline]
     pub(super) fn bound_stack_target<'a>(
         &self,
         entry: &'a StackInstance,
         slot: usize,
     ) -> Option<&'a StackId> {
-        entry.stack_targets.get(slot)
+        bound_stack_target(self, entry, slot)
     }
+
     /// CR 603.4: the intervening condition of a trigger of any kind. Only
     /// a printed trigger has one; a follow-up or rule trigger has none.
+    #[inline]
     pub(super) fn trigger_condition(
         &self,
         ability: EffectiveTriggerAbility,
         source: Option<ObjectId>,
         face: CardFace,
     ) -> Result<Option<Cond>, String> {
-        match ability {
-            EffectiveTriggerAbility::Intrinsic { .. } => intervening(&*self.effective_trigger(
-                source.ok_or("missing trigger source")?,
-                face,
-                ability,
-            )?),
-            EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. } => {
-                Ok(None)
-            }
-        }
+        trigger_condition(self, ability, source, face)
     }
 
     // CR603.4 checks twice; CR608.2h/113.7a use current expected-zone
@@ -102,91 +101,166 @@ impl RulesTxn {
     // retain_source_lki, including taps AFTER collection. Its lifetime is
     // bounded by outstanding stack/pending entries, independent of tracing.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    #[inline]
     pub(super) fn check_trigger_condition(
         &self,
         condition: &Cond,
         instance: &TriggerInstance<'_>,
         stage: TriggerStage,
     ) -> Result<ConditionEvidence, String> {
-        if !self.is_live(instance.controller) {
-            return Err("intervening condition requested after controller departure".into());
-        }
-        self.condition_evidence(&self.trigger_ctx(instance, stage)?, condition)
+        check_trigger_condition(self, condition, instance, stage)
     }
 
+    #[inline]
     fn trigger_ctx<'a>(
         &'a self,
         instance: &TriggerInstance<'a>,
         stage: TriggerStage,
     ) -> Result<CondCtx<'a>, String> {
-        Ok(CondCtx::Trigger(TriggerRead {
-            controller: instance.controller,
-            source: instance.source.ok_or("missing trigger source")?,
-            last_known: instance
-                .source_facts
-                .ok_or("missing trigger source facts")?,
-            witness: instance.witness,
-            stage,
-        }))
+        trigger_ctx(self, instance, stage)
     }
 
+    #[inline]
     pub(crate) fn check_resolution_condition(
         &mut self,
         stack: &StackInstance,
     ) -> Result<Option<ConditionEvidence>, String> {
-        let Some(instance) = stack.trigger_instance() else {
-            return Ok(None);
-        };
-        let Some(condition) =
-            self.trigger_condition(instance.ability, instance.source, instance.face)?
-        else {
-            return Ok(None);
-        };
-        let check =
-            self.check_trigger_condition(&condition, &instance, TriggerStage::Resolution)?;
-        self.record_event(Event::TriggerConditionChecked {
-            source: stack.source_id()?,
-            controller: stack.controller,
-            ability: instance.ability,
-            stage: InterveningStage::ResolutionStart { stack_id: stack.id },
-            check: check.clone(),
-        })?;
-        Ok(Some(check))
+        check_resolution_condition(self, stack)
     }
 
+    #[inline]
     pub(super) fn validate_choices_state(&self) -> Result<(), String> {
-        if let Frame::Resolve { frame } | Frame::ResolutionChoice { frame, .. } =
-            &self.state.rules.frame
-        {
-            self.validate_condition_cache(frame)?;
-        }
-        Ok(())
+        validate_choices_state(self)
     }
+
     /// Snapshot validation: the resolving trigger's condition evidence is
     /// what its condition could have read as it began to resolve, and a
     /// failed check ends the resolution (CR 603.4).
+    #[inline]
     pub(crate) fn validate_condition_cache(&self, frame: &Resolving) -> Result<(), String> {
-        let entry = self.entry(frame.stack_id)?;
-        let invalid = || "invalid resolution condition cache".to_string();
-        let instance = entry.trigger_instance();
-        let expected = match &instance {
-            Some(instance) => {
-                self.trigger_condition(instance.ability, instance.source, instance.face)?
-            }
-            None => None,
-        };
-        match (expected, &frame.condition_check, instance) {
-            (None, None, _) => Ok(()),
-            (Some(condition), Some(check), Some(instance)) => {
-                if !check.passed && frame.cursor != 0 {
-                    return Err("snapshot progressed after failed intervening condition".into());
-                }
-                let ctx = self.trigger_ctx(&instance, TriggerStage::Resolution)?;
-                self.validate_condition_evidence(&ctx, &condition, check)
-                    .map_err(|_| invalid())
-            }
-            _ => Err(invalid()),
+        validate_condition_cache(self, frame)
+    }
+}
+
+fn bound_player_target<'a>(
+    _txn: &RulesTxn,
+    entry: &'a StackInstance,
+    slot: usize,
+) -> Option<&'a PlayerId> {
+    entry.player_targets.get(slot)
+}
+fn bound_damage_target<'a>(
+    _txn: &RulesTxn,
+    entry: &'a StackInstance,
+    slot: usize,
+) -> Option<&'a TargetEntity> {
+    entry.entity_targets.get(slot)
+}
+fn bound_object_target<'a>(
+    _txn: &RulesTxn,
+    entry: &'a StackInstance,
+    slot: usize,
+) -> Option<&'a ObjectId> {
+    entry.targets.get(slot)
+}
+fn bound_stack_target<'a>(
+    _txn: &RulesTxn,
+    entry: &'a StackInstance,
+    slot: usize,
+) -> Option<&'a StackId> {
+    entry.stack_targets.get(slot)
+}
+fn trigger_condition(
+    txn: &RulesTxn,
+    ability: EffectiveTriggerAbility,
+    source: Option<ObjectId>,
+    face: CardFace,
+) -> Result<Option<Cond>, String> {
+    match ability {
+        EffectiveTriggerAbility::Intrinsic { .. } => intervening(&*txn.effective_trigger(
+            source.ok_or("missing trigger source")?,
+            face,
+            ability,
+        )?),
+        EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. } => Ok(None),
+    }
+}
+fn check_trigger_condition(
+    txn: &RulesTxn,
+    condition: &Cond,
+    instance: &TriggerInstance<'_>,
+    stage: TriggerStage,
+) -> Result<ConditionEvidence, String> {
+    if !txn.is_live(instance.controller) {
+        return Err("intervening condition requested after controller departure".into());
+    }
+    txn.condition_evidence(&txn.trigger_ctx(instance, stage)?, condition)
+}
+fn trigger_ctx<'a>(
+    _txn: &'a RulesTxn,
+    instance: &TriggerInstance<'a>,
+    stage: TriggerStage,
+) -> Result<CondCtx<'a>, String> {
+    Ok(CondCtx::Trigger(TriggerRead {
+        controller: instance.controller,
+        source: instance.source.ok_or("missing trigger source")?,
+        last_known: instance
+            .source_facts
+            .ok_or("missing trigger source facts")?,
+        witness: instance.witness,
+        stage,
+    }))
+}
+fn check_resolution_condition(
+    txn: &mut RulesTxn,
+    stack: &StackInstance,
+) -> Result<Option<ConditionEvidence>, String> {
+    let Some(instance) = stack.trigger_instance() else {
+        return Ok(None);
+    };
+    let Some(condition) =
+        txn.trigger_condition(instance.ability, instance.source, instance.face)?
+    else {
+        return Ok(None);
+    };
+    let check = txn.check_trigger_condition(&condition, &instance, TriggerStage::Resolution)?;
+    txn.record_event(Event::TriggerConditionChecked {
+        source: stack.source_id()?,
+        controller: stack.controller,
+        ability: instance.ability,
+        stage: InterveningStage::ResolutionStart { stack_id: stack.id },
+        check: check.clone(),
+    })?;
+    Ok(Some(check))
+}
+fn validate_choices_state(txn: &RulesTxn) -> Result<(), String> {
+    if let Frame::Resolve { frame } | Frame::ResolutionChoice { frame, .. } = &txn.state.rules.frame
+    {
+        txn.validate_condition_cache(frame)?;
+    }
+    Ok(())
+}
+fn validate_condition_cache(txn: &RulesTxn, frame: &Resolving) -> Result<(), String> {
+    let entry = txn.entry(frame.stack_id)?;
+    let invalid = || "invalid resolution condition cache".to_string();
+    let instance = entry.trigger_instance();
+    let expected = match &instance {
+        Some(instance) => {
+            txn.trigger_condition(instance.ability, instance.source, instance.face)?
         }
+        None => None,
+    };
+    match (expected, &frame.condition_check, instance) {
+        (None, None, _) => Ok(()),
+        (Some(condition), Some(check), Some(instance)) => {
+            if !check.passed && frame.cursor != 0 {
+                return Err("snapshot progressed after failed intervening condition".into());
+            }
+            let ctx = txn.trigger_ctx(&instance, TriggerStage::Resolution)?;
+            txn.validate_condition_evidence(&ctx, &condition, check)
+                .map_err(|_| invalid())
+        }
+        _ => Err(invalid()),
     }
 }
 
@@ -194,49 +268,67 @@ impl RulesTxn {
     /// Snapshot validation of a trigger instance's match evidence (CR 603.4):
     /// a trigger whose definition has a condition carries passing evidence
     /// that condition could have read. A trigger with no condition has no evidence.
+    #[inline]
     pub(super) fn validate_match_condition(
         &self,
         instance: &TriggerInstance<'_>,
         check: Option<&ConditionEvidence>,
     ) -> Result<(), String> {
-        let invalid = || "invalid trigger match condition proof".to_string();
-        let expected = self.trigger_condition(instance.ability, instance.source, instance.face)?;
-        let (condition, check) = match (expected, check) {
-            (None, None) => return Ok(()),
-            (Some(condition), Some(check)) if check.passed => (condition, check),
-            _ => return Err(invalid()),
-        };
-        let ctx = self.trigger_ctx(instance, TriggerStage::Match)?;
-        self.validate_condition_evidence(&ctx, &condition, check)
-            .map_err(|_| invalid())
+        validate_match_condition(self, instance, check)
     }
 }
+
+fn validate_match_condition(
+    txn: &RulesTxn,
+    instance: &TriggerInstance<'_>,
+    check: Option<&ConditionEvidence>,
+) -> Result<(), String> {
+    let invalid = || "invalid trigger match condition proof".to_string();
+    let expected = txn.trigger_condition(instance.ability, instance.source, instance.face)?;
+    let (condition, check) = match (expected, check) {
+        (None, None) => return Ok(()),
+        (Some(condition), Some(check)) if check.passed => (condition, check),
+        _ => return Err(invalid()),
+    };
+    let ctx = txn.trigger_ctx(instance, TriggerStage::Match)?;
+    txn.validate_condition_evidence(&ctx, &condition, check)
+        .map_err(|_| invalid())
+}
+
 impl RulesTxn {
+    #[inline]
     pub(super) fn origin_programs<'a>(
         &'a self,
         origin: &EffectOrigin,
     ) -> Result<Vec<&'a SpellProgram>, String> {
-        // CR 113.7a: the program of the face that created the effect.
-        let d = self.face_definition(origin.source.card, origin.source_face)?;
-        if let Some(index) = origin.activated_ability {
-            return Ok(d
-                .activated
-                .get(index as usize)
-                .ok_or("missing activated effect origin")?
-                .programs()
-                .collect());
-        }
-        let programs: Vec<_> = d
-            .spell_programs()
-            .chain(d.activated.iter().flat_map(|a| a.programs()))
-            .chain(d.triggered.iter().flat_map(|a| a.programs()))
-            .collect();
-        // CR 603.7e, 603.12: a follow-up has the original source and its
-        // own instruction cursor. Replay checks the actual invocation.
-        let followups = programs.iter().filter_map(|program| {
-            let Instruction::Kernel { node, .. } = program.instructions.last()?;
-            node.resolution_followup().map(|(_, program)| program)
-        });
-        Ok(programs.iter().copied().chain(followups).collect())
+        origin_programs(self, origin)
     }
+}
+
+fn origin_programs<'a>(
+    txn: &'a RulesTxn,
+    origin: &EffectOrigin,
+) -> Result<Vec<&'a SpellProgram>, String> {
+    // CR 113.7a: the program of the face that created the effect.
+    let d = txn.face_definition(origin.source.card, origin.source_face)?;
+    if let Some(index) = origin.activated_ability {
+        return Ok(d
+            .activated
+            .get(index as usize)
+            .ok_or("missing activated effect origin")?
+            .programs()
+            .collect());
+    }
+    let programs: Vec<_> = d
+        .spell_programs()
+        .chain(d.activated.iter().flat_map(|a| a.programs()))
+        .chain(d.triggered.iter().flat_map(|a| a.programs()))
+        .collect();
+    // CR 603.7e, 603.12: a follow-up has the original source and its
+    // own instruction cursor. Replay checks the actual invocation.
+    let followups = programs.iter().filter_map(|program| {
+        let Instruction::Kernel { node, .. } = program.instructions.last()?;
+        node.resolution_followup().map(|(_, program)| program)
+    });
+    Ok(programs.iter().copied().chain(followups).collect())
 }
