@@ -189,6 +189,13 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
     let mut blocks = Vec::with_capacity(typed.len());
     for (block, (typed, line)) in typed.iter().zip(&face.lines).enumerate() {
         super::probe::at_block(block);
+        if let ast::Ability::Triggered(ability) = typed
+            && matches!(ability.trigger.as_ref(), ast::Trigger::Attacks(attack) if attack.grouping.is_some())
+        {
+            // A grouped attack needs a defending-seat group before its body
+            // can refer to the attackers. Report the unread event field first.
+            super::events::typed_fields(&ability.trigger)?;
+        }
         // CR 106.6: a mana ability's spending rider in one of the exact
         // forms the mana-rider lowerer reads whole ("that spell can't be
         // countered") is read without its references; its steps stay in
@@ -1635,6 +1642,9 @@ fn event_player(trigger: &ast::Trigger) -> Option<(&'static str, Candidate)> {
     let (at, role) = match trigger {
         Trigger::Cast(cast) if named(&cast.who) => ("/trigger/who", "caster"),
         Trigger::Draws(draws) if named(&draws.who) => ("/trigger/who", "draws"),
+        Trigger::PlayerAttacks(attack) if named(&attack.who) => {
+            ("/trigger/who", "attacking-player")
+        }
         Trigger::DealsDamage(damage)
             if damage.recipients.is_none()
                 && damage.to.as_deref() == Some(&TriggerDealsDamageTo::Any) =>
@@ -1763,6 +1773,8 @@ fn refs(
         }),
         _ => permanent && x_cost && entering,
     };
+    let attacker = matches!(trigger, Some(ast::Trigger::PlayerAttacks(attack))
+        if attack.per == ast::TriggerPlayerAttacksPer::Attacker && attack.with.is_some());
     let mut walker = Walker {
         paths,
         tree,
@@ -1796,8 +1808,20 @@ fn refs(
         moved: object_evidence::moves_source(paths, true),
         instruction_moved: object_evidence::moves_source(paths, false),
         left: trigger.is_some_and(object_evidence::departure),
-        named: vec![],
-        event_class: None,
+        named: attacker
+            .then(|| {
+                (
+                    Named::EventObject { alias: false },
+                    "/trigger/with".to_owned(),
+                )
+            })
+            .into_iter()
+            .collect(),
+        event_class: if attacker {
+            paths.filter_class("/trigger/with")
+        } else {
+            None
+        },
         delayed_events: vec![],
         sacrificed: vec![],
         blocked_by: matches!(trigger, Some(ast::Trigger::BecomesBlocked(t)) if t.by.is_some()),
@@ -3019,11 +3043,36 @@ impl<'a> Walker<'a> {
                                 | ast::Trigger::BecomesBlocked(_)),
                             ),
                         ) if !self.grouped => event_object(crate::resolution::event_tag(trigger)),
+                        ("triggered", Some(trigger @ ast::Trigger::PlayerAttacks(attack)))
+                            if attack.per == ast::TriggerPlayerAttacksPer::Attacker =>
+                        {
+                            event_object(crate::resolution::event_tag(trigger))
+                        }
                         ("static", _) => source(),
                         _ => return Err(no("player:defending-player")),
                     };
                     self.derive(path.to_owned(), PlayerRelation::Defending, of.clone());
                     self.player_row(path, Ok(Candidate::Related(PlayerRelation::Defending, of)));
+                }
+                P::AttackingPlayer(_) if !in_trigger => {
+                    let Some(trigger @ ast::Trigger::PlayerAttacks(_)) = self.trigger else {
+                        return Err(no("player:attacking-player"));
+                    };
+                    let Some((_, Candidate::Named(player))) = event_player(trigger) else {
+                        return Err(no("player:attacking-player"));
+                    };
+                    self.refer(path.to_owned(), player);
+                }
+                // CR 508.3: these complete player filters are read by the
+                // defender matcher, independently of a body player's scope.
+                P::Filtered(_) | P::EnchantedPlayer(_)
+                    if matches!(
+                        self.trigger,
+                        Some(ast::Trigger::Attacks(_) | ast::Trigger::PlayerAttacks(_))
+                    ) && (path == "/trigger/whom" || path.starts_with("/trigger/whom/"))
+                        && super::events::attack_player(player).is_some() =>
+                {
+                    self.evaluated(path.to_owned());
                 }
                 // CR 102.2-102.3, 608.2h: the players a count reads, each by
                 // its own measure; the base and filter are walked as members.

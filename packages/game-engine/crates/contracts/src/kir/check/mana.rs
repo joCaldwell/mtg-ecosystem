@@ -48,11 +48,9 @@ fn stack_mana_trigger(pattern: &EventPattern) -> bool {
             event,
             EventPattern::StepBegins { .. }
                 | EventPattern::Attacks { .. }
-                | EventPattern::AttachedPlayerAttacked
                 | EventPattern::AttackDeclaration { .. }
                 | EventPattern::AttacksAlone { .. }
                 | EventPattern::AttacksWithGreaterPower { .. }
-                | EventPattern::AttacksPlayerWithMostLife { .. }
                 | EventPattern::AttacksUnblocked { .. }
         )
     })

@@ -3,6 +3,7 @@
 //! production crates never do (`scripts/engine-structure-check.py`). It exposes
 //! the engine namespace that in-source tests previously saw through
 //! `use super::*`, so scenario and witness binaries build outside `--lib`.
+pub use crate::engine::triggers::{AttackDestination, DeclaredAttacker};
 pub use crate::engine::*;
 
 mod board;

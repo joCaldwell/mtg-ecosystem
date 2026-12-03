@@ -200,73 +200,85 @@ fn collect_triggers(
             // attacker facts, not mutable later combat membership.
             // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
             ProposedEvent::DeclareAttackers { .. } => {
-                let attacks = &occurrence.actual.attacks;
                 let active = before
                     .state
                     .rules
                     .active
                     .ok_or("attack declaration has no active player")?;
                 let mut witnesses = Vec::new();
-                let mut declared = Vec::with_capacity(attacks.len());
-                let mut defenders = BTreeSet::new();
-                // CR 508.1m, 603.10, 702.149a, 702.105a: training and
-                // dethrone read the completed declaration, with the
-                // continuous effects that apply once the attackers have
-                // tapped; the attack itself is matched on prior facts.
-                let power = |object: ObjectId| -> Result<Option<Quantity>, String> {
-                    Ok(txn.characteristics(object)?.power)
-                };
+                let mut declared = Vec::with_capacity(occurrence.actual.attacks.len());
+                let mut by_defender: BTreeMap<_, Vec<_>> = BTreeMap::new();
+                // CR 508.1k, 508.1m, 506.5, 702.149a, 702.105a:
+                // only the actual attackers count. Power and life read
+                // the completed declaration, after its costs and taps.
                 let life = |p: PlayerId| &txn.state.rules.players[p.0 as usize].life;
-                let most = txn.apnap_players().into_iter().map(life).max().cloned();
-                for (attacker, defender, planeswalker) in attacks {
-                    let prior = before.object_before(*attacker)?;
-                    // CR 508.1k: only creatures still controlled by the
-                    // active player become attacking at the declaration.
+                let most_life = txn.apnap_players().into_iter().map(life).max();
+                for (attacker, defender, planeswalker) in &occurrence.actual.attacks {
                     let current = txn.object_before(*attacker)?;
-                    if current.controller == active
-                        && current.characteristics.has_type(CardKind::Creature)
+                    if current.controller != active
+                        || !current.characteristics.has_type(CardKind::Creature)
                     {
-                        declared.push(current);
-                        if planeswalker.is_none() {
-                            defenders.insert(*defender);
-                        }
+                        continue;
                     }
-                    let mut outpowered = false;
-                    if let Some(own) = power(*attacker)? {
-                        for (other, _, _) in attacks {
-                            if other != attacker && power(*other)?.is_some_and(|p| p > own) {
-                                outpowered = true;
-                            }
-                        }
-                    }
-                    let most_life = planeswalker.is_none()
-                        && txn.is_live(*defender)
-                        && most.as_ref() == Some(life(*defender));
+                    // CR 508.1b, 508.3a, 508.5, 506.4c: keep the
+                    // announced destination even if payment removed the
+                    // planeswalker from combat before the declaration settled.
+                    let destination = match planeswalker {
+                        Some(object) => AttackDestination::Planeswalker {
+                            object: *object,
+                            controller: *defender,
+                        },
+                        None => AttackDestination::Player {
+                            player: *defender,
+                            most_life: txn.is_live(*defender) && most_life == Some(life(*defender)),
+                        },
+                    };
+                    let row = DeclaredAttacker {
+                        attacker: current,
+                        defender: destination,
+                    };
+                    by_defender
+                        .entry(destination.key())
+                        .or_default()
+                        .push(row.clone());
+                    declared.push(row);
+                }
+                let greatest_power = declared
+                    .iter()
+                    .filter_map(|row| row.attacker.characteristics.power.as_ref())
+                    .max();
+                for row in &declared {
+                    let attacker = row.attacker.object;
                     // Consume only the declaration's CR 508.1f taps.
-                    if taps.next_if_eq(attacker).is_some()
-                        && let Some(tap) = txn.source_tap_witness(*attacker)?
+                    if taps.next_if_eq(&attacker).is_some()
+                        && let Some(tap) = txn.source_tap_witness(attacker)?
                     {
                         witnesses.push(tap);
                     }
                     witnesses.push(TriggerEventWitness::CreatureAttacked {
-                        attacker: Box::new(prior),
-                        defender_player_id: *defender,
-                        // CR 506.5: only the declaration's sole attacker.
-                        alone: attacks.len() == 1,
-                        outpowered,
-                        most_life,
+                        attacker: Box::new(before.object_before(attacker)?),
+                        defender: row.defender,
+                        alone: declared.len() == 1,
+                        outpowered: row.attacker.characteristics.power.as_ref().is_some_and(
+                            |own| greatest_power.is_some_and(|greatest| greatest > own),
+                        ),
+                        attached_player: None,
                     });
                 }
-                for defender in defenders {
-                    witnesses.push(TriggerEventWitness::PlayerAttacked {
-                        attacker: active,
-                        defender,
+                for attackers in by_defender.into_values() {
+                    witnesses.push(TriggerEventWitness::AttackDeclared {
+                        player: active,
+                        attackers,
+                        per_defender: true,
+                        attached_player: None,
                     });
                 }
                 if !declared.is_empty() {
                     witnesses.push(TriggerEventWitness::AttackDeclared {
                         player: active,
                         attackers: declared,
+                        per_defender: false,
+                        attached_player: None,
                     });
                 }
                 witnesses
@@ -488,7 +500,6 @@ fn collect_triggers(
                     TriggerEventWitness::StepBegan { .. }
                         | TriggerEventWitness::CreatureAttacked { .. }
                         | TriggerEventWitness::AttackDeclared { .. }
-                        | TriggerEventWitness::PlayerAttacked { .. }
                         | TriggerEventWitness::CardDrawn { .. }
                         | TriggerEventWitness::AttackerUnblocked { .. }
                         | TriggerEventWitness::DamageDealt { .. }

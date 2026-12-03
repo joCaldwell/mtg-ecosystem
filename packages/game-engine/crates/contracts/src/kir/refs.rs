@@ -68,6 +68,8 @@ pub enum EventPlayerRole {
     DrawingPlayer,
     /// CR 509.3g: the player the unblocked creature is attacking.
     DefendingPlayer,
+    /// CR 508.1: the player who declared the triggering attack.
+    AttackingPlayer,
     /// CR 508.1: the declaring player, if an opponent of the ability's controller.
     AttackingOpponent,
     ControllerOfEventObject,

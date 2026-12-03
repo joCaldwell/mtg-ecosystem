@@ -578,47 +578,54 @@ fn validate_trigger_branch(
             // and the separately frozen match appearance, including coherent
             // rehashed lies that satisfy these guards.
         }
-        TriggerEventWitness::PlayerAttacked { attacker, defender } => {
-            matches!(pattern, EventPattern::AttachedPlayerAttacked)
-                && attacker != defender
-                && txn.state.rules.original_seating.contains(attacker)
-                && txn.state.rules.original_seating.contains(defender)
-                && txn.state.rules.turn_owner == *attacker
-                && death_controller.is_none()
-        }
-        TriggerEventWitness::AttackDeclared { player, attackers } => {
+        TriggerEventWitness::AttackDeclared {
+            player,
+            attackers,
+            per_defender,
+            attached_player,
+        } => {
             let mut distinct = BTreeSet::new();
-            for attacker in attackers {
+            let group = attackers.first().map(|row| row.defender);
+            for DeclaredAttacker { attacker, defender } in attackers {
                 txn.validate_fact_identity(attacker)?;
-                // CR 508.1a: each declared attacker is a creature its player controls.
+                // CR 508.1k: only the declaring player's actual creatures
+                // are members. A per-destination group has one exact destination.
                 if attacker.zone != Zone::Battlefield
                     || attacker.controller != *player
                     || !attacker.characteristics.has_type(CardKind::Creature)
                     || !distinct.insert(attacker.object)
+                    || (*per_defender && Some(*defender) != group)
+                    || !valid_attack_destination(txn, *defender, attacker)
                 {
                     return Err("snapshot attack declaration member invariant".into());
                 }
             }
             !attackers.is_empty()
                 && txn.state.rules.original_seating.contains(player)
+                && valid_attacked_attachment(txn, pattern, *attached_player)
                 && death_controller.is_none()
-                && attack_declaration_holds(pattern, witness, controller, |attacker, pred| {
-                    holds(
-                        pred,
-                        Some(&frozen(attacker)),
-                        controller,
-                        attacker.object,
-                        &identity(attacker.object),
-                    )
-                })
+                && attack_declaration_holds(
+                    pattern,
+                    witness,
+                    controller,
+                    *attached_player,
+                    |attacker, pred| {
+                        holds(
+                            pred,
+                            Some(&frozen(attacker)),
+                            controller,
+                            attacker.object,
+                            &identity(attacker.object),
+                        )
+                    },
+                )
         }
         TriggerEventWitness::CreatureAttacked {
             attacker,
-            defender_player_id,
+            defender,
             alone,
             outpowered,
-            most_life,
-            ..
+            attached_player,
         } => {
             // CR 603.3a: the controller of the attacking source at the
             // event controls its own attack trigger.
@@ -626,15 +633,20 @@ fn validate_trigger_branch(
                 return Err("snapshot invalid self-attack trigger controller".into());
             }
             txn.validate_fact_identity(attacker)?;
-            // CR 508.3a: an attacks trigger names a creature declared as an attacker.
+            // CR 508.1a, k: payment can change the original attack
+            // eligibility and tap state. Replay proves the legal choice
+            // and its actual destination, including a departed planeswalker.
             attacker.zone == Zone::Battlefield
-                && !attacker.tapped
-                && (attacker.attack_ready || attacker.keywords.contains(&KeywordAbility::Haste))
-                && !attacker.keywords.contains(&KeywordAbility::Defender)
-                && attacker.controller.0 < 4
-                && attacker.default_controller.0 < 4
-                && defender_player_id.0 < 4
-                && *defender_player_id != attacker.controller
+                && txn
+                    .state
+                    .rules
+                    .original_seating
+                    .contains(&attacker.controller)
+                && txn
+                    .state
+                    .rules
+                    .original_seating
+                    .contains(&attacker.default_controller)
                 && txn
                     .state
                     .rules
@@ -642,21 +654,32 @@ fn validate_trigger_branch(
                     .get(&attacker.object.card)
                     .is_some_and(|c| c.owner == attacker.owner)
                 && attacker.characteristics.has_type(CardKind::Creature)
+                && valid_attack_destination(txn, *defender, attacker)
+                && valid_attacked_attachment(txn, pattern, *attached_player)
                 && match pattern {
-                    EventPattern::Attacks { attacker: pred } => holds(
-                        pred,
-                        Some(&frozen(attacker)),
-                        controller,
-                        attacker.object,
-                        &identity(attacker.object),
-                    ),
+                    EventPattern::Attacks {
+                        attacker: pred,
+                        defender: test,
+                    } => {
+                        attack_defender_holds(
+                            test.as_ref(),
+                            *defender,
+                            controller,
+                            *attached_player,
+                        ) && holds(
+                            pred,
+                            Some(&frozen(attacker)),
+                            controller,
+                            attacker.object,
+                            &identity(attacker.object),
+                        )
+                    }
                     EventPattern::AttacksAlone { attacker: pred }
-                    | EventPattern::AttacksWithGreaterPower { attacker: pred }
-                    | EventPattern::AttacksPlayerWithMostLife { attacker: pred } => {
-                        (match pattern {
-                            EventPattern::AttacksAlone { .. } => *alone,
-                            EventPattern::AttacksWithGreaterPower { .. } => *outpowered,
-                            _ => *most_life,
+                    | EventPattern::AttacksWithGreaterPower { attacker: pred } => {
+                        (if matches!(pattern, EventPattern::AttacksAlone { .. }) {
+                            *alone
+                        } else {
+                            *outpowered
                         }) && holds(
                             pred,
                             Some(&frozen(attacker)),
@@ -668,9 +691,6 @@ fn validate_trigger_branch(
                     _ => false,
                 }
                 && death_controller.is_none()
-            // Deliberately no current combat/player-liveness requirement:
-            // CR 113.7a/800.4 preserve a surviving controller's invocation.
-            // Accepted-input replay proves the actual declaration/facts.
         }
         TriggerEventWitness::BecameTarget {
             target,
@@ -1094,6 +1114,45 @@ fn validate_trigger_branch(
     Ok(())
 }
 
+/// CR 508.1b, 508.5: the frozen plane's controller and a directly
+/// attacked player are both seats. Neither needs a present-day object or
+/// player. Replay proves exactly which destination the input chose.
+fn valid_attack_destination(
+    txn: &RulesTxn,
+    defender: AttackDestination,
+    attacker: &ObjectBefore,
+) -> bool {
+    let player = defender.defending_player();
+    player != attacker.controller
+        && txn.state.rules.original_seating.contains(&player)
+        && match defender {
+            AttackDestination::Player { .. } => true,
+            AttackDestination::Planeswalker { object, .. } => {
+                object.card != attacker.object.card
+                    && txn.state.rules.cards.contains_key(&object.card)
+                    && txn
+                        .state
+                        .rules
+                        .objects
+                        .get(&object.card)
+                        .is_none_or(|current| object.incarnation <= current.id.incarnation)
+            }
+        }
+}
+
+fn valid_attacked_attachment(
+    txn: &RulesTxn,
+    pattern: &EventPattern,
+    player: Option<PlayerId>,
+) -> bool {
+    player.is_none_or(|player| {
+        txn.state.rules.original_seating.contains(&player)
+            && pattern
+                .attack_defender()
+                .is_some_and(|test| test.player == Some(kir::AttackPlayerTest::AttachedPlayer))
+    })
+}
+
 fn valid_trigger_occurrence(
     txn: &RulesTxn,
     event: &TriggerOccurrenceId,
@@ -1232,6 +1291,7 @@ fn validate_trigger_occurrence<'a>(
         damage: damage_member,
         group_player,
         group_source,
+        attack_defender: witness.attack_defender_key(),
     }) {
         return Err("snapshot duplicate trigger occurrence".into());
     }

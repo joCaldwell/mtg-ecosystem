@@ -10,6 +10,7 @@ fn event_alternatives_check_each_branch_and_intersect_scalar_roles() {
     };
     let attack = EventPattern::Attacks {
         attacker: Pred::source(),
+        defender: None,
     };
     let death = EventPattern::Dies {
         object: Pred::creatures(),
@@ -37,6 +38,40 @@ fn event_alternatives_check_each_branch_and_intersect_scalar_roles() {
     assert!(check_event(&pair(entry, own_cast), false).is_err());
 }
 use crate::{BeginningStep, PermanentFilter};
+
+#[test]
+fn attack_destinations_check_selectors_and_expose_only_their_occurrence_roles() {
+    let defender = AttackDefenderTest {
+        player: Some(AttackPlayerTest::AttachedPlayer),
+        planeswalker_controller: None,
+    };
+    let attack = |defender| EventPattern::Attacks {
+        attacker: Pred::creatures(),
+        defender,
+    };
+    let declaration = |defender| EventPattern::AttackDeclaration {
+        player: PlayerExpr::EachPlayer,
+        attackers: Pred::creatures(),
+        cmp: Cmp::AtLeast,
+        count: 1,
+        per_defender: true,
+        defender,
+    };
+    for event in [attack(Some(defender.clone())), declaration(Some(defender))] {
+        assert!(check_event(&event, false).is_err());
+        check_event(&event, true).unwrap();
+        assert!(event.supplies_player(EventPlayerRole::AttackingPlayer));
+    }
+    let attack = attack(Some(AttackDefenderTest {
+        player: None,
+        planeswalker_controller: Some(PlayerExpr::you(Context::Triggered)),
+    }));
+    check_event(&attack, false).unwrap();
+    assert!(attack.supplies_player(EventPlayerRole::DefendingPlayer));
+    assert!(!declaration(None).supplies_player(EventPlayerRole::DefendingPlayer));
+    assert!(check_event(&declaration(None), false).is_err());
+    assert!(check_event(&declaration(Some(AttackDefenderTest::default())), false).is_err());
+}
 
 fn spell<'a>(targets: &'a [TargetSpec]) -> Env<'a> {
     Env {
@@ -2152,6 +2187,7 @@ fn event_patterns_admit_only_what_collection_and_recovery_agree_on() {
                 attacker: Pred(vec![Atom::AnyOf {
                     alternatives: vec![Pred(vec![status.clone()])],
                 }]),
+                defender: None,
             },
             false,
         );
