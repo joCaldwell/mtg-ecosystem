@@ -22,9 +22,8 @@ use mtg_contracts::kir::{
 
 mod control;
 mod exec;
-pub(super) use exec::library::{EntryQuestion, EntryReveals};
-mod object_choice;
 pub use control::Task;
+pub(super) use exec::library::{EntryQuestion, EntryReveals};
 
 /// CR 608.2h: an upper bound on a resolution count recorded when its step
 /// was performed. Later instructions of the same program may change the
@@ -154,13 +153,6 @@ fn execute_kernel(
 ) -> Result<(), String> {
     if matches!(node, Node::Do(Verb::CopySpell { .. })) {
         return txn.begin_spell_copies(frame);
-    }
-    if matches!(node, Node::ChooseSubjects { .. }) {
-        txn.rules_mut().frame = Frame::ResolutionChoice {
-            frame,
-            choice: ResolutionChoice::Subjects {},
-        };
-        return Ok(());
     }
     if let Node::Delayed { capture_from, .. } = &node {
         return txn.execute_delayed_trigger(frame, *capture_from);

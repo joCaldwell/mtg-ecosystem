@@ -56,7 +56,6 @@ impl StackKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "choice", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResolutionChoice {
-    Subjects {},
     CopyTargets { progress: spell_copy::CopyProgress },
 }
 impl RulesTxn {
@@ -496,10 +495,6 @@ fn actions_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
     match &txn.state.rules.frame {
         Frame::ResolutionChoice {
             frame,
-            choice: ResolutionChoice::Subjects {},
-        } => txn.subject_choice_request(frame),
-        Frame::ResolutionChoice {
-            frame,
             choice: ResolutionChoice::CopyTargets { progress },
         } => txn.copy_target_request(frame, progress),
         _ => Ok(None),
@@ -527,12 +522,6 @@ fn actions_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
             } else {
                 txn.rules_mut().frame = txn.announcement_mana_frame(cast)?;
             }
-        }
-        Frame::ResolutionChoice {
-            frame,
-            choice: ResolutionChoice::Subjects {},
-        } => {
-            return txn.subject_choice_step(frame);
         }
         Frame::ResolutionChoice {
             frame,
@@ -751,14 +740,6 @@ fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
                 .as_ref(),
             condition.as_ref(),
         )?;
-    }
-    if let Frame::ResolutionChoice {
-        frame,
-        choice: ResolutionChoice::Subjects {},
-    } = &txn.state.rules.frame
-        && txn.subject_choice_spec(frame).is_err()
-    {
-        return Err("snapshot resolution choice continuation invariant".into());
     }
     if let Frame::ResolutionChoice {
         frame,

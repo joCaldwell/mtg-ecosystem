@@ -840,6 +840,7 @@ fn cda_amount(amount: &Amount) -> bool {
         | Amount::Total { .. }
         | Amount::Greatest { .. }
         | Amount::LifeOf { .. }
+        | Amount::PlayerCounters { .. }
         | Amount::BlockersOf { .. }
         | Amount::Difference { .. }
         | Amount::Half { .. }

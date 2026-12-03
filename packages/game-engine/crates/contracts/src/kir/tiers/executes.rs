@@ -127,7 +127,7 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<()
         }
     }
     match node {
-        kir::Node::Do(_) | kir::Node::ChooseSubjects { .. } => Ok(()),
+        kir::Node::Do(_) => Ok(()),
         kir::Node::Seq(nodes) => nodes.iter().try_for_each(|n| cost_conditions(n, out)),
         kir::Node::If {
             condition,
@@ -398,7 +398,7 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
         | Amount::StatOf { object, .. }
         | Amount::CountersOn { object, .. }
         | Amount::BlockersOf { object, .. } => erase_member_slot(object),
-        Amount::LifeOf { player } => match player {
+        Amount::LifeOf { player } | Amount::PlayerCounters { player, .. } => match player {
             PlayerExpr::Is { who }
             | PlayerExpr::ControllerOf { object: who }
             | PlayerExpr::OwnerOf { object: who } => erase_member_slot(who),

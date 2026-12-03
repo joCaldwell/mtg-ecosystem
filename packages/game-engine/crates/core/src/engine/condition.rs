@@ -863,6 +863,10 @@ impl Walk<'_, '_, '_> {
             Amount::Count { set } => quantity(self.current_count(set)?)?,
             // CR 119.1: a player's life total.
             Amount::LifeOf { player } => self.life_of(player)?,
+            // CR 122.1: the counters a player has.
+            Amount::PlayerCounters { player, counter } => {
+                txn.player_counter_total(self.one_player(player)?, *counter)
+            }
             // CR 208.1, 208.3: total power of the matching creatures. Admission
             // requires a filter that admits only creatures (`kir/condition.rs`),
             // so every member has power; a missing one is an invariant break.

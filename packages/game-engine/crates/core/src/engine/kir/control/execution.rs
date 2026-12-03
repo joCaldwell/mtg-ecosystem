@@ -334,6 +334,37 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             }
             Ok(())
         }
+        // CR 608.2d, 800.4a: the saved candidates are the admitted
+        // domain's players, less any who have since left the game.
+        (
+            Stage::Ask(AskKind::PickPlayers {
+                chooser,
+                candidates,
+                minimum,
+                maximum,
+            }),
+            Node::Choose {
+                chooser: named,
+                domain: ChoiceDomain::Players { players, .. },
+                ..
+            },
+        ) if minimum <= maximum
+            && *maximum <= candidates.len()
+            && !candidates.is_empty()
+            && candidates.iter().collect::<BTreeSet<_>>().len() == candidates.len() =>
+        {
+            if txn.control_players(task, named)? != [*chooser] {
+                return Err("kernel choice differs from its chooser".into());
+            }
+            let permitted = txn.control_players(task, players)?;
+            if candidates
+                .iter()
+                .any(|player| txn.is_live(*player) && !permitted.contains(player))
+            {
+                return Err("kernel choice includes an unrelated player".into());
+            }
+            Ok(())
+        }
         _ => Err("invalid kernel suspension".into()),
     }
 }
@@ -461,6 +492,48 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         txn.install_kernel(child);
         return Ok(());
     }
+    if let Stage::Ask(AskKind::PickPlayers {
+        chooser,
+        ref candidates,
+        minimum,
+        maximum,
+    }) = task.stage
+    {
+        let input = txn.rules_mut().pending.take();
+        if !txn.is_live(chooser) {
+            return txn.return_kernel(task.resume);
+        }
+        let offered: Vec<_> = candidates
+            .iter()
+            .copied()
+            .filter(|player| txn.is_live(*player))
+            .collect();
+        let chosen = if offered.is_empty() {
+            vec![]
+        } else {
+            input.ok_or("missing player choice")?.players()?
+        };
+        let maximum = maximum.min(offered.len());
+        if chosen.len() < minimum.min(maximum)
+            || chosen.len() > maximum
+            || chosen.iter().collect::<BTreeSet<_>>().len() != chosen.len()
+            || chosen.iter().any(|player| !offered.contains(player))
+        {
+            return Err("invalid kernel player choice".into());
+        }
+        let Node::Choose { var, .. } = node else {
+            return Err("missing choose node".into());
+        };
+        // Bind in the offer's (APNAP) order, not the answer's.
+        let chosen = offered
+            .into_iter()
+            .filter(|player| chosen.contains(player))
+            .collect();
+        let mut child = task.child(0);
+        child.bindings.insert(var, Binding::Players(chosen));
+        txn.install_kernel(child);
+        return Ok(());
+    }
     if let Some(player) = task.chooser() {
         let offered = txn.is_live(player) && txn.still_offered(&task)?;
         let perform = if offered {
@@ -536,6 +609,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             | Stage::Step(_)
             | Stage::Complete { .. }
             | Stage::Ask(AskKind::Value { .. })
+            | Stage::Ask(AskKind::PickPlayers { .. })
             | Stage::Ask(AskKind::ObjectPayment { .. }) => {
                 return Err("unexpected kernel input".into());
             }
@@ -595,7 +669,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 Domain::Players { players } => txn
                     .control_players(&task, players)?
                     .into_iter()
-                    .map(Binding::Player)
+                    .map(|player| Binding::Players(vec![player]))
                     .collect::<Vec<_>>(),
                 Domain::Objects { set } => txn
                     .control_objects(&task, set)?
@@ -753,6 +827,49 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 txn.choose_next(task, *var, player, objects, vec![], min, max)?;
             }
         }
+        Node::Choose {
+            var,
+            chooser,
+            domain:
+                ChoiceDomain::Players {
+                    players,
+                    minimum,
+                    maximum,
+                },
+            ..
+        } => {
+            let Some(player) = txn.chooser(&task, chooser)? else {
+                return txn.return_kernel(task.resume);
+            };
+            let candidates: Vec<_> = txn
+                .control_players(&task, players)?
+                .into_iter()
+                .filter(|player| txn.is_live(*player))
+                .collect();
+            let min = txn.control_amount(&task, minimum)?;
+            let max = txn.control_amount(&task, maximum)?;
+            if min.is_negative() || max < min {
+                return Err("invalid kernel choice bounds".into());
+            }
+            let bound =
+                |q: Quantity| (q.to_u32().unwrap_or(u32::MAX) as usize).min(candidates.len());
+            let (minimum, maximum) = (bound(min), bound(max));
+            // CR 608.2d: an empty domain offers nothing; one candidate is
+            // still a choice, since none may be chosen.
+            if candidates.is_empty() || maximum == 0 {
+                let mut child = task.child(0);
+                child.bindings.insert(*var, Binding::Players(vec![]));
+                txn.install_kernel(child);
+                return Ok(());
+            }
+            task.stage = Stage::Ask(AskKind::PickPlayers {
+                chooser: player,
+                candidates,
+                minimum,
+                maximum,
+            });
+            txn.install_kernel(task);
+        }
         Node::UnlessPays { payer, payment, .. } | Node::IfPays { payer, payment, .. } => {
             // CR 800.4a: a payer who has left the game pays nothing.
             let Some(player) = txn.chooser(&task, payer)? else {
@@ -841,7 +958,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             txn.collect_reflexive_step_move(&task, *step, *to)?;
             txn.return_kernel(task.resume)?;
         }
-        Node::Delayed { .. } | Node::ChooseSubjects { .. } => {
+        Node::Delayed { .. } => {
             return Err("unsupported kernel trigger control".into());
         }
     }

@@ -883,19 +883,18 @@ fn doubling_season_doubles_effects_but_not_a_loyalty_cost() {
     until_choice(&mut g);
     Driver::cast(&mut g, CardId(1));
     Driver::pay(&mut g, &[5, 6]);
-    let d = until_choice(&mut g);
-    assert_eq!(d.reason, Reason::ResolveEntityChoice);
-    pick(&mut g, &d, &[jace]);
+    crate::proliferate(&mut g, 0, &[(jace, true)], None);
     until_choice(&mut g);
     assert_eq!(loyalty(&g, 0), Quantity::from(10));
     checked(&g);
     assert_recoverable((&g).into());
 }
 
-/// An ordering choice reached in the step that consumed an input (the
-/// proliferate selection) keeps that input and replays it unchanged.
+/// An ordering choice reached after proliferate's last pick replays from
+/// the saved kernel placement. The pick was consumed by its own step, so
+/// the order defers no input, and the chosen permanent is kept.
 #[test]
-fn a_choice_after_an_input_replays_that_input() {
+fn a_choice_after_the_last_pick_replays_the_kernel_placement() {
     let p = board(
         &[
             BATTLEGROWTH,
@@ -929,9 +928,7 @@ fn a_choice_after_an_input_replays_that_input() {
     assert_eq!(plus(&g, 5), Quantity::from(4));
     Driver::cast(&mut g, CardId(1));
     Driver::pay(&mut g, &[3, 4]);
-    let d = until_choice(&mut g);
-    assert_eq!(d.reason, Reason::ResolveEntityChoice);
-    pick(&mut g, &d, &[bears]);
+    crate::proliferate(&mut g, 0, &[(bears, true)], None);
     let d = until_choice(&mut g);
     assert_eq!(
         d.reason,
@@ -942,7 +939,7 @@ fn a_choice_after_an_input_replays_that_input() {
     let Frame::ReplacementOrder { order } = &g.state.rules.frame else {
         panic!("{:?}", g.state.rules.frame)
     };
-    assert!(order.deferred.is_some());
+    assert!(order.deferred.is_none());
     assert_eq!(plus(&g, 5), Quantity::from(4));
     assert_recoverable((&g).into());
     pick(&mut g, &d, &[season]);

@@ -234,9 +234,9 @@ fn contagion_clasp_proliferates_minus_one_counters() {
         },
     );
     Driver::pay(&mut g, &[4, 5, 6, 7]);
-    let d = expect(&mut g, 0, &Reason::ResolveEntityChoice);
-    assert_eq!(d.candidates, vec![Candidate::Object { object: dreadmaw }]);
-    answer(&mut g, &d, &[Candidate::Object { object: dreadmaw }]);
+    // Only the Dreadmaw has a counter and no player has one, so the one
+    // permanent is asked and the player pick is skipped.
+    crate::proliferate(&mut g, 0, &[(dreadmaw, true)], None);
     settle(&mut g);
     assert_eq!(minus(&g, 1), Quantity::from(2));
     assert_eq!(toughness(&g, 1), Quantity::from(4));
@@ -716,9 +716,9 @@ fn grim_affliction_proliferates_both_kinds_on_one_permanent() {
     let d = targets(&mut g, 0);
     answer(&mut g, &d, &[Candidate::Object { object: feeder }]);
     Driver::pay(&mut g, &[5, 6, 7]);
-    let d = expect(&mut g, 0, &Reason::ResolveEntityChoice);
+    expect(&mut g, 0, &Reason::OptionalEffect);
     let before = g.trace().records.len();
-    answer(&mut g, &d, &[Candidate::Object { object: feeder }]);
+    crate::proliferate(&mut g, 0, &[(feeder, true)], None);
     settle(&mut g);
     let changes: Vec<_> = g
         .trace()

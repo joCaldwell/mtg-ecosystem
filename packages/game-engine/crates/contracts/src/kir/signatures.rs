@@ -9,6 +9,8 @@ pub enum EvaluatedVerb {
     LoseLife,
     Damage,
     PutCounters,
+    /// CR 701.34a: another counter of each kind already there.
+    AddExistingCounters,
     Sacrifice,
     Discard,
     Mill,
@@ -327,6 +329,24 @@ const COUNTER_SLOTS: &[OperandSlot] = &[
     quantity(QuantityDomain::Positive),
 ];
 
+/// CR 701.34a, 122.1: the permanents and the players that get another
+/// counter of each kind they already have, and how many more of each.
+const EXISTING_COUNTER_SLOTS: &[OperandSlot] = &[
+    OperandSlot {
+        field: "on",
+        accepts: &[OperandClass::Bound],
+        quantity: None,
+        absent: Absent::SkipMember,
+    },
+    OperandSlot {
+        field: "players",
+        accepts: &[OperandClass::Bound],
+        quantity: None,
+        absent: Absent::SkipMember,
+    },
+    quantity(QuantityDomain::Positive),
+];
+
 /// CR 701.21a, 609.3: who sacrifices, how many and which permanents: one
 /// designated permanent ("sacrifice it") or a choice among the permanents
 /// that player controls.
@@ -407,6 +427,15 @@ const COUNTERS: VerbSignature = VerbSignature {
     distribution: Distribution::EachSimultaneous,
     object_result_read: ObjectUse::ActOnLiveIncarnation,
     projections: &[StepRole::Amount, StepRole::Objects],
+};
+/// CR 701.34a: one simultaneous placement over every chosen permanent and
+/// player; a later step reads no result of it.
+const EXISTING_COUNTERS: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::AddExistingCounters,
+    slots: EXISTING_COUNTER_SLOTS,
+    distribution: Distribution::EachSimultaneous,
+    object_result_read: ObjectUse::ActOnLiveIncarnation,
+    projections: &[],
 };
 const MILL: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Mill,
@@ -608,6 +637,11 @@ pub enum Evaluated<'a> {
         counter: &'a CounterKind,
         amount: &'a Amount,
     },
+    ExistingCounters {
+        on: &'a SetExpr,
+        players: &'a PlayerExpr,
+        amount: &'a Amount,
+    },
     Discard {
         player: &'a PlayerExpr,
         amount: Option<&'a Amount>,
@@ -682,6 +716,7 @@ impl<'a> Evaluated<'a> {
             Self::PlayerAmount { amount, .. }
             | Self::Damage { amount, .. }
             | Self::Counters { amount, .. }
+            | Self::ExistingCounters { amount, .. }
             | Self::Tokens { count: amount, .. }
             | Self::PartitionLibrary { amount, .. }
             | Self::CapturedPrefix { amount, .. } => Some(amount),
@@ -757,6 +792,15 @@ impl<'a> Evaluated<'a> {
             Self::Counters { on, amount, .. } => vec![
                 (slot(0), OperandClass::set(on)),
                 (slot(1), OperandClass::amount(amount)),
+            ],
+            Self::ExistingCounters {
+                on,
+                players,
+                amount,
+            } => vec![
+                (slot(0), OperandClass::set(on)),
+                (slot(1), OperandClass::player(players)),
+                (slot(2), OperandClass::amount(amount)),
             ],
             Self::Tokens {
                 controller, count, ..
@@ -933,6 +977,18 @@ impl Verb {
                 Evaluated::Counters {
                     on,
                     counter,
+                    amount,
+                },
+            )),
+            Self::AddExistingCounters {
+                on,
+                players,
+                amount,
+            } => Some((
+                &EXISTING_COUNTERS,
+                Evaluated::ExistingCounters {
+                    on,
+                    players,
                     amount,
                 },
             )),
