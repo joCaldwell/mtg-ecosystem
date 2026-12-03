@@ -115,8 +115,12 @@ Stamps under `<CARGO_TARGET_DIR>/gate-stamps/` key each non-Cargo phase's
 listed files, tool executables, installed npm packages, relevant environment and
 worktree, and are written only after the end-of-run source identity matches the
 start; set `MTG_ENGINE_GATE_NO_CACHE=1` to bypass them or
-`MTG_ENGINE_GATE_LEGACY=1` for the sequential path. Whole-archive
-`engine:decks coverage --all` is an optional diagnostic, never a required check.
+`MTG_ENGINE_GATE_LEGACY=1` for the sequential path. The archive agreement and
+`scripts/check-cached.py` guards also reuse an earlier pass from the deletable
+top-level cache (a key over every input byte and tool version, or tsc's build
+info); the same switch runs them fresh, reading and writing no record.
+Whole-archive `engine:decks coverage --all` is an optional diagnostic, never a
+required check.
 Python suites need explicit filenames.
 
 ### Engine test topology

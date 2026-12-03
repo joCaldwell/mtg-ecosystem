@@ -1,5 +1,6 @@
 import importlib.util
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -11,6 +12,29 @@ spec.loader.exec_module(w)
 
 
 class RetirementTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # One baseline repository and remote; each test copies them (three git
+        # calls instead of ten) and adds its own task worktree.
+        cls.template = tempfile.TemporaryDirectory()
+        root, remote = Path(cls.template.name) / 'repo', Path(cls.template.name) / 'remote.git'
+        git = lambda *args: subprocess.run(['git', *args], check=True, capture_output=True)
+        git('init', '-q', '-b', 'integration', str(root))
+        git('-C', str(root), 'config', 'user.email', 'test@example.invalid')
+        git('-C', str(root), 'config', 'user.name', 'Test')
+        # Scratch fixtures never sign: a global signing key may be unavailable.
+        git('-C', str(root), 'config', 'commit.gpgsign', 'false')
+        (root / '.gitignore').write_text('generated/\n')
+        (root / 'source').write_text('source')
+        git('-C', str(root), 'add', '.')
+        git('-C', str(root), 'commit', '-qm', 'baseline')
+        git('init', '--bare', '-q', str(remote))
+        git('-C', str(root), 'push', '-q', str(remote), 'integration')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.template.cleanup()
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -18,18 +42,11 @@ class RetirementTests(unittest.TestCase):
         self.remote = Path(self.tmp.name) / 'remote.git'
         self.tree = Path(self.tmp.name) / 'task space\nline'
         self.lock = Path(self.tmp.name) / 'lock'
-        self.run_git('init', '-q', '-b', 'integration', str(self.root), root=False)
-        self.run_git('config', 'user.email', 'test@example.invalid')
-        self.run_git('config', 'user.name', 'Test')
-        # Scratch fixtures never sign: a global signing key may be unavailable.
-        self.run_git('config', 'commit.gpgsign', 'false')
-        (self.root / '.gitignore').write_text('generated/\n')
-        (self.root / 'source').write_text('source')
-        self.run_git('add', '.')
-        self.run_git('commit', '-qm', 'baseline')
-        self.run_git('init', '--bare', '-q', str(self.remote), root=False)
+        shutil.copytree(Path(self.template.name) / 'repo', self.root, symlinks=True)
+        shutil.copytree(Path(self.template.name) / 'remote.git', self.remote, symlinks=True)
         self.run_git('remote', 'add', 'origin', str(self.remote))
-        self.run_git('push', '-q', 'origin', 'integration')
+        # The template push left the remote holding HEAD; record its tracking ref.
+        self.run_git('update-ref', 'refs/remotes/origin/integration', 'HEAD')
         self.run_git('worktree', 'add', '-qb', 'task', str(self.tree))
         self.head = w.git(self.root, 'rev-parse', 'HEAD').decode().strip()
         self.activity = patch.object(w.storage, 'active_processes', return_value={'active': [], 'uninspectable': []})
