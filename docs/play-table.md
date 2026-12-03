@@ -44,13 +44,11 @@ prompts, yields and dev mode, MTGO multiplayer layout.
 
 ## Phases
 
-1. **Shared table, playtester on it.** Images, click-to-tap and rotation, card and
-   player counters, compact command zone, piles, hover preview, hotkeys, drawer.
-   Retire `TapButton` and the playtest-only table components. Older saved
-   sessions are migrated or explicitly restarted, never misread.
-2. **Playtester depth.** Look at top N with drag to top/bottom, reveal, mill,
-   draw from bottom, top card revealed, face-down, action log, per-turn stats;
-   then dummy opponents.
+Saved playtest sessions stay readable across every phase: new fields get
+defaults, older sessions are migrated or explicitly restarted, never misread.
+The shared table and playtester depth have landed; what follows is open.
+
+2. **Dummy opponents** on the shared table.
 3. **Live client on the table.** Own-origin images; lift the private-hand image
    restriction in the [client contract](game-client.md#package-privacy-and-presentation-boundaries).
    Highlight legal candidates, click to cast and target, one prompt bar with a
@@ -61,8 +59,8 @@ prompts, yields and dev mode, MTGO multiplayer layout.
    resolve from it. Needs an engine entry point that loads a manual state (an
    engine plan item then). Two verbs as in Forge: *place* without triggers and
    *cast* through the stack; edits only at a priority boundary; manual-only facts
-   (free P/T, custom counters) are rejected on import, never guessed. From
-   phase 1, keep playtest objects engine-shaped: zone, owner, controller, tapped,
+   (free P/T, custom counters) are rejected on import, never guessed. Keep
+   playtest objects engine-shaped: zone, owner, controller, tapped,
    face, face-down, summoning sickness, counter kinds, attachments, commander.
 
 ## Working method
