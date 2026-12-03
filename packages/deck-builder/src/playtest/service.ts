@@ -31,18 +31,22 @@ export type {
   Zone,
   Row,
   Mode,
+  PlayerState,
+  PlayerCounter,
+  CounterKind,
 } from "./model.ts";
 
 /** A card's table facts. Global card data, readable without an account (§18.6). */
 export function tableCard(db: Database, _actor: Actor | null, oracleId: string): TableCard {
   const c = db
     .prepare(
-      `SELECT ${CARD_COLUMNS}, faces_json FROM cards WHERE oracle_id = ?`,
+      `SELECT ${CARD_COLUMNS}, faces_json, layout FROM cards WHERE oracle_id = ?`,
     )
-    .get(oracleId) as (TableCard & { faces_json: string | null }) | undefined;
+    .get(oracleId) as (TableCard & { faces_json: string | null; layout: string | null }) | undefined;
   if (!c) throw new ServiceError("This card is not in the database", 404);
   return {
     image_small: c.image_small, image_normal: c.image_normal, image_art_crop: c.image_art_crop,
+    image_back: backImage(c.layout, c.image_normal),
     oracle_id: c.oracle_id,
     name: c.name,
     mana_cost: c.mana_cost,
@@ -54,6 +58,13 @@ export function tableCard(db: Database, _actor: Actor | null, oracleId: string):
     faces: c.faces_json ? JSON.parse(c.faces_json) : [],
   };
 }
+// Two-sided layouts print a separate back image. Ingest stores only the front
+// URL; Scryfall serves the back at the same path under /back/
+// (https://scryfall.com/docs/api/images). The table falls back to text if not.
+const TWO_SIDED = new Set(["transform", "modal_dfc", "double_faced_token", "reversible_card"]);
+function backImage(layout: string | null, front: string | null | undefined): string | null {
+  return layout && TWO_SIDED.has(layout) && front?.includes("/front/") ? front.replace("/front/", "/back/") : null;
+}
 function read(db: Database, actor: Actor, deckId: number): PlaytestSession | null {
   requireDeck(db, actor, deckId);
   const row = db
@@ -61,8 +72,8 @@ function read(db: Database, actor: Actor, deckId: number): PlaytestSession | nul
     .get(deckId, actor.user_id) as { payload_json: string } | undefined;
   if (!row) return null;
   try {
-    const s = JSON.parse(row.payload_json) as PlaytestSession;
-    sessionSchema.parse(s);
+    // The parsed copy carries defaults for fields added within format 1.
+    const s = sessionSchema.parse(JSON.parse(row.payload_json)) as PlaytestSession;
     if (
       s.format !== 1 ||
       s.deck_id !== deckId ||
@@ -177,6 +188,7 @@ export function startPlaytest(
         ZONES.map((z) => [z, [] as string[]]),
       ) as Frame["zones"],
       life: 40,
+      player: { counters: {}, monarch: false, initiative: false },
       turn: 0,
       opening: {
         stage: "choosing",

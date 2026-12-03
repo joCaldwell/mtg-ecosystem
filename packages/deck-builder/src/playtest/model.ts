@@ -29,27 +29,66 @@ export interface TableCard extends CardFace {
   image_small?: string | null;
   image_normal?: string | null;
   image_art_crop?: string | null;
+  /** The printed back of a two-sided card, when it has its own image. */
+  image_back?: string | null;
   oracle_id: string;
   faces: CardFace[];
 }
+/** One table object. The fields an engine import would need (zone, owner,
+ * controller, tapped, face, face-down, summoning sickness, counter kinds,
+ * attachments, commander identity) are kept even where the manual table has
+ * no behaviour for them yet (docs/play-table.md, phase 4). */
 export interface TableObject {
   id: string;
   oracle_id: string;
   token: boolean;
   role: "card" | "commander" | "companion";
+  /** Seat index; the solo table has one seat, 0. */
+  owner: number;
+  controller: number;
   tapped: boolean;
   face: number;
+  face_down: boolean;
+  summoning_sick: boolean;
   row: Row;
+  /** Known kinds use COUNTER_KINDS keys; any other name is free text. */
   counters: Record<string, number>;
   power: string | null;
   toughness: string | null;
   attached_to: string | null;
   cast_count: number;
 }
+/** Counter kinds with canonical keys. Their labels are what a player types. */
+export const COUNTER_KINDS = {
+  p1p1: "+1/+1",
+  m1m1: "-1/-1",
+  loyalty: "Loyalty",
+  charge: "Charge",
+  shield: "Shield",
+  stun: "Stun",
+  oil: "Oil",
+} as const;
+export type CounterKind = keyof typeof COUNTER_KINDS;
+/** Player counters and designations shown on the player panel. */
+export const PLAYER_COUNTERS = ["poison", "energy", "experience", "rad"] as const;
+export type PlayerCounter = (typeof PLAYER_COUNTERS)[number];
+export interface PlayerState {
+  counters: Partial<Record<PlayerCounter, number>>;
+  monarch: boolean;
+  initiative: boolean;
+}
+/** A typed counter name becomes its canonical key when it names a known kind. */
+export function counterKey(name: string): string {
+  const typed = name.trim().replace(/[\u2212\u2013]/g, "-").toLowerCase();
+  for (const [key, label] of Object.entries(COUNTER_KINDS))
+    if (typed === key || typed === label.toLowerCase()) return key;
+  return name.trim();
+}
 export interface Frame {
   objects: Record<string, TableObject>;
   zones: Record<Zone, string[]>;
   life: number;
+  player: PlayerState;
   turn: number;
   opening: {
     stage: "choosing" | "playing";
@@ -131,12 +170,18 @@ export const actionSchema = z.discriminatedUnion("type", [
     index: z.number().int().min(0).max(10000).optional(),
   }),
   z.object({ type: z.literal("tap"), ids, tapped: z.boolean() }),
-  z.object({
-    type: z.literal("counter"),
-    id: z.string(),
-    name: z.string().trim().min(1).max(60),
-    delta: integer,
-  }),
+  z
+    .object({
+      type: z.literal("counter"),
+      id: z.string().optional(),
+      ids: ids.optional(),
+      name: z.string().trim().min(1).max(60),
+      delta: integer,
+    })
+    .refine((a) => !!a.id !== !!a.ids, "Choose the objects for this counter"),
+  z.object({ type: z.literal("proliferate"), ids: z.array(z.string()).max(1000), player: z.array(z.enum(PLAYER_COUNTERS)).max(4) }),
+  z.object({ type: z.literal("player-counter"), name: z.enum(PLAYER_COUNTERS), delta: integer }),
+  z.object({ type: z.literal("designation"), name: z.enum(["monarch", "initiative"]), value: z.boolean() }),
   z.object({ type: z.literal("life"), value: integer }),
   z.object({
     type: z.literal("edit"),
@@ -203,8 +248,12 @@ export function makeObject(
     oracle_id: card.oracle_id,
     role,
     token: false,
+    owner: 0,
+    controller: 0,
     tapped: false,
     face: 0,
+    face_down: false,
+    summoning_sick: false,
     row: defaultRow(card.faces[0] ?? card),
     counters: {},
     power: null,
@@ -262,6 +311,11 @@ function move(
   for (const id of ids) {
     const obj = object(frame, id),
       source = zoneOf(frame, id);
+    // CR 903.8 (2026-09-25): commander tax counts each cast from the command
+    // zone. A manual table cannot tell a cast from a put, so leaving for the
+    // stack or battlefield counts; the card menu corrects it.
+    if (obj.role === "commander" && source === "command" && (zone === "stack" || zone === "battlefield"))
+      obj.cast_count++;
     if (source === "battlefield" && zone !== "battlefield") {
       obj.attached_to = null;
       for (const other of Object.values(frame.objects))
@@ -278,6 +332,12 @@ function move(
     0,
     ...ids,
   );
+}
+function addCounter(counters: Record<string, number>, key: string, delta: number) {
+  const n = (counters[key] ?? 0) + delta;
+  if (Math.abs(n) > 1000000) throw new ServiceError("Counter value is too large");
+  if (n) counters[key] = n;
+  else delete counters[key];
 }
 export function applyAction(
   session: PlaytestSession,
@@ -344,14 +404,34 @@ export function applyAction(
       }
       break;
     case "counter": {
-      const obj = object(f, action.id),
-        n = (obj.counters[action.name] ?? 0) + action.delta;
-      if (Math.abs(n) > 1000000)
-        throw new ServiceError("Counter value is too large");
-      if (n) obj.counters[action.name] = n;
-      else delete obj.counters[action.name];
+      const key = counterKey(action.name);
+      for (const id of action.ids ?? [action.id!]) {
+        const obj = object(f, id);
+        addCounter(obj.counters, key, action.delta);
+      }
       break;
     }
+    case "proliferate": {
+      // CR 701.34a (2026-09-25): each chosen permanent and player gets one more
+      // counter of each kind it already has.
+      for (const id of action.ids) {
+        if (zoneOf(f, id) !== "battlefield")
+          throw new ServiceError("Proliferate chooses battlefield permanents");
+        const obj = object(f, id);
+        for (const key of Object.keys(obj.counters)) addCounter(obj.counters, key, 1);
+      }
+      for (const name of action.player)
+        if (f.player.counters[name]) addCounter(f.player.counters, name, 1);
+      break;
+    }
+    case "player-counter": {
+      addCounter(f.player.counters, action.name, action.delta);
+      if ((f.player.counters[action.name] ?? 0) < 0) delete f.player.counters[action.name];
+      break;
+    }
+    case "designation":
+      f.player[action.name] = action.value;
+      break;
     case "edit": {
       const obj = object(f, action.id);
       if (
@@ -394,6 +474,7 @@ export function applyAction(
           token: true,
           attached_to: null,
           cast_count: 0,
+          summoning_sick: false,
         };
       } else {
         if (!tokenCard)
@@ -464,15 +545,29 @@ const faceSchema = z.object({
   toughness: z.string().nullable().optional(),
   loyalty: z.string().nullable().optional(),
 });
+// Fields added after the first saved sessions take defaults, so those
+// sessions still parse as format 1 (docs/play-table.md).
 const objectSchema = z.object({
   id: z.string(),
   oracle_id: z.string(),
   token: z.boolean(),
   role: z.enum(["card", "commander", "companion"]),
+  owner: z.number().int().min(0).default(0),
+  controller: z.number().int().min(0).default(0),
   tapped: z.boolean(),
   face: z.number().int().min(0),
+  face_down: z.boolean().default(false),
+  summoning_sick: z.boolean().default(false),
   row: z.enum(ROWS),
-  counters: z.record(z.string(), integer),
+  counters: z.record(z.string(), integer).transform((counters) => {
+    const out: Record<string, number> = {};
+    for (const [name, n] of Object.entries(counters)) {
+      const key = counterKey(name);
+      out[key] = (out[key] ?? 0) + n;
+      if (!out[key]) delete out[key];
+    }
+    return out;
+  }),
   power: z.string().nullable(),
   toughness: z.string().nullable(),
   attached_to: z.string().nullable(),
@@ -491,6 +586,13 @@ const frameSchema = z.object({
     stack: z.array(z.string()),
   }),
   life: integer,
+  player: z
+    .object({
+      counters: z.partialRecord(z.enum(PLAYER_COUNTERS), integer),
+      monarch: z.boolean(),
+      initiative: z.boolean(),
+    })
+    .default({ counters: {}, monarch: false, initiative: false }),
   turn: z.number().int().min(0),
   opening: z.object({
     stage: z.enum(["choosing", "playing"]),
@@ -509,7 +611,14 @@ export const sessionSchema = z.object({
   updated_at: z.string(),
   cards: z.record(
     z.string(),
-    faceSchema.extend({ oracle_id: z.string(), faces: z.array(faceSchema) }),
+    faceSchema.extend({
+      oracle_id: z.string(),
+      faces: z.array(faceSchema),
+      image_small: z.string().nullable().optional(),
+      image_normal: z.string().nullable().optional(),
+      image_art_crop: z.string().nullable().optional(),
+      image_back: z.string().nullable().optional(),
+    }),
   ),
   frame: frameSchema,
   past: z.array(frameSchema).max(100),
