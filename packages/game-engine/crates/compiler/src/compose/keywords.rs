@@ -942,7 +942,7 @@ pub(super) fn token_equipment(
     text: &str,
     source: &crate::ingest::Source,
 ) -> Result<TriggeredAbility, Failure> {
-    use kir::{ChoiceSubjects, Node, SubjectChoiceAction, Verb};
+    use kir::{Node, Verb};
 
     let (printed, colors, subtypes, size) = match keyword.keyword.as_str() {
         "living weapon" => (
@@ -972,8 +972,12 @@ pub(super) fn token_equipment(
         ));
     }
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    program.instructions = vec![
-        kernel(
+    // CR 701.3a, 608.2c: "attach this Equipment to it" names the token
+    // the first step created; a replacement that created more leaves a
+    // choice among them (core reads the live result as the choice).
+    let host = 0;
+    program.instructions = vec![kernel(
+        Node::Seq(vec![
             Node::Do(Verb::CreateTokens {
                 controller: PlayerExpr::you(Context::Triggered),
                 count: kir::Amount::fixed(1),
@@ -990,22 +994,26 @@ pub(super) fn token_equipment(
                 },
                 tapped: false,
             }),
-            block,
-        ),
-        kernel(
-            Node::ChooseSubjects {
-                from: ChoiceSubjects::Objects {
+            Node::Choose {
+                var: host,
+                chooser: PlayerExpr::you(Context::Triggered),
+                domain: kir::ChoiceDomain::Objects {
                     set: kir::SetExpr::LiveResult {
                         step: 0,
                         zone: kir::ResultZone::Battlefield,
                         filter: kir::Pred::default(),
                     },
+                    minimum: kir::Amount::fixed(1),
+                    maximum: kir::Amount::fixed(1),
                 },
-                action: SubjectChoiceAction::AttachSource,
+                body: Box::new(Node::Do(Verb::Attach {
+                    what: kir::Ref::Source,
+                    to: kir::Ref::BoundVar { id: host },
+                })),
             },
-            block,
-        ),
-    ];
+        ]),
+        block,
+    )];
     Ok(TriggeredAbility {
         chapter: None,
         functioning_zone: FunctioningZone::Battlefield,

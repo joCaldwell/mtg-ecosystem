@@ -202,16 +202,9 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
     // CR 608.2d, 800.4a: require the full public offer for a resolution
     // object choice. A departure that changes the offer discards the
     // accepted input and gives the chooser a fresh decision.
-    if let Frame::ResolutionChoice {
-        frame,
-        choice: ResolutionChoice::Subjects {},
-    } = &txn.state.rules.frame
-        && matches!(
-            txn.subject_choice_spec(frame)?.0,
-            mtg_contracts::kir::ChoiceSubjects::Objects { .. }
-        )
-        && (!unchanged || original.id != pending.decision_id)
-    {
+    let object_choice =
+        matches!(&txn.state.rules.frame, Frame::Kernel { task } if task.has_single_object_choice());
+    if object_choice && (!unchanged || original.id != pending.decision_id) {
         return Err("resolution object choice offer changed".into());
     }
     if !unchanged

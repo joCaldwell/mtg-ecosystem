@@ -25,18 +25,36 @@ pub(super) fn lower(
             },
             tapped: false,
         }),
-        Action::Populate => kir::Node::ChooseSubjects {
-            from: kir::ChoiceSubjects::Objects {
-                set: SetExpr::battlefield(Pred(vec![
-                    Atom::Type {
-                        kind: CardKind::Creature,
+        // CR 701.36a-b, 608.2d: choose a creature token you control, then
+        // create a token that's a copy of it; with none, nothing happens.
+        Action::Populate => {
+            let chosen = cx.vars.bind();
+            kir::Node::Choose {
+                var: chosen.id(),
+                chooser: player.clone(),
+                domain: kir::ChoiceDomain::Objects {
+                    set: SetExpr::battlefield(Pred(vec![
+                        Atom::Type {
+                            kind: CardKind::Creature,
+                        },
+                        Atom::ControlledBy {
+                            player: player.clone(),
+                        },
+                        Atom::Token,
+                    ])),
+                    minimum: Amount::fixed(1),
+                    maximum: Amount::fixed(1),
+                },
+                body: Box::new(kir::Node::Do(Verb::CreateTokens {
+                    controller: player,
+                    count: Amount::fixed(1),
+                    token: kir::TokenSpec::Copy {
+                        original: kir::Ref::BoundVar { id: chosen.id() },
                     },
-                    Atom::ControlledBy { player },
-                    Atom::Token,
-                ])),
-            },
-            action: kir::SubjectChoiceAction::CopyToken,
-        },
+                    tapped: false,
+                })),
+            }
+        }
         Action::Proliferate => kir::Node::ChooseSubjects {
             from: kir::ChoiceSubjects::CounterHolders,
             action: kir::SubjectChoiceAction::AddExistingCounters { amount: 1 },

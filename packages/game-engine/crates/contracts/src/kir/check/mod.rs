@@ -357,6 +357,12 @@ struct Walk<'a, 'e> {
     step_reads: BTreeSet<u32>,
     /// Variables bound by enclosing `ForEach`/`Choose` nodes, with their kind.
     bound: Vec<(u32, RefKind)>,
+    /// Variables of enclosing object `Choose` nodes whose domain is
+    /// battlefield tokens only (CR 111.1), so a copy reads a token.
+    token_choices: Vec<u32>,
+    /// Variables of enclosing object `Choose` nodes with fixed bounds of
+    /// one: each names at most one object (CR 608.2d).
+    single_choices: Vec<u32>,
     player_filter: bool,
     /// Completed steps of the innermost enclosing `Seq`.
     steps: Vec<Option<StepProducer>>,
@@ -390,10 +396,12 @@ impl StepProducer {
                 ..
             }
             | Verb::ExileLibraryTop { .. } => Some(ResultZone::Exile),
+            // CR 111.1: a token is created on the battlefield.
             Verb::Move {
                 to: Destination::Battlefield { .. },
                 ..
-            } => Some(ResultZone::Battlefield),
+            }
+            | Verb::CreateTokens { .. } => Some(ResultZone::Battlefield),
             _ => None,
         };
         Some(Self {
@@ -435,6 +443,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             scan: false,
             event_subject: None,
             bound: vec![],
+            token_choices: vec![],
+            single_choices: vec![],
             player_filter: false,
             steps: Vec::new(),
             decisions: Vec::new(),
@@ -450,6 +460,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             scan: true,
             event_subject,
             bound: vec![],
+            token_choices: vec![],
+            single_choices: vec![],
             player_filter: false,
             steps: Vec::new(),
             decisions: Vec::new(),
@@ -1161,10 +1173,15 @@ impl<'a, 'e> Walk<'a, 'e> {
         if self.scan {
             return Ok(());
         }
-        self.audit_control_amount(amount)
+        self.audit_control_amount(amount, &[])
     }
 
-    fn audit_control_amount(&self, amount: &Amount) -> Result<(), KirError> {
+    fn audit_control_amount(&self, amount: &Amount, members: &[u32]) -> Result<(), KirError> {
+        let member = |player: &PlayerExpr| {
+            matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } }
+                if self.bound_player(*id) || members.contains(id))
+        };
+        let scoped = self.player_filter || !members.is_empty();
         match amount {
             Amount::Fixed { .. } | Amount::History { .. } => Ok(()),
             Amount::Var {
@@ -1174,21 +1191,43 @@ impl<'a, 'e> Walk<'a, 'e> {
                 set: SetExpr::Result { .. },
             } => Ok(()),
             Amount::Count {
-                set: SetExpr::Matching { zone: ZoneExpr::Hand { of }, filter },
-            } if self.player_filter && filter.is_empty()
-                && (of.is_you() || matches!(of, PlayerExpr::Is { who: Ref::BoundVar { id } } if self.bound_player(*id))) => Ok(()),
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Hand { of },
+                        filter,
+                    },
+            } if scoped && filter.is_empty() && (of.is_you() || member(of)) => Ok(()),
             Amount::Count {
-                set: SetExpr::Matching { zone: ZoneExpr::Battlefield, filter },
-            } if self.player_filter && filter.0.iter().any(|atom| matches!(atom, Atom::ControlledBy { player: PlayerExpr::Is { who: Ref::BoundVar { id } } } if self.bound_player(*id))) => {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    },
+            } if scoped
+                && filter.0.iter().any(
+                    |atom| matches!(atom, Atom::ControlledBy { player } if member(player)),
+                ) =>
+            {
+                for atom in &filter.0 {
+                    if let Atom::ControlledBy { player } = atom
+                        && !player.is_you()
+                        && !member(player)
+                    {
+                        return unaudited("control count controller");
+                    }
+                }
                 self.audited_relative_filter(filter)
             }
             Amount::Count { set } => self.audit_control_set(set),
-            Amount::Sum { terms } if self.player_filter && terms.len() >= 2 => {
-                terms.iter().try_for_each(|term| self.audit_control_amount(term))
-            }
-            Amount::Difference { minuend, subtrahend } if self.player_filter => {
-                self.audit_control_amount(minuend)?;
-                self.audit_control_amount(subtrahend)
+            Amount::Sum { terms } if scoped && terms.len() >= 2 => terms
+                .iter()
+                .try_for_each(|term| self.audit_control_amount(term, members)),
+            Amount::Difference {
+                minuend,
+                subtrahend,
+            } if scoped => {
+                self.audit_control_amount(minuend, members)?;
+                self.audit_control_amount(subtrahend, members)
             }
             // A life subject may be absent or have departed (CR 800.4i).
             // Cast-history amounts require a paid spell, including when a
@@ -1279,12 +1318,23 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
-            // No resolving reader: a scan stops here, as the check rejects.
-            Cond::Among { player, players } if *player != PlayerExpr::active() => {
+            Cond::Among { player, players } => {
                 self.single_player(player)?;
                 self.player(players)
             }
-            Cond::Among { .. } | Cond::AnyPlayer { .. } | Cond::Measured { .. } => {
+            Cond::AnyPlayer {
+                var,
+                players,
+                condition,
+            } => {
+                self.player(players)?;
+                self.bind(*var, RefKind::Player)?;
+                let checked = self.condition_operands(condition);
+                self.bound.pop();
+                checked
+            }
+            // No resolving reader: a scan stops here, as the check rejects.
+            Cond::Measured { .. } => {
                 if self.scan {
                     unaudited("condition leaf without a resolution reader")
                 } else {
@@ -1439,8 +1489,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                 token,
                 ..
             } => {
-                if let TokenSpec::Creature { spec } = token {
-                    spec.validate().map_err(KirError::Type)?;
+                match token {
+                    TokenSpec::Creature { spec } => spec.validate().map_err(KirError::Type)?,
+                    TokenSpec::Copy { original } => {
+                        self.expect(original, &[RefKind::Object, RefKind::Pool], "copy original")?;
+                    }
+                    TokenSpec::Predefined { .. } => {}
                 }
                 self.player(controller)?;
                 self.amount(count)
@@ -1491,7 +1545,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             Verb::Counter { what } => self.stack_operand(what),
             Verb::Attach { what, to } => {
                 self.expect(what, &[RefKind::Object], "attachment")?;
-                self.expect(to, &[RefKind::Object], "attachment host")
+                self.expect(to, &[RefKind::Object, RefKind::Pool], "attachment host")
                     .map(drop)
             }
             Verb::InstallReplacement {
@@ -1693,7 +1747,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                             }) if own_until == Some(until)
                         );
                     // CR 608.2c: a member reads earlier steps directly or
-                    // through single-child control bodies (`control_body`).
+                    // through single-child control bodies (`control_body`);
+                    // an object choice reads them in its domain only (its
+                    // body is walked `nested`, without them).
                     self.direct_sequence_member = final_followup
                         || matches!(
                             node,
@@ -1702,6 +1758,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                                 | Node::Optional { .. }
                                 | Node::IfPays { .. }
                                 | Node::UnlessPays { .. }
+                                | Node::Choose {
+                                    domain: ChoiceDomain::Objects { .. },
+                                    ..
+                                }
                         );
                     self.node(
                         node,
@@ -1923,7 +1983,19 @@ impl<'a, 'e> Walk<'a, 'e> {
                 body,
             } => {
                 self.control_player(chooser, true)?;
-                self.control_set(from)?;
+                // CR 608.2c: an earlier step's live result is read as the
+                // choice is offered (core `live_result`); a spell's own
+                // steps have no source permanent to act for.
+                if let SetExpr::LiveResult { zone, .. } = from {
+                    self.set(from)?;
+                    if !self.scan
+                        && (*zone != ResultZone::Battlefield || self.env.context == Context::Spell)
+                    {
+                        return unaudited("live result choice");
+                    }
+                } else {
+                    self.control_set(from)?;
+                }
                 self.nonnegative_control_amount(minimum)?;
                 self.nonnegative_control_amount(maximum)?;
                 let revealed = matches!(from, SetExpr::Revealed { .. });
@@ -1932,6 +2004,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                         return unaudited("revealed library choice needs its controller");
                     }
                     Self::audit_choice(from, minimum, maximum)?;
+                    if !revealed {
+                        self.out
+                            .capabilities
+                            .insert(Capability::ResolutionObjectChoiceV1);
+                    }
                 }
                 self.bind(
                     *var,
@@ -1941,65 +2018,38 @@ impl<'a, 'e> Walk<'a, 'e> {
                         RefKind::Pool
                     },
                 )?;
+                let tokens = matches!(from, SetExpr::Matching { zone: ZoneExpr::Battlefield, filter }
+                    if filter.0.contains(&Atom::Token));
+                if tokens {
+                    self.token_choices.push(*var);
+                }
+                let single = minimum == maximum && minimum.as_fixed() == Some(&Quantity::from(1));
+                if single {
+                    self.single_choices.push(*var);
+                }
                 let result = self.nested(body, true);
+                if single {
+                    self.single_choices.pop();
+                }
+                if tokens {
+                    self.token_choices.pop();
+                }
                 self.bound.pop();
                 result
             }
+            // CR 701.34a: proliferate's remnant until CAP-10 slice 2d.
             Node::ChooseSubjects { from, action } => {
-                if let ChoiceSubjects::Objects { set } = from
-                    && !matches!(set, SetExpr::LiveResult { .. })
-                {
-                    self.control_set(set)?;
-                }
                 if self.scan {
                     return Ok(());
                 }
                 if in_control {
                     return unaudited("nested resolution subject choice");
                 }
-                let controller = Atom::ControlledBy {
-                    player: PlayerExpr::you(self.env.context),
-                };
                 match (from, action) {
-                    (
-                        ChoiceSubjects::Objects {
-                            set:
-                                SetExpr::Matching {
-                                    zone: ZoneExpr::Battlefield,
-                                    filter,
-                                },
-                        },
-                        SubjectChoiceAction::ReturnToOwnerHand,
-                    ) if filter.0.contains(&controller) => {}
-                    (
-                        ChoiceSubjects::Objects {
-                            set:
-                                SetExpr::Matching {
-                                    zone: ZoneExpr::Battlefield,
-                                    filter,
-                                },
-                        },
-                        SubjectChoiceAction::CopyToken,
-                    ) if filter.0.len() == 3
-                        && filter.0.contains(&controller)
-                        && filter.0.contains(&Atom::Type {
-                            kind: CardKind::Creature,
-                        })
-                        && filter.0.contains(&Atom::Token) => {}
                     (
                         ChoiceSubjects::CounterHolders,
                         SubjectChoiceAction::AddExistingCounters { amount: 1 },
                     ) => {}
-                    (
-                        ChoiceSubjects::Objects {
-                            set:
-                                SetExpr::LiveResult {
-                                    zone: ResultZone::Battlefield,
-                                    ..
-                                },
-                        },
-                        SubjectChoiceAction::AttachSource,
-                    ) if self.env.context != Context::Spell => {}
                     _ => return unaudited("resolution subject choice"),
                 };
                 self.out.tiers = Tiers::EXECUTES;
@@ -2257,7 +2307,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         {
             return Ok(());
         }
-        if !matches!(from, SetExpr::Matching { .. }) {
+        if !matches!(from, SetExpr::Matching { .. } | SetExpr::LiveResult { .. }) {
             return unaudited("choice needs a current public object set");
         }
         // CR 608.2d: choose one member, or as many as remain if none do.
@@ -2265,6 +2315,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             from,
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
+                ..
+            } | SetExpr::LiveResult {
+                zone: ResultZone::Battlefield,
                 ..
             }
         ) && minimum == maximum
@@ -2300,6 +2353,18 @@ impl<'a, 'e> Walk<'a, 'e> {
                         pool: Ref::BoundVar { .. },
                     },
                 ..
+            } => Ok(()),
+            // CR 111.1, 707.2: a copy of a chosen or announced token; its
+            // durable provenance is the `Copy` recipe in the source's program
+            // (core `validate_tokens_state`), wherever the step is nested.
+            Verb::CreateTokens {
+                token: TokenSpec::Copy { .. },
+                ..
+            } => Ok(()),
+            // CR 701.3a: an attachment completes as it is performed.
+            Verb::Attach {
+                what: Ref::Source,
+                to: Ref::BoundVar { .. },
             } => Ok(()),
             // This work needs a checked top-level owner for its durable result.
             Verb::CreateTokens { .. }
@@ -2525,6 +2590,13 @@ impl<'a, 'e> Walk<'a, 'e> {
             {
                 Ok(())
             }
+            // CR 701.3a-b: the source attaches to the one object an
+            // enclosing choice named, if it still legally can (core
+            // `resolution_attachment_legal`); a spell is not attached.
+            Verb::Attach {
+                what: Ref::Source,
+                to: Ref::BoundVar { id },
+            } if self.env.context != Context::Spell && self.single_choices.contains(id) => Ok(()),
             Verb::AddMana {
                 player,
                 production,
@@ -2674,8 +2746,8 @@ impl<'a, 'e> Walk<'a, 'e> {
 /// CR 608.2c, 608.2h: the resolving frame's operand audits for
 /// [`super::check_cond`].
 impl ResolutionScope for Walk<'_, '_> {
-    fn amount(&self, amount: &Amount) -> Result<(), KirError> {
-        self.audit_control_amount(amount)
+    fn amount(&self, amount: &Amount, members: &[u32]) -> Result<(), KirError> {
+        self.audit_control_amount(amount, members)
     }
 
     fn membership(
@@ -2684,24 +2756,30 @@ impl ResolutionScope for Walk<'_, '_> {
         players: &PlayerExpr,
         negated: bool,
     ) -> Result<(), KirError> {
-        fn always_present(player: &PlayerExpr, singleton: bool) -> bool {
+        fn always_present(player: &PlayerExpr) -> bool {
             match player {
                 PlayerExpr::Is {
                     who: Ref::Controller { .. } | Ref::BoundVar { .. },
                 }
                 | PlayerExpr::EachPlayer => true,
-                PlayerExpr::OpponentsOf { player } => always_present(player, true),
-                PlayerExpr::Where { players, .. } => !singleton && always_present(players, false),
-                PlayerExpr::Union { members } => members
-                    .iter()
-                    .any(|member| always_present(member, singleton)),
+                PlayerExpr::OpponentsOf { player } => always_present(player),
+                // A filter can exclude its member when a read is absent.
+                // Its input alone cannot prove the filtered membership.
+                PlayerExpr::Where { .. } => false,
+                PlayerExpr::Union { members } => members.iter().all(always_present),
                 _ => false,
             }
         }
-        if negated && (!always_present(player, true) || !always_present(players, false)) {
+        // CR 800.4j: a turn can continue without an active player. The
+        // active-player set is then known and empty, so "not your turn"
+        // is decidable. An absent target is a different read (CR 608.2b).
+        let active = *player == PlayerExpr::active();
+        if negated && ((!active && !always_present(player)) || !always_present(players)) {
             return unaudited("condition:negated_absent");
         }
-        self.audit_evaluated_player(player)?;
+        if !active {
+            self.audit_evaluated_player(player)?;
+        }
         self.audit_evaluated_player(players)
     }
 
@@ -2883,6 +2961,13 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         Verb::LookChooseHand { .. } => {
             out.insert(Capability::PrivateLibrarySelectionV1);
         }
+        // CR 701.3a: the source attaches to a host chosen as it resolves.
+        Verb::Attach {
+            to: Ref::BoundVar { .. },
+            ..
+        } => {
+            out.insert(Capability::AttachmentsV1);
+        }
         Verb::PartitionLibraryTop { .. }
         | Verb::AddMana { .. }
         | Verb::AdditionalLandPlays { .. }
@@ -2904,6 +2989,13 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
     if let Node::ChooseSubjects { action, .. } = node {
         out.insert(subject_choice_capability(*action));
     }
+    // CR 608.2d: a choice among public objects as the instruction resolves.
+    if node.any_node(&mut |node| {
+        matches!(node, Node::Choose { domain: ChoiceDomain::Objects { set, .. }, .. }
+            if !matches!(set, SetExpr::Revealed { .. }))
+    }) {
+        out.insert(Capability::ResolutionObjectChoiceV1);
+    }
     if node.uses_continuation() {
         out.insert(Capability::KernelControlV1);
     }
@@ -2912,10 +3004,7 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
 
 fn subject_choice_capability(action: SubjectChoiceAction) -> Capability {
     match action {
-        SubjectChoiceAction::ReturnToOwnerHand => Capability::ResolutionObjectChoiceV1,
-        SubjectChoiceAction::CopyToken => Capability::PopulateV1,
         SubjectChoiceAction::AddExistingCounters { .. } => Capability::ProliferateV1,
-        SubjectChoiceAction::AttachSource => Capability::AttachmentsV1,
     }
 }
 

@@ -1253,13 +1253,20 @@ impl Site<'_> {
         }))
     }
 
-    /// The permanents `player` controls matching `filter`: "you" only.
+    /// The matching permanents "you" or an existential member controls.
     fn controlled(
         &self,
         player: PlayerExpr,
         filter: &ast::ObjectFilter,
     ) -> Result<SetExpr, Failure> {
-        if !player.is_you() {
+        if !player.is_you()
+            && !matches!(
+                player,
+                PlayerExpr::Is {
+                    who: Ref::BoundVar { .. }
+                }
+            )
+        {
             return reject("controller");
         }
         if filter.control.is_some() || filter.zone.is_some() {
