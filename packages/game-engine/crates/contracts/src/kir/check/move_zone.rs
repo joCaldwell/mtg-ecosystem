@@ -53,6 +53,10 @@ impl Walk<'_, '_> {
                 self.battlefield_target_set(slots)?;
                 Ok(Tiers::EXECUTES)
             }
+            // CR 400.3, 603.7c: move the captured permanents still on the battlefield.
+            (SetExpr::Captured {}, Destination::Exile | Destination::OwnerHand) => {
+                Ok(Tiers::EXECUTES)
+            }
             (SetExpr::Targets { slots }, Destination::Battlefield { controller, .. })
                 if *controller == PlayerExpr::you(self.env.context)
                     && slots.iter().all(|slot| {
@@ -282,6 +286,7 @@ pub(super) fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<
         | SetExpr::Targets { .. }
         | SetExpr::Result { .. }
         | SetExpr::LiveResult { .. }
+        | SetExpr::Captured {}
         | SetExpr::Revealed { .. } => {}
     }
 }

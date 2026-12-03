@@ -96,13 +96,6 @@ macro_rules! frame_walk {
                     destination: _,
                     continuation,
                 } => match & $($mutability)? *continuation {
-                    CommanderContinuation::BoardReturn {
-                        frame,
-                        objects: _,
-                        remaining: _,
-                        choices: _,
-                        source_block: _,
-                    } => visit($Held::Invocation(frame.stack_id)),
                     CommanderContinuation::ResolutionDraw { .. } => {}
                     CommanderContinuation::Draw { .. } => {}
                     CommanderContinuation::StateBased { resume: _ } => {},
@@ -214,8 +207,7 @@ macro_rules! frame_parent {
             | Self::Targets { cast }
             | Self::Mana { cast }
             | Self::Payment { cast, .. } => cast_link!($($mutable)? cast),
-            Self::CommanderReturn { continuation: CommanderContinuation::BoardReturn { .. }
-                | CommanderContinuation::Draw { .. }, .. }
+            Self::CommanderReturn { continuation: CommanderContinuation::Draw { .. }, .. }
 
 
 

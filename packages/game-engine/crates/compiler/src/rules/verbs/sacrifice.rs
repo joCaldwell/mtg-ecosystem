@@ -37,25 +37,26 @@ pub(super) fn lower(
         return all(cx, who, player, &set.filter, optional.is_some());
     }
     let ast::ObjectRef::Filter(selection) = what.as_ref() else {
-        if !matches!(
-            what.as_ref(),
-            ast::ObjectRef::It(_)
-                | ast::ObjectRef::That(_)
-                | ast::ObjectRef::SelfObject(_)
-                | ast::ObjectRef::This(_)
-        ) {
-            return Err(step("sacrifice", "subject"));
-        }
-        let object = match what.as_ref() {
-            ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, what)?,
-            _ => pilot_object(cx, what)?,
+        let subjects = match referent::pronoun(cx, what)? {
+            Some(subjects) => subjects,
+            None if matches!(
+                what.as_ref(),
+                ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
+            ) =>
+            {
+                SetExpr::One {
+                    object: pilot_object(cx, what)?,
+                }
+            }
+            None => return Err(step("sacrifice", "subject")),
         };
+        let count = (!matches!(subjects, SetExpr::Captured {})).then(|| Amount::fixed(1));
         return Ok(wrap(
             cx,
             Verb::Sacrifice {
                 player,
-                count: Some(Amount::fixed(1)),
-                filter: Pred(vec![Atom::Is { object }]),
+                count,
+                what: subjects,
                 greatest_power: false,
             },
             optional.is_some(),
@@ -84,7 +85,7 @@ pub(super) fn lower(
         Verb::Sacrifice {
             player,
             count: Some(count),
-            filter,
+            what: SetExpr::battlefield(filter),
             greatest_power,
         },
         optional.is_some(),
@@ -138,7 +139,7 @@ fn all(
         Verb::Sacrifice {
             player,
             count: None,
-            filter: pred,
+            what: SetExpr::battlefield(pred),
             greatest_power: false,
         },
         false,

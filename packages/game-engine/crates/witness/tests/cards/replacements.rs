@@ -1222,6 +1222,7 @@ fn entry_counters_on_a_token_are_replaced() {
     std::sync::Arc::make_mut(&mut g.state.rules.tokens).insert(
         dog.card,
         tokens::TokenIdentity {
+            origin: None,
             source: dog,
             spec: tokens::TokenTemplate::TokenCopy { original: dog },
             definition,

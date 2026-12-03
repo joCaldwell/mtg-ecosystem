@@ -548,6 +548,8 @@ pub(crate) struct Scope {
     pub(crate) event: EventRoles,
     pub(crate) event_is_source: bool,
     pub(crate) floor: Floor,
+    /// CR 603.7c: the enclosing instruction whose result this ability captured.
+    pub(crate) captured_result: Option<u32>,
 }
 
 /// CR 603.2: the roles a trigger's lowered event pattern supplies to its

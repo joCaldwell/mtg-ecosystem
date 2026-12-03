@@ -3,13 +3,6 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "continuation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CommanderContinuation {
-    BoardReturn {
-        frame: Resolving,
-        objects: Vec<ObjectId>,
-        remaining: Vec<ObjectId>,
-        choices: Vec<(ObjectId, bool)>,
-        source_block: u32,
-    },
     ResolutionDraw {
         resume: FrameLink,
     },
@@ -128,9 +121,7 @@ impl RulesTxn {
 fn previous_commander_choices(txn: &RulesTxn) -> Vec<(ObjectId, bool)> {
     match &txn.state.rules.frame {
         Frame::CommanderReturn {
-            continuation:
-                CommanderContinuation::StateBasedBatch { choices, .. }
-                | CommanderContinuation::BoardReturn { choices, .. },
+            continuation: CommanderContinuation::StateBasedBatch { choices, .. },
             ..
         } => choices.clone(),
         _ => vec![],
@@ -299,22 +290,6 @@ fn resume_commander_return(
     let owner = txn.state.rules.cards[&object.card].owner;
     let present = txn.current(object).is_ok() && txn.is_live(owner);
     match continuation {
-        CommanderContinuation::BoardReturn {
-            frame,
-            objects,
-            mut remaining,
-            mut choices,
-            source_block,
-        } => {
-            if remaining.first() != Some(&object) {
-                return Err("mass return choice order".into());
-            }
-            remaining.remove(0);
-            if present {
-                choices.push((object, to_command));
-            }
-            txn.continue_board_return(frame, objects, remaining, choices, source_block)?;
-        }
         CommanderContinuation::ResolutionDraw { resume } => {
             txn.finish_commander_draw(resume, present.then_some(to_command))?;
         }
@@ -436,18 +411,6 @@ fn validate_commander_state(txn: &RulesTxn) -> Result<(), String> {
         }
         let current = txn.current(*object)?;
         match continuation {
-            CommanderContinuation::BoardReturn {
-                frame,
-                objects,
-                remaining,
-                choices,
-                source_block,
-            } => {
-                txn.validate_board_return(frame, objects, remaining, choices, *source_block)?;
-                if remaining.first() != Some(object) || *destination != (Zone::Hand { owner }) {
-                    return Err("mass return current choice".into());
-                }
-            }
             CommanderContinuation::ResolutionDraw { resume } => {
                 if current.zone != (Zone::Library { owner })
                     || *destination != (Zone::Hand { owner })

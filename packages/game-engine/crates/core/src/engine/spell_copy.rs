@@ -886,6 +886,7 @@ fn place_spell_copies(
             controller,
             tokens::TokenIdentity {
                 source: original,
+                origin: None,
                 spec: TokenTemplate::SpellCopy {
                     original,
                     stack_id: id,
