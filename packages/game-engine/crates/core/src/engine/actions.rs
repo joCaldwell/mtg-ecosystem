@@ -16,6 +16,9 @@ pub enum StackKind {
         event: TriggerOccurrenceId,
         witness: TriggerEventWitness,
         binding: triggers::EventBinding,
+        /// CR 113.7a, 113.10a: a granted trigger's grantor as it triggered.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grantor: Option<Box<GrantorRecord>>,
     },
     Activated {
         ability: ability_layers::ActivatedKey,
@@ -58,11 +61,13 @@ impl StackKind {
         matches!(self, Self::Spell)
     }
 
-    /// The grantor of a granted activated ability (CR 113.10a).
+    /// The grantor of a granted ability (CR 113.10a).
     pub(super) fn grantor(&self) -> Option<&GrantorRecord> {
         match self {
-            Self::Activated { grantor, .. } => grantor.as_deref(),
-            _ => None,
+            Self::Activated { grantor, .. } | Self::Triggered { grantor, .. } => {
+                grantor.as_deref()
+            }
+            Self::Spell => None,
         }
     }
 }

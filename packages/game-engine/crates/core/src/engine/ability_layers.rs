@@ -517,6 +517,31 @@ pub(in crate::engine) fn granted_activated(
     }
 }
 
+/// CR 113.7a, 113.10a: the triggered ability `grant` names in the
+/// grantor's face `definition`, as `granted_activated` reads an activation.
+pub(in crate::engine) fn granted_triggered(
+    definition: &Definition,
+    grant: GrantKey,
+) -> Result<&mtg_contracts::TriggeredAbility, String> {
+    let change = match &definition
+        .static_abilities
+        .get(grant.static_ability as usize)
+        .ok_or("missing granting static")?
+        .effect
+    {
+        mtg_contracts::kir::StaticEffect::Continuous { changes, .. } => {
+            changes.get(grant.change as usize)
+        }
+        _ => None,
+    };
+    match change {
+        Some(Change::GrantAbility {
+            ability: GrantedAbility::Triggered(ability),
+        }) => Ok(ability),
+        _ => Err("grant names no triggered ability".into()),
+    }
+}
+
 fn ability_rows<'a>(
     txn: &'a RulesTxn,
     object: ObjectId,

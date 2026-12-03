@@ -41,6 +41,10 @@ pub struct PendingTrigger {
     event: TriggerOccurrenceId,
     pub witness: TriggerEventWitness,
     pub(super) binding: EventBinding,
+    /// CR 113.7a, 608.2h: a granted trigger's grantor as the ability
+    /// triggered, last known once it leaves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) grantor: Option<Box<actions::GrantorRecord>>,
 }
 impl PendingTrigger {
     /// The pending ability's intervening-condition bindings (CR 603.4).
@@ -1157,9 +1161,23 @@ fn entry_witness(
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EffectiveTriggerAbility {
-    Intrinsic { index: u32 },
-    Followup { creator: StackId },
-    Rule { ability: RuleTriggeredAbility },
+    Intrinsic {
+        index: u32,
+    },
+    Followup {
+        creator: StackId,
+    },
+    Rule {
+        ability: RuleTriggeredAbility,
+    },
+    /// CR 113.10a, 613.1f: a triggered ability a static grants to the
+    /// source, read from the grantor's face as it was when the ability
+    /// triggered (CR 113.7a, 712.18).
+    Granted {
+        grant: ability_layers::GrantKey,
+        #[serde(default, skip_serializing_if = "CardFace::is_front")]
+        face: CardFace,
+    },
 }
 
 pub fn entry_history_charge(entry: &StackInstance) -> usize {

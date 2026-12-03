@@ -1704,6 +1704,10 @@ fn effective_trigger(
             .get(index as usize)
             .map(std::borrow::Cow::Borrowed)
             .ok_or_else(|| "missing intrinsic triggered definition".into()),
+        EffectiveTriggerAbility::Granted { grant, face } => {
+            ability_layers::granted_triggered(txn.face_definition(grant.grantor.card, face)?, grant)
+                .map(std::borrow::Cow::Borrowed)
+        }
         EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. } => {
             Err("trigger has no intrinsic definition".into())
         }
