@@ -164,6 +164,8 @@ fn historical_granted_keyword(txn: &RulesTxn, keyword: KeywordAbility) -> bool {
 }
 
 fn historical_creature_possible(txn: &RulesTxn, printed: &Characteristics) -> bool {
+    // CR 110.4, 613.1d: only a layer-4 effect makes a noncreature a creature;
+    // instants and sorceries never become permanents.
     printed.has_type(CardKind::Creature)
             || (!matches!(printed.kind, CardKind::Instant | CardKind::Sorcery)
                 && txn.continuous_change_vocabulary().any(|change| {
@@ -227,6 +229,8 @@ fn validate_characteristic_identity(
     } else {
         face.characteristics.clone()
     };
+    // CR 208.3: on the battlefield only a creature has power and toughness;
+    // elsewhere an object has its printed values.
     let has_stats =
         c.has_type(CardKind::Creature) || (zone != Zone::Battlefield && base.power.is_some());
     if has_stats != c.power.is_some() || c.power.is_some() != c.toughness.is_some() {
@@ -311,6 +315,7 @@ fn validate_characteristic_identity(
             return Err("historical type or color outside admitted static changes".into());
         }
     if base.subtypes != c.subtypes {
+        // CR 205.3d: an object has creature types only while it is a creature.
         if !c.has_type(CardKind::Creature)
                 || c.subtypes.iter().any(|s| {
                     !base.subtypes.contains(s)
@@ -539,6 +544,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
         {
             return Err("prepared damage source changed consumed facts".into());
         }
+        // CR 510.1a: combat damage is dealt only by attacking and blocking creatures.
         if tx.kind == DamageKind::Combat
             && (!battlefield_creature || d.source.controller != d.controller)
         {

@@ -2323,6 +2323,39 @@ fn condition_sites_admit_their_reads() {
     assert!(check_cond(CondSite::Activation { source: false }, &tapped).is_err());
 }
 
+/// CR 208.1, 208.3: only a creature has power, so a total-power read is
+/// admitted only over a filter that admits only creatures.
+#[test]
+fn total_power_reads_only_creatures() {
+    let you = Atom::ControlledBy {
+        player: PlayerExpr::you(Context::Triggered),
+    };
+    let total = |filter: Vec<Atom>| Cond::Compare {
+        left: Amount::Total {
+            set: SetExpr::battlefield(Pred(filter)),
+            stat: Stat::Power,
+        },
+        cmp: Cmp::AtLeast,
+        right: Amount::fixed(8),
+    };
+    let site = CondSite::Trigger {
+        pattern: &EventPattern::your_upkeep(),
+    };
+    let creatures = vec![
+        Atom::Type {
+            kind: CardKind::Creature,
+        },
+        you.clone(),
+    ];
+    assert_eq!(check_cond(site, &total(creatures)), Ok(()));
+    assert_eq!(
+        check_cond(site, &total(vec![you])),
+        Err(KirError::Unaudited(
+            "condition:total_power_of_noncreatures".into()
+        ))
+    );
+}
+
 /// CR 611.2b: a duration bound reads the source incarnation and the
 /// battlefield, with the effect's controller as "you"; a spell, which is
 /// never on the battlefield, has no such bound.

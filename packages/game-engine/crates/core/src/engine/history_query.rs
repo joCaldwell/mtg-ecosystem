@@ -472,6 +472,7 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                 txn.validate_history_appearance(participant, record.turn)?;
                 for counterpart in counterparts {
                     txn.validate_history_appearance(counterpart, record.turn)?;
+                    // CR 508.1a, 509.1a: each declared attacker and blocker is a creature.
                     if counterpart.zone != Zone::Battlefield
                         || !valid_player(counterpart.controller)
                         || !counterpart.characteristics.has_type(CardKind::Creature)

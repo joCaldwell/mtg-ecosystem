@@ -775,13 +775,17 @@ fn nested_continuous_kind(
         },
     };
     // CR 400.7, 611.2c, 702.26e: only battlefield incarnations present
-    // as the effect begins are captured.
+    // as the effect begins are captured. The set is fixed whatever the
+    // members are now: a creature-type addition applies to a member only
+    // while it is a creature (CR 205.3d, `layers/types.rs`).
     targets.retain(|target| {
         txn.current(*target)
             .is_ok_and(|o| o.present_on_battlefield())
     });
-    // CR 205.3d: creature-type additions alone change only a creature
-    // that lacks one of them.
+    // CR 701.47a: "If it isn't a [subtype], it becomes a [subtype]". The
+    // checker admits creature-type additions alone only from amass's bound
+    // Army (`check/modify.rs`), so a member that already has every added
+    // subtype gets no effect.
     let additions: Option<Vec<&String>> = changes
         .iter()
         .map(|change| match change {
@@ -796,10 +800,8 @@ fn nested_continuous_kind(
         .map(|lists| lists.into_iter().flatten().collect());
     if let Some(subtypes) = additions {
         targets.retain(|target| {
-            txn.characteristics(*target).is_ok_and(|c| {
-                c.has_type(CardKind::Creature)
-                    && subtypes.iter().any(|subtype| !c.has_subtype(subtype))
-            })
+            txn.characteristics(*target)
+                .is_ok_and(|c| subtypes.iter().any(|subtype| !c.has_subtype(subtype)))
         });
     }
     targets.sort_unstable();

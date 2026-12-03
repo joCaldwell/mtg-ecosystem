@@ -545,6 +545,7 @@ fn entry_counters(
     counter: &mtg_contracts::kir::CounterKind,
     amount: &Quantity,
 ) -> Result<replacement::QuantityApplication, RuleError> {
+    // `creature` answers the printed recipient noun (replacement::applies).
     let creature = txn.has_quantity_rules()?
         && txn
             .prospective_entry(entrant, token)?

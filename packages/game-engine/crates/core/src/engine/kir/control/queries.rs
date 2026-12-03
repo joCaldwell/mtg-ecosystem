@@ -718,6 +718,8 @@ fn object_payment_candidates(
 ) -> Result<Vec<ObjectId>, String> {
     let cost = RulesTxn::resolution_object_cost(node).ok_or("missing resolution object cost")?;
     match cost.action {
+        // CR 701.21a: the checker admits a resolution sacrifice only of
+        // "a creature" (`kir/check/mod.rs`, `IfPays`).
         ChosenCostAction::Sacrifice => return txn.controlled_creatures(player),
         ChosenCostAction::Discard => {}
         _ => return Err("unsupported resolution object cost".into()),

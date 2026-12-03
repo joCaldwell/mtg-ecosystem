@@ -59,6 +59,12 @@ impl RulesTxn {
         current(self, id)
     }
 
+    /// This incarnation is present on the battlefield now (CR 400.7).
+    #[inline]
+    pub(crate) fn is_battlefield_object(&self, id: ObjectId) -> bool {
+        is_battlefield_object(self, id)
+    }
+
     /// A present battlefield creature now. A missing or departed object is
     /// not one; a failed layer calculation is an error, never a "no".
     #[inline]
@@ -175,8 +181,11 @@ fn current(txn: &RulesTxn, id: ObjectId) -> Result<&Object, RuleError> {
         .filter(|o| o.id == id)
         .ok_or_else(|| "stale or absent object incarnation".into())
 }
+fn is_battlefield_object(txn: &RulesTxn, id: ObjectId) -> bool {
+    txn.current(id).is_ok_and(|o| o.present_on_battlefield())
+}
 fn is_battlefield_creature(txn: &RulesTxn, id: ObjectId) -> Result<bool, String> {
-    if !txn.current(id).is_ok_and(|o| o.present_on_battlefield()) {
+    if !txn.is_battlefield_object(id) {
         return Ok(false);
     }
     Ok(txn

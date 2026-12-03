@@ -824,7 +824,9 @@ impl Walk<'_, '_, '_> {
                 [self.one_player(player)?.0 as usize]
                 .life
                 .clone(),
-            // CR 208.1: total power of the matching permanents.
+            // CR 208.1, 208.3: total power of the matching creatures. Admission
+            // requires a filter that admits only creatures (`kir/condition.rs`),
+            // so every member has power; a missing one is an invariant break.
             Amount::Total {
                 set:
                     SetExpr::Matching {
