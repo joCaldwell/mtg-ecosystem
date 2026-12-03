@@ -526,6 +526,9 @@ impl RootHandleMap {
             for attachment in &mut object.attachments {
                 *attachment = rename(attachment)?;
             }
+            for granted in &mut object.granted_abilities {
+                granted.id.grantor = rename(&granted.id.grantor)?;
+            }
         }
         renamed
             .view

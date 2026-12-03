@@ -155,7 +155,8 @@ test('stream validates consolidated event patterns in a granted mana rider', () 
   const object = witness(schema.definitions.VisibleObject, schema);
   const ability = witness(schema.definitions.ManaAbility, schema);
   const program = witness(schema.definitions.SpellProgram, schema);
-  object.granted_mana = [ability];
+  const id = witness(schema.definitions.GrantedAbilityId, schema);
+  object.granted_abilities = [{ id, ability: { kind: 'mana', ability } }];
   observation.view.objects = [object];
   const sample = {
     protocol_version: 2,

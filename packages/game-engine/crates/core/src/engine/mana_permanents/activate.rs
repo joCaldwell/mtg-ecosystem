@@ -26,7 +26,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         source: ObjectId,
-    ) -> Result<Vec<ManaAbilityIdentity>, String> {
+    ) -> Result<Vec<ManaAbilityIdentity<ObjectId>>, String> {
         mixed_mana_choices(self, player, source)
     }
 
@@ -137,10 +137,7 @@ fn validate_permanent_mana_costs(
 ) -> Result<(), String> {
     let o = txn.current(source)?;
     let a = &txn.mana_ability_at(source, slot)?;
-    let index = match slot {
-        ManaSlot::Printed(index) => Some(index),
-        ManaSlot::Granted(_) => None,
-    };
+    let index = slot.printed();
     if !o.present_on_battlefield()
         || o.controller != player
         || !txn.is_live(player)
@@ -175,7 +172,7 @@ fn mixed_mana_choices(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-) -> Result<Vec<ManaAbilityIdentity>, String> {
+) -> Result<Vec<ManaAbilityIdentity<ObjectId>>, String> {
     let mut choices: Vec<_> = txn
         .intrinsic_choice_colors(player, source)
         .unwrap_or_default()
@@ -241,8 +238,8 @@ fn mana_source_choice_step(
             ManaAbilityIdentity::Printed { index } => {
                 txn.start_mana_ability(&input, source, ManaSlot::Printed(index), resume)
             }
-            ManaAbilityIdentity::Granted { index } => {
-                txn.start_mana_ability(&input, source, ManaSlot::Granted(index), resume)
+            ManaAbilityIdentity::Granted { grant } => {
+                txn.start_mana_ability(&input, source, ManaSlot::Granted(grant), resume)
             }
         };
     }
@@ -307,15 +304,10 @@ fn start_mana_ability(
     resume: Frame,
 ) -> Result<(), String> {
     let ability = txn.mana_ability_at(source, slot)?;
-    let (index, granted) = match slot {
-        ManaSlot::Printed(index) => (index, false),
-        ManaSlot::Granted(index) => (index, true),
-    };
     let activation = ManaActivation {
         player: input.player,
         source,
-        index,
-        granted,
+        slot,
         rider: 0,
         decision_id: input.decision_id,
         stage: if ability.costs.chosen().is_some() {
@@ -604,15 +596,23 @@ fn settle_mana_ability(
     let payment = rules_txn.bound_mana_payment(&a, &selection)?;
     // No costs are paid until the nested payment succeeds (601.2g-h).
     let pool = &rules_txn.state.rules.players[a.player.0 as usize].mana;
+    let tapped_other = selection.selected.filter(|_| {
+        a.ability
+            .costs
+            .chosen()
+            .is_some_and(|cost| cost.action == ChosenCostAction::Tap)
+    });
     let mut receipt = PermanentManaUndo {
         player: a.player,
         source: rules_txn.object_before(a.source)?,
         ability_use: a
             .ability
             .restriction
-            .filter(|_| !a.granted)
-            .map(|_| rules_txn.mana_use_key(a.source, a.index)),
-        previously_used: !a.granted && rules_txn.mana_ability_index_used(a.source, a.index),
+            .and(a.printed_index())
+            .map(|index| rules_txn.mana_use_key(a.source, index)),
+        previously_used: a
+            .printed_index()
+            .is_some_and(|index| rules_txn.mana_ability_index_used(a.source, index)),
         condition: a
             .ability
             .condition
@@ -621,7 +621,7 @@ fn settle_mana_ability(
                 rules_txn
                     .activation_condition_check(a.player, a.source, c)
                     .map(|check| ManaConditionEvidence {
-                        index: a.index,
+                        index: a.printed_index().unwrap_or_default(),
                         check,
                     })
             })
@@ -638,12 +638,12 @@ fn settle_mana_ability(
             .ability
             .costs
             .has_source_object_cost(ChosenCostAction::Sacrifice),
-        tapped_other: selection.selected.filter(|_| {
-            a.ability
-                .costs
-                .chosen()
-                .is_some_and(|cost| cost.action == ChosenCostAction::Tap)
-        }),
+        tapped_other,
+        tapped_other_before: tapped_other
+            .filter(|other| *other != a.source)
+            .map(|other| rules_txn.object_before(other).map(Box::new))
+            .transpose()?,
+        slot: a.slot,
         cost_events: vec![],
         kept: !a.reversible(),
         ledger: LedgerDelta::default(),

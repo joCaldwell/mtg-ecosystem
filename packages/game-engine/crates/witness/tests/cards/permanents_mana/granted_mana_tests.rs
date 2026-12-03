@@ -6,10 +6,11 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_contracts::kir::{
-    Atom, AttachmentKind, Change, ExecutionTier, Pred, Scope, StaticEffect, definition_tiers,
+    Atom, AttachmentKind, Change, ExecutionTier, GrantedAbility, Pred, Scope, StaticEffect,
+    definition_tiers,
 };
 use mtg_contracts::{ManaProduction, strict_read};
-use mtg_core::ManaAbilityIdentity;
+use mtg_core::{GrantedAbilityId, ManaAbilityIdentity};
 
 const LANTERN: &str =
     include_str!("../../../../../tests/fixtures/cards/539f5396-d99a-417d-a84c-dff7930b5900.json");
@@ -30,6 +31,14 @@ fn lowered(raw: &str) -> Definition {
 /// "Creatures you control have \"{T}: Add one mana of any color.\""
 const CRYPTOLITH_RITE: &str =
     include_str!("../../../../../tests/fixtures/cards/043f869d-b11c-4c0d-9591-2bf0df7bde55.json");
+/// "Whenever you cast an artifact, instant, or sorcery spell, copy that
+/// spell. ... This ability triggers only once each turn. (A copy of a
+/// permanent spell becomes a token.)"
+const JIN_GITAXIAS: &str =
+    include_str!("../../../../../tests/fixtures/cards/f5daadc1-98ff-480a-82bb-fe7bfaa7b60e.json");
+/// "Destroy target artifact or enchantment."
+const DISENCHANT: &str =
+    include_str!("../../../../../tests/fixtures/cards/a7e97fa9-4b72-4548-b854-5be5f18a6f1a.json");
 /// "All creatures lose all abilities and have base power and toughness 1/1."
 const HUMILITY: &str =
     include_str!("../../../../../tests/fixtures/cards/ed7bdb3e-5c51-4547-9266-76a791e0b2b0.json");
@@ -46,6 +55,8 @@ fn catalog() -> Catalog {
             GEMHIDE,
             GROWTH,
             CRYPTOLITH_RITE,
+            DISENCHANT,
+            JIN_GITAXIAS,
             HUMILITY,
             MERFOLK_TRICKSTER,
         ]
@@ -71,14 +82,48 @@ fn game(cards: &[(&str, u8, bool)]) -> Game {
     g
 }
 
+/// Restore `g`'s snapshot with its open mana activation edited and the
+/// state digest recomputed, so only state validation can reject it.
+fn forged_activation(g: &Game, edit: &dyn Fn(&mut serde_json::Value)) -> Result<(), String> {
+    let mut forged: serde_json::Value = strict_read(&g.snapshot().unwrap()).unwrap();
+    edit(&mut forged["state"]["frame"]["activation"]);
+    forged["state_sha256"] = mtg_contracts::digest(&forged["state"]).unwrap().into();
+    Game::restore(g.prepared.as_ref().clone(), &forged.to_string()).map(|_| ())
+}
+
 fn checked(g: &Game) {
     assert_restorable(g);
     assert_recoverable(g.into());
 }
 
-fn granted(index: u32) -> Candidate<Rules> {
+/// The grant of card `grantor`'s printed mana-granting static (CR 113.10a,
+/// 613.1f): the grantor object, the static's index and the change's index.
+fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId> {
+    let d = g.definition(CardId(grantor)).unwrap();
+    let (static_ability, change) = d
+        .static_abilities
+        .iter()
+        .enumerate()
+        .find_map(|(s, a)| match &a.effect {
+            StaticEffect::Continuous { changes, .. } => changes
+                .iter()
+                .position(|c| matches!(c, Change::GrantAbility { .. }))
+                .map(|c| (s as u32, c as u32)),
+            _ => None,
+        })
+        .expect("a mana grant");
+    GrantedAbilityId {
+        grantor: Driver::object(g, grantor),
+        static_ability,
+        change,
+    }
+}
+
+fn granted(g: &Game, grantor: u32) -> Candidate<Rules> {
     Candidate::ManaAbility {
-        ability: ManaAbilityIdentity::Granted { index },
+        ability: ManaAbilityIdentity::Granted {
+            grant: grant_of(g, grantor),
+        },
     }
 }
 
@@ -115,7 +160,11 @@ fn grant(d: &Definition) -> (&Scope, &[mtg_contracts::ManaAbility]) {
                 changes,
                 condition: None,
             } => match changes.as_slice() {
-                [Change::AddManaAbilities { abilities }] => Some((affects, abilities.as_slice())),
+                [
+                    Change::GrantAbility {
+                        ability: GrantedAbility::Mana(ability),
+                    },
+                ] => Some((affects, std::slice::from_ref(ability))),
                 _ => None,
             },
             _ => None,
@@ -187,7 +236,13 @@ fn lantern_land_taps_itself_for_granted_mana_and_spends_it() {
     ]);
     let forest = Driver::object(&g, 1);
     let island = Driver::object(&g, 2);
-    assert_eq!(g.granted_mana_abilities(forest).len(), 1);
+    assert_eq!(
+        g.granted_mana_abilities(forest)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect::<Vec<_>>(),
+        vec![grant_of(&g, 0)]
+    );
     assert!(g.granted_mana_abilities(island).is_empty());
     // The Lantern is not a land: it keeps only its printed ability.
     assert!(g.granted_mana_abilities(Driver::object(&g, 0)).is_empty());
@@ -214,15 +269,16 @@ fn lantern_land_taps_itself_for_granted_mana_and_spends_it() {
             },
         )
         .unwrap();
+        let lantern = granted(&g, 0);
         pick(
             &mut g,
             &[
                 Candidate::ManaAbility {
                     ability: ManaAbilityIdentity::Intrinsic { color: Color::G },
                 },
-                granted(0),
+                lantern.clone(),
             ],
-            granted(0),
+            lantern,
         );
         pick(&mut g, &any_color(), Candidate::Color { color });
         assert!(g.current(object).unwrap().tapped);
@@ -271,18 +327,34 @@ fn gemhide_slivers_grant_every_sliver_and_respect_summoning_sickness() {
     else {
         panic!("observation");
     };
+    // Each published grant names its grantor's handle and printed static,
+    // and carries the granted ability.
+    let handles: Vec<_> = [mine, theirs]
+        .map(|o| {
+            g.visible_object(PlayerId(0), g.current(o).unwrap())
+                .unwrap()
+                .unwrap()
+                .handle
+        })
+        .to_vec();
     for o in view
         .view
         .objects
         .iter()
         .filter(|o| o.zone == Zone::Battlefield)
     {
-        assert_eq!(o.granted_mana.len(), 2);
-        assert!(
-            o.granted_mana
-                .iter()
-                .all(|a| a.production == ManaProduction::AnyColor)
-        );
+        let grantors: Vec<_> = o.granted_abilities.iter().map(|a| &a.id.grantor).collect();
+        assert_eq!(grantors, handles.iter().collect::<Vec<_>>());
+        for a in &o.granted_abilities {
+            assert_eq!(
+                a.ability,
+                GrantedAbility::Mana(g.granted_mana_abilities(mine)[0].1.clone())
+            );
+            assert_eq!(
+                (a.id.static_ability, a.id.change),
+                (grant_of(&g, 0).static_ability, grant_of(&g, 0).change)
+            );
+        }
     }
     let mut sick = g.fork();
     sick.state
@@ -301,7 +373,8 @@ fn gemhide_slivers_grant_every_sliver_and_respect_summoning_sickness() {
     );
     let answer = g.next_test_decision().activate_mana(mine);
     Driver::answer(&mut g, u64::MAX, answer);
-    pick(&mut g, &[granted(0), granted(1)], granted(1));
+    let (first, second) = (granted(&g, 0), granted(&g, 1));
+    pick(&mut g, &[first, second.clone()], second);
     pick(&mut g, &any_color(), Candidate::Color { color: Color::R });
     Driver::request(&mut g, u64::MAX);
     assert_eq!(pool(&g, 0), BTreeMap::from([(Color::R, 1.into())]));
@@ -349,15 +422,16 @@ fn abundant_growth_grants_only_its_enchanted_land() {
     assert!(g.granted_mana_abilities(mountain).is_empty());
     let answer = g.next_test_decision().activate_mana(plains);
     Driver::answer(&mut g, u64::MAX, answer);
+    let grant = granted(&g, 0);
     pick(
         &mut g,
         &[
             Candidate::ManaAbility {
                 ability: ManaAbilityIdentity::Intrinsic { color: Color::W },
             },
-            granted(0),
+            grant.clone(),
         ],
-        granted(0),
+        grant,
     );
     pick(&mut g, &any_color(), Candidate::Color { color: Color::G });
     Driver::request(&mut g, u64::MAX);
@@ -373,15 +447,16 @@ fn forged_granted_mana_activations_reject() {
     let forest = Driver::object(&g, 1);
     let answer = g.next_test_decision().activate_mana(forest);
     Driver::answer(&mut g, u64::MAX, answer);
+    let grant = granted(&g, 0);
     pick(
         &mut g,
         &[
             Candidate::ManaAbility {
                 ability: ManaAbilityIdentity::Intrinsic { color: Color::G },
             },
-            granted(0),
+            grant.clone(),
         ],
-        granted(0),
+        grant,
     );
     let d = Driver::request(&mut g, u64::MAX);
     assert_eq!(d.candidates, any_color());
@@ -389,23 +464,55 @@ fn forged_granted_mana_activations_reject() {
     let valid = g.snapshot().unwrap();
     let base: serde_json::Value = strict_read(&valid).unwrap();
     let activation = &base["state"]["frame"]["activation"];
-    assert_eq!(activation["granted"], true);
-    let forge = |edit: &dyn Fn(&mut serde_json::Value)| {
-        let mut forged = base.clone();
-        edit(&mut forged["state"]["frame"]["activation"]);
-        Game::restore(
-            g.prepared.as_ref().clone(),
-            &serde_json::to_string(&forged).unwrap(),
-        )
-        .is_err()
-    };
-    assert!(forge(&|a| a["index"] = 1.into()));
-    assert!(forge(&|a| {
-        a.as_object_mut().unwrap().remove("granted");
-    }));
-    assert!(forge(
-        &|a| a["ability"]["production"] = serde_json::json!({"mana": "fixed", "symbols": ["G"]})
-    ));
+    let grant = &activation["slot"]["granted"];
+    assert_eq!(grant["static_ability"], grant_of(&g, 0).static_ability);
+    assert_eq!(forged_activation(&g, &|_| {}), Ok(()));
+    let forge = |edit: &dyn Fn(&mut serde_json::Value)| forged_activation(&g, edit).unwrap_err();
+    // The activation no longer names the source's current ability.
+    let stale = "nested mana snapshot invariant";
+    // Another change, another static, a grantor that grants nothing, or
+    // the first printed slot.
+    assert_eq!(forge(&|a| a["slot"]["granted"]["change"] = 1.into()), stale);
+    assert_eq!(
+        forge(&|a| a["slot"]["granted"]["static_ability"] = 7.into()),
+        stale
+    );
+    assert_eq!(
+        forge(&|a| a["slot"]["granted"]["grantor"] = a["source"].clone()),
+        stale
+    );
+    assert_eq!(
+        forge(&|a| {
+            a.as_object_mut().unwrap().remove("slot");
+        }),
+        stale
+    );
+    // No admitted grant is restricted, so its receipt records no per-turn
+    // use (CR 605.1a); a use row on a granted receipt is impossible.
+    assert!(activation["paid"].is_object(), "{activation}");
+    let turn = g.state.rules.turn.number;
+    let evidence = "mana receipt ability evidence";
+    assert_eq!(
+        forge(&|a| {
+            a["paid"]["ability_use"] = serde_json::json!({
+                "source": a["source"].clone(),
+                "kind": "mana",
+                "index": 0,
+                "turn": turn,
+            })
+        }),
+        evidence
+    );
+    assert_eq!(
+        forge(&|a| a["paid"]["previously_used"] = true.into()),
+        evidence
+    );
+    assert_eq!(
+        forge(&|a| {
+            a["ability"]["production"] = serde_json::json!({"mana": "fixed", "symbols": ["G"]})
+        }),
+        stale
+    );
 }
 
 /// CR 113.10a, 602.1: only the admitted grant shape validates. A recipient
@@ -429,10 +536,15 @@ fn unadmitted_mana_grant_shapes_reject() {
             let StaticEffect::Continuous { changes, .. } = effect else {
                 unreachable!()
             };
-            let [Change::AddManaAbilities { abilities }] = changes.as_mut_slice() else {
+            let [
+                Change::GrantAbility {
+                    ability: GrantedAbility::Mana(ability),
+                },
+            ] = changes.as_mut_slice()
+            else {
                 unreachable!()
             };
-            edit_ability(&mut abilities[0]);
+            edit_ability(ability);
         })
     };
     assert!(edit(&|_| {}).is_ok());
@@ -475,12 +587,6 @@ fn unadmitted_mana_grant_shapes_reject() {
     }));
     rejected(ability(&|a| {
         a.production = ManaProduction::Fixed { symbols: vec![] }
-    }));
-    rejected(edit(&|effect| {
-        let StaticEffect::Continuous { changes, .. } = effect else {
-            unreachable!()
-        };
-        changes[0] = Change::AddManaAbilities { abilities: vec![] };
     }));
     // A guarded grant is rejected before its changes are read.
     let guarded = edit(&|effect| {
@@ -527,7 +633,7 @@ fn published(g: &Game, object: ObjectId) -> usize {
         .objects
         .iter()
         .find(|o| o.handle == handle)
-        .map_or(0, |o| o.granted_mana.len())
+        .map_or(0, |o| o.granted_abilities.len())
 }
 
 /// CR 613.7, 611.2c: Merfolk Trickster's resolved "loses all abilities"
@@ -601,4 +707,287 @@ fn humility_takes_an_earlier_rite_grant_and_not_a_later_one() {
         assert_eq!(published(&g, bears), expected, "{later}");
         checked(&g);
     }
+}
+
+/// CR 113.10a, 613.1f, 400.7: a grant is named by its grantor and printed
+/// static, not by its position. When the first of two Cryptolith Rites
+/// leaves, the second Rite's grant keeps its id on the engine and on the
+/// wire, and a saved activation naming the departed Rite's grant does not
+/// restore. Disenchant destroys the first Rite (CR 701.8a).
+#[test]
+fn a_grant_keeps_its_id_when_an_earlier_grantor_leaves() {
+    let mut g = game(&[
+        ("Cryptolith Rite", 0, false),
+        ("Cryptolith Rite", 0, false),
+        ("Grizzly Bears", 0, false),
+        ("Disenchant", 0, true),
+        ("Plains", 0, false),
+        ("Plains", 0, false),
+    ]);
+    let (first, bears) = (Driver::object(&g, 0), Driver::object(&g, 2));
+    let (gone, kept) = (grant_of(&g, 0), grant_of(&g, 1));
+    let keys = |g: &Game| -> Vec<_> {
+        g.granted_mana_abilities(bears)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect()
+    };
+    let wire = |g: &Game| {
+        let result = g.observe(PlayerId(0), Budget::unlimited());
+        let QueryResult::Complete(QueryValue::Observation(view)) = result else {
+            panic!("observation");
+        };
+        let handle = g
+            .visible_object(PlayerId(0), g.current(bears).unwrap())
+            .unwrap()
+            .unwrap()
+            .handle;
+        view.view
+            .objects
+            .into_iter()
+            .find(|o| o.handle == handle)
+            .unwrap()
+            .granted_abilities
+    };
+    assert_eq!(keys(&g), vec![gone, kept]);
+    let before = wire(&g);
+    assert_eq!(before.len(), 2);
+
+    Driver::cast(&mut g, CardId(3));
+    let r = Driver::request(&mut g, u64::MAX);
+    g.respond(r.player, r.id, r.targets(vec![first])).unwrap();
+    Driver::pay(&mut g, &[4, 5]);
+    settle_on(&mut g, first);
+    assert_eq!(
+        g.current(Driver::object(&g, 0)).unwrap().zone,
+        Zone::Graveyard { owner: PlayerId(0) }
+    );
+    assert_eq!(keys(&g), vec![kept]);
+    // The second Rite's published id is unchanged; a position would have
+    // shifted from 1 to 0.
+    assert_eq!(wire(&g), before[1..]);
+    checked(&g);
+
+    let answer = g.next_test_decision().activate_mana(bears);
+    Driver::answer(&mut g, u64::MAX, answer);
+    let d = Driver::request(&mut g, u64::MAX);
+    assert_eq!(d.candidates, any_color());
+    assert_eq!(forged_activation(&g, &|_| {}), Ok(()));
+    let err = forged_activation(&g, &|a| {
+        let grantor = &mut a["slot"]["granted"]["grantor"];
+        assert_eq!(*grantor, serde_json::to_value(kept.grantor).unwrap());
+        *grantor = serde_json::to_value(first).unwrap();
+    })
+    .unwrap_err();
+    assert_eq!(err, "nested mana snapshot invariant");
+    checked(&g);
+}
+
+/// CR 707.10, 111.1, 113.10a: Jin-Gitaxias copies a Chromatic Lantern
+/// spell, and the copy resolves into a noncreature token Lantern whose grant
+/// reaches the same lands. The token's published Oracle ID names no catalog
+/// definition, so each published grant carries its ability. Once Disenchant
+/// destroys the printed Lantern (CR 701.8a), the simulator's policy pays
+/// Storm Crow's {U} through the token's grant to a Forest.
+#[test]
+fn a_token_copy_grantor_publishes_and_plans_its_grant() {
+    use mtg_sim::policy::{Policy, Strategy};
+
+    let mut g = game(&[
+        ("Jin-Gitaxias, Progress Tyrant", 0, false),
+        ("Chromatic Lantern", 0, true),
+        ("Forest", 0, false),
+        ("Plains", 0, false),
+        ("Plains", 0, false),
+        ("Plains", 0, false),
+        ("Disenchant", 0, true),
+        ("Plains", 0, false),
+        ("Plains", 0, false),
+        ("Storm Crow", 0, true),
+        ("Forest", 0, false),
+    ]);
+    Driver::cast(&mut g, CardId(1));
+    Driver::pay(&mut g, &[3, 4, 5]);
+    let spell = Driver::object(&g, 1);
+    settle_on(&mut g, spell);
+    let lantern = Driver::object(&g, 1);
+    let token = g
+        .state
+        .rules
+        .objects
+        .values()
+        .find(|o| {
+            o.zone == Zone::Battlefield
+                && g.state.rules.tokens.contains_key(&o.id.card)
+                && g.definition(o.id.card).unwrap().name == "Chromatic Lantern"
+        })
+        .expect("the copy resolved into a token Lantern")
+        .id;
+    let token_grant = GrantedAbilityId {
+        grantor: token,
+        ..grant_of(&g, 1)
+    };
+    let forest = Driver::object(&g, 2);
+    let keys = |g: &Game| -> Vec<_> {
+        g.granted_mana_abilities(forest)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect()
+    };
+    // The copy resolved first, so its grant is earlier (CR 613.7d).
+    assert_eq!(keys(&g), vec![token_grant, grant_of(&g, 1)]);
+    // The token is a noncreature artifact and grants itself nothing.
+    assert!(
+        !g.characteristics(token)
+            .unwrap()
+            .has_type(CardKind::Creature)
+    );
+    assert!(g.granted_mana_abilities(token).is_empty());
+
+    let QueryResult::Complete(QueryValue::Observation(view)) =
+        g.observe(PlayerId(0), Budget::unlimited())
+    else {
+        panic!("observation");
+    };
+    let handle = |id: ObjectId| {
+        g.visible_object(PlayerId(0), g.current(id).unwrap())
+            .unwrap()
+            .unwrap()
+            .handle
+    };
+    let published = |id: ObjectId| {
+        let h = handle(id);
+        view.view.objects.iter().find(|o| o.handle == h).unwrap()
+    };
+    let token_oracle = &published(token).oracle_id;
+    assert!(
+        g.prepared
+            .catalog
+            .definitions
+            .iter()
+            .all(|d| &d.oracle_id != token_oracle)
+    );
+    let ability = GrantedAbility::Mana(g.granted_mana_abilities(forest)[0].1.clone());
+    let wire = &published(forest).granted_abilities;
+    assert_eq!(
+        wire.iter()
+            .map(|a| (&a.id.grantor, &a.ability))
+            .collect::<Vec<_>>(),
+        vec![(&handle(token), &ability), (&handle(lantern), &ability)]
+    );
+    let grantor_handles = vec![handle(token), handle(lantern)];
+
+    Driver::cast(&mut g, CardId(6));
+    let r = Driver::request(&mut g, u64::MAX);
+    g.respond(r.player, r.id, r.targets(vec![lantern])).unwrap();
+    // Each Plains has both grants; it taps for its intrinsic {W}.
+    for land in [7, 8] {
+        let object = Driver::object(&g, land);
+        let answer = g.next_test_decision().activate_mana(object);
+        Driver::answer(&mut g, u64::MAX, answer);
+        let intrinsic = Candidate::ManaAbility {
+            ability: ManaAbilityIdentity::Intrinsic { color: Color::W },
+        };
+        let both = [token_grant, grant_of(&g, 1)].map(|grant| Candidate::ManaAbility {
+            ability: ManaAbilityIdentity::Granted { grant },
+        });
+        // The two same-named grants are labelled apart by their grantors.
+        Driver::request(&mut g, u64::MAX);
+        let QueryResult::Complete(QueryValue::Observation(seen)) =
+            g.observe(PlayerId(0), Budget::unlimited())
+        else {
+            panic!("observation");
+        };
+        let labels = &seen.decision_context.unwrap().candidates;
+        let grantors: Vec<_> = labels[1..]
+            .iter()
+            .map(|l| {
+                assert_eq!(l.text, "Mana ability granted by Chromatic Lantern");
+                l.source.as_ref().unwrap().object.clone().unwrap()
+            })
+            .collect();
+        assert_eq!(grantors, grantor_handles);
+        pick(
+            &mut g,
+            &[&[intrinsic.clone()][..], &both].concat(),
+            intrinsic,
+        );
+    }
+    Driver::answer(
+        &mut g,
+        u64::MAX,
+        Answer::Pay {
+            pay: PayAnswer::Finish {
+                undo_on_failure: true,
+            },
+        },
+    );
+    g.complete_test_mana();
+    settle_on(&mut g, lantern);
+    assert_eq!(
+        g.current(Driver::object(&g, 1)).unwrap().zone,
+        Zone::Graveyard { owner: PlayerId(0) }
+    );
+    assert_eq!(keys(&g), vec![token_grant]);
+    checked(&g);
+
+    // Only the two Forests are untapped; the {U} has one source: the
+    // token's grant.
+    Driver::cast(&mut g, CardId(9));
+    let catalog = g.prepared.catalog.clone();
+    let mut strategy = Strategy::new(&catalog, Policy::Develop, [0; 4]);
+    for _ in 0..12 {
+        let r = Driver::request(&mut g, u64::MAX);
+        if r.reason == Reason::Priority {
+            break;
+        }
+        let session = g.player_session(r.player);
+        let QueryResult::Complete(QueryValue::Observation(observation)) =
+            session.observe(Budget::unlimited())
+        else {
+            panic!("observation");
+        };
+        let answer = strategy.choose(&observation).unwrap();
+        let QueryResult::Complete(QueryValue::Validated(receipt)) = session.check_response(
+            observation.decision.as_ref().unwrap().id.clone(),
+            answer,
+            Budget::unlimited(),
+        ) else {
+            panic!("invalid policy answer");
+        };
+        g.submit(receipt).unwrap();
+    }
+    assert_eq!(g.state.rules.stack.len(), 1);
+    assert_eq!(
+        g.zone(Driver::object(&g, 9)),
+        Some(Zone::Stack),
+        "the policy paid Storm Crow"
+    );
+    for land in [2, 10] {
+        assert!(g.current(Driver::object(&g, land)).unwrap().tapped);
+    }
+    checked(&g);
+}
+
+/// Kwende, Pride of Femeref: "Creatures you control with first strike have
+/// double strike." A layer-6 grant whose recipients are read by a keyword
+/// would depend on the abilities it changes (CR 613.8). The compiler
+/// rejects its scope before a definition reaches the checker's layer guard
+/// (`predicate_in_layer`, unit-tested in contracts).
+#[test]
+fn kwende_keyword_scoped_grant_rejects_at_its_scope() {
+    const KWENDE: &str = include_str!(
+        "../../../../../tests/fixtures/cards/3adebbbf-39fe-4b42-b719-2f8edb009693.json"
+    );
+    let result = mtg_witness::compile_pinned(KWENDE);
+    let mtg_compiler::CompileResult::Unsupported { path, reason } = result else {
+        panic!("Kwende must reject: {result:?}");
+    };
+    assert_eq!(
+        (path.as_str(), reason.as_str()),
+        (
+            "static",
+            "static:scope:operand:filter:with_ability:first strike"
+        )
+    );
 }

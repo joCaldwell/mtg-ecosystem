@@ -41,7 +41,7 @@ mod board {
             attached_player: None,
             attachments: vec![],
             keywords: d.keywords.clone(),
-            granted_mana: vec![],
+            granted_abilities: vec![],
             restrictions: vec![],
             token: None,
             loyalty_counters: 0.into(),

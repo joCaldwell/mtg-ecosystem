@@ -276,7 +276,7 @@ pub fn encode(
         for k in &o.restrictions {
             n[13] |= 1 << (*k as u32);
         }
-        n[10] = i32::try_from(o.granted_mana.len()).unwrap_or(i32::MAX);
+        n[10] = i32::try_from(o.granted_abilities.len()).unwrap_or(i32::MAX);
         n[15] = -1;
         n[18] = -1;
     }
@@ -425,7 +425,18 @@ pub fn encode(
             }
             Candidate::ManaAbility { ability } => match ability {
                 ManaAbilityIdentity::Printed { index } => (5, -1, -1, 1, *index as i32),
-                ManaAbilityIdentity::Granted { index } => (5, -1, -1, 2, *index as i32),
+                // CR 113.10a: the grantor's entity row, and its static
+                // ability and change packed in fixed width.
+                ManaAbilityIdentity::Granted { grant } => (
+                    5,
+                    object(&grant.grantor),
+                    -1,
+                    2,
+                    i32::try_from(
+                        grant.static_ability.min(0x7fff) << 16 | grant.change.min(0xffff),
+                    )
+                    .unwrap_or(i32::MAX),
+                ),
                 ManaAbilityIdentity::Intrinsic { color: c } => (5, -1, -1, 0, color(*c) as i32),
             },
             Candidate::AdditionalCost { mana, .. } => {

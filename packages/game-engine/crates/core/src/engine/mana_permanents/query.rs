@@ -2,13 +2,13 @@ use super::*;
 
 impl RulesTxn {
     /// CR 113.10a, 613.1f: the mana abilities battlefield statics grant
-    /// `object` now that no later removal took, with each granting object,
-    /// in timestamp order.
+    /// `object` now that no later removal took, with each grant, in
+    /// timestamp order.
     #[inline]
     pub(crate) fn granted_mana_abilities(
         &self,
         object: ObjectId,
-    ) -> Result<Vec<(ObjectId, &ManaAbility)>, String> {
+    ) -> Result<Vec<(ability_layers::GrantKey, &ManaAbility)>, String> {
         granted_mana_abilities(self, object)
     }
 
@@ -17,7 +17,7 @@ impl RulesTxn {
         &'a self,
         object: ObjectId,
         sources: Option<&'a [CardId]>,
-    ) -> Result<Vec<(ObjectId, &'a ManaAbility)>, String> {
+    ) -> Result<Vec<(ability_layers::GrantKey, &'a ManaAbility)>, String> {
         granted_mana_with_sources(self, object, sources)
     }
 
@@ -89,6 +89,8 @@ impl RulesTxn {
         mana_receipt_tap_matches(self, ability, receipt)
     }
 
+    /// CR 605.3a: the receipt's own ability paid with a written tap of the
+    /// source itself, not merely some ability on the source.
     #[inline]
     pub(super) fn mana_receipt_can_pay_with_written_tap(
         &self,
@@ -241,7 +243,7 @@ impl RulesTxn {
 fn granted_mana_abilities(
     txn: &RulesTxn,
     object: ObjectId,
-) -> Result<Vec<(ObjectId, &ManaAbility)>, String> {
+) -> Result<Vec<(ability_layers::GrantKey, &ManaAbility)>, String> {
     txn.granted_mana_with_sources(object, None)
 }
 
@@ -249,7 +251,7 @@ fn granted_mana_with_sources<'a>(
     txn: &'a RulesTxn,
     object: ObjectId,
     sources: Option<&'a [CardId]>,
-) -> Result<Vec<(ObjectId, &'a ManaAbility)>, String> {
+) -> Result<Vec<(ability_layers::GrantKey, &'a ManaAbility)>, String> {
     if txn.current(object).is_ok_and(|o| o.hideaway.is_some()) {
         return Ok(vec![]);
     }
@@ -258,9 +260,7 @@ fn granted_mana_with_sources<'a>(
     let mut granted = vec![];
     for row in txn.ability_rows(object, sources)?.0 {
         match row {
-            ability_layers::AbilityRow::GrantMana(source, abilities) => {
-                granted.extend(abilities.iter().map(|a| (source, a)))
-            }
+            ability_layers::AbilityRow::GrantMana(grant, ability) => granted.push((grant, ability)),
             ability_layers::AbilityRow::RemoveAll => granted.clear(),
             _ => {}
         }
@@ -289,9 +289,8 @@ fn current_mana_abilities(
             txn.bind_mana_production(object, a.clone())?,
         ));
     }
-    for (index, (_, a)) in txn.granted_mana_abilities(object)?.into_iter().enumerate() {
-        let index = u32::try_from(index).map_err(|_| "mana ability index overflow")?;
-        out.push((ManaSlot::Granted(index), a.clone()));
+    for (grant, a) in txn.granted_mana_abilities(object)? {
+        out.push((ManaSlot::Granted(grant), a.clone()));
     }
     Ok(out)
 }
@@ -306,10 +305,11 @@ fn mana_ability_at(
             .printed_mana_abilities(source)?
             .get(index as usize)
             .cloned(),
-        ManaSlot::Granted(index) => txn
+        ManaSlot::Granted(grant) => txn
             .granted_mana_abilities(source)?
-            .get(index as usize)
-            .map(|(_, a)| (*a).clone()),
+            .into_iter()
+            .find(|(key, _)| *key == grant)
+            .map(|(_, a)| a.clone()),
     }
     .ok_or("missing mana ability")?;
     txn.bind_mana_production(source, ability)
@@ -368,7 +368,7 @@ fn mana_receipt_tap_matches(
         .chosen()
         .filter(|cost| cost.action == ChosenCostAction::Tap);
     match (chosen, receipt.tapped_other) {
-        (None, None) => true,
+        (None, None) => receipt.tapped_other_before.is_none(),
         (Some(cost), Some(object)) if object == receipt.source.object => {
             let facts = super::triggers::Frozen {
                 facts: &receipt.source,
@@ -378,23 +378,46 @@ fn mana_receipt_tap_matches(
             };
             !ability.taps_source()
                 && !cost.another
+                && receipt.tapped_other_before.is_none()
                 && !receipt.source.tapped
                 && crate::query::is_controlled_permanent(&facts, receipt.player)
                 && crate::query::matches_battlefield_pred(&facts, receipt.player, &cost.filter)
                     .is_yes()
         }
-        (Some(_), Some(_)) => true,
+        // CR 602.2b: another permanent was untapped, controlled by the
+        // activating player and matched the cost's filter as the
+        // activation began.
+        (Some(cost), Some(object)) => {
+            receipt
+                .tapped_other_before
+                .as_deref()
+                .is_some_and(|before| {
+                    let facts = super::triggers::Frozen {
+                        facts: before,
+                        token: txn.state.rules.tokens.contains_key(&object.card),
+                        commander: None,
+                        live: true,
+                    };
+                    before.object == object
+                        && before.zone == Zone::Battlefield
+                        && !before.tapped
+                        && crate::query::is_controlled_permanent(&facts, receipt.player)
+                        && crate::query::matches_battlefield_pred(
+                            &facts,
+                            receipt.player,
+                            &cost.filter,
+                        )
+                        .is_yes()
+                })
+        }
         _ => false,
     }
 }
 
 fn mana_receipt_can_pay_with_written_tap(txn: &RulesTxn, receipt: &PermanentManaUndo) -> bool {
-    let before = &receipt.source;
-    txn.fact_definition(before.object, before.transforms, before.face_down)
-        .is_ok_and(|definition| {
-            definition.mana_abilities.iter().any(|ability| {
-                !ability.taps_source() && txn.mana_receipt_tap_matches(ability, receipt)
-            })
+    txn.mana_receipt_printed_ability(receipt)
+        .is_some_and(|ability| {
+            !ability.taps_source() && txn.mana_receipt_tap_matches(&ability, receipt)
         })
 }
 
@@ -449,6 +472,7 @@ fn validate_mana_condition_receipt(
     if receipt.tapped_other == Some(source) && !txn.mana_receipt_can_pay_with_written_tap(receipt) {
         return Err("mana receipt source cannot be its written tap subject".into());
     }
+    txn.validate_mana_receipt_ability(receipt)?;
     // Source costs can record a departure or death.
     // The facts still hold and the cost events name published batches.
     if receipt.ledger.records.iter().any(|record| {
