@@ -11,157 +11,174 @@ impl RulesTxn {
     /// though it doesn't exist even though phasing preserves the
     /// incarnation (CR 702.26f), and a departed owner's objects are gone
     /// even mid-removal.
+    #[inline]
     pub(super) fn duration_battlefield(&self, object: ObjectId) -> bool {
-        self.current(object)
-            .is_ok_and(|object| object.present_on_battlefield())
-            && self.is_live(self.state.rules.cards[&object.card].owner)
+        duration_battlefield(self, object)
     }
 
     /// Only layer-2 consequences: no stabilization, trigger placement, priority
     /// change or continuation replacement. The caller owns the atomic boundary.
+    #[inline]
     pub(crate) fn reconcile_controllers(&mut self) -> Result<(), String> {
-        // CR 611.2b, 800.4c: a wave follows any duration that ended or
-        // started, and each further wave begins only after control changed
-        // or a permanent was exiled, either of which can end an "as long
-        // as" duration. Every "as long as" effect starts and ends at most
-        // once and every permanent is exiled at most once; layer 2 is a
-        // function of the rest of the state, so a wave that does neither
-        // is followed by one that changes nothing. A pass past that bound
-        // is an engine fault, never a rules outcome.
-        let durations = self
-            .state
-            .rules
-            .effects
-            .iter()
-            .chain(&self.state.rules.pending_effects)
-            .filter(|e| matches!(e.duration.until, mtg_contracts::kir::Until::AsLongAs { .. }))
-            .count();
-        let permanents = self
-            .state
-            .rules
-            .objects
-            .values()
-            .filter(|o| o.zone == Zone::Battlefield)
-            .count();
-        let bound = 2 * (durations + permanents) + 2;
-        let mut passes = 0;
-        loop {
-            passes += 1;
-            if passes > bound {
-                return Err("control reconciliation bound (CR 800.4a)".into());
-            }
-            let ended = self.end_durations()?;
-            if !self.reconcile_control_wave()? && !ended {
-                break;
-            }
-        }
-        // CR 506.4: a permanent that stops being a creature, such as a God
-        // whose devotion falls (CR 700.5), is removed from combat.
-        let gone: Vec<ObjectId> = self
-            .state
-            .rules
-            .combat
-            .iter()
-            .flat_map(|a| std::iter::once(a.attacker).chain(a.blockers.iter().copied()))
-            .chain(self.state.rules.blocking_creatures.iter().copied())
-            .map(|o| {
-                Ok((
-                    o,
-                    self.current(o)
-                        .is_ok_and(|object| object.present_on_battlefield())
-                        && !self.is_battlefield_creature(o)?,
-                ))
-            })
-            .collect::<Result<Vec<_>, String>>()?
-            .into_iter()
-            .filter_map(|(o, gone)| gone.then_some(o))
-            .collect();
-        for object in gone {
-            self.remove_from_combat(object);
-        }
-        Ok(())
+        reconcile_controllers(self)
     }
 
+    #[inline]
     fn reconcile_control_wave(&mut self) -> Result<bool, String> {
-        let ended = self
-            .state
-            .rules
-            .effects
-            .iter()
-            .filter_map(|effect| {
-                let (targets, controller) = effect.kind.control_change()?;
-                // A phase-out preserves its incarnation (CR 702.26d).
-                (!self.is_live(controller)
-                    || !targets.iter().any(|&id| {
-                        self.current(id)
-                            .is_ok_and(|object| object.zone == Zone::Battlefield)
-                            && self.is_live(self.state.rules.cards[&id.card].owner)
-                    }))
-                .then_some(effect.id)
-            })
-            .collect::<BTreeSet<_>>();
-        if !ended.is_empty() {
-            self.rules_mut()
-                .effects
-                .retain(|effect| !ended.contains(&effect.id));
-        }
-        let controllers = self.derived_controllers()?;
-        self.grant_hideaway_looks(&controllers);
-        let mut changed = vec![];
-        let mut exiled = vec![];
-        for (object, controller) in controllers {
-            let previous = self.current(object)?.controller;
-            if !self.is_live(controller) {
-                exiled.push(object);
-            } else if previous != controller {
-                changed.push((object, previous, controller));
-            }
-        }
-        if changed.is_empty() && exiled.is_empty() {
-            return Ok(false);
-        }
-        let authority = self.control_before()?;
-        // Publish the complete layer-2 view before deriving any layer-6 source
-        // facts. Its meaning cannot depend on iteration order among objects.
-        for (object, _, controller) in &changed {
-            let upkeeps = self.state.rules.players[controller.0 as usize].upkeeps;
-            let cached = self.rules_mut().objects.get_mut(&object.card).unwrap();
-            cached.controller = *controller;
-            cached.attack_ready = false;
-            cached.control_upkeeps = Some(upkeeps);
-            self.remove_from_combat(*object);
-        }
-        for (object, previous, controller) in changed {
-            let fact = self.object_before(object)?;
-            self.retain_damage_control_facts(&fact);
-            self.record_event(Event::ControlChanged {
-                object,
-                previous,
-                controller,
-            })?;
-        }
-        let prior = exiled
-            .iter()
-            .map(|object| self.object_before(*object))
-            .collect::<Result<Vec<_>, _>>()?;
-        for object in exiled {
-            // A dedicated movement batch avoids commit -> apply_group ->
-            // reconciliation recursion, while retaining consumed authority,
-            // ordinary zone history, exact incarnation and bounded LKI.
-            self.exile_without_controller(object, authority.clone())?;
-        }
-        for fact in prior {
-            self.retain_source_facts(&fact);
-        }
-        Ok(true)
+        reconcile_control_wave(self)
     }
 
+    #[inline]
     pub(crate) fn validate_control_state(&self) -> Result<(), String> {
-        for (object, controller) in self.derived_controllers()? {
-            if !self.is_live(controller) || self.current(object)?.controller != controller {
-                return Err("snapshot cached controller invariant".into());
-            }
-        }
-        Ok(())
+        validate_control_state(self)
     }
+}
+
+fn duration_battlefield(txn: &RulesTxn, object: ObjectId) -> bool {
+    txn.current(object)
+        .is_ok_and(|object| object.present_on_battlefield())
+        && txn.is_live(txn.state.rules.cards[&object.card].owner)
+}
+fn reconcile_controllers(txn: &mut RulesTxn) -> Result<(), String> {
+    // CR 611.2b, 800.4c: a wave follows any duration that ended or
+    // started, and each further wave begins only after control changed
+    // or a permanent was exiled, either of which can end an "as long
+    // as" duration. Every "as long as" effect starts and ends at most
+    // once and every permanent is exiled at most once; layer 2 is a
+    // function of the rest of the state, so a wave that does neither
+    // is followed by one that changes nothing. A pass past that bound
+    // is an engine fault, never a rules outcome.
+    let durations = txn
+        .state
+        .rules
+        .effects
+        .iter()
+        .chain(&txn.state.rules.pending_effects)
+        .filter(|e| matches!(e.duration.until, mtg_contracts::kir::Until::AsLongAs { .. }))
+        .count();
+    let permanents = txn
+        .state
+        .rules
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield)
+        .count();
+    let bound = 2 * (durations + permanents) + 2;
+    let mut passes = 0;
+    loop {
+        passes += 1;
+        if passes > bound {
+            return Err("control reconciliation bound (CR 800.4a)".into());
+        }
+        let ended = txn.end_durations()?;
+        if !txn.reconcile_control_wave()? && !ended {
+            break;
+        }
+    }
+    // CR 506.4: a permanent that stops being a creature, such as a God
+    // whose devotion falls (CR 700.5), is removed from combat.
+    let gone: Vec<ObjectId> = txn
+        .state
+        .rules
+        .combat
+        .iter()
+        .flat_map(|a| std::iter::once(a.attacker).chain(a.blockers.iter().copied()))
+        .chain(txn.state.rules.blocking_creatures.iter().copied())
+        .map(|o| {
+            Ok((
+                o,
+                txn.current(o)
+                    .is_ok_and(|object| object.present_on_battlefield())
+                    && !txn.is_battlefield_creature(o)?,
+            ))
+        })
+        .collect::<Result<Vec<_>, String>>()?
+        .into_iter()
+        .filter_map(|(o, gone)| gone.then_some(o))
+        .collect();
+    for object in gone {
+        txn.remove_from_combat(object);
+    }
+    Ok(())
+}
+fn reconcile_control_wave(txn: &mut RulesTxn) -> Result<bool, String> {
+    let ended = txn
+        .state
+        .rules
+        .effects
+        .iter()
+        .filter_map(|effect| {
+            let (targets, controller) = effect.kind.control_change()?;
+            // A phase-out preserves its incarnation (CR 702.26d).
+            (!txn.is_live(controller)
+                || !targets.iter().any(|&id| {
+                    txn.current(id)
+                        .is_ok_and(|object| object.zone == Zone::Battlefield)
+                        && txn.is_live(txn.state.rules.cards[&id.card].owner)
+                }))
+            .then_some(effect.id)
+        })
+        .collect::<BTreeSet<_>>();
+    if !ended.is_empty() {
+        txn.rules_mut()
+            .effects
+            .retain(|effect| !ended.contains(&effect.id));
+    }
+    let controllers = txn.derived_controllers()?;
+    txn.grant_hideaway_looks(&controllers);
+    let mut changed = vec![];
+    let mut exiled = vec![];
+    for (object, controller) in controllers {
+        let previous = txn.current(object)?.controller;
+        if !txn.is_live(controller) {
+            exiled.push(object);
+        } else if previous != controller {
+            changed.push((object, previous, controller));
+        }
+    }
+    if changed.is_empty() && exiled.is_empty() {
+        return Ok(false);
+    }
+    let authority = txn.control_before()?;
+    // Publish the complete layer-2 view before deriving any layer-6 source
+    // facts. Its meaning cannot depend on iteration order among objects.
+    for (object, _, controller) in &changed {
+        let upkeeps = txn.state.rules.players[controller.0 as usize].upkeeps;
+        let cached = txn.rules_mut().objects.get_mut(&object.card).unwrap();
+        cached.controller = *controller;
+        cached.attack_ready = false;
+        cached.control_upkeeps = Some(upkeeps);
+        txn.remove_from_combat(*object);
+    }
+    for (object, previous, controller) in changed {
+        let fact = txn.object_before(object)?;
+        txn.retain_damage_control_facts(&fact);
+        txn.record_event(Event::ControlChanged {
+            object,
+            previous,
+            controller,
+        })?;
+    }
+    let prior = exiled
+        .iter()
+        .map(|object| txn.object_before(*object))
+        .collect::<Result<Vec<_>, _>>()?;
+    for object in exiled {
+        // A dedicated movement batch avoids commit -> apply_group ->
+        // reconciliation recursion, while retaining consumed authority,
+        // ordinary zone history, exact incarnation and bounded LKI.
+        txn.exile_without_controller(object, authority.clone())?;
+    }
+    for fact in prior {
+        txn.retain_source_facts(&fact);
+    }
+    Ok(true)
+}
+fn validate_control_state(txn: &RulesTxn) -> Result<(), String> {
+    for (object, controller) in txn.derived_controllers()? {
+        if !txn.is_live(controller) || txn.current(object)?.controller != controller {
+            return Err("snapshot cached controller invariant".into());
+        }
+    }
+    Ok(())
 }

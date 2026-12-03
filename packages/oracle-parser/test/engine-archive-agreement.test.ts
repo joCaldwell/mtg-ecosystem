@@ -1,16 +1,135 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
-import { parseOracleText } from '../src/index.ts';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { availableParallelism, tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Worker } from 'node:worker_threads';
+import type { ReparseJob } from './support/archive-reparse-worker.ts';
 
 // The engine retains exact archived records as Card IR sources. Their archive
 // headers, record hashes and parsed abilities must agree with this parser.
 const fixtures = new URL('../../game-engine/tests/fixtures/', import.meta.url);
-const read = (name: string) => readFileSync(new URL(name, fixtures), 'utf8');
-const sha = (value: string) => createHash('sha256').update(value).digest('hex');
+const texts = new Map<string, string>();
+const read = (name: string) => {
+  let text = texts.get(name);
+  if (text === undefined) texts.set(name, text = readFileSync(new URL(name, fixtures), 'utf8'));
+  return text;
+};
+const fresh = (name: string) => readFileSync(new URL(name, fixtures), 'utf8');
+const sha = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 
-test('retained archive hashes agree with JavaScript and source parser', () => {
+// A pass is a pure function of the files hashed here: this test and its worker,
+// the parser (src imports only node: builtins and reads no files), Node and
+// every fixture the test reads. An identical key reuses the recorded pass;
+// delete the deletable generated/ cache to force a full run. The key is taken
+// again after the run, with fixtures read fresh (the memo pins the bytes the
+// assertions see), and a pass is recorded only if both keys agree.
+const worker = new URL('./support/archive-reparse-worker.ts', import.meta.url);
+const parserSources = fileURLToPath(new URL('../src/', import.meta.url));
+const passes = new URL('../../../generated/check-cache/engine-archive-agreement.json', import.meta.url);
+function inputKey(fixture: (name: string) => string) {
+  const hash = createHash('sha256').update(`node ${process.version}\0`);
+  const add = (name: string, bytes: string | Buffer) => hash.update(`${name}\0${sha(bytes)}\0`);
+  add('test', readFileSync(new URL(import.meta.url)));
+  add('worker', readFileSync(worker));
+  const parser = readdirSync(parserSources, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile())
+    .map(entry => relative(parserSources, join(entry.parentPath, entry.name)))
+    .sort();
+  for (const name of parser) add(`src/${name}`, readFileSync(join(parserSources, name)));
+  const provenance = JSON.parse(fixture('provenance.json'));
+  const archives = JSON.parse(fixture('accepted-archives.json'));
+  for (const name of ['provenance.json', 'accepted-archives.json',
+    ...archives.map((archive: { manifest_file: string }) => archive.manifest_file),
+    ...provenance.records.map((witness: { file: string }) => witness.file)]) add(name, fixture(name));
+  return hash.digest('hex');
+}
+
+// Runs `check` unless `record` holds `key`; records a pass only when `rehash`
+// still yields `key`, so an edit made during the run (and later reverted)
+// cannot stamp a state the check never saw. The final pre-merge gate sets
+// MTG_ENGINE_GATE_NO_CACHE=1: then it always checks and reads and writes no record.
+const NO_CACHE = 'MTG_ENGINE_GATE_NO_CACHE';
+async function passOnce(t: TestContext, record: URL, key: string, rehash: () => string, check: () => Promise<void>) {
+  if (process.env[NO_CACHE] === '1') return check();
+  try {
+    if (JSON.parse(readFileSync(record, 'utf8')).key === key) {
+      t.diagnostic(`unchanged inputs ${key} passed before; reused`);
+      return;
+    }
+  } catch { /* no usable record: run the check */ }
+  await check();
+  if (rehash() !== key) {
+    t.diagnostic('inputs changed during the run; pass not recorded');
+    return;
+  }
+  mkdirSync(new URL('.', record), { recursive: true });
+  const temporary = `${fileURLToPath(record)}.${process.pid}`;
+  writeFileSync(temporary, `${JSON.stringify({ key })}\n`);
+  renameSync(temporary, record);
+}
+
+// Reparse in interleaved shards; parsing ~1,400 faces is ~6 s on one thread.
+async function reparse(jobs: ReparseJob[]) {
+  const shards = Math.max(1, Math.min(8, Math.floor(availableParallelism() / 2), jobs.length));
+  const results = await Promise.all(Array.from({ length: shards }, (_, shard) =>
+    new Promise<(string | null)[]>((resolve, reject) => {
+      const thread = new Worker(worker, { workerData: jobs.filter((_, index) => index % shards === shard) });
+      thread.once('message', resolve);
+      thread.once('error', reject);
+      thread.once('exit', code => reject(new Error(`reparse worker exited ${code}`)));
+    })));
+  return jobs.map((_, index) => results[index % shards][Math.floor(index / shards)]);
+}
+
+// Sets the switch for one test, whatever the gate running these tests set.
+function cacheSwitch(t: TestContext, value: string | undefined) {
+  const saved = process.env[NO_CACHE];
+  const set = (to: string | undefined) => to === undefined ? delete process.env[NO_CACHE] : (process.env[NO_CACHE] = to);
+  set(value);
+  t.after(() => set(saved));
+}
+
+test('a pass is recorded only for inputs unchanged across the run', async t => {
+  cacheSwitch(t, undefined);
+  const directory = mkdtempSync(join(tmpdir(), 'archive-pass-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const input = join(directory, 'input');
+  const record = pathToFileURL(join(directory, 'record.json'));
+  const inputHash = () => sha(readFileSync(input));
+  let checks = 0;
+  writeFileSync(input, 'failing state');
+  // A fix lands while the check runs on the failing state, then is reverted.
+  await passOnce(t, record, inputHash(), inputHash, async () => { checks++; writeFileSync(input, 'fixed state'); });
+  writeFileSync(input, 'failing state');
+  await passOnce(t, record, inputHash(), inputHash, async () => { checks++; });
+  assert.equal(checks, 2, 'the reverted state is checked again, not reused');
+  await passOnce(t, record, inputHash(), inputHash, async () => { checks++; });
+  assert.equal(checks, 2, 'a pass on unchanged inputs is reused');
+});
+
+test('MTG_ENGINE_GATE_NO_CACHE=1 always checks and reads and writes no record', async t => {
+  cacheSwitch(t, '1');
+  const directory = mkdtempSync(join(tmpdir(), 'archive-pass-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const record = pathToFileURL(join(directory, 'record.json'));
+  const key = sha('state');
+  let checks = 0;
+  writeFileSync(record, `${JSON.stringify({ key })}\n`);
+  await passOnce(t, record, key, () => key, async () => { checks++; });
+  assert.equal(checks, 1, 'a matching record is not reused');
+  rmSync(record);
+  await passOnce(t, record, key, () => key, async () => { checks++; });
+  assert.equal(checks, 2);
+  assert.ok(!existsSync(record), 'a pass is not recorded');
+});
+
+test('retained archive hashes agree with JavaScript and source parser', t =>
+  passOnce(t, passes, inputKey(read), () => inputKey(fresh), agreement));
+
+async function agreement() {
   const provenance = JSON.parse(read('provenance.json'));
   const archives = JSON.parse(read('accepted-archives.json'));
   assert.equal(archives.length, 1);
@@ -51,6 +170,8 @@ test('retained archive hashes agree with JavaScript and source parser', () => {
     'abf4dcd8-5176-4f4a-b7c1-5ce24ff181bf',
     'e4ab5ee4-4683-4219-9e15-31975e69efbb',
   ]);
+  const jobs: ReparseJob[] = [];
+  const archived: unknown[] = [];
   for (const witness of provenance.records) {
     assert.equal(witness.archive, archive.manifest_file, witness.file);
     assert.equal(witness.file, `cards/${witness.oracle_id}.json`);
@@ -79,17 +200,18 @@ test('retained archive hashes agree with JavaScript and source parser', () => {
     const faces = record.source.card_faces ?? [record.source];
     assert.equal(record.faces.length, faces.length, record.source.name);
     for (const [index, face] of faces.entries()) {
-      const archived = record.faces[index];
-      assert.equal(archived.sourceFaceIndex, index, face.name);
-      const parsed = parseOracleText(face.oracle_text, face.name, {
-        layout: record.source.layout,
-        typeLine: face.type_line ?? record.source.type_line,
-        includeSourceProvenance: true,
-      });
-      assert.ok(parsed.ok, face.name);
-      // Archive interchange omits optional undefined properties.
-      assert.deepEqual(JSON.parse(JSON.stringify(parsed.abilities)), archived.result.abilities, face.name);
+      assert.equal(record.faces[index].sourceFaceIndex, index, face.name);
+      jobs.push({ name: face.name, text: face.oracle_text, layout: record.source.layout,
+        typeLine: face.type_line ?? record.source.type_line });
+      archived.push(record.faces[index].result.abilities);
     }
   }
   assert.deepEqual([...migrated], [], 'reparse every witness retained from the former cut tree');
-});
+  const parsed = await reparse(jobs);
+  for (const [index, job] of jobs.entries()) {
+    const abilities = parsed[index];
+    assert.ok(abilities !== null, job.name);
+    // Archive interchange omits optional undefined properties.
+    assert.deepEqual(JSON.parse(abilities), archived[index], job.name);
+  }
+}

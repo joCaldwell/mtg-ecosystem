@@ -6,240 +6,274 @@ use mtg_contracts::StackTargetClass;
 use mtg_contracts::kir::{Node, Ref, Verb};
 
 impl RulesTxn {
+    #[inline]
     pub(super) fn bind_stack_targets(&mut self, cast: Casting) -> Result<(), String> {
-        let input = self
-            .rules_mut()
-            .pending
-            .take()
-            .ok_or("missing stack targets")?;
-        self.store_stack_targets(self.top()?.id, input.stack_targets()?)?;
-        if cast.origin.is_spell() {
-            self.rules_mut().frame = self.announcement_mana_frame(cast)?;
-        } else {
-            self.continue_activation_after_targets(cast)?;
-        }
-        Ok(())
+        bind_stack_targets(self, cast)
     }
 
+    #[inline]
     pub(super) fn store_stack_targets(
         &mut self,
         invocation: StackId,
         targets: Vec<StackId>,
     ) -> Result<(), String> {
-        let announced = if targets.is_empty() {
-            vec![]
-        } else {
-            (0..4)
-                .map(|viewer| {
-                    targets
-                        .iter()
-                        .map(|&target| self.stack_handle_id(PlayerId(viewer), target).cloned())
-                        .collect::<Result<Vec<_>, _>>()
-                })
-                .collect::<Result<Vec<_>, _>>()?
-        };
-        let top = self
-            .rules_mut()
-            .stack
-            .last_mut()
-            .filter(|entry| entry.id == invocation)
-            .ok_or("missing stack-targeting invocation")?;
-        top.stack_targets = targets;
-        top.announced_stack_targets = announced;
-        Ok(())
+        store_stack_targets(self, invocation, targets)
     }
 
+    #[inline]
     pub(super) fn execute_counter(
         &mut self,
         frame: Resolving,
         what: Ref,
         source_block: u32,
     ) -> Result<(), String> {
-        let operand = self.stack_operand(&frame, what)?;
-        let target = operand.id;
-        let present = self
-            .live_stack_operand(&operand, self.entry(frame.stack_id)?.controller)
-            .is_some();
-        let domain = operand.domain;
-        let outcome = if !operand.legal {
-            InstructionOutcome::StackTargetIllegal { target }
-        } else if !present {
-            InstructionOutcome::StackObjectNoLongerPresent { target }
-        } else {
-            match self.commit(
-                ProposedEvent::CounterStackObject {
-                    target,
-                    countering: frame.stack_id,
-                    domain,
-                },
-                self.instruction_cause(&frame, source_block)?,
-            )? {
-                EventFacts {
-                    movement,
-                    stack: Some(StackChange { .. }),
-                    prevented: false,
-                    ..
-                } => InstructionOutcome::Countered { target, movement },
-                EventFacts {
-                    stack: Some(StackChange { .. }),
-                    prevented: true,
-                    ..
-                } => InstructionOutcome::CounterPrevented { target },
-                _ => return Err("missing counter outcome".into()),
-            }
-        };
-        self.finish_instruction(frame, outcome)
+        execute_counter(self, frame, what, source_block)
     }
 
+    #[inline]
     pub(super) fn authorize_counter(
         &self,
         cause: &BatchCause,
         group: &EventGroup,
     ) -> Result<(), String> {
-        let EventGroup::Occurrence {
-            proposed:
-                ProposedEvent::CounterStackObject {
-                    target,
-                    countering,
-                    domain,
-                },
-        } = group
-        else {
-            return Err("counter requires a resolving instruction and single occurrence".into());
-        };
-        let (frame, node, block) = match &self.state.rules.frame {
-            Frame::Resolve { frame } => {
-                let (node, block) = self.resolving_node(frame)?;
-                (frame, node, block)
-            }
-            _ => self.active_kernel_node()?,
-        };
-        let Node::Do(Verb::Counter { what }) = node else {
-            return Err("counter requires a counter instruction".into());
-        };
-        let operand = self.stack_operand(frame, *what)?;
-        if *countering != frame.stack_id
-            || operand.id != *target
-            || operand.domain != *domain
-            || self
-                .live_stack_operand(&operand, self.entry(frame.stack_id)?.controller)
-                .is_none()
-            || *cause != self.instruction_cause(frame, block)?
-        {
-            return Err("counter occurrence does not match resolution".into());
-        }
-        Ok(())
+        authorize_counter(self, cause, group)
     }
 
+    #[inline]
     pub(super) fn validate_counter_outcome(
         &self,
         frame: &Resolving,
         instruction: &Instruction,
         outcome: &InstructionOutcome,
     ) -> Result<(), String> {
-        match outcome {
-            InstructionOutcome::Kernel { outcomes } => {
-                for outcome in outcomes {
-                    self.validate_counter_outcome(frame, instruction, outcome)?;
-                }
-            }
-            InstructionOutcome::CounterPlacements { events } => {
-                let Some((first, last)) = events.first().zip(events.last()) else {
-                    return Ok(());
-                };
-                let batch = first.occurrence.batch;
-                let simultaneous = first.occurrence != last.occurrence;
-                // Proliferate may put multiple counter kinds on one recipient.
-                // Each recipient has one occurrence and consecutive members.
-                let occurrences = events.chunk_by(|a, b| a.occurrence == b.occurrence);
-                if batch >= self.state.rules.next_batch_id
-                    || occurrences.enumerate().any(|(index, members)| {
-                        let occurrence = &members[0].occurrence;
-                        index >= self.event_group_limit()
-                            || occurrence.batch != batch
-                            || if simultaneous {
-                                occurrence.path != [index as u32]
-                            } else {
-                                !occurrence.path.is_empty()
-                            }
-                            || members
-                                .iter()
-                                .enumerate()
-                                .any(|(member, event)| usize::try_from(event.member) != Ok(member))
-                    })
-                {
-                    return Err("snapshot counter placement event invariant".into());
-                }
-            }
-            InstructionOutcome::Countered { target, movement } => {
-                let Instruction::Kernel { node, .. } = instruction;
-                let mut references = Vec::new();
-                mtg_contracts::kir::visit_verbs(node, &mut |verb| {
-                    if let Verb::Counter { what } = verb {
-                        references.push(*what);
-                    }
-                });
-                let operand = references
-                    .into_iter()
-                    .find_map(|what| {
-                        self.stack_operand(frame, what)
-                            .ok()
-                            .filter(|operand| operand.id == *target && operand.legal)
-                    })
-                    .ok_or("snapshot counter outcome lacks its stack operand")?;
-                let domain = operand.domain;
-                let rules = &self.state.rules;
-                // CR 701.6a, 707.10: a spell (including a copy) leaves a
-                // movement. An ability only leaves the stack. Use the
-                // bound invocation's identity when the slot admits both.
-                let mut spell = rules
-                    .history
-                    .cast(*target)
-                    .and_then(|cast| cast.spell.object);
-                if spell.is_none() {
-                    for (&card, token) in rules.tokens.iter() {
-                        if let tokens::TokenTemplate::SpellCopy {
-                            stack_id,
-                            original,
-                            original_face_down,
-                            ..
-                        } = token.spec
-                            && stack_id == *target
-                        {
-                            let (_, face) =
-                                self.spell_copy_definition(original, original_face_down)?;
-                            spell = Some(ObjectId {
-                                card,
-                                face,
-                                incarnation: 0,
-                            });
-                            break;
-                        }
-                    }
-                }
-                let class_matches = match movement {
-                    Some(m) => {
-                        domain.stack_allows(StackTargetClass::Spell)
-                            && spell == Some(m.previous)
-                            && m.from == Zone::Stack
-                            && matches!(m.destination, Zone::Graveyard { .. } | Zone::Exile)
-                    }
-                    None => {
-                        spell.is_none()
-                            && (domain.stack_allows(StackTargetClass::ActivatedAbility)
-                                || domain.stack_allows(StackTargetClass::TriggeredAbility))
-                    }
-                };
-                if *target != operand.id
-                    || !operand.legal
-                    || rules.stack.iter().any(|entry| entry.id == *target)
-                    || !class_matches
-                {
-                    return Err("snapshot counter outcome invariant".into());
-                }
-            }
-            _ => {}
-        }
-        Ok(())
+        validate_counter_outcome(self, frame, instruction, outcome)
     }
+}
+
+fn bind_stack_targets(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
+    let input = txn
+        .rules_mut()
+        .pending
+        .take()
+        .ok_or("missing stack targets")?;
+    txn.store_stack_targets(txn.top()?.id, input.stack_targets()?)?;
+    if cast.origin.is_spell() {
+        txn.rules_mut().frame = txn.announcement_mana_frame(cast)?;
+    } else {
+        txn.continue_activation_after_targets(cast)?;
+    }
+    Ok(())
+}
+fn store_stack_targets(
+    txn: &mut RulesTxn,
+    invocation: StackId,
+    targets: Vec<StackId>,
+) -> Result<(), String> {
+    let announced = if targets.is_empty() {
+        vec![]
+    } else {
+        (0..4)
+            .map(|viewer| {
+                targets
+                    .iter()
+                    .map(|&target| txn.stack_handle_id(PlayerId(viewer), target).cloned())
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let top = txn
+        .rules_mut()
+        .stack
+        .last_mut()
+        .filter(|entry| entry.id == invocation)
+        .ok_or("missing stack-targeting invocation")?;
+    top.stack_targets = targets;
+    top.announced_stack_targets = announced;
+    Ok(())
+}
+fn execute_counter(
+    txn: &mut RulesTxn,
+    frame: Resolving,
+    what: Ref,
+    source_block: u32,
+) -> Result<(), String> {
+    let operand = txn.stack_operand(&frame, what)?;
+    let target = operand.id;
+    let present = txn
+        .live_stack_operand(&operand, txn.entry(frame.stack_id)?.controller)
+        .is_some();
+    let domain = operand.domain;
+    let outcome = if !operand.legal {
+        InstructionOutcome::StackTargetIllegal { target }
+    } else if !present {
+        InstructionOutcome::StackObjectNoLongerPresent { target }
+    } else {
+        match txn.commit(
+            ProposedEvent::CounterStackObject {
+                target,
+                countering: frame.stack_id,
+                domain,
+            },
+            txn.instruction_cause(&frame, source_block)?,
+        )? {
+            EventFacts {
+                movement,
+                stack: Some(StackChange { .. }),
+                prevented: false,
+                ..
+            } => InstructionOutcome::Countered { target, movement },
+            EventFacts {
+                stack: Some(StackChange { .. }),
+                prevented: true,
+                ..
+            } => InstructionOutcome::CounterPrevented { target },
+            _ => return Err("missing counter outcome".into()),
+        }
+    };
+    txn.finish_instruction(frame, outcome)
+}
+fn authorize_counter(txn: &RulesTxn, cause: &BatchCause, group: &EventGroup) -> Result<(), String> {
+    let EventGroup::Occurrence {
+        proposed:
+            ProposedEvent::CounterStackObject {
+                target,
+                countering,
+                domain,
+            },
+    } = group
+    else {
+        return Err("counter requires a resolving instruction and single occurrence".into());
+    };
+    let (frame, node, block) = match &txn.state.rules.frame {
+        Frame::Resolve { frame } => {
+            let (node, block) = txn.resolving_node(frame)?;
+            (frame, node, block)
+        }
+        _ => txn.active_kernel_node()?,
+    };
+    let Node::Do(Verb::Counter { what }) = node else {
+        return Err("counter requires a counter instruction".into());
+    };
+    let operand = txn.stack_operand(frame, *what)?;
+    if *countering != frame.stack_id
+        || operand.id != *target
+        || operand.domain != *domain
+        || txn
+            .live_stack_operand(&operand, txn.entry(frame.stack_id)?.controller)
+            .is_none()
+        || *cause != txn.instruction_cause(frame, block)?
+    {
+        return Err("counter occurrence does not match resolution".into());
+    }
+    Ok(())
+}
+fn validate_counter_outcome(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    instruction: &Instruction,
+    outcome: &InstructionOutcome,
+) -> Result<(), String> {
+    match outcome {
+        InstructionOutcome::Kernel { outcomes } => {
+            for outcome in outcomes {
+                txn.validate_counter_outcome(frame, instruction, outcome)?;
+            }
+        }
+        InstructionOutcome::CounterPlacements { events } => {
+            let Some((first, last)) = events.first().zip(events.last()) else {
+                return Ok(());
+            };
+            let batch = first.occurrence.batch;
+            let simultaneous = first.occurrence != last.occurrence;
+            // Proliferate may put multiple counter kinds on one recipient.
+            // Each recipient has one occurrence and consecutive members.
+            let occurrences = events.chunk_by(|a, b| a.occurrence == b.occurrence);
+            if batch >= txn.state.rules.next_batch_id
+                || occurrences.enumerate().any(|(index, members)| {
+                    let occurrence = &members[0].occurrence;
+                    index >= txn.event_group_limit()
+                        || occurrence.batch != batch
+                        || if simultaneous {
+                            occurrence.path != [index as u32]
+                        } else {
+                            !occurrence.path.is_empty()
+                        }
+                        || members
+                            .iter()
+                            .enumerate()
+                            .any(|(member, event)| usize::try_from(event.member) != Ok(member))
+                })
+            {
+                return Err("snapshot counter placement event invariant".into());
+            }
+        }
+        InstructionOutcome::Countered { target, movement } => {
+            let Instruction::Kernel { node, .. } = instruction;
+            let mut references = Vec::new();
+            mtg_contracts::kir::visit_verbs(node, &mut |verb| {
+                if let Verb::Counter { what } = verb {
+                    references.push(*what);
+                }
+            });
+            let operand = references
+                .into_iter()
+                .find_map(|what| {
+                    txn.stack_operand(frame, what)
+                        .ok()
+                        .filter(|operand| operand.id == *target && operand.legal)
+                })
+                .ok_or("snapshot counter outcome lacks its stack operand")?;
+            let domain = operand.domain;
+            let rules = &txn.state.rules;
+            // CR 701.6a, 707.10: a spell (including a copy) leaves a
+            // movement. An ability only leaves the stack. Use the
+            // bound invocation's identity when the slot admits both.
+            let mut spell = rules
+                .history
+                .cast(*target)
+                .and_then(|cast| cast.spell.object);
+            if spell.is_none() {
+                for (&card, token) in rules.tokens.iter() {
+                    if let tokens::TokenTemplate::SpellCopy {
+                        stack_id,
+                        original,
+                        original_face_down,
+                        ..
+                    } = token.spec
+                        && stack_id == *target
+                    {
+                        let (_, face) = txn.spell_copy_definition(original, original_face_down)?;
+                        spell = Some(ObjectId {
+                            card,
+                            face,
+                            incarnation: 0,
+                        });
+                        break;
+                    }
+                }
+            }
+            let class_matches = match movement {
+                Some(m) => {
+                    domain.stack_allows(StackTargetClass::Spell)
+                        && spell == Some(m.previous)
+                        && m.from == Zone::Stack
+                        && matches!(m.destination, Zone::Graveyard { .. } | Zone::Exile)
+                }
+                None => {
+                    spell.is_none()
+                        && (domain.stack_allows(StackTargetClass::ActivatedAbility)
+                            || domain.stack_allows(StackTargetClass::TriggeredAbility))
+                }
+            };
+            if *target != operand.id
+                || !operand.legal
+                || rules.stack.iter().any(|entry| entry.id == *target)
+                || !class_matches
+            {
+                return Err("snapshot counter outcome invariant".into());
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }

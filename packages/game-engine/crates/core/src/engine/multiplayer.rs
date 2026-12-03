@@ -119,89 +119,140 @@ impl CommanderLedger {
 }
 
 impl RulesTxn {
+    #[inline]
     pub(super) fn initialize_commanders(&mut self) -> Result<(), String> {
-        for card in self.prepared.config.commanders.clone() {
-            let d = self.definition(card)?;
-            if !d.characteristics.legendary || d.characteristics.kind != CardKind::Creature {
-                return Err("unsupported commander eligibility".into());
-            }
-            let history = CommanderHistory {
-                owner: self.state.rules.cards[&card].owner,
-                color_identity: d.characteristics.color_identity.clone(),
-                command_casts: BTreeMap::new(),
-                combat_damage: BTreeMap::new(),
-            };
-            self.rules_mut().commanders.records.insert(card, history);
-        }
-        Ok(())
+        initialize_commanders(self)
     }
+
+    #[inline]
     pub fn commander_ledger(&self) -> &CommanderLedger {
-        &self.state.rules.commanders
+        commander_ledger(self)
     }
+
+    #[inline]
     pub fn live_players(&self) -> Vec<PlayerId> {
-        self.state
-            .rules
-            .original_seating
-            .iter()
-            .copied()
-            .filter(|p| self.is_live(*p))
-            .collect()
+        live_players(self)
     }
+
+    #[inline]
     pub fn active_player(&self) -> Option<PlayerId> {
-        self.state.rules.active
+        active_player(self)
     }
+
+    #[inline]
     pub fn turn_owner(&self) -> PlayerId {
-        self.state.rules.turn_owner
+        turn_owner(self)
     }
+
+    #[inline]
     pub fn replay_journal(&self) -> ReplayJournal {
-        ReplayJournal {
-            decisions: self.state.audit.journal.iter().cloned().collect(),
-            concessions: self.state.audit.external_inputs.iter().cloned().collect(),
-        }
+        replay_journal(self)
     }
+
+    #[inline]
     pub(crate) fn is_live(&self, player: PlayerId) -> bool {
-        self.state
-            .rules
-            .players
-            .get(player.0 as usize)
-            .is_some_and(|p| p.status == PlayerStatus::Live)
-            && !self.state.rules.losing_players.contains(&player)
+        is_live(self, player)
     }
+
+    #[inline]
     pub(super) fn next_live(&self, after: PlayerId) -> Option<PlayerId> {
-        (1..=4)
-            .map(|n| PlayerId((after.0 + n) % 4))
-            .find(|p| self.is_live(*p))
+        next_live(self, after)
     }
+
+    #[inline]
     pub(super) fn all_live_passed(&self) -> bool {
-        self.live_players()
-            .iter()
-            .all(|p| self.state.rules.passes.contains(p))
+        all_live_passed(self)
     }
+
+    #[inline]
     pub(super) fn begin_resolution(&mut self) -> Result<(), String> {
-        self.rules_mut().passes.clear();
-        if self.state.rules.stack.is_empty() {
-            self.rules_mut().frame = Frame::Transition;
-            return Ok(());
-        }
-        let stack = self.top()?.clone();
-        let condition_check = self.check_resolution_condition(&stack)?;
-        let legal_targets = self.announced_target_legality(&stack)?;
-        self.rules_mut().frame = Frame::Resolve {
-            frame: Resolving {
-                procedure: None,
-                entrant_draw: None,
-                fight: None,
-                target_facts: self.capture_target_facts(&stack, &legal_targets)?,
-                condition_check,
-                stack_id: stack.id,
-                cursor: 0,
-                legal_targets,
-                outcomes: vec![],
-            },
-        };
-        Ok(())
+        begin_resolution(self)
     }
 }
+
+fn initialize_commanders(txn: &mut RulesTxn) -> Result<(), String> {
+    for card in txn.prepared.config.commanders.clone() {
+        let d = txn.definition(card)?;
+        if !d.characteristics.legendary || d.characteristics.kind != CardKind::Creature {
+            return Err("unsupported commander eligibility".into());
+        }
+        let history = CommanderHistory {
+            owner: txn.state.rules.cards[&card].owner,
+            color_identity: d.characteristics.color_identity.clone(),
+            command_casts: BTreeMap::new(),
+            combat_damage: BTreeMap::new(),
+        };
+        txn.rules_mut().commanders.records.insert(card, history);
+    }
+    Ok(())
+}
+fn commander_ledger(txn: &RulesTxn) -> &CommanderLedger {
+    &txn.state.rules.commanders
+}
+fn live_players(txn: &RulesTxn) -> Vec<PlayerId> {
+    txn.state
+        .rules
+        .original_seating
+        .iter()
+        .copied()
+        .filter(|p| txn.is_live(*p))
+        .collect()
+}
+fn active_player(txn: &RulesTxn) -> Option<PlayerId> {
+    txn.state.rules.active
+}
+fn turn_owner(txn: &RulesTxn) -> PlayerId {
+    txn.state.rules.turn_owner
+}
+fn replay_journal(txn: &RulesTxn) -> ReplayJournal {
+    ReplayJournal {
+        decisions: txn.state.audit.journal.iter().cloned().collect(),
+        concessions: txn.state.audit.external_inputs.iter().cloned().collect(),
+    }
+}
+fn is_live(txn: &RulesTxn, player: PlayerId) -> bool {
+    txn.state
+        .rules
+        .players
+        .get(player.0 as usize)
+        .is_some_and(|p| p.status == PlayerStatus::Live)
+        && !txn.state.rules.losing_players.contains(&player)
+}
+fn next_live(txn: &RulesTxn, after: PlayerId) -> Option<PlayerId> {
+    (1..=4)
+        .map(|n| PlayerId((after.0 + n) % 4))
+        .find(|p| txn.is_live(*p))
+}
+fn all_live_passed(txn: &RulesTxn) -> bool {
+    txn.live_players()
+        .iter()
+        .all(|p| txn.state.rules.passes.contains(p))
+}
+fn begin_resolution(txn: &mut RulesTxn) -> Result<(), String> {
+    txn.rules_mut().passes.clear();
+    if txn.state.rules.stack.is_empty() {
+        txn.rules_mut().frame = Frame::Transition;
+        return Ok(());
+    }
+    let stack = txn.top()?.clone();
+    let condition_check = txn.check_resolution_condition(&stack)?;
+    let legal_targets = txn.announced_target_legality(&stack)?;
+    txn.rules_mut().frame = Frame::Resolve {
+        frame: Resolving {
+            procedure: None,
+            entrant_draw: None,
+            fight: None,
+            target_facts: txn.capture_target_facts(&stack, &legal_targets)?,
+            condition_check,
+            stack_id: stack.id,
+            cursor: 0,
+            legal_targets,
+            outcomes: vec![],
+        },
+    };
+    Ok(())
+}
+
 impl Game {
     /// Queued at an explicit boundary; advance applies it before ordinary work.
     /// CR 104.3a, 800.4a/j. Pinned official rules:
@@ -232,404 +283,452 @@ impl Game {
     }
 }
 impl RulesTxn {
+    #[inline]
     fn reverse_departure_cast(&mut self, cast: Casting) -> Result<(), String> {
-        self.reverse_cast(cast, "departure made casting targets illegal", true)
-    }
-    fn refresh_controllers(&mut self, departing: PlayerId) -> Result<(), String> {
-        // All losing owners' objects are already absent at this existing
-        // refresh point. Reuse the event-boundary layer-2 derivation without
-        // touching departure/frame recursion or treating ownership as control.
-        let _ = departing;
-        self.reconcile_controllers()
+        reverse_departure_cast(self, cast)
     }
 
+    #[inline]
+    fn refresh_controllers(&mut self, departing: PlayerId) -> Result<(), String> {
+        refresh_controllers(self, departing)
+    }
+
+    #[inline]
     pub(super) fn player_hand_count(&self, player: PlayerId) -> usize {
-        self.state.rules.players[player.0 as usize]
-            .last_known
-            .as_ref()
-            .map_or_else(
-                || {
-                    self.state
-                        .rules
-                        .objects
-                        .values()
-                        .filter(|o| o.zone == (Zone::Hand { owner: player }))
-                        .count()
-                },
-                |last| last.hand_count as usize,
-            )
+        player_hand_count(self, player)
     }
 
     /// CR 800.4i: capture information immediately before the player leaves.
     /// CR 402.3, 404.2: a hand contributes only its size; graveyards are public.
     /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    #[inline]
     fn capture_player_departure(&self, player: PlayerId) -> Result<PlayerLastKnown, String> {
-        let row = self
-            .state
-            .rules
-            .players
-            .get(player.0 as usize)
-            .filter(|row| row.status == PlayerStatus::Live)
-            .ok_or("duplicate departure")?;
-        let mut graveyard = Vec::new();
-        let mut devotion = BTreeMap::new();
-        for object in self.state.rules.objects.values() {
-            if object.zone == (Zone::Graveyard { owner: player })
-                && !self.state.rules.tokens.contains_key(&object.id.card)
-            {
-                graveyard.push(self.object_before(object.id)?);
-            }
-            if object.present_on_battlefield() && object.controller == player {
-                let definition = self.copiable_definition(object.id)?;
-                for mask in definition
-                    .characteristics
-                    .devotion_symbol_masks()
-                    .filter(|mask| *mask != 0)
-                {
-                    *devotion.entry(mask).or_insert(0) += 1;
-                }
-            }
-        }
-        Ok(PlayerLastKnown {
-            life: row.life.clone(),
-            mana: row.mana.clone(),
-            restricted_mana: row.restricted_mana.clone(),
-            hand_count: u32::try_from(self.player_hand_count(player))
-                .map_err(|_| "hand count exceeds object limit")?,
-            graveyard,
-            devotion: devotion.into_iter().collect(),
-        })
+        capture_player_departure(self, player)
     }
 
+    #[inline]
     fn begin_departure(&mut self, player: PlayerId, last: PlayerLastKnown) -> Result<(), String> {
-        self.rules_mut().players[player.0 as usize].last_known = Some(last);
-        self.rules_mut().players[player.0 as usize].status = PlayerStatus::Left;
-        self.transfer_departing_designation(player)?;
-        self.record_event(Event::PlayerDeparted { player })?;
-        // Owned objects leave, not a graveyard move and not an SBA (800.4a).
-        let removed = self
-            .state
-            .rules
-            .objects
-            .values()
-            .filter(|o| self.state.rules.cards[&o.id.card].owner == player)
-            .map(|o| o.id)
-            .collect::<Vec<_>>();
-        // CR 708.9: a departing player's face-down spells and permanents are
-        // revealed to all players as they leave, each named by every viewer's
-        // own handle for it, in that viewer's handle order.
-        let revealed: Vec<ObjectId> = removed
-            .iter()
-            .copied()
-            .filter(|o| self.is_face_down(*o))
-            .collect();
-        if !revealed.is_empty() {
-            for viewer in 0..self.state.knowledge.visibility.len() {
-                let viewer = PlayerId(viewer as u8);
-                let mut rows = revealed
-                    .iter()
-                    .map(|o| {
-                        (
-                            self.object_handle_id(viewer, *o).ok().cloned(),
-                            RevealedFaceDown {
-                                handle: self.handle_for(viewer, *o).ok(),
-                                owner: player,
-                                oracle_id: self.state.rules.cards[&o.card].oracle_id.clone(),
-                            },
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                rows.sort_by(|a, b| a.0.cmp(&b.0));
-                self.state.knowledge.visibility[viewer.0 as usize]
-                    .revealed_face_down
-                    .extend(rows.into_iter().map(|(_, row)| row));
-            }
-        }
-        if !removed.is_empty() {
-            self.commit_batch(
-                BatchCause::Departure { player },
-                EventGroup::Simultaneous {
-                    occurrences: removed
-                        .iter()
-                        .map(|object| ProposedEvent::LeaveGame {
-                            object: *object,
-                            departing_owner: player,
-                        })
-                        .collect(),
-                },
-            )?;
-        }
-        Ok(())
+        begin_departure(self, player, last)
     }
-    pub(crate) fn apply_departure(&mut self, player: PlayerId) -> Result<(), String> {
-        let last = self.capture_player_departure(player)?;
-        self.begin_departure(player, last)?;
-        self.finish_departure(player)
-    }
-    fn finish_departure(&mut self, player: PlayerId) -> Result<(), String> {
-        self.refresh_controllers(player)?;
-        // A departure can remove a legend or change a controller while choices
-        // are pending. Recompute the entire SBA wave; no stale keep survives.
-        if let Frame::LegendRule { resume, .. } = &self.state.rules.frame {
-            let resume = self.saved_frame(*resume)?.clone();
-            self.rules_mut().pending = None;
-            self.rules_mut().frame = resume;
-        }
-        // CR 800.4a: a surviving owner's spell cast by the departing
-        // player has no remaining controller. Its card goes to public exile.
-        let foreign_spells = self
-            .state
-            .rules
-            .stack
-            .iter()
-            .filter(|s| s.kind.is_spell() && s.controller == player)
-            .filter_map(|s| s.source)
-            .filter(|source| self.current(*source).is_ok())
-            .collect::<Vec<_>>();
-        if !foreign_spells.is_empty() {
-            self.commit_batch(
-                BatchCause::Departure { player },
-                EventGroup::Simultaneous {
-                    occurrences: foreign_spells
-                        .into_iter()
-                        .map(|object| ProposedEvent::Move {
-                            object,
-                            destination: Zone::Exile,
-                        })
-                        .collect(),
-                },
-            )?;
-        }
-        let lost_stack = self
-            .state
-            .rules
-            .stack
-            .iter()
-            .filter(|s| {
-                if s.kind.is_spell() {
-                    s.source.is_none_or(|source| self.current(source).is_err())
-                } else {
-                    !self.is_live(s.controller)
-                }
-            })
-            .map(|s| s.id)
-            .collect::<Vec<_>>();
-        // CR 608.2m: a started invocation keeps resolving after its entry
-        // leaves the stack. Each lost entry stays owned by the detached table
-        // until the step commits, and after that only while a frame resumes it.
-        for id in &lost_stack {
-            if let Some(index) = self.state.rules.stack.iter().position(|s| s.id == *id) {
-                self.unstack(index)?;
-            }
-        }
-        self.remove_departed_resolution_casts(&lost_stack);
-        self.revalidate_trigger_departure()?;
-        for stack_id in &lost_stack {
-            self.record_event(Event::StackRemovedForDeparture {
-                stack_id: *stack_id,
-                player,
-            })?;
-        }
-        if self.state.rules.active == Some(player) {
-            self.rules_mut().active = None;
-        }
-        if self.state.rules.priority == player {
-            if let Some(next) = self.next_live(player) {
-                self.rules_mut().priority = next;
-            } else if !self.state.rules.simultaneous_losses {
-                return Err("no remaining player".into());
-            }
-        }
-        if self
-            .state
-            .rules
-            .pending
-            .as_ref()
-            .is_some_and(|p| p.player == player)
-        {
-            self.rules_mut().pending = None;
-        }
-        // A departing seat cannot resume its unfinished shuffle or random
-        // selection. Other players continue at their own event positions.
-        if let Some(state) = &mut self.rules_mut().match_state
-            && state
-                .random
-                .open
-                .is_some_and(|p| (p.stream >> 48) as u8 == player.0)
-        {
-            state.random.open = None;
-        }
-        if matches!(self.state.rules.frame, Frame::Setup) {
-            self.revalidate_setup_departure()?;
-        }
-        let live = self.live_players();
-        self.rules_mut().passes.retain(|p| live.contains(p));
-        if !self.state.rules.simultaneous_losses && self.finish_if_ended()? {
-            return Ok(());
-        }
-        self.revalidate_pending_batch()?;
-        self.revalidate_mana_departure()?;
-        // CR 608.2g/m: discard an unfinished announcement whose source left.
-        // When it came from a resolving instruction, resume that instruction.
-        if let Some(cast) = self.state.rules.frame.announcement()
-            && lost_stack.contains(&cast.stack_id)
-        {
-            let cast = cast.clone();
-            if let Some(resume) = cast.resume {
-                self.resume_resolution_cast(resume, None)?;
-            } else {
-                self.rules_mut().pending = None;
-                self.rules_mut().frame = Frame::Priority;
-                // Legal casting-time mana activations interrupt the old pass
-                // round even when the unfinished spell leaves (CR 117.4).
-                self.rules_mut().passes = if cast.mana_activations.is_empty() {
-                    cast.prior_passes
-                        .into_iter()
-                        .filter(|p| live.contains(p))
-                        .collect()
-                } else {
-                    vec![]
-                };
-            }
-        }
-        if let Some(cast) = self.state.rules.frame.announcement().cloned() {
-            // CR601.2e/601.6 (also602.2b): proposal legality precedes
-            // costs. Bound targets may become illegal during payment; keep
-            // their identities and recheck them at resolution under608.2b.
-            let proposing = matches!(
-                self.state.rules.frame,
-                Frame::ChooseModes { .. }
-                    | Frame::AdditionalCosts { .. }
-                    | Frame::HybridCost { .. }
-                    | Frame::AnnounceX { .. }
-                    | Frame::EntityTargets { .. }
-                    | Frame::Targets { .. }
-                    | Frame::StackTargets { .. }
-                    | Frame::PlayerTargets { .. }
-            );
-            let targets_bad = match self.state.rules.stack.last() {
-                Some(s) if proposing && self.bound_target_count(s) != 0 => self
-                    .announced_target_legality(s)?
-                    .iter()
-                    .any(|legal| !*legal),
-                _ => false,
-            };
-            let pending_bad = proposing
-                && self
-                    .state
-                    .rules
-                    .pending
-                    .as_ref()
-                    .is_some_and(|p| self.validate_pending(p).is_err());
-            let no_domain = proposing && !self.top_has_target_domain()?;
-            let source_bad = cast.origin == AnnouncementOrigin::Activated
-                && (matches!(self.state.rules.frame, Frame::EntityTargets { .. })
-                    || self.stack_cost_terms(self.top()?).is_some_and(|terms| {
-                        self.top().is_ok_and(|entry| {
-                            entry.source.is_some_and(|source| {
-                                self.check_activation_source_terms(entry.controller, source, terms)
-                                    .is_err()
-                            })
-                        })
-                    }))
-                && self.current(self.top()?.source_id()?).is_err();
-            // CR 601.2e/601.6: proposal legality is checked before the
-            // mana/payment stages (601.2f-h). A prohibition that appears
-            // during those later stages cannot undo the legal proposal.
-            let cast_prohibited = proposing
-                && self.top()?.kind.is_spell()
-                && self
-                    .validate_cast_permission(self.top()?.controller)
-                    .is_err();
-            if targets_bad || pending_bad || no_domain || source_bad || cast_prohibited {
-                self.reverse_departure_cast(cast)?;
-            }
-        }
-        self.revalidate_sacrifice_departure()?;
-        self.revalidate_chosen_cost_departure()?;
-        self.revalidate_payment_order_departure()?;
-        self.revalidate_face_up_departure()?;
-        self.revalidate_attack_payment_departure()?;
-        // A departure can invalidate a pending mode, priority cast or mana
-        // activation before its rule step. Keep the input journal, discard
-        // only the stale proposal, and leave valid pending actions intact.
-        if matches!(
-            self.state.rules.frame,
-            Frame::Priority
-                | Frame::ResolutionPayment { .. }
-                | Frame::TurnFaceUp { .. }
-                | Frame::AttackPayment { .. }
-                | Frame::Mana { .. }
-                | Frame::SacrificeCost { .. }
-                | Frame::ChosenObjectCost { .. }
-                | Frame::Payment { order: Some(_), .. }
-                | Frame::SpendMana { .. }
-                | Frame::ManaAbility { .. }
-                | Frame::ManaSourceChoice { .. }
-        ) && self
-            .state
-            .rules
-            .pending
-            .as_ref()
-            .is_some_and(|p| self.validate_pending(p).is_err())
-        {
-            self.rules_mut().pending = None;
-        }
-        // Drain boundary-ordered concessions before ordinary rules work:
-        // later departures may finish the game or change target legality.
-        if matches!(self.state.rules.frame, Frame::Priority)
-            && self.state.rules.pending.is_none()
-            && self.state.rules.pending_concessions.is_empty()
-            && self.all_live_passed()
-        {
-            self.begin_resolution()?;
-        }
-        self.revalidate_sampled_search_departure(player)?;
-        self.revalidate_commander_departure()?;
-        self.revalidate_actions_departure()?;
-        self.revalidate_replacement_departure()?;
 
-        if !self.state.rules.simultaneous_losses {
-            self.revalidate_combat_departure()?;
-        }
-        Ok(self.stabilize()?)
+    #[inline]
+    pub(crate) fn apply_departure(&mut self, player: PlayerId) -> Result<(), String> {
+        apply_departure(self, player)
     }
+
+    #[inline]
+    fn finish_departure(&mut self, player: PlayerId) -> Result<(), String> {
+        finish_departure(self, player)
+    }
+
     /// CR 104.5/800.4a: derive departures from actual loss occurrences. Only
     /// the players marked by the completed batch may leave for these losses.
+    #[inline]
     pub(crate) fn finish_committed_player_losses(
         &mut self,
         batch: &CommittedBatch,
     ) -> Result<bool, String> {
-        let players: Vec<_> = batch.player_losses().map(|(player, _)| player).collect();
-        if players != self.state.rules.losing_players {
-            return Err("committed losses disagree with pending departures".into());
-        }
-        if players.is_empty() {
-            return Ok(false);
-        }
-        self.apply_simultaneous_losses(&players)?;
-        self.finish_if_ended()
+        finish_committed_player_losses(self, batch)
     }
+
+    #[inline]
     fn apply_simultaneous_losses(&mut self, players: &[PlayerId]) -> Result<(), String> {
-        self.rules_mut().simultaneous_losses = true;
-        self.rules_mut().losing_players = players.to_vec();
-        // 800.4a: every losing owner's objects leave before control grants end.
-        // Frozen doomed membership prevents temporary control by another loser.
-        let last_known = players
-            .iter()
-            .map(|player| self.capture_player_departure(*player))
-            .collect::<Result<Vec<_>, _>>()?;
-        for (&player, last) in players.iter().zip(last_known) {
-            self.begin_departure(player, last)?;
-        }
-        for &player in players {
-            self.finish_departure(player)?;
-        }
-        self.rules_mut().simultaneous_losses = false;
-        self.rules_mut().losing_players.clear();
-        Ok(())
+        apply_simultaneous_losses(self, players)
     }
 }
+
+fn reverse_departure_cast(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
+    txn.reverse_cast(cast, "departure made casting targets illegal", true)
+}
+fn refresh_controllers(txn: &mut RulesTxn, departing: PlayerId) -> Result<(), String> {
+    // All losing owners' objects are already absent at this existing
+    // refresh point. Reuse the event-boundary layer-2 derivation without
+    // touching departure/frame recursion or treating ownership as control.
+    let _ = departing;
+    txn.reconcile_controllers()
+}
+fn player_hand_count(txn: &RulesTxn, player: PlayerId) -> usize {
+    txn.state.rules.players[player.0 as usize]
+        .last_known
+        .as_ref()
+        .map_or_else(
+            || {
+                txn.state
+                    .rules
+                    .objects
+                    .values()
+                    .filter(|o| o.zone == (Zone::Hand { owner: player }))
+                    .count()
+            },
+            |last| last.hand_count as usize,
+        )
+}
+fn capture_player_departure(txn: &RulesTxn, player: PlayerId) -> Result<PlayerLastKnown, String> {
+    let row = txn
+        .state
+        .rules
+        .players
+        .get(player.0 as usize)
+        .filter(|row| row.status == PlayerStatus::Live)
+        .ok_or("duplicate departure")?;
+    let mut graveyard = Vec::new();
+    let mut devotion = BTreeMap::new();
+    for object in txn.state.rules.objects.values() {
+        if object.zone == (Zone::Graveyard { owner: player })
+            && !txn.state.rules.tokens.contains_key(&object.id.card)
+        {
+            graveyard.push(txn.object_before(object.id)?);
+        }
+        if object.present_on_battlefield() && object.controller == player {
+            let definition = txn.copiable_definition(object.id)?;
+            for mask in definition
+                .characteristics
+                .devotion_symbol_masks()
+                .filter(|mask| *mask != 0)
+            {
+                *devotion.entry(mask).or_insert(0) += 1;
+            }
+        }
+    }
+    Ok(PlayerLastKnown {
+        life: row.life.clone(),
+        mana: row.mana.clone(),
+        restricted_mana: row.restricted_mana.clone(),
+        hand_count: u32::try_from(txn.player_hand_count(player))
+            .map_err(|_| "hand count exceeds object limit")?,
+        graveyard,
+        devotion: devotion.into_iter().collect(),
+    })
+}
+fn begin_departure(
+    txn: &mut RulesTxn,
+    player: PlayerId,
+    last: PlayerLastKnown,
+) -> Result<(), String> {
+    txn.rules_mut().players[player.0 as usize].last_known = Some(last);
+    txn.rules_mut().players[player.0 as usize].status = PlayerStatus::Left;
+    txn.transfer_departing_designation(player)?;
+    txn.record_event(Event::PlayerDeparted { player })?;
+    // Owned objects leave, not a graveyard move and not an SBA (800.4a).
+    let removed = txn
+        .state
+        .rules
+        .objects
+        .values()
+        .filter(|o| txn.state.rules.cards[&o.id.card].owner == player)
+        .map(|o| o.id)
+        .collect::<Vec<_>>();
+    // CR 708.9: a departing player's face-down spells and permanents are
+    // revealed to all players as they leave, each named by every viewer's
+    // own handle for it, in that viewer's handle order.
+    let revealed: Vec<ObjectId> = removed
+        .iter()
+        .copied()
+        .filter(|o| txn.is_face_down(*o))
+        .collect();
+    if !revealed.is_empty() {
+        for viewer in 0..txn.state.knowledge.visibility.len() {
+            let viewer = PlayerId(viewer as u8);
+            let mut rows = revealed
+                .iter()
+                .map(|o| {
+                    (
+                        txn.object_handle_id(viewer, *o).ok().cloned(),
+                        RevealedFaceDown {
+                            handle: txn.handle_for(viewer, *o).ok(),
+                            owner: player,
+                            oracle_id: txn.state.rules.cards[&o.card].oracle_id.clone(),
+                        },
+                    )
+                })
+                .collect::<Vec<_>>();
+            rows.sort_by(|a, b| a.0.cmp(&b.0));
+            txn.state.knowledge.visibility[viewer.0 as usize]
+                .revealed_face_down
+                .extend(rows.into_iter().map(|(_, row)| row));
+        }
+    }
+    if !removed.is_empty() {
+        txn.commit_batch(
+            BatchCause::Departure { player },
+            EventGroup::Simultaneous {
+                occurrences: removed
+                    .iter()
+                    .map(|object| ProposedEvent::LeaveGame {
+                        object: *object,
+                        departing_owner: player,
+                    })
+                    .collect(),
+            },
+        )?;
+    }
+    Ok(())
+}
+fn apply_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> {
+    let last = txn.capture_player_departure(player)?;
+    txn.begin_departure(player, last)?;
+    txn.finish_departure(player)
+}
+fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> {
+    txn.refresh_controllers(player)?;
+    // A departure can remove a legend or change a controller while choices
+    // are pending. Recompute the entire SBA wave; no stale keep survives.
+    if let Frame::LegendRule { resume, .. } = &txn.state.rules.frame {
+        let resume = txn.saved_frame(*resume)?.clone();
+        txn.rules_mut().pending = None;
+        txn.rules_mut().frame = resume;
+    }
+    // CR 800.4a: a surviving owner's spell cast by the departing
+    // player has no remaining controller. Its card goes to public exile.
+    let foreign_spells = txn
+        .state
+        .rules
+        .stack
+        .iter()
+        .filter(|s| s.kind.is_spell() && s.controller == player)
+        .filter_map(|s| s.source)
+        .filter(|source| txn.current(*source).is_ok())
+        .collect::<Vec<_>>();
+    if !foreign_spells.is_empty() {
+        txn.commit_batch(
+            BatchCause::Departure { player },
+            EventGroup::Simultaneous {
+                occurrences: foreign_spells
+                    .into_iter()
+                    .map(|object| ProposedEvent::Move {
+                        object,
+                        destination: Zone::Exile,
+                    })
+                    .collect(),
+            },
+        )?;
+    }
+    let lost_stack = txn
+        .state
+        .rules
+        .stack
+        .iter()
+        .filter(|s| {
+            if s.kind.is_spell() {
+                s.source.is_none_or(|source| txn.current(source).is_err())
+            } else {
+                !txn.is_live(s.controller)
+            }
+        })
+        .map(|s| s.id)
+        .collect::<Vec<_>>();
+    // CR 608.2m: a started invocation keeps resolving after its entry
+    // leaves the stack. Each lost entry stays owned by the detached table
+    // until the step commits, and after that only while a frame resumes it.
+    for id in &lost_stack {
+        if let Some(index) = txn.state.rules.stack.iter().position(|s| s.id == *id) {
+            txn.unstack(index)?;
+        }
+    }
+    txn.remove_departed_resolution_casts(&lost_stack);
+    txn.revalidate_trigger_departure()?;
+    for stack_id in &lost_stack {
+        txn.record_event(Event::StackRemovedForDeparture {
+            stack_id: *stack_id,
+            player,
+        })?;
+    }
+    if txn.state.rules.active == Some(player) {
+        txn.rules_mut().active = None;
+    }
+    if txn.state.rules.priority == player {
+        if let Some(next) = txn.next_live(player) {
+            txn.rules_mut().priority = next;
+        } else if !txn.state.rules.simultaneous_losses {
+            return Err("no remaining player".into());
+        }
+    }
+    if txn
+        .state
+        .rules
+        .pending
+        .as_ref()
+        .is_some_and(|p| p.player == player)
+    {
+        txn.rules_mut().pending = None;
+    }
+    // A departing seat cannot resume its unfinished shuffle or random
+    // selection. Other players continue at their own event positions.
+    if let Some(state) = &mut txn.rules_mut().match_state
+        && state
+            .random
+            .open
+            .is_some_and(|p| (p.stream >> 48) as u8 == player.0)
+    {
+        state.random.open = None;
+    }
+    if matches!(txn.state.rules.frame, Frame::Setup) {
+        txn.revalidate_setup_departure()?;
+    }
+    let live = txn.live_players();
+    txn.rules_mut().passes.retain(|p| live.contains(p));
+    if !txn.state.rules.simultaneous_losses && txn.finish_if_ended()? {
+        return Ok(());
+    }
+    txn.revalidate_pending_batch()?;
+    txn.revalidate_mana_departure()?;
+    // CR 608.2g/m: discard an unfinished announcement whose source left.
+    // When it came from a resolving instruction, resume that instruction.
+    if let Some(cast) = txn.state.rules.frame.announcement()
+        && lost_stack.contains(&cast.stack_id)
+    {
+        let cast = cast.clone();
+        if let Some(resume) = cast.resume {
+            txn.resume_resolution_cast(resume, None)?;
+        } else {
+            txn.rules_mut().pending = None;
+            txn.rules_mut().frame = Frame::Priority;
+            // Legal casting-time mana activations interrupt the old pass
+            // round even when the unfinished spell leaves (CR 117.4).
+            txn.rules_mut().passes = if cast.mana_activations.is_empty() {
+                cast.prior_passes
+                    .into_iter()
+                    .filter(|p| live.contains(p))
+                    .collect()
+            } else {
+                vec![]
+            };
+        }
+    }
+    if let Some(cast) = txn.state.rules.frame.announcement().cloned() {
+        // CR601.2e/601.6 (also602.2b): proposal legality precedes
+        // costs. Bound targets may become illegal during payment; keep
+        // their identities and recheck them at resolution under608.2b.
+        let proposing = matches!(
+            txn.state.rules.frame,
+            Frame::ChooseModes { .. }
+                | Frame::AdditionalCosts { .. }
+                | Frame::HybridCost { .. }
+                | Frame::AnnounceX { .. }
+                | Frame::EntityTargets { .. }
+                | Frame::Targets { .. }
+                | Frame::StackTargets { .. }
+                | Frame::PlayerTargets { .. }
+        );
+        let targets_bad = match txn.state.rules.stack.last() {
+            Some(s) if proposing && txn.bound_target_count(s) != 0 => txn
+                .announced_target_legality(s)?
+                .iter()
+                .any(|legal| !*legal),
+            _ => false,
+        };
+        let pending_bad = proposing
+            && txn
+                .state
+                .rules
+                .pending
+                .as_ref()
+                .is_some_and(|p| txn.validate_pending(p).is_err());
+        let no_domain = proposing && !txn.top_has_target_domain()?;
+        let source_bad = cast.origin == AnnouncementOrigin::Activated
+            && (matches!(txn.state.rules.frame, Frame::EntityTargets { .. })
+                || txn.stack_cost_terms(txn.top()?).is_some_and(|terms| {
+                    txn.top().is_ok_and(|entry| {
+                        entry.source.is_some_and(|source| {
+                            txn.check_activation_source_terms(entry.controller, source, terms)
+                                .is_err()
+                        })
+                    })
+                }))
+            && txn.current(txn.top()?.source_id()?).is_err();
+        // CR 601.2e/601.6: proposal legality is checked before the
+        // mana/payment stages (601.2f-h). A prohibition that appears
+        // during those later stages cannot undo the legal proposal.
+        let cast_prohibited = proposing
+            && txn.top()?.kind.is_spell()
+            && txn.validate_cast_permission(txn.top()?.controller).is_err();
+        if targets_bad || pending_bad || no_domain || source_bad || cast_prohibited {
+            txn.reverse_departure_cast(cast)?;
+        }
+    }
+    txn.revalidate_sacrifice_departure()?;
+    txn.revalidate_chosen_cost_departure()?;
+    txn.revalidate_payment_order_departure()?;
+    txn.revalidate_face_up_departure()?;
+    txn.revalidate_attack_payment_departure()?;
+    // A departure can invalidate a pending mode, priority cast or mana
+    // activation before its rule step. Keep the input journal, discard
+    // only the stale proposal, and leave valid pending actions intact.
+    if matches!(
+        txn.state.rules.frame,
+        Frame::Priority
+            | Frame::ResolutionPayment { .. }
+            | Frame::TurnFaceUp { .. }
+            | Frame::AttackPayment { .. }
+            | Frame::Mana { .. }
+            | Frame::SacrificeCost { .. }
+            | Frame::ChosenObjectCost { .. }
+            | Frame::Payment { order: Some(_), .. }
+            | Frame::SpendMana { .. }
+            | Frame::ManaAbility { .. }
+            | Frame::ManaSourceChoice { .. }
+    ) && txn
+        .state
+        .rules
+        .pending
+        .as_ref()
+        .is_some_and(|p| txn.validate_pending(p).is_err())
+    {
+        txn.rules_mut().pending = None;
+    }
+    // Drain boundary-ordered concessions before ordinary rules work:
+    // later departures may finish the game or change target legality.
+    if matches!(txn.state.rules.frame, Frame::Priority)
+        && txn.state.rules.pending.is_none()
+        && txn.state.rules.pending_concessions.is_empty()
+        && txn.all_live_passed()
+    {
+        txn.begin_resolution()?;
+    }
+    txn.revalidate_sampled_search_departure(player)?;
+    txn.revalidate_commander_departure()?;
+    txn.revalidate_actions_departure()?;
+    txn.revalidate_replacement_departure()?;
+
+    if !txn.state.rules.simultaneous_losses {
+        txn.revalidate_combat_departure()?;
+    }
+    Ok(txn.stabilize()?)
+}
+fn finish_committed_player_losses(
+    txn: &mut RulesTxn,
+    batch: &CommittedBatch,
+) -> Result<bool, String> {
+    let players: Vec<_> = batch.player_losses().map(|(player, _)| player).collect();
+    if players != txn.state.rules.losing_players {
+        return Err("committed losses disagree with pending departures".into());
+    }
+    if players.is_empty() {
+        return Ok(false);
+    }
+    txn.apply_simultaneous_losses(&players)?;
+    txn.finish_if_ended()
+}
+fn apply_simultaneous_losses(txn: &mut RulesTxn, players: &[PlayerId]) -> Result<(), String> {
+    txn.rules_mut().simultaneous_losses = true;
+    txn.rules_mut().losing_players = players.to_vec();
+    // 800.4a: every losing owner's objects leave before control grants end.
+    // Frozen doomed membership prevents temporary control by another loser.
+    let last_known = players
+        .iter()
+        .map(|player| txn.capture_player_departure(*player))
+        .collect::<Result<Vec<_>, _>>()?;
+    for (&player, last) in players.iter().zip(last_known) {
+        txn.begin_departure(player, last)?;
+    }
+    for &player in players {
+        txn.finish_departure(player)?;
+    }
+    txn.rules_mut().simultaneous_losses = false;
+    txn.rules_mut().losing_players.clear();
+    Ok(())
+}
+
 impl Game {
     pub(crate) fn replay_to(
         prepared: Prepared,

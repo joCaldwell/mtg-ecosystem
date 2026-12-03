@@ -21,279 +21,339 @@ pub struct ResolutionPayment {
 }
 
 impl RulesTxn {
+    #[inline]
     pub(super) fn settle_resolution_cost(
         &mut self,
         frame: &Resolving,
         source_block: u32,
         proposed: ProposedEvent,
     ) -> Result<CommittedBatch, String> {
-        // CR 608.2h: the instruction supplies one already-bound term.
-        self.commit_batch(
-            self.instruction_cause(frame, source_block)?,
-            EventGroup::Occurrence { proposed },
-        )
+        settle_resolution_cost(self, frame, source_block, proposed)
     }
 
+    #[inline]
     pub(super) fn begin_kernel_payment(
         &mut self,
         task: kir::Task,
         payer: PlayerId,
         cost: ManaCost,
     ) -> Result<(), String> {
-        if cost.generic.is_negative() {
-            return Err("negative kernel mana payment".into());
-        }
-        let frame = self.kernel_root()?.clone();
-        let resume = self.save_frame(Frame::Kernel {
-            task: Box::new(task),
-        });
-        self.rules_mut().frame = Frame::ResolutionPayment {
-            frame,
-            payment: ResolutionPayment {
-                resume,
-                payer,
-                cost,
-                stage: ResolutionPaymentStage::Offer,
-                receipts: vec![],
-            },
-        };
-        Ok(())
+        begin_kernel_payment(self, task, payer, cost)
     }
 
+    #[inline]
     pub(super) fn resolution_payment_request(
         &self,
         payment: &ResolutionPayment,
     ) -> Result<Decision<Rules>, String> {
-        match payment.stage {
-            ResolutionPaymentStage::Offer => {
-                let (_, _, requirement) = self.kernel_mana_requirement(payment.resume)?;
-                let mut candidates = match requirement.hybrid_choices() {
-                    None => vec![Candidate::Flag { flag: Flag::Accept }],
-                    Some(choices) => choices
-                        .into_iter()
-                        .map(|payment| Candidate::HybridPayment { payment })
-                        .collect(),
-                };
-                candidates.push(Candidate::Flag {
-                    flag: Flag::Decline,
-                });
-                Ok(self.pick(payment.payer, Reason::OptionalEffect, candidates, 1, 1))
-            }
-            ResolutionPaymentStage::Mana | ResolutionPaymentStage::Spend => self.payment_decision(
-                payment.payer,
-                payment.cost.clone(),
-                None,
-                payment.stage == ResolutionPaymentStage::Mana,
-                payments::ManaUse::Resolution,
-            ),
-        }
+        resolution_payment_request(self, payment)
     }
 
+    #[inline]
     pub(super) fn resolution_payment_step(
         &mut self,
         frame: Resolving,
-        mut payment: ResolutionPayment,
+        payment: ResolutionPayment,
     ) -> Result<(), String> {
-        let input = self
-            .rules_mut()
-            .pending
-            .take()
-            .ok_or("missing resolution payment input")?;
-        match (&input.answer, payment.stage) {
-            (Answer::Pick { .. }, ResolutionPaymentStage::Offer) => {
-                match input.one()? {
-                    Candidate::Flag {
-                        flag: Flag::Decline,
-                    } => {
-                        return self.finish_kernel_payment(payment.resume, None, true);
-                    }
-                    Candidate::Flag { flag: Flag::Accept }
-                        if self
-                            .kernel_mana_requirement(payment.resume)?
-                            .2
-                            .hybrid_mana
-                            .is_empty() => {}
-                    Candidate::HybridPayment { payment: choice } => {
-                        self.apply_resolution_hybrid(payment.resume, &mut payment.cost, *choice)?;
-                    }
-                    _ => return Err("invalid resolution payment choice".into()),
-                }
-                payment.stage = ResolutionPaymentStage::Mana;
-            }
-            (
-                Answer::Pay {
-                    pay: PayAnswer::Activate { source },
-                },
-                ResolutionPaymentStage::Mana,
-            ) => {
-                let object = input.mana_source(*source)?;
-                return self.begin_payment_mana(
-                    &input,
-                    object,
-                    Frame::ResolutionPayment { frame, payment },
-                );
-            }
-            (
-                Answer::Pay {
-                    pay:
-                        PayAnswer::Finish {
-                            undo_on_failure: undo_mana,
-                        },
-                },
-                ResolutionPaymentStage::Mana,
-            ) => {
-                if !self.can_pay_for(payment.payer, &payment.cost, payments::ManaUse::Resolution)? {
-                    if *undo_mana {
-                        self.undo_mana_receipts(payment.payer, &payment.receipts)?;
-                    }
-                    return self.finish_kernel_payment(payment.resume, None, false);
-                }
-                payment.stage = ResolutionPaymentStage::Spend;
-            }
-            (Answer::Pay { pay }, ResolutionPaymentStage::Spend) => {
-                let (unrestricted, restricted) =
-                    pay.spending().ok_or("expected mana allocation")?;
-                self.validate_spending(
-                    payment.payer,
-                    &payment.cost,
-                    payments::ManaUse::Resolution,
-                    unrestricted,
-                    restricted,
-                )?;
-                let (_, source_block, _) = self.kernel_mana_requirement(payment.resume)?;
-                let batch = self.settle_resolution_cost(
-                    &frame,
-                    source_block,
-                    ProposedEvent::PayManaSelected {
-                        player: payment.payer,
-                        cost: payment.cost,
-                        spending: unrestricted.clone(),
-                        restricted: restricted.to_vec(),
-                    },
-                )?;
-                return self.finish_kernel_payment(payment.resume, Some(&batch), true);
-            }
-            _ => return Err("resolution payment input invariant".into()),
-        }
-        self.rules_mut().frame = Frame::ResolutionPayment { frame, payment };
-        Ok(())
+        resolution_payment_step(self, frame, payment)
     }
 
+    #[inline]
     pub(crate) fn validate_resolution_payment(
         &self,
         frame: &Resolving,
         payment: &ResolutionPayment,
     ) -> Result<(), String> {
-        self.validate_resolving(frame)?;
-        let (payer, _, requirement) = self.kernel_mana_requirement(payment.resume)?;
-        let cost_matches = if payment.stage == ResolutionPaymentStage::Offer {
-            let Frame::Kernel { task } = self.saved_frame(payment.resume)? else {
-                return Err("missing kernel payment parent".into());
-            };
-            payment.receipts.is_empty()
-                && self.bind_resolution_mana(task, &requirement)? == payment.cost
-        } else if let Some(choices) = requirement.hybrid_choices() {
-            payment.cost.generic == Quantity::zero()
-                && matches!(payment.cost.colored.as_slice(), [color]
-                    if choices.contains(&HybridPayment::Mana(*color)))
-        } else {
-            // CR 608.2h: once the mana window opens, a mana ability can
-            // change the board the amount was read from. Verify the static
-            // symbols and carry on with the locked generic amount.
-            payment.cost.colored == requirement.colored
-                && requirement
-                    .generic
-                    .as_fixed()
-                    .is_none_or(|value| *value == payment.cost.generic)
-        };
-        if frame != self.kernel_root()?
-            || payment.cost.generic.is_negative()
-            || !cost_matches
-            || payment.payer.0 >= 4
-            || payer != payment.payer
-            || payment.receipts.iter().any(|r| r.player != payment.payer)
-        {
-            return Err("resolution payment binding invariant".into());
-        }
-        self.validate_mana_receipt_conditions(&payment.receipts)?;
-        if matches!(self.state.rules.frame, Frame::ResolutionPayment { .. })
-            && (!self.is_live(payment.payer)
-                || (payment.stage == ResolutionPaymentStage::Spend
-                    && !self.can_pay_for(
-                        payment.payer,
-                        &payment.cost,
-                        payments::ManaUse::Resolution,
-                    )?))
-        {
-            return Err("unavailable resolution payment".into());
-        }
-        Ok(())
+        validate_resolution_payment(self, frame, payment)
     }
 
     /// CR 107.4e, 605.3a: quote a color choice from the viewer's current
     /// optional hybrid resolution payment. The ordinary payment window
     /// still determines which mana can actually be spent.
+    #[inline]
     pub fn quote_resolution_hybrid_payment(
         &self,
         viewer: PlayerId,
         choice: HybridPayment,
     ) -> Result<ManaCost, String> {
-        let Frame::ResolutionPayment { payment, .. } = &self.state.rules.frame else {
-            return Err("no hybrid resolution payment offer".into());
-        };
-        if payment.payer != viewer || payment.stage != ResolutionPaymentStage::Offer {
-            return Err("no hybrid resolution payment offer".into());
-        }
-        let mut cost = payment.cost.clone();
-        self.apply_resolution_hybrid(payment.resume, &mut cost, choice)?;
-        Ok(cost)
+        quote_resolution_hybrid_payment(self, viewer, choice)
     }
 
+    #[inline]
     fn apply_resolution_hybrid(
         &self,
         resume: FrameLink,
         cost: &mut ManaCost,
         choice: HybridPayment,
     ) -> Result<(), String> {
-        let (_, _, requirement) = self.kernel_mana_requirement(resume)?;
-        let choices = requirement
-            .hybrid_choices()
-            .ok_or("no hybrid resolution payment offer")?;
-        if !choices.contains(&choice) {
-            return Err("invalid hybrid resolution choice".into());
-        }
-        choice.add_to(cost);
-        Ok(())
+        apply_resolution_hybrid(self, resume, cost, choice)
     }
 
     // A paid mana ability owns its remaining production/damage even if the
     // payer or counter target leaves. Keep completed activations and abandon
     // unpaid windows. Losing the resolving source alone leaves the offer intact.
+    #[inline]
     pub(super) fn revalidate_resolution_payment_departure(&mut self) -> Result<(), String> {
-        let Frame::ResolutionPayment { payment, .. } =
-            frame::retained_effect_frame(&self.state.rules.frames, &self.state.rules.frame)
-        else {
-            return Ok(());
+        revalidate_resolution_payment_departure(self)
+    }
+}
+
+fn settle_resolution_cost(
+    txn: &mut RulesTxn,
+    frame: &Resolving,
+    source_block: u32,
+    proposed: ProposedEvent,
+) -> Result<CommittedBatch, String> {
+    // CR 608.2h: the instruction supplies one already-bound term.
+    txn.commit_batch(
+        txn.instruction_cause(frame, source_block)?,
+        EventGroup::Occurrence { proposed },
+    )
+}
+fn begin_kernel_payment(
+    txn: &mut RulesTxn,
+    task: kir::Task,
+    payer: PlayerId,
+    cost: ManaCost,
+) -> Result<(), String> {
+    if cost.generic.is_negative() {
+        return Err("negative kernel mana payment".into());
+    }
+    let frame = txn.kernel_root()?.clone();
+    let resume = txn.save_frame(Frame::Kernel {
+        task: Box::new(task),
+    });
+    txn.rules_mut().frame = Frame::ResolutionPayment {
+        frame,
+        payment: ResolutionPayment {
+            resume,
+            payer,
+            cost,
+            stage: ResolutionPaymentStage::Offer,
+            receipts: vec![],
+        },
+    };
+    Ok(())
+}
+fn resolution_payment_request(
+    txn: &RulesTxn,
+    payment: &ResolutionPayment,
+) -> Result<Decision<Rules>, String> {
+    match payment.stage {
+        ResolutionPaymentStage::Offer => {
+            let (_, _, requirement) = txn.kernel_mana_requirement(payment.resume)?;
+            let mut candidates = match requirement.hybrid_choices() {
+                None => vec![Candidate::Flag { flag: Flag::Accept }],
+                Some(choices) => choices
+                    .into_iter()
+                    .map(|payment| Candidate::HybridPayment { payment })
+                    .collect(),
+            };
+            candidates.push(Candidate::Flag {
+                flag: Flag::Decline,
+            });
+            Ok(txn.pick(payment.payer, Reason::OptionalEffect, candidates, 1, 1))
+        }
+        ResolutionPaymentStage::Mana | ResolutionPaymentStage::Spend => txn.payment_decision(
+            payment.payer,
+            payment.cost.clone(),
+            None,
+            payment.stage == ResolutionPaymentStage::Mana,
+            payments::ManaUse::Resolution,
+        ),
+    }
+}
+fn resolution_payment_step(
+    txn: &mut RulesTxn,
+    frame: Resolving,
+    mut payment: ResolutionPayment,
+) -> Result<(), String> {
+    let input = txn
+        .rules_mut()
+        .pending
+        .take()
+        .ok_or("missing resolution payment input")?;
+    match (&input.answer, payment.stage) {
+        (Answer::Pick { .. }, ResolutionPaymentStage::Offer) => {
+            match input.one()? {
+                Candidate::Flag {
+                    flag: Flag::Decline,
+                } => {
+                    return txn.finish_kernel_payment(payment.resume, None, true);
+                }
+                Candidate::Flag { flag: Flag::Accept }
+                    if txn
+                        .kernel_mana_requirement(payment.resume)?
+                        .2
+                        .hybrid_mana
+                        .is_empty() => {}
+                Candidate::HybridPayment { payment: choice } => {
+                    txn.apply_resolution_hybrid(payment.resume, &mut payment.cost, *choice)?;
+                }
+                _ => return Err("invalid resolution payment choice".into()),
+            }
+            payment.stage = ResolutionPaymentStage::Mana;
+        }
+        (
+            Answer::Pay {
+                pay: PayAnswer::Activate { source },
+            },
+            ResolutionPaymentStage::Mana,
+        ) => {
+            let object = input.mana_source(*source)?;
+            return txn.begin_payment_mana(
+                &input,
+                object,
+                Frame::ResolutionPayment { frame, payment },
+            );
+        }
+        (
+            Answer::Pay {
+                pay:
+                    PayAnswer::Finish {
+                        undo_on_failure: undo_mana,
+                    },
+            },
+            ResolutionPaymentStage::Mana,
+        ) => {
+            if !txn.can_pay_for(payment.payer, &payment.cost, payments::ManaUse::Resolution)? {
+                if *undo_mana {
+                    txn.undo_mana_receipts(payment.payer, &payment.receipts)?;
+                }
+                return txn.finish_kernel_payment(payment.resume, None, false);
+            }
+            payment.stage = ResolutionPaymentStage::Spend;
+        }
+        (Answer::Pay { pay }, ResolutionPaymentStage::Spend) => {
+            let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
+            txn.validate_spending(
+                payment.payer,
+                &payment.cost,
+                payments::ManaUse::Resolution,
+                unrestricted,
+                restricted,
+            )?;
+            let (_, source_block, _) = txn.kernel_mana_requirement(payment.resume)?;
+            let batch = txn.settle_resolution_cost(
+                &frame,
+                source_block,
+                ProposedEvent::PayManaSelected {
+                    player: payment.payer,
+                    cost: payment.cost,
+                    spending: unrestricted.clone(),
+                    restricted: restricted.to_vec(),
+                },
+            )?;
+            return txn.finish_kernel_payment(payment.resume, Some(&batch), true);
+        }
+        _ => return Err("resolution payment input invariant".into()),
+    }
+    txn.rules_mut().frame = Frame::ResolutionPayment { frame, payment };
+    Ok(())
+}
+fn validate_resolution_payment(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    payment: &ResolutionPayment,
+) -> Result<(), String> {
+    txn.validate_resolving(frame)?;
+    let (payer, _, requirement) = txn.kernel_mana_requirement(payment.resume)?;
+    let cost_matches = if payment.stage == ResolutionPaymentStage::Offer {
+        let Frame::Kernel { task } = txn.saved_frame(payment.resume)? else {
+            return Err("missing kernel payment parent".into());
         };
-        if self.kernel_mana_requirement(payment.resume)?.0 == payment.payer
-            && self.is_live(payment.payer)
+        payment.receipts.is_empty() && txn.bind_resolution_mana(task, &requirement)? == payment.cost
+    } else if let Some(choices) = requirement.hybrid_choices() {
+        payment.cost.generic == Quantity::zero()
+            && matches!(payment.cost.colored.as_slice(), [color]
+                    if choices.contains(&HybridPayment::Mana(*color)))
+    } else {
+        // CR 608.2h: once the mana window opens, a mana ability can
+        // change the board the amount was read from. Verify the static
+        // symbols and carry on with the locked generic amount.
+        payment.cost.colored == requirement.colored
+            && requirement
+                .generic
+                .as_fixed()
+                .is_none_or(|value| *value == payment.cost.generic)
+    };
+    if frame != txn.kernel_root()?
+        || payment.cost.generic.is_negative()
+        || !cost_matches
+        || payment.payer.0 >= 4
+        || payer != payment.payer
+        || payment.receipts.iter().any(|r| r.player != payment.payer)
+    {
+        return Err("resolution payment binding invariant".into());
+    }
+    txn.validate_mana_receipt_conditions(&payment.receipts)?;
+    if matches!(txn.state.rules.frame, Frame::ResolutionPayment { .. })
+        && (!txn.is_live(payment.payer)
+            || (payment.stage == ResolutionPaymentStage::Spend
+                && !txn.can_pay_for(
+                    payment.payer,
+                    &payment.cost,
+                    payments::ManaUse::Resolution,
+                )?))
+    {
+        return Err("unavailable resolution payment".into());
+    }
+    Ok(())
+}
+fn quote_resolution_hybrid_payment(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    choice: HybridPayment,
+) -> Result<ManaCost, String> {
+    let Frame::ResolutionPayment { payment, .. } = &txn.state.rules.frame else {
+        return Err("no hybrid resolution payment offer".into());
+    };
+    if payment.payer != viewer || payment.stage != ResolutionPaymentStage::Offer {
+        return Err("no hybrid resolution payment offer".into());
+    }
+    let mut cost = payment.cost.clone();
+    txn.apply_resolution_hybrid(payment.resume, &mut cost, choice)?;
+    Ok(cost)
+}
+fn apply_resolution_hybrid(
+    txn: &RulesTxn,
+    resume: FrameLink,
+    cost: &mut ManaCost,
+    choice: HybridPayment,
+) -> Result<(), String> {
+    let (_, _, requirement) = txn.kernel_mana_requirement(resume)?;
+    let choices = requirement
+        .hybrid_choices()
+        .ok_or("no hybrid resolution payment offer")?;
+    if !choices.contains(&choice) {
+        return Err("invalid hybrid resolution choice".into());
+    }
+    choice.add_to(cost);
+    Ok(())
+}
+fn revalidate_resolution_payment_departure(txn: &mut RulesTxn) -> Result<(), String> {
+    let Frame::ResolutionPayment { payment, .. } =
+        frame::retained_effect_frame(&txn.state.rules.frames, &txn.state.rules.frame)
+    else {
+        return Ok(());
+    };
+    if txn.kernel_mana_requirement(payment.resume)?.0 == payment.payer && txn.is_live(payment.payer)
+    {
+        return Ok(());
+    }
+    match &txn.state.rules.frame {
+        Frame::ManaAbility { activation }
+            if activation.stage == mana_permanents::ManaStage::Color
+                && txn.is_live(activation.player) =>
         {
             return Ok(());
         }
-        match &self.state.rules.frame {
-            Frame::ManaAbility { activation }
-                if activation.stage == mana_permanents::ManaStage::Color
-                    && self.is_live(activation.player) =>
-            {
-                return Ok(());
-            }
-            Frame::ManaAbility { .. }
-            | Frame::ManaSourceChoice { .. }
-            | Frame::ResolutionPayment { .. } => {}
-            _ => return Ok(()),
-        }
-        let resume = payment.resume;
-        self.rules_mut().pending = None;
-        self.finish_kernel_payment(resume, None, false)
+        Frame::ManaAbility { .. }
+        | Frame::ManaSourceChoice { .. }
+        | Frame::ResolutionPayment { .. } => {}
+        _ => return Ok(()),
     }
+    let resume = payment.resume;
+    txn.rules_mut().pending = None;
+    txn.finish_kernel_payment(resume, None, false)
 }

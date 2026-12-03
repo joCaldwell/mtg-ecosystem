@@ -373,7 +373,7 @@ fn krenko_capacity_match() -> (
     let (catalog, prepared) = krenko_capacity_board();
     let mut live = Vec::new();
     let evidence = run_prepared(
-        mtg_sim::SIM_BUILD,
+        *mtg_sim::SIM_BUILD,
         &catalog,
         prepared.clone(),
         (),
@@ -415,7 +415,7 @@ fn replay_capacity_live(
         bytes.push(b'\n');
     }
     mtg_sim::play::replay_live_admitted(
-        mtg_sim::SIM_BUILD,
+        *mtg_sim::SIM_BUILD,
         std::io::Cursor::new(bytes),
         |(): ()| Ok(prepared.clone()),
     )

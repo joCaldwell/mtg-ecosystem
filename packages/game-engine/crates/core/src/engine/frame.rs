@@ -375,131 +375,171 @@ impl Frame {
 impl RulesTxn {
     /// The single owner of an invocation: its live stack entry, or the
     /// detached entry a frame is still resolving after it left the stack.
+    #[inline]
     pub(crate) fn entry(&self, id: StackId) -> Result<&StackInstance, RuleError> {
-        let rules = &self.state.rules;
-        rules
-            .stack
-            .iter()
-            .rev()
-            .find(|entry| entry.id == id)
-            .or_else(|| rules.detached.get(&id))
-            .ok_or_else(|| "missing invocation owner".into())
+        entry(self, id)
     }
 
     /// The batch cause of the instruction a frame is executing.
+    #[inline]
     pub(crate) fn instruction_cause(
         &self,
         frame: &Resolving,
         source_block: u32,
     ) -> Result<BatchCause, RuleError> {
-        let entry = self.entry(frame.stack_id)?;
-        Ok(BatchCause::Instruction {
-            stack_id: frame.stack_id,
-            player: entry.controller,
-            source: entry.source_id()?,
-            cursor: frame.cursor,
-            source_block,
-        })
+        instruction_cause(self, frame, source_block)
     }
 
     /// Removes the stack entry at `index`. The entry stays owned by the
     /// detached table until the rule step commits; `release_detached` then
     /// keeps it only while the installed frame still resumes it (CR 608.2m).
+    #[inline]
     pub(crate) fn unstack(&mut self, index: usize) -> Result<StackId, RuleError> {
-        let rules = self.rules_mut();
-        if index >= rules.stack.len() {
-            return Err("missing stack entry".into());
-        }
-        let entry = rules.stack.remove(index);
-        let id = entry.id;
-        rules.detached.insert(id, entry);
-        Ok(id)
+        unstack(self, index)
     }
 
     /// Drops every detached invocation the installed frame no longer resumes.
+    #[inline]
     pub(crate) fn release_detached(&mut self) {
-        let rules = self.rules_mut();
-        if rules.detached.is_empty() {
-            return;
+        release_detached(self)
+    }
+}
+
+fn entry(txn: &RulesTxn, id: StackId) -> Result<&StackInstance, RuleError> {
+    let rules = &txn.state.rules;
+    rules
+        .stack
+        .iter()
+        .rev()
+        .find(|entry| entry.id == id)
+        .or_else(|| rules.detached.get(&id))
+        .ok_or_else(|| "missing invocation owner".into())
+}
+fn instruction_cause(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    source_block: u32,
+) -> Result<BatchCause, RuleError> {
+    let entry = txn.entry(frame.stack_id)?;
+    Ok(BatchCause::Instruction {
+        stack_id: frame.stack_id,
+        player: entry.controller,
+        source: entry.source_id()?,
+        cursor: frame.cursor,
+        source_block,
+    })
+}
+fn unstack(txn: &mut RulesTxn, index: usize) -> Result<StackId, RuleError> {
+    let rules = txn.rules_mut();
+    if index >= rules.stack.len() {
+        return Err("missing stack entry".into());
+    }
+    let entry = rules.stack.remove(index);
+    let id = entry.id;
+    rules.detached.insert(id, entry);
+    Ok(id)
+}
+fn release_detached(txn: &mut RulesTxn) {
+    let rules = txn.rules_mut();
+    if rules.detached.is_empty() {
+        return;
+    }
+    let frame = &rules.frame;
+    let mut frozen_casts = Vec::new();
+    rules.detached.retain(|id, entry| {
+        if frame.holds(&rules.frames, *id) {
+            return true;
         }
-        let frame = &rules.frame;
-        let mut frozen_casts = Vec::new();
-        rules.detached.retain(|id, entry| {
-            if frame.holds(&rules.frames, *id) {
-                return true;
-            }
-            frozen_casts.extend(entry.kind.frozen_cast());
-            false
-        });
-        for cast in frozen_casts {
-            self.retire_frozen_cast(cast);
-        }
+        frozen_casts.extend(entry.kind.frozen_cast());
+        false
+    });
+    for cast in frozen_casts {
+        txn.retire_frozen_cast(cast);
     }
 }
 
 impl RulesTxn {
+    #[inline]
     pub(in crate::engine) fn saved_frame(&self, link: FrameLink) -> Result<&Frame, String> {
-        self.state
-            .rules
-            .frames
-            .get(link.0)
-            .ok_or_else(|| "invalid saved frame link".into())
+        saved_frame(self, link)
     }
+
+    #[inline]
     pub(in crate::engine) fn saved_frame_mut(
         &mut self,
         link: FrameLink,
     ) -> Result<&mut Frame, String> {
-        self.rules_mut()
-            .frames
-            .get_mut(link.0)
-            .ok_or_else(|| "invalid saved frame link".into())
+        saved_frame_mut(self, link)
     }
+
+    #[inline]
     pub(in crate::engine) fn save_frame(&mut self, frame: Frame) -> FrameLink {
-        let frames = &mut self.rules_mut().frames;
-        let link = FrameLink(frames.len());
-        frames.push(frame);
-        link
+        save_frame(self, frame)
     }
 
     /// Rule routines may still read the installed frame while preparing its
     /// successor. Drop abandoned branches only once that successor is installed.
+    #[inline]
     pub(crate) fn retire_returned_frames(&mut self) -> Result<(), String> {
-        let rules = self.rules_mut();
-        let Some(top) = rules.frame.parent() else {
-            rules.frames.clear();
-            return Ok(());
-        };
-        if top.0 >= rules.frames.len() {
-            return Err("invalid saved frame link".into());
-        }
-        rules.frames.truncate(top.0 + 1);
-        if rules
-            .frames
-            .iter()
-            .enumerate()
-            .all(|(depth, frame)| frame.parent().map(|link| link.0) == depth.checked_sub(1))
-        {
-            return Ok(());
-        }
-        let mut path = vec![top.0];
-        let mut next = top;
-        while let Some(parent) = rules.frames[next.0].parent() {
-            if parent.0 >= next.0 {
-                return Err("invalid saved frame ancestry".into());
-            }
-            path.push(parent.0);
-            next = parent;
-        }
-        for (depth, from) in path.iter().rev().copied().enumerate() {
-            rules.frames.swap(depth, from);
-            if let Some(link) = rules.frames[depth].parent_mut() {
-                link.0 = depth - 1;
-            }
-        }
-        rules.frames.truncate(path.len());
-        rules.frame.parent_mut().ok_or("missing saved parent")?.0 = path.len() - 1;
-        Ok(())
+        retire_returned_frames(self)
     }
+}
+
+fn saved_frame(txn: &RulesTxn, link: FrameLink) -> Result<&Frame, String> {
+    txn.state
+        .rules
+        .frames
+        .get(link.0)
+        .ok_or_else(|| "invalid saved frame link".into())
+}
+fn saved_frame_mut(txn: &mut RulesTxn, link: FrameLink) -> Result<&mut Frame, String> {
+    txn.rules_mut()
+        .frames
+        .get_mut(link.0)
+        .ok_or_else(|| "invalid saved frame link".into())
+}
+fn save_frame(txn: &mut RulesTxn, frame: Frame) -> FrameLink {
+    let frames = &mut txn.rules_mut().frames;
+    let link = FrameLink(frames.len());
+    frames.push(frame);
+    link
+}
+fn retire_returned_frames(txn: &mut RulesTxn) -> Result<(), String> {
+    let rules = txn.rules_mut();
+    let Some(top) = rules.frame.parent() else {
+        rules.frames.clear();
+        return Ok(());
+    };
+    if top.0 >= rules.frames.len() {
+        return Err("invalid saved frame link".into());
+    }
+    rules.frames.truncate(top.0 + 1);
+    if rules
+        .frames
+        .iter()
+        .enumerate()
+        .all(|(depth, frame)| frame.parent().map(|link| link.0) == depth.checked_sub(1))
+    {
+        return Ok(());
+    }
+    let mut path = vec![top.0];
+    let mut next = top;
+    while let Some(parent) = rules.frames[next.0].parent() {
+        if parent.0 >= next.0 {
+            return Err("invalid saved frame ancestry".into());
+        }
+        path.push(parent.0);
+        next = parent;
+    }
+    for (depth, from) in path.iter().rev().copied().enumerate() {
+        rules.frames.swap(depth, from);
+        if let Some(link) = rules.frames[depth].parent_mut() {
+            link.0 = depth - 1;
+        }
+    }
+    rules.frames.truncate(path.len());
+    rules.frame.parent_mut().ok_or("missing saved parent")?.0 = path.len() - 1;
+    Ok(())
 }
 
 /// Unwrap owning continuations without copying or mutating them.

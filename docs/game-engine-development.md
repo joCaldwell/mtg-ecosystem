@@ -41,8 +41,9 @@ arguments; inspect stderr too.
 [.node-version](../.node-version) and [rust-toolchain.toml](../rust-toolchain.toml)
 pin Node and Rust. `sh scripts/engine-env.sh COMMAND` selects the pinned bundle
 under `~/.local/share/mtg-ecosystem/engine-toolchains/` (override with an
-existing absolute `MTG_ENGINE_TOOLCHAIN_ROOT`), sets process-local paths and
-installs nothing. Native hosting requires Linux.
+existing absolute `MTG_ENGINE_TOOLCHAIN_ROOT`), pins `CARGO_TARGET_DIR` to the
+checkout's `target/engine` (unless explicitly overridden), sets process-local
+paths and installs nothing. Native hosting requires Linux.
 
 ## Choose focused checks
 
@@ -98,14 +99,26 @@ sh scripts/engine-env.sh npm run check:engine:gate
 | Command | Executes |
 | --- | --- |
 | `npm run check:engine` | Live guards, formatting, workspace `cargo check` with `mtg-core/testkit`, production `mtg-server`/`mtg-sim` check |
-| `npm run check:engine:gate` | The above with Clippy `-D warnings`, the parser typecheck and archive agreement, every workspace unit, doc and integration test, and all harness self-tests |
+| `npm run check:engine:gate` | Two-stage overlapped gate ([check-engine-fast-gate.ts](../scripts/check-engine-fast-gate.ts)): Stage 0 overlaps `cargo test --no-run` with live guards, formatting and content-stamped parser checks and harness self-tests; Stage 1 runs every expected `(package, target)` test binary directly alongside Clippy `-D warnings`, the production `mtg-server`/`mtg-sim` check and full `cargo test --doc` |
 | `npm run check:engine:slow` | Live guards, the `#[ignore = "slow tier"]` simulator games, and every workspace test under `MTG_RECOVERY=full`; on demand, never per PR |
 | `npm run check:engine:tooling` | Harness self-tests and live guards; no Cargo |
 
 Prefix with `sh scripts/engine-env.sh`; `--plan` prints commands and omissions.
 Debug commands share one feature shape (`--workspace --features
-mtg-core/testkit`) and keep assertions and overflow checks. Whole-archive
-`engine:decks coverage --all` is an optional diagnostic, never a required check.
+mtg-core/testkit`) under `[profile.dev]` (`debug = 0`, `lto = "off"`), keeping
+assertions, overflow checks and panic `file:line`. Test threads keep libtest's
+default 2 MiB stack, as production threads do; the driver drops any inherited
+`RUST_MIN_STACK`, so a deeper stack fails the gate as it would in production.
+Stamps under `<CARGO_TARGET_DIR>/gate-stamps/` key each non-Cargo phase's
+listed files, tool executables, installed npm packages, relevant environment and
+worktree, and are written only after the end-of-run source identity matches the
+start; set `MTG_ENGINE_GATE_NO_CACHE=1` to bypass them or
+`MTG_ENGINE_GATE_LEGACY=1` for the sequential path. The archive agreement and
+`scripts/check-cached.py` guards also reuse an earlier pass from the deletable
+top-level cache (a key over every input byte and tool version, or tsc's build
+info); the same switch runs them fresh, reading and writing no record.
+Whole-archive `engine:decks coverage --all` is an optional diagnostic, never a
+required check.
 Python suites need explicit filenames.
 
 ### Engine test topology
