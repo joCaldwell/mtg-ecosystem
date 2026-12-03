@@ -24,18 +24,6 @@ const TERROR: &str =
 
 const P0: PlayerId = PlayerId(0);
 
-/// Every trace mode at quanta 1 and u64::MAX.
-fn runs() -> impl Iterator<Item = (TraceMode, u64)> {
-    [
-        TraceMode::Off,
-        TraceMode::Compact,
-        TraceMode::Stream,
-        TraceMode::Detailed,
-    ]
-    .into_iter()
-    .flat_map(|mode| [1, u64::MAX].map(move |q| (mode, q)))
-}
-
 fn board() -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for (manifest, raw) in [
@@ -172,15 +160,13 @@ fn settle(game: &mut Game) -> Vec<usize> {
 /// trigger pending.
 #[test]
 fn path_of_ancestry_scries_only_for_a_creature_spell_sharing_a_commander_type() {
-    for ((spell, forest, expected), (mode, q)) in [
+    let q = u64::MAX;
+    for (spell, forest, expected) in [
         ("Llanowar Elves", false, 1),
         ("Grizzly Bears", true, 0),
         ("Giant Growth", false, 0),
         ("Universal Automaton", false, 1),
-    ]
-    .into_iter()
-    .flat_map(|case| runs().map(move |run| (case, run)))
-    {
+    ] {
         let prepared = command(board(), "Ezuri, Renegade Leader")
             .commander(CardId(0))
             .permanent_or_hand("Path of Ancestry", 0, 0, false)
@@ -189,7 +175,7 @@ fn path_of_ancestry_scries_only_for_a_creature_spell_sharing_a_commander_type() 
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .libraries("Forest", 4)
             .prepare();
-        let mut game = Game::with_trace(prepared, mode);
+        let mut game = Game::new(prepared);
         let path = Driver::object(&game, 1);
         tap(&mut game, q, 1, Color::G);
         assert_eq!(game.state.rules.players[0].restricted_mana.len(), 1);
@@ -298,20 +284,18 @@ fn path_of_ancestry_ignores_a_phased_out_commander() {
 /// a Dragon creature spell, scry 2." No commander is compared.
 #[test]
 fn lapis_orb_scries_two_only_for_a_dragon_creature_spell() {
-    for ((spell, land, expected), (mode, q)) in [
+    let q = u64::MAX;
+    for (spell, land, expected) in [
         ("Dragon Hatchling", "Mountain", 1),
         ("Grizzly Bears", "Forest", 0),
-    ]
-    .into_iter()
-    .flat_map(|case| runs().map(move |run| (case, run)))
-    {
+    ] {
         let prepared = board()
             .permanent_or_hand("Lapis Orb of Dragonkind", 0, 0, false)
             .permanent_or_hand(land, 0, 0, false)
             .permanent_or_hand(spell, 0, 0, true)
             .libraries("Forest", 4)
             .prepare();
-        let mut game = Game::with_trace(prepared, mode);
+        let mut game = Game::new(prepared);
         let orb = Driver::object(&game, 0);
         let color = if land == "Mountain" {
             Color::R
@@ -336,12 +320,8 @@ fn lapis_orb_scries_two_only_for_a_dragon_creature_spell() {
 /// producer left, and with both triggers pending.
 #[test]
 fn each_spent_unit_triggers_once_and_a_departed_producer_still_triggers() {
-    for (mode, q) in runs() {
-        departed_producer_case(mode, q);
-    }
-}
-
-fn departed_producer_case(mode: TraceMode, q: u64) {
+    // The forged-snapshot checks below read an Off-mode snapshot at quantum 1.
+    let (mode, q) = (TraceMode::Off, 1);
     let prepared = command(board(), "Ezuri, Renegade Leader")
         .commander(CardId(0))
         .permanent_or_hand("Path of Ancestry", 0, 0, false)
@@ -358,51 +338,49 @@ fn departed_producer_case(mode: TraceMode, q: u64) {
         assert_eq!(triggers_from(&game, Driver::object(&game, path)), 1);
     }
     assert_recoverable((&game).into());
-    if mode == TraceMode::Off && q == 1 {
-        let request = Driver::request(&mut game, q);
-        assert_eq!(request.reason, Reason::OrderTriggers);
-        let order = (0..u32::try_from(request.candidates.len()).unwrap()).collect();
-        game.respond(request.player, request.id, Answer::Order { order })
-            .unwrap();
-        Driver::request(&mut game, q);
-        let mut forged: Snapshot = strict_read(&game.snapshot().unwrap()).unwrap();
-        let spent_id = forged
-            .state
-            .rules
-            .stack
-            .iter_mut()
-            .find_map(|entry| match &mut entry.kind {
-                StackKind::Triggered {
-                    event: TriggerOccurrenceId::ManaSpent(id),
-                    ..
-                } => Some(id),
-                _ => None,
-            })
-            .expect("expected a mana-spent trigger on the stack");
-        spent_id.unit = u32::MAX;
-        forged.state_sha256 = digest(&forged.state).unwrap();
-        let invalid = canonical(&forged).unwrap();
-        assert!(Game::read_snapshot(game.prepared.as_ref().clone(), &invalid).is_err());
+    let request = Driver::request(&mut game, q);
+    assert_eq!(request.reason, Reason::OrderTriggers);
+    let order = (0..u32::try_from(request.candidates.len()).unwrap()).collect();
+    game.respond(request.player, request.id, Answer::Order { order })
+        .unwrap();
+    Driver::request(&mut game, q);
+    let mut forged: Snapshot = strict_read(&game.snapshot().unwrap()).unwrap();
+    let spent_id = forged
+        .state
+        .rules
+        .stack
+        .iter_mut()
+        .find_map(|entry| match &mut entry.kind {
+            StackKind::Triggered {
+                event: TriggerOccurrenceId::ManaSpent(id),
+                ..
+            } => Some(id),
+            _ => None,
+        })
+        .expect("expected a mana-spent trigger on the stack");
+    spent_id.unit = u32::MAX;
+    forged.state_sha256 = digest(&forged.state).unwrap();
+    let invalid = canonical(&forged).unwrap();
+    assert!(Game::read_snapshot(game.prepared.as_ref().clone(), &invalid).is_err());
 
-        let mut forged: Snapshot = strict_read(&game.snapshot().unwrap()).unwrap();
-        let cast = forged
-            .state
-            .rules
-            .history
-            .records
-            .iter_mut()
-            .find_map(|row| match &mut row.fact {
-                history_query::HistoryFact::Cast { cast } => Some(cast),
-                _ => None,
-            })
-            .unwrap();
-        assert_eq!(cast.spend_triggers.last().unwrap().end, 2);
-        cast.spend_triggers.last_mut().unwrap().end = 3;
-        forged.state_sha256 = digest(&forged.state).unwrap();
-        let invalid = canonical(&forged).unwrap();
-        let result = Game::read_snapshot(game.prepared.as_ref().clone(), &invalid);
-        assert!(matches!(result, Err(error) if error.contains("mana trigger units exceed")));
-    }
+    let mut forged: Snapshot = strict_read(&game.snapshot().unwrap()).unwrap();
+    let cast = forged
+        .state
+        .rules
+        .history
+        .records
+        .iter_mut()
+        .find_map(|row| match &mut row.fact {
+            history_query::HistoryFact::Cast { cast } => Some(cast),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(cast.spend_triggers.last().unwrap().end, 2);
+    cast.spend_triggers.last_mut().unwrap().end = 3;
+    forged.state_sha256 = digest(&forged.state).unwrap();
+    let invalid = canonical(&forged).unwrap();
+    let result = Game::read_snapshot(game.prepared.as_ref().clone(), &invalid);
+    assert!(matches!(result, Err(error) if error.contains("mana trigger units exceed")));
     assert_eq!(settle(&mut game), vec![1, 1]);
 
     let prepared = board()
@@ -445,29 +423,28 @@ fn departed_producer_case(mode: TraceMode, q: u64) {
 /// fault, no pooled mana, no trigger.
 #[test]
 fn path_of_ancestry_without_a_commander_adds_nothing_and_never_triggers() {
-    for (mode, q) in runs() {
-        let prepared = board()
-            .permanent_or_hand("Path of Ancestry", 0, 0, false)
-            .permanent_or_hand("Llanowar Elves", 0, 0, true)
-            .libraries("Forest", 4)
-            .prepare();
-        let mut game = Game::with_trace(prepared, mode);
-        let path = Driver::object(&game, 0);
-        Driver::action(&mut game, Action::ActivateMana { object: path });
-        let request = Driver::request(&mut game, q);
-        assert_eq!(request.reason, Reason::Priority);
-        game.validate_state().unwrap();
-        assert!(game.state.rules.players[0].restricted_mana.is_empty());
-        assert!(
-            game.state.rules.players[0]
-                .mana
-                .values()
-                .all(|amount| *amount == Quantity::from(0))
-        );
-        assert!(game.current(path).unwrap().tapped);
-        assert_eq!(triggers_from(&game, path), 0);
-        assert_recoverable((&game).into());
-    }
+    let q = u64::MAX;
+    let prepared = board()
+        .permanent_or_hand("Path of Ancestry", 0, 0, false)
+        .permanent_or_hand("Llanowar Elves", 0, 0, true)
+        .libraries("Forest", 4)
+        .prepare();
+    let mut game = Game::new(prepared);
+    let path = Driver::object(&game, 0);
+    Driver::action(&mut game, Action::ActivateMana { object: path });
+    let request = Driver::request(&mut game, q);
+    assert_eq!(request.reason, Reason::Priority);
+    game.validate_state().unwrap();
+    assert!(game.state.rules.players[0].restricted_mana.is_empty());
+    assert!(
+        game.state.rules.players[0]
+            .mana
+            .values()
+            .all(|amount| *amount == Quantity::from(0))
+    );
+    assert!(game.current(path).unwrap().tapped);
+    assert_eq!(triggers_from(&game, path), 0);
+    assert_recoverable((&game).into());
 }
 
 /// CR 106.6a, 603.7a, 603.7e: a mana-spent trigger is admitted only as the

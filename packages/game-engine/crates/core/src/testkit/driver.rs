@@ -217,14 +217,66 @@ fn recover_journal(case: &JournalCase, mode: TraceMode, quantum: u64) -> Game {
     game
 }
 
+/// Whether `MTG_RECOVERY=full` selects the full recovery matrix, and the full
+/// step counts of trimmed recovery tests. Any other value is rejected, so a
+/// mistyped request never silently runs the default.
+pub fn full_recovery() -> bool {
+    static FULL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FULL.get_or_init(|| match std::env::var("MTG_RECOVERY") {
+        Ok(value) if value == "full" => true,
+        Ok(value) if value.is_empty() => false,
+        Ok(value) => panic!("MTG_RECOVERY must be unset or \"full\", not {value:?}"),
+        Err(std::env::VarError::NotPresent) => false,
+        Err(error) => panic!("MTG_RECOVERY: {error}"),
+    })
+}
+
+/// Prove that the case's recorded inputs recover its exact state.
+///
+/// Per PR (the default) this replays to the boundary in Off and Detailed and
+/// compares each digest, drives the journal again in Detailed at quantum 1
+/// through the same decision ids, and restores and forks that game; trace
+/// mode never changes state, and the `recovery` corpus owns mode and budget
+/// invariance. `MTG_RECOVERY=full` (`npm run check:engine:slow`) runs every
+/// trace mode at quanta 1 and `u64::MAX` (Josh, 2026-12-02;
+/// docs/game-engine-development.md#choose-focused-checks).
 pub fn assert_recoverable(case: JournalCase) {
-    let mut verification = None;
-    for mode in [
+    if full_recovery() {
+        return assert_recoverable_matrix(&case, &TRACE_MODES, &[1, u64::MAX]);
+    }
+    let off = Game::replay_to(
+        case.prepared.clone(),
+        &case.inputs,
+        Some(case.boundary),
         TraceMode::Off,
-        TraceMode::Compact,
-        TraceMode::Stream,
-        TraceMode::Detailed,
-    ] {
+    )
+    .unwrap();
+    assert_eq!(off.state_digest().unwrap(), case.digest);
+    assert!(off.trace.verification.is_none());
+    assert_recoverable_matrix(&case, &[TraceMode::Detailed], &[1]);
+}
+
+/// A recovery checkpoint at a pending decision inside a scenario. Per PR only
+/// the first such checkpoint in each test (libtest runs each test on its own
+/// thread) is proven; the scenario's end keeps `assert_recoverable`.
+/// `MTG_RECOVERY=full` proves every one with the full matrix.
+pub fn assert_recoverable_pending(game: &Game) {
+    thread_local!(static PROVEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if full_recovery() || !PROVEN.with(|proven| proven.replace(true)) {
+        assert_recoverable(game.into());
+    }
+}
+
+const TRACE_MODES: [TraceMode; 4] = [
+    TraceMode::Off,
+    TraceMode::Compact,
+    TraceMode::Stream,
+    TraceMode::Detailed,
+];
+
+fn assert_recoverable_matrix(case: &JournalCase, modes: &[TraceMode], quanta: &[u64]) {
+    let mut verification = None;
+    for &mode in modes {
         let replay = Game::replay_to(
             case.prepared.clone(),
             &case.inputs,
@@ -240,11 +292,14 @@ pub fn assert_recoverable(case: JournalCase) {
                 assert!(verification.is_some());
             }
             TraceMode::Stream | TraceMode::Detailed => {
-                assert_eq!(verification, replay.trace.verification)
+                assert!(replay.trace.verification.is_some());
+                if verification.is_some() {
+                    assert_eq!(verification, replay.trace.verification);
+                }
             }
         }
-        for quantum in [1, u64::MAX] {
-            let game = recover_journal(&case, mode, quantum);
+        for &quantum in quanta {
+            let game = recover_journal(case, mode, quantum);
             assert_eq!(game.state, replay.state);
             assert_eq!(game.trace(), replay.trace());
             let restored = Game::restore(case.prepared.clone(), &game.snapshot().unwrap()).unwrap();

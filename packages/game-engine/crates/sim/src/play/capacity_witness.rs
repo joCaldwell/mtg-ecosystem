@@ -4,7 +4,9 @@
 //! that every attack declaration is empty. Krenko's "{T}: Create X 1/1 red
 //! Goblin creature tokens, where X is the number of Goblins you control." then
 //! doubles each board until the engine's 256 live-token capacity truncates the
-//! game. That capacity is a finite engine resource, not a rules outcome.
+//! game. That capacity is a finite engine resource, not a rules outcome. These
+//! full games run in the slow tier (`npm run check:engine:slow`); the per-PR
+//! typed-fault witness is mtg-witness `token_creation`'s small Krenko board.
 use super::*;
 use crate::events::EventSink;
 use mtg_contracts::{
@@ -275,6 +277,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "slow tier"]
     fn capacity_truncation_verifies_from_evidence_and_live_journal() {
         let (artifact, decks) = krenko_artifact();
         let template = DynamicPodTemplate::admit(&artifact, &decks).unwrap();

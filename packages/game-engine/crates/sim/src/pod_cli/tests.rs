@@ -103,6 +103,7 @@ fn mirror_artifact() -> (BulkArtifact, [Vec<DynamicDeckEntry>; 4]) {
 }
 
 #[test]
+#[ignore = "slow tier"]
 fn pod_replays_bind_the_staged_admission_and_seed() {
     let (artifact, decks) = mirror_artifact();
     let template = DynamicPodTemplate::admit(&artifact, &decks).unwrap();

@@ -56,9 +56,10 @@ def dependency_errors(root):
     return errors
 
 
-# Only these test crates may enable mtg-core's `testkit` harness feature or
-# depend on the dev-only witness crate.
+# Only these test crates may enable a `testkit` harness feature (mtg-core's or
+# mtg-sim's) or depend on the dev-only witness crate.
 TESTKIT_CRATES = {'mtg-witness'}
+TESTKIT_PROVIDERS = ('mtg-core', 'mtg-sim')
 
 
 def testkit_errors(root):
@@ -72,13 +73,15 @@ def testkit_errors(root):
         manifest = tomllib.loads(path.read_text())
         name = manifest['package']['name']
         rel = path.relative_to(root)
-        if name == 'mtg-core' and 'testkit' in manifest.get('features', {}).get('default', []):
+        if name in TESTKIT_PROVIDERS and 'testkit' in manifest.get('features', {}).get('default', []):
             errors.append(f'{rel}: testkit must never be a default feature')
         if name in TESTKIT_CRATES:
             continue
         for feature, enables in manifest.get('features', {}).items():
-            if any(e.split('/')[-1] == 'testkit' and e.split('/')[0].rstrip('?') in ('mtg-core', 'dep:mtg-core') for e in enables if '/' in e):
-                errors.append(f'{rel}: feature {feature} enables mtg-core/testkit; only {sorted(TESTKIT_CRATES)} may')
+            for e in enables:
+                provider = e.split('/')[0].rstrip('?').removeprefix('dep:')
+                if '/' in e and e.split('/')[-1] == 'testkit' and provider in TESTKIT_PROVIDERS:
+                    errors.append(f'{rel}: feature {feature} enables {provider}/testkit; only {sorted(TESTKIT_CRATES)} may')
         tables = [manifest, *manifest.get('target', {}).values()]
         for table in tables:
             for kind in ('dependencies', 'dev-dependencies', 'build-dependencies'):
@@ -87,8 +90,8 @@ def testkit_errors(root):
                     package = spec.get('package', alias)
                     if package == 'mtg-witness':
                         errors.append(f'{rel}: {kind} depends on dev-only mtg-witness')
-                    if package == 'mtg-core' and 'testkit' in spec.get('features', []):
-                        errors.append(f'{rel}: {kind} enables mtg-core/testkit; only {sorted(TESTKIT_CRATES)} may')
+                    if package in TESTKIT_PROVIDERS and 'testkit' in spec.get('features', []):
+                        errors.append(f'{rel}: {kind} enables {package}/testkit; only {sorted(TESTKIT_CRATES)} may')
     return errors
 
 
