@@ -2398,17 +2398,32 @@ impl<'a> Walker<'a> {
             return Err(no("amount:quantity:unsupported-producer"));
         };
         use ast::PlayerRef as P;
-        if !matches!(
-            discard.who.as_ref(),
-            P::You(_) | P::TargetPlayer(_) | P::TargetOpponent(_) | P::ThatPlayer(_)
-        ) || discard.starting_with.is_some()
+        let who = discard.who.as_ref();
+        if matches!(
+            who,
+            P::EachPlayer(_)
+                | P::EachOpponent(_)
+                | P::EachOpponentOf(_)
+                | P::Group(_)
+                | P::ThosePlayers(_)
+                | P::YourTeam(_)
+        ) || each_other_player(who)
+        {
+            return Err(no("amount:quantity:per-member"));
+        }
+        if discard.starting_with.is_some()
             || discard.for_each.is_some()
             || discard.for_each_beyond.is_some()
             || discard.for_each_vote.is_some()
         {
-            return Err(no("amount:quantity:per-member"));
+            return Err(no("amount:quantity:unsupported-producer"));
         }
-        if discard.optional.is_some() || discard.decided_by.is_some() || discard.duration.is_some()
+        if !matches!(
+            who,
+            P::You(_) | P::TargetPlayer(_) | P::TargetOpponent(_) | P::ThatPlayer(_)
+        ) || discard.optional.is_some()
+            || discard.decided_by.is_some()
+            || discard.duration.is_some()
         {
             return Err(no("amount:quantity:unproved"));
         }
@@ -4342,6 +4357,21 @@ mod tests {
             "path": "/effects/0/steps/1/amount",
             "ref": {"ref":"step-result","step":"/effects/0/steps/0","role":"quantity"}
         })));
+        let mut defending = discard.clone();
+        defending["who"] = json!({"player":"defending-player"});
+        defending["what"]["filter"]["zone"]["owner"] = json!("their");
+        assert_eq!(
+            test_refs(
+                json!({"kind":"triggered",
+                    "trigger":{"trigger":"becomes-blocked","what":{"ref":"this","noun":"creature"}},
+                    "effects":[{"steps":[defending, draw]}]
+                }),
+                true
+            )
+            .unwrap_err()
+            .0,
+            "amount:quantity:unproved"
+        );
         let mut each = discard;
         each["who"] = json!({"player":"each-player"});
         assert_eq!(
