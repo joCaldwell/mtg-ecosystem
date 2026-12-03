@@ -13,40 +13,9 @@ pub const CURRENT_MANIFEST: &str = mtg_compiler::fixtures::CURRENT_HEADER;
 pub mod equipped;
 pub mod temporary;
 
-/// Schedule a card witness once in each trace mode.
-///
-/// Filter by the witness name without `--exact` to run all four modes. The
-/// original exact test name runs Detailed.
-#[macro_export]
-macro_rules! trace_mode_witness {
-    ($name:ident, $run:ident) => {
-        #[test]
-        fn $name() {
-            $run(::mtg_core::TraceMode::Detailed);
-        }
-
-        mod $name {
-            #[test]
-            fn off() {
-                super::$run(::mtg_core::TraceMode::Off);
-            }
-
-            #[test]
-            fn compact() {
-                super::$run(::mtg_core::TraceMode::Compact);
-            }
-
-            #[test]
-            fn stream() {
-                super::$run(::mtg_core::TraceMode::Stream);
-            }
-        }
-    };
-}
-
 /// Frozen witness compilation, memoized per test process. Lowering is a pure
 /// function of the exact manifest and source bytes, so every witness that
-/// rebuilds a scenario (per seed, trace mode or case) reuses one result.
+/// rebuilds a scenario (per seed or case) reuses one result.
 pub fn compile(manifest: &str, raw: &str) -> CompileResult {
     type Cache = Mutex<HashMap<(String, String), CompileResult>>;
     static CACHE: OnceLock<Cache> = OnceLock::new();

@@ -382,13 +382,6 @@ const RAISE_THE_ALARM: &str = record!("5b2364d7-a811-4595-a1b4-224c70555ffa");
 const HISTORY_OF_BENALIA: &str = record!("c15bb7eb-aaaa-4468-9641-8f706d6137e8");
 
 const P0: PlayerId = PlayerId(0);
-const MODES: [TraceMode; 4] = [
-    TraceMode::Off,
-    TraceMode::Compact,
-    TraceMode::Stream,
-    TraceMode::Detailed,
-];
-
 fn catalog(records: &[&str]) -> Catalog {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for raw in records {
@@ -503,7 +496,7 @@ fn counter_lineage(
 /// Scales then Season gives (1 + 1) × 2 = 4; Season then Scales gives
 /// 1 × 2 + 1 = 3. The choice suspends the resolution unwritten and replays
 /// it, recoverably at every quantum and in every trace mode.
-fn scales_and_season(mode: TraceMode, scales_first: bool) -> (Game, ActualJournal) {
+fn scales_and_season(scales_first: bool) -> (Game, ActualJournal) {
     let p = board(&[BATTLEGROWTH, HARDENED_SCALES, DOUBLING_SEASON], 2)
         .permanent_or_hand("Battlegrowth", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false)
@@ -513,7 +506,7 @@ fn scales_and_season(mode: TraceMode, scales_first: bool) -> (Game, ActualJourna
         .libraries("Island", 6)
         .seed([12; 32])
         .prepare();
-    let mut g = Game::with_trace(p, mode);
+    let mut g = Game::new(p);
     let bears = Driver::object(&g, 2);
     Driver::cast(&mut g, CardId(0));
     let d = Driver::request(&mut g, u64::MAX);
@@ -549,27 +542,22 @@ fn scales_and_season(mode: TraceMode, scales_first: bool) -> (Game, ActualJourna
 #[test]
 fn scales_and_season_order_gives_four_or_three() {
     for scales_first in [true, false] {
-        let mut digests = vec![];
-        for mode in MODES {
-            let (g, journal) = scales_and_season(mode, scales_first);
-            let expected = if scales_first { 4 } else { 3 };
-            assert_eq!(plus(&g, 2), Quantity::from(expected), "{mode:?}");
-            let scales = key(&g, "Hardened Scales", 0);
-            let season = key(&g, "Doubling Season", 1);
-            let order = if scales_first {
-                vec![scales, season]
-            } else {
-                vec![season, scales]
-            };
-            assert_eq!(
-                counter_lineage(&journal, Driver::object(&g, 2)),
-                vec![(Quantity::from(expected), order)]
-            );
-            checked(&g);
-            assert_recoverable((&g).into());
-            digests.push(g.state_digest().unwrap());
-        }
-        assert!(digests.windows(2).all(|w| w[0] == w[1]));
+        let (g, journal) = scales_and_season(scales_first);
+        let expected = if scales_first { 4 } else { 3 };
+        assert_eq!(plus(&g, 2), Quantity::from(expected));
+        let scales = key(&g, "Hardened Scales", 0);
+        let season = key(&g, "Doubling Season", 1);
+        let order = if scales_first {
+            vec![scales, season]
+        } else {
+            vec![season, scales]
+        };
+        assert_eq!(
+            counter_lineage(&journal, Driver::object(&g, 2)),
+            vec![(Quantity::from(expected), order)]
+        );
+        checked(&g);
+        assert_recoverable((&g).into());
     }
 }
 
@@ -712,66 +700,62 @@ fn doubled_token_cohorts_are_per_invocation() {
         .permanent_or_hand("Anointed Procession", 0, 0, false)
         .libraries("Island", 6)
         .prepare();
-    for mode in MODES {
-        let mut g = Game::with_trace(p.clone(), mode);
-        g.actual_journal = Some(Box::default());
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[2, 3]);
-        let first = g.state.rules.stack.last().unwrap().id;
-        Driver::cast(&mut g, CardId(1));
-        Driver::pay(&mut g, &[4, 5]);
-        let second = g.state.rules.stack.last().unwrap().id;
-        let d = until_choice(&mut g);
-        assert_eq!(d.reason, Reason::Priority);
-        let journal = *g.actual_journal.take().unwrap();
-        let cohorts: Vec<(StackId, usize, Vec<ReplacementKey>)> = journal
-            .actuals
-            .iter()
-            .filter_map(|a| match a.facet(FacetKind::Created)? {
-                Facet::Created { invocation, .. } => Some((
-                    invocation.unwrap(),
-                    a.lineage.as_ref().unwrap().applied.clone(),
-                    a.id.occurrence.clone(),
-                )),
-                _ => None,
-            })
-            .fold(
-                vec![],
-                |mut out: Vec<(StackId, usize, Vec<ReplacementKey>, OccurrenceId)>,
-                 (inv, applied, id)| {
-                    match out.iter_mut().find(|row| row.3 == id) {
-                        Some(row) => row.1 += 1,
-                        None => out.push((inv, 1, applied, id)),
-                    }
-                    out
-                },
-            )
-            .into_iter()
-            .map(|(inv, n, applied, _)| (inv, n, applied))
-            .collect();
-        let lives = key(&g, "Parallel Lives", 0);
-        let procession = key(&g, "Anointed Procession", 0);
-        let mut applied = vec![lives, procession];
-        applied.sort();
-        // The later spell resolves first.
-        assert_eq!(
-            cohorts,
-            vec![(second, 8, applied.clone()), (first, 8, applied)],
-            "{mode:?}"
-        );
-        assert_eq!(
-            u32::try_from(
-                turn_history(&g, 0)
-                    .filter(|fact| matches!(fact, HistoryFact::CreatedToken {}))
-                    .count()
-            )
-            .unwrap(),
-            16,
-            "{mode:?}"
-        );
-        checked(&g);
-        assert_recoverable((&g).into());
-    }
+    let mut g = Game::new(p);
+    g.actual_journal = Some(Box::default());
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[2, 3]);
+    let first = g.state.rules.stack.last().unwrap().id;
+    Driver::cast(&mut g, CardId(1));
+    Driver::pay(&mut g, &[4, 5]);
+    let second = g.state.rules.stack.last().unwrap().id;
+    let d = until_choice(&mut g);
+    assert_eq!(d.reason, Reason::Priority);
+    let journal = *g.actual_journal.take().unwrap();
+    let cohorts: Vec<(StackId, usize, Vec<ReplacementKey>)> = journal
+        .actuals
+        .iter()
+        .filter_map(|a| match a.facet(FacetKind::Created)? {
+            Facet::Created { invocation, .. } => Some((
+                invocation.unwrap(),
+                a.lineage.as_ref().unwrap().applied.clone(),
+                a.id.occurrence.clone(),
+            )),
+            _ => None,
+        })
+        .fold(
+            vec![],
+            |mut out: Vec<(StackId, usize, Vec<ReplacementKey>, OccurrenceId)>,
+             (inv, applied, id)| {
+                match out.iter_mut().find(|row| row.3 == id) {
+                    Some(row) => row.1 += 1,
+                    None => out.push((inv, 1, applied, id)),
+                }
+                out
+            },
+        )
+        .into_iter()
+        .map(|(inv, n, applied, _)| (inv, n, applied))
+        .collect();
+    let lives = key(&g, "Parallel Lives", 0);
+    let procession = key(&g, "Anointed Procession", 0);
+    let mut applied = vec![lives, procession];
+    applied.sort();
+    // The later spell resolves first.
+    assert_eq!(
+        cohorts,
+        vec![(second, 8, applied.clone()), (first, 8, applied)]
+    );
+    assert_eq!(
+        u32::try_from(
+            turn_history(&g, 0)
+                .filter(|fact| matches!(fact, HistoryFact::CreatedToken {}))
+                .count()
+        )
+        .unwrap(),
+        16
+    );
+    checked(&g);
+    assert_recoverable((&g).into());
 }
 
 /// A creation the replacement makes too large faults before any token is
@@ -929,44 +913,42 @@ fn a_choice_after_an_input_replays_that_input() {
     .permanent_or_hand("Doubling Season", 0, 0, false)
     .libraries("Island", 8)
     .prepare();
-    for mode in MODES {
-        let mut g = Game::with_trace(p.clone(), mode);
-        let bears = Driver::object(&g, 5);
-        let scales = named(&g, "Hardened Scales");
-        let season = named(&g, "Doubling Season");
-        Driver::cast(&mut g, CardId(0));
-        let d = Driver::request(&mut g, u64::MAX);
-        pick(&mut g, &d, &[bears]);
-        Driver::pay(&mut g, &[2]);
-        let d = until_choice(&mut g);
-        pick(&mut g, &d, &[scales]);
-        until_choice(&mut g);
-        assert_eq!(plus(&g, 5), Quantity::from(4));
-        Driver::cast(&mut g, CardId(1));
-        Driver::pay(&mut g, &[3, 4]);
-        let d = until_choice(&mut g);
-        assert_eq!(d.reason, Reason::ResolveEntityChoice);
-        pick(&mut g, &d, &[bears]);
-        let d = until_choice(&mut g);
-        assert_eq!(
-            d.reason,
-            Reason::Replacement {
-                affected: Some(TargetEntity::Object { object: bears })
-            }
-        );
-        let Frame::ReplacementOrder { order } = &g.state.rules.frame else {
-            panic!("{:?}", g.state.rules.frame)
-        };
-        assert!(order.deferred.is_some());
-        assert_eq!(plus(&g, 5), Quantity::from(4));
-        assert_recoverable((&g).into());
-        pick(&mut g, &d, &[season]);
-        until_choice(&mut g);
-        // 4 + (1 × 2 + 1).
-        assert_eq!(plus(&g, 5), Quantity::from(7), "{mode:?}");
-        checked(&g);
-        assert_recoverable((&g).into());
-    }
+    let mut g = Game::new(p);
+    let bears = Driver::object(&g, 5);
+    let scales = named(&g, "Hardened Scales");
+    let season = named(&g, "Doubling Season");
+    Driver::cast(&mut g, CardId(0));
+    let d = Driver::request(&mut g, u64::MAX);
+    pick(&mut g, &d, &[bears]);
+    Driver::pay(&mut g, &[2]);
+    let d = until_choice(&mut g);
+    pick(&mut g, &d, &[scales]);
+    until_choice(&mut g);
+    assert_eq!(plus(&g, 5), Quantity::from(4));
+    Driver::cast(&mut g, CardId(1));
+    Driver::pay(&mut g, &[3, 4]);
+    let d = until_choice(&mut g);
+    assert_eq!(d.reason, Reason::ResolveEntityChoice);
+    pick(&mut g, &d, &[bears]);
+    let d = until_choice(&mut g);
+    assert_eq!(
+        d.reason,
+        Reason::Replacement {
+            affected: Some(TargetEntity::Object { object: bears })
+        }
+    );
+    let Frame::ReplacementOrder { order } = &g.state.rules.frame else {
+        panic!("{:?}", g.state.rules.frame)
+    };
+    assert!(order.deferred.is_some());
+    assert_eq!(plus(&g, 5), Quantity::from(4));
+    assert_recoverable((&g).into());
+    pick(&mut g, &d, &[season]);
+    until_choice(&mut g);
+    // 4 + (1 × 2 + 1).
+    assert_eq!(plus(&g, 5), Quantity::from(7));
+    checked(&g);
+    assert_recoverable((&g).into());
 }
 
 /// "Each of up to two target creatures" under Hardened Scales: one

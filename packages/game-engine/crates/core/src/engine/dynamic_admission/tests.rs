@@ -535,8 +535,25 @@ fn stage1d_foundations_projection_earns_the_headless_qualified_tier() {
     }
 }
 
+// 64 seeds in four parallel shards of 16. Each shard takes every
+// rotation-and-starter combination once with its own seeds.
 #[test]
-fn one_card_substitution_preserves_opening_orders_and_shuffle_streams_over_64_seeds() {
+fn one_card_substitution_preserves_opening_orders_and_shuffle_streams_seeds_0_to_15() {
+    one_card_substitution_preserves_opening_orders_and_shuffle_streams(0..16);
+}
+#[test]
+fn one_card_substitution_preserves_opening_orders_and_shuffle_streams_seeds_16_to_31() {
+    one_card_substitution_preserves_opening_orders_and_shuffle_streams(16..32);
+}
+#[test]
+fn one_card_substitution_preserves_opening_orders_and_shuffle_streams_seeds_32_to_47() {
+    one_card_substitution_preserves_opening_orders_and_shuffle_streams(32..48);
+}
+#[test]
+fn one_card_substitution_preserves_opening_orders_and_shuffle_streams_seeds_48_to_63() {
+    one_card_substitution_preserves_opening_orders_and_shuffle_streams(48..64);
+}
+fn one_card_substitution_preserves_opening_orders_and_shuffle_streams(seeds: std::ops::Range<u8>) {
     let artifact = foundations_artifact();
     let rows = foundations_rows();
     let base = DynamicPodTemplate::admit(&artifact, &rows).unwrap();
@@ -547,7 +564,7 @@ fn one_card_substitution_preserves_opening_orders_and_shuffle_streams_over_64_se
         .oracle_id;
     let add = &rows[0].iter().find(|r| r.quantity > 1).unwrap().oracle_id;
     let prime = base.substitute(0, remove, add).unwrap();
-    for index in 0u8..64 {
+    for index in seeds {
         let seed = [index; 32];
         let rotation = index as usize % 4;
         let starter = PlayerId(index / 4 % 4);

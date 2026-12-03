@@ -69,6 +69,23 @@ fn naturally_paid_cast_and_combat_histories_survive_store_ipc_and_recovery() {
     let commander = config.decks[0].commander.clone();
     let mut worker =
         Worker::create(&directory.0, catalog.clone(), config, "a1", Instant::now()).unwrap();
+    // Seats 2 and 3 concede first, so seat 0's second turn is turn 3 rather
+    // than turn 5 and each step asks two players for priority, not four. The
+    // cast and combat hit stay natural; the departures also cross the codecs.
+    settle(&mut worker);
+    for seat in [2u8, 3] {
+        let input = CommandEnvelope {
+            protocol_version: 2,
+            command_id: format!("{:032x}", 0x1_0000 + u32::from(seat)),
+            expected_revision: Counter::new(worker.host_state().viewer_cursors[usize::from(seat)]),
+            command: CommandBody::Concede,
+        };
+        assert!(matches!(
+            worker.submit(seat, input, Instant::now()).unwrap(),
+            SubmissionResult::Accepted { .. }
+        ));
+        settle(&mut worker);
+    }
     let mut reached = false;
     for ordinal in 1..=300 {
         settle(&mut worker);

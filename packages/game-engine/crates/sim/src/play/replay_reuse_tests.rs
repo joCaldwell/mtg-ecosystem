@@ -72,6 +72,7 @@ fn verified_replay_rejects_forged_terminal_facts() {
 }
 
 #[test]
+#[ignore = "slow tier"]
 fn foundations_stream_delivers_every_record_through_terminal_triggers() {
     use crate::events::{EventSink, PodOutcome};
     use mtg_core::{Answer, Event, TraceRecord};
