@@ -242,8 +242,9 @@ python3 packages/game-engine/rl/poolb.py "$cache/mtgjson" RECORDS BLOCKERS OUT "
 Every Cargo route, bare `cargo` included, builds in the worktree's
 `target/engine` ([.cargo/config.toml](../.cargo/config.toml)), which
 [engine-cache.py](../scripts/engine-cache.py) owns. `status|list|check` report
-and bound it; `engine:dev` and `check:engine*` run `prune` after Cargo, and the
-gate's Clippy and production check keep no incremental state. Prune and idle
+and bound it; `engine:dev` and `check:engine*` run `prune` after Cargo. The
+gate's Clippy and production check and the regenerated `mtg-oracle-ast` crate
+keep no incremental state, which nothing reuses. Prune and idle
 eviction act only inside the selected target, under its lock and Cargo's build
 locks. A unit is one Cargo compilation: its fingerprint and outputs. Prune
 deletes incremental sessions older than the newest finalized one, incremental
@@ -259,8 +260,7 @@ Prune publishes external dependency units to a shared seed at
 `~/.cache/mtg-ecosystem/engine-seed/<key>/` (`ENGINE_CACHE_SEED_DIR` moves it,
 `ENGINE_CACHE_SEED=0` disables), keyed by `Cargo.lock`, the toolchain pin,
 workspace manifests, Cargo config and rustflags, wrapper and profile variables;
-`check` seeds a
-fresh target from it. `.rlib`, `.rmeta` and `.so` outputs are read-only hard
+`check` seeds a fresh target from it. `.rlib`, `.rmeta` and `.so` outputs are read-only hard
 links, which Cargo replaces by rename; fingerprints, dep-info and build-script
 output are copies. The newest `ENGINE_CACHE_SEED_KEEP` (3) generations survive;
 `seed` reports them, and deleting the seed costs only a rebuild.
