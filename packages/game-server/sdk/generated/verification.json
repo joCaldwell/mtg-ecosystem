@@ -12,7 +12,7 @@
     "esbuild": "0.28.2",
     "playwright": "1.65.0"
   },
-  "generation_manifest_sha256": "f998df492a2e271c81f59e25db60d1903dc986bc13760755406e0671addd36c6",
+  "generation_manifest_sha256": "60ea436b3783c499919482c95c09896367066b6e4318f694e986b085fe627478",
   "generation": {
     "protocol_version": 2,
     "routes": [
@@ -73,7 +73,7 @@
       "unreachableDefinitions": true
     },
     "schema_dialect": "Draft7",
-    "schema_sha256": "9e7e186c3661c3359ba5f51235ba273b980c7134fc4297223c4d7040bd652c13",
+    "schema_sha256": "bf963b456f6490f570a0400863fe0d156a828ac81e0a176a1fce76bf9ca11fa5",
     "files": [
       {
         "path": "command.d.ts",
@@ -81,7 +81,7 @@
       },
       {
         "path": "stream.d.ts",
-        "sha256": "0a35a3d189b7ecb44ae36febd087d50f580aa9e5acabc67286a731c7416132d8"
+        "sha256": "b64dc860f7530f30f958e4fa1eb2635ea4925d253613d3bf01ad5ec640d67b3f"
       },
       {
         "path": "submission.d.ts",
@@ -97,7 +97,7 @@
       },
       {
         "path": "resume.d.ts",
-        "sha256": "481c5d3f185f28a1a0c67c8adbbe953dd0abc419507d82bd167ec37e14f9be30"
+        "sha256": "c9f327646d3dcd532c7d22db27f92a72cec8d393cf6806260dccc90591812667"
       },
       {
         "path": "bootstrap.d.ts",
@@ -121,7 +121,7 @@
       },
       {
         "path": "validators.js",
-        "sha256": "59e31b3d387e5d6776b42092874b3b4ff1378e8c14778c7362a239f73c092291"
+        "sha256": "d1be030d8c352e0d498ec7507faceda188de4a292134a269d38c7a8d8f4bf2bf"
       },
       {
         "path": "validators.d.ts",
@@ -305,7 +305,7 @@
       "signal": null
     }
   ],
-  "log_sha256": "e2722ec8381f1a58ed4a06b62c939e88084d920531f1fcc9ba9542f75d6019eb",
+  "log_sha256": "50d73ca6b72e14e467f1e97f1fe00e45960d39a11e411a0c79e507c5a94c3e03",
   "source_files": [
     {
       "path": ".gitignore",
@@ -529,8 +529,8 @@
     },
     {
       "path": "tests/validator-parity.test.ts",
-      "bytes": 10412,
-      "sha256": "d024551cd94edd24841d729a1430b27021a855d15ac6c4bd68680ae67552b93c"
+      "bytes": 10482,
+      "sha256": "0c15f38215fd56bed74a49362f1f0cad6c606477ae2a9b862123ae0e55b931ca"
     },
     {
       "path": "tsconfig.json",

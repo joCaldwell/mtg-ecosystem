@@ -1666,12 +1666,1152 @@ export type EntrySelection =
  */
 export type FaceLayout = "single" | "modal_double_faced" | "transforming" | "adventurer" | "split";
 /**
- * The kind of a granted ability.
+ * A quoted ability a layer-6 effect grants (CR 113.10, 613.1f).
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "GrantedAbilityKind".
+ * via the `definition` "GrantedAbility".
  */
-export type GrantedAbilityKind = "mana";
+export type GrantedAbility = {
+  ability: ManaAbility;
+  kind: "mana";
+};
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "CostTerm".
+ */
+export type CostTerm =
+  | {
+      cost: ManaCost;
+      term: "mana";
+    }
+  | {
+      term: "tap_source";
+    }
+  | {
+      cost: ObjectCost;
+      term: "object";
+    }
+  | {
+      amount: ExactQuantity;
+      term: "pay_life";
+    }
+  | {
+      cost: RemoveCounterCost;
+      term: "remove_source_counters";
+    }
+  | {
+      change: ExactQuantity;
+      term: "loyalty";
+    };
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ObjectCost".
+ */
+export type ObjectCost =
+  | {
+      action: ChosenCostAction;
+      subject: "source";
+    }
+  | {
+      action: ChosenCostAction;
+      /**
+       * CR 109.1: "another" excludes the paying ability's source.
+       */
+      another: boolean;
+      count: number;
+      filter: Pred;
+      /**
+       * CR 702.122a: if set, choose any positive number with this total power.
+       */
+      minimum_power?: number | null;
+      subject: "chosen";
+    };
+/**
+ * CR 106.1, 106.4: the mana added by one resolving instruction.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ManaProduction".
+ */
+export type ManaProduction =
+  | {
+      mana: "fixed";
+      symbols: Color[];
+    }
+  | {
+      count: Amount;
+      mana: "repeated";
+      symbols: Color[];
+    }
+  | {
+      mana: "bundles";
+      options: Color[][];
+    }
+  | {
+      mana: "any_color";
+    }
+  | {
+      mana: "source_chosen_color";
+    }
+  | {
+      mana: "commander_color";
+    }
+  | {
+      amount: ExactQuantity;
+      colors: Color[];
+      mana: "choose";
+      source_chosen?: boolean;
+    }
+  | {
+      mana: "choose_devotion";
+    }
+  | {
+      colors_only: boolean;
+      controller: ManaLandController;
+      mana: "lands_could_produce";
+    }
+  | {
+      condition: ManaReplacementCondition;
+      mana: "instead";
+      original: ManaProduction;
+      replacement: ManaProduction;
+    };
+/**
+ * Whose lands a "could produce" ability inspects, relative to the mana
+ * ability's controller (CR 109.5, 102.3).
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ManaLandController".
+ */
+export type ManaLandController = "you" | "opponents";
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ManaReplacementCondition".
+ */
+export type ManaReplacementCondition =
+  | {
+      condition: Cond;
+      test: "controlled";
+    }
+  | {
+      test: "land_played_this_turn";
+    };
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ManaActivationRestriction".
+ */
+export type ManaActivationRestriction = "once_each_turn";
+/**
+ * Control over verbs. A node is performed in written order (CR 608.2c).
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "Node".
+ */
+export type Node =
+  | {
+      do: Verb;
+    }
+  | {
+      seq: Node[];
+    }
+  | {
+      if: {
+        condition: Cond;
+        otherwise?: Node | null;
+        then: Node;
+      };
+    }
+  | {
+      optional: {
+        chooser: PlayerExpr;
+        node: Node;
+      };
+    }
+  | {
+      for_each: {
+        body: Node;
+        over: Domain;
+        var: number;
+      };
+    }
+  | {
+      choose: {
+        body: Node;
+        chooser: PlayerExpr;
+        domain: ChoiceDomain;
+        var: number;
+      };
+    }
+  | {
+      reveal_top: {
+        body: Node;
+        count: number;
+        player: PlayerExpr;
+        until?: RevealUntil | null;
+        var: number;
+      };
+    }
+  | {
+      choose_subjects: {
+        action: SubjectChoiceAction;
+        from: ChoiceSubjects;
+      };
+    }
+  | {
+      unless_pays: {
+        node: Node;
+        payer: PlayerExpr;
+        payment: CostTerm2;
+      };
+    }
+  | {
+      if_pays: {
+        node: Node;
+        payer: PlayerExpr;
+        payment: CostTerm2;
+        /**
+         * A player who can pay must start payment.
+         */
+        required?: boolean;
+      };
+    }
+  | {
+      delayed: {
+        /**
+         * Index of a preceding instruction whose actual move supplies the
+         * captured incarnation (CR 400.7, 603.7c).
+         */
+        capture_from?: number | null;
+        event: DelayedEvent;
+        program: SpellProgram;
+      };
+    }
+  | {
+      reflexive: {
+        program: SpellProgram;
+        when: ReflexiveWhen;
+      };
+    };
+/**
+ * simultaneous event unless its rule says otherwise (CR 608.2c, 101.4).
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "Verb".
+ */
+export type Verb =
+  | {
+      copier: PlayerExpr;
+      count: Amount;
+      may_retarget: boolean;
+      verb: "copy_spell";
+      what: Ref;
+    }
+  | {
+      verb: "return_from_linked_exile";
+    }
+  | {
+      designation: PlayerDesignation;
+      holder: PlayerExpr;
+      verb: "set_designation";
+    }
+  | {
+      amount: Amount;
+      player: PlayerExpr;
+      verb: "draw";
+    }
+  | {
+      amount: Amount;
+      player: PlayerExpr;
+      verb: "gain_life";
+    }
+  | {
+      amount: Amount;
+      player: PlayerExpr;
+      verb: "lose_life";
+    }
+  | {
+      first: Ref;
+      second: Ref;
+      verb: "fight";
+    }
+  | {
+      amount: Amount;
+      source: Ref;
+      to: DamageTo;
+      verb: "damage";
+    }
+  | {
+      /**
+       * CR 701.19c.
+       */
+      regeneration_forbidden?: boolean;
+      verb: "destroy";
+      what: SetExpr;
+    }
+  | {
+      to: Destination;
+      verb: "move";
+      what: SetExpr;
+    }
+  | {
+      verb: "tap";
+      what: SetExpr;
+    }
+  | {
+      verb: "untap";
+      what: SetExpr;
+    }
+  | {
+      amount: Amount;
+      counter: PlayerCounterKind;
+      player: PlayerExpr;
+      verb: "give_counters";
+    }
+  | {
+      amount: Amount;
+      counter: CounterKind;
+      on: SetExpr;
+      verb: "put_counters";
+    }
+  | {
+      amount: ExactQuantity;
+      counter: CounterKind;
+      from: Ref;
+      verb: "remove_counters";
+    }
+  | {
+      controller: PlayerExpr;
+      count: Amount;
+      /**
+       * CR 111.1, 614.1c: the tokens enter tapped.
+       */
+      tapped?: boolean;
+      token: TokenSpec;
+      verb: "create_tokens";
+    }
+  | {
+      amount: Amount;
+      player: PlayerExpr;
+      verb: "mill";
+    }
+  | {
+      amount: Amount;
+      player: PlayerExpr;
+      until?: Pred | null;
+      verb: "exile_library_top";
+    }
+  | {
+      action: PlayAction;
+      until: Until;
+      verb: "grant_play";
+      what: SetExpr;
+    }
+  | {
+      action: PlayAction;
+      any_number?: boolean;
+      /**
+       * CR 614.1a: "if that spell would be put into a graveyard, exile it
+       * instead" for each spell cast this way.
+       */
+      graveyard_exile?: boolean;
+      verb: "play";
+      what: SetExpr;
+      without_mana_cost?: boolean;
+    }
+  | {
+      /**
+       * Omitting the count discards the entire hand without a choice.
+       */
+      amount?: Amount | null;
+      player: PlayerExpr;
+      random?: boolean;
+      verb: "discard";
+    }
+  | {
+      count?: Amount | null;
+      filter: Pred;
+      /**
+       * CR 608.2h: only the highest-power members of each chooser's
+       * controlled set are eligible, including every tied member.
+       */
+      greatest_power?: boolean;
+      player: PlayerExpr;
+      verb: "sacrifice";
+    }
+  | {
+      player: PlayerExpr;
+      production: ManaProduction;
+      spend_restriction?: ManaUnitRule | null;
+      verb: "add_mana";
+    }
+  | {
+      player: PlayerExpr;
+      search: SearchSpec;
+      verb: "search";
+    }
+  | {
+      verb: "counter";
+      what: Ref;
+    }
+  | {
+      amount: Amount;
+      player: PlayerExpr;
+      verb: "additional_land_plays";
+    }
+  | {
+      to: Ref;
+      verb: "attach";
+      what: Ref;
+    }
+  | {
+      changes: Change[];
+      until: Until;
+      verb: "continuous";
+      what: SetExpr;
+    }
+  | {
+      affects: CombatProhibitionScope2;
+      restriction: CombatRequirement;
+      until: Until;
+      verb: "restrict_combat";
+    }
+  | {
+      rule: ReplacementRule;
+      until: Until;
+      verb: "install_replacement";
+    }
+  | {
+      to: CapturedPermanentDestination;
+      verb: "move_captured_permanent";
+    }
+  | {
+      change: FaceChange;
+      verb: "change_face";
+      what: Ref;
+    }
+  | {
+      amount: Amount;
+      player: PlayerExpr;
+      verb: "reorder_library_top";
+    }
+  | {
+      amount: Amount;
+      player: PlayerExpr;
+      selection?: LookSelection;
+      verb: "look_choose_hand";
+    }
+  | {
+      amount: Amount;
+      destination: LibraryPartitionDestination;
+      player: PlayerExpr;
+      verb: "partition_library_top";
+    }
+  | {
+      player: PlayerExpr;
+      verb: "shuffle";
+    };
+/**
+ * Who or what damage is dealt to (CR 120.1-120.3).
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "DamageTo".
+ */
+export type DamageTo =
+  | {
+      to: "ref";
+      who: Ref;
+    }
+  | {
+      players: PlayerExpr;
+      to: "players";
+    }
+  | {
+      set: SetExpr;
+      to: "objects";
+    }
+  | {
+      parts: DamageTo[];
+      to: "all";
+    };
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "Destination".
+ */
+export type Destination =
+  | {
+      to: "exile";
+    }
+  | {
+      to: "exile_until_source_leaves";
+    }
+  | {
+      to: "exile_linked_to_source";
+    }
+  | {
+      to: "owner_hand";
+    }
+  | {
+      to: "owner_library_top";
+    }
+  | {
+      to: "owner_library_bottom";
+    }
+  | {
+      to: "owner_library_bottom_random";
+    }
+  | {
+      to: "owner_library_shuffled";
+    }
+  | {
+      to: "one_tapped_rest_owner_hand";
+    }
+  | {
+      to: "owner_graveyard";
+    }
+  | {
+      controller: PlayerExpr;
+      tapped?: boolean;
+      to: "battlefield";
+    }
+  | {
+      exile_on_leave: boolean;
+      haste: boolean;
+      to: "battlefield_with_effects";
+    };
+/**
+ * Player counters for poison and energy (CR 107.14, 122.1f, 704.5c).
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "PlayerCounterKind".
+ */
+export type PlayerCounterKind = "poison" | "energy";
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "TokenSpec".
+ */
+export type TokenSpec =
+  | {
+      spec: CreatureToken;
+      token: "creature";
+    }
+  | {
+      kind: PredefinedToken;
+      token: "predefined";
+    };
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "PredefinedToken".
+ */
+export type PredefinedToken = "treasure" | "gold" | "food" | "clue";
+/**
+ * How long a continuous effect lasts (CR 611.2a-b).
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "Until".
+ */
+export type Until =
+  | "end_of_combat"
+  | "end_of_turn"
+  | "controller_next_turn"
+  | "end_of_controller_next_turn"
+  | {
+      as_long_as: {
+        cond: Cond;
+      };
+    }
+  | "indefinite";
+/**
+ * The zone of its chooser that a [`SearchSpec`] selects from (CR 400.1).
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "SelectionZone".
+ */
+export type SelectionZone = "library" | "hand" | "graveyard";
+/**
+ * Additional criteria for the cards found in one hidden library search
+ * (CR 608.2c, 701.23a–b, 701.23h).
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "SearchGroup".
+ */
+export type SearchGroup =
+  | "different_names"
+  | {
+      separate: {
+        slots: Pred[];
+      };
+    }
+  | "shared_land_type";
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "Change".
+ */
+export type Change =
+  | {
+      change: "power_toughness";
+      power: Amount;
+      toughness: Amount;
+    }
+  | {
+      change: "set_power_toughness";
+      power?: Amount | null;
+      toughness?: Amount | null;
+    }
+  | {
+      change: "add_keywords";
+      keywords: KeywordAbility[];
+    }
+  | {
+      change: "remove_keywords";
+      keywords: KeywordAbility[];
+    }
+  | {
+      change: "remove_all_abilities";
+      except_own_grants: boolean;
+    }
+  | {
+      change: "forbid_keywords";
+      keywords: KeywordAbility[];
+    }
+  | {
+      ability: GrantedAbility;
+      change: "grant_ability";
+    }
+  | {
+      change: "set_colors";
+      colors: Color[];
+    }
+  | {
+      change: "add_types";
+      kinds: CardKind[];
+    }
+  | {
+      change: "subtypes";
+      family: SubtypeFamily;
+      op: SubtypeOp;
+      subtypes: string[];
+    }
+  | {
+      change: "set_card_types";
+      kinds: CardKind[];
+    }
+  | {
+      change: "remove_card_types";
+      kinds: CardKind[];
+    }
+  | {
+      change: "all_creature_types";
+    }
+  | {
+      change: "controller";
+      player: PlayerExpr;
+    };
+/**
+ * CR 611.2c: a rules restriction can name one exact object or apply to a
+ * live class of creatures. It does not grant or remove an ability.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "CombatProhibitionScope2".
+ */
+export type CombatProhibitionScope2 =
+  | {
+      scope: "target";
+      target: Ref;
+    }
+  | {
+      scope: "creatures";
+    }
+  | {
+      scope: "creatures_without_flying";
+    };
+/**
+ * One game action. A verb acts on every member of its operands as one
+ * A replacement effect installed by a resolving instruction.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ReplacementRule".
+ */
+export type ReplacementRule =
+  | {
+      event: "damage";
+      prevention: ResolvedPrevention;
+    }
+  | {
+      event: "destruction";
+      what: SetExpr;
+    }
+  | {
+      affects: Scope;
+      event: "move";
+      from?: ZoneExpr | null;
+      instead: Destination;
+      to: ZoneExpr;
+    };
+/**
+ * CR 609.7a, 611.2c: the sources whose damage a resolved prevention
+ * prevents. `One` is an announced object, bound at resolution; `Matching`
+ * is read from the damage source when the damage would be dealt, since
+ * prevention modifies no characteristics.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "PreventionSources".
+ */
+export type PreventionSources =
+  | {
+      object: Ref;
+      sources: "one";
+    }
+  | {
+      filter: Pred;
+      sources: "matching";
+    };
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "PreventionShield".
+ */
+export type PreventionShield =
+  | {
+      shield: "all";
+    }
+  | {
+      amount: ExactQuantity;
+      shield: "next";
+    };
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "Scope".
+ */
+export type Scope =
+  | {
+      scope: "source";
+    }
+  | {
+      filter: Pred;
+      /**
+       * CR 611.3a, 613.1: the variable bound to each object a static
+       * continuous effect applies to while its changes are read
+       * (`Ref::BoundVar`), as in "its mana value". Only a static
+       * `Continuous` effect's `affects` binds one.
+       */
+      member?: number | null;
+      scope: "matching";
+    }
+  | {
+      filter: Pred;
+      kind: AttachmentKind;
+      scope: "attachment";
+    };
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "AttachmentKind".
+ */
+export type AttachmentKind = "equipped" | "enchanted";
+/**
+ * CR 400.3: a permanent going to a hand goes to its owner's hand.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "CapturedPermanentDestination".
+ */
+export type CapturedPermanentDestination = "exile" | "owners_hand";
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "FaceChange".
+ */
+export type FaceChange = "other_printed_face" | "reveal_front";
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "Domain".
+ */
+export type Domain =
+  | {
+      over: "players";
+      players: PlayerExpr;
+    }
+  | {
+      over: "objects";
+      set: SetExpr;
+    };
+/**
+ * CR 608.2d: what a resolving [`Node::Choose`] chooses from.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ChoiceDomain".
+ */
+export type ChoiceDomain =
+  | {
+      domain: "objects";
+      maximum: Amount;
+      minimum: Amount;
+      set: SetExpr;
+    }
+  | {
+      domain: "value";
+      kind: ValueDomain;
+    }
+  | {
+      domain: "instructions";
+      options: Node[];
+    };
+/**
+ * The kinds of value a resolution choice names.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ValueDomain".
+ */
+export type ValueDomain =
+  | {
+      value: "creature_type";
+    }
+  | {
+      among: CardTypeName[];
+      value: "card_type";
+    };
+/**
+ * The instruction performed on the selected subjects.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "SubjectChoiceAction".
+ */
+export type SubjectChoiceAction =
+  | {
+      action: "return_to_owner_hand";
+    }
+  | {
+      action: "copy_token";
+    }
+  | {
+      action: "add_existing_counters";
+      amount: number;
+    }
+  | {
+      action: "attach_source";
+    };
+/**
+ * A public domain for a resolution choice.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ChoiceSubjects".
+ */
+export type ChoiceSubjects =
+  | {
+      domain: "objects";
+      set: SetExpr;
+    }
+  | {
+      domain: "counter_holders";
+    };
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "CostTerm2".
+ */
+export type CostTerm2 =
+  | {
+      cost: ManaRequirement;
+      term: "mana";
+    }
+  | {
+      term: "tap_source";
+    }
+  | {
+      cost: ObjectCost;
+      term: "object";
+    }
+  | {
+      amount: Amount;
+      term: "pay_life";
+    }
+  | {
+      cost: RemoveCounterCost;
+      term: "remove_source_counters";
+    }
+  | {
+      change: ExactQuantity;
+      term: "loyalty";
+    };
+/**
+ * CR 603.7: when a delayed triggered ability triggers.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "DelayedEvent".
+ */
+export type DelayedEvent =
+  | {
+      at: "next_end_step";
+    }
+  | {
+      at: "next_turn_upkeep";
+    }
+  | {
+      at: "next_upkeep";
+      of: PlayerExpr;
+    }
+  | {
+      at: "event";
+      event: TriggerCondition;
+      until: Until;
+    };
+/**
+ * CR 603.2: an ordinary triggered ability's event, and the intervening
+ * "if" it checks when the event occurs and again as it resolves (CR 603.4).
+ * [`kir::check_event`] admits the pattern and [`kir::check_cond`] at the
+ * trigger site the condition.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "TriggerCondition".
+ */
+export type TriggerCondition = {
+  event: {
+    intervening_if?: Cond | null;
+    /**
+     * CR 603.2: a condition of the triggering occurrence itself.
+     */
+    match_if?: Cond | null;
+    /**
+     * "This ability triggers only once each turn": each incarnation of
+     * the source triggers this ability at most once per turn (CR 400.7).
+     */
+    once_each_turn?: boolean;
+    pattern: EventPattern;
+    /**
+     * "[Event] during your turn": the event occurs while the ability's
+     * controller is the active player (CR 102.1, 500.1).
+     */
+    your_turn?: boolean;
+  };
+};
+/**
+ * One event an ordinary triggered ability triggers on (CR 603.2).
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "EventPattern".
+ */
+export type EventPattern =
+  | {
+      counter: CounterKind;
+      event: "counter_threshold";
+      increasing: boolean;
+      object: Pred;
+      threshold: number;
+    }
+  | {
+      event: "enters";
+      object: Pred;
+    }
+  | {
+      event: "dies";
+      object: Pred;
+    }
+  | {
+      event: "becomes_tapped";
+      object: Pred;
+    }
+  | {
+      event: "turned_face_up";
+      object: Pred;
+    }
+  | {
+      attacker: Pred;
+      event: "attacks";
+    }
+  | {
+      event: "attached_player_attacked";
+    }
+  | {
+      attackers: Pred;
+      cmp: Cmp;
+      count: number;
+      event: "attack_declaration";
+      player: PlayerExpr;
+    }
+  | {
+      attacker: Pred;
+      event: "attacks_alone";
+    }
+  | {
+      attacker: Pred;
+      event: "attacks_with_greater_power";
+    }
+  | {
+      attacker: Pred;
+      event: "attacks_player_with_most_life";
+    }
+  | {
+      attacker: Pred;
+      event: "attacks_unblocked";
+    }
+  | {
+      caster: PlayerExpr;
+      event: "cast";
+      spell: Pred;
+      /**
+       * CR 115.1, 601.2c: "a spell that targets a [filtered permanent]":
+       * some permanent the spell targets as it becomes cast matches.
+       */
+      target?: Pred;
+      /**
+       * CR 115.1, 601.2c: "a spell that targets this [permanent]": the
+       * source is among the permanents the spell targets as it becomes
+       * cast.
+       */
+      targets_source?: boolean;
+    }
+  | {
+      event: "mana_spent";
+      spell: Pred;
+    }
+  | {
+      by: PlayerExpr;
+      event: "becomes_target";
+      kind: TargetingKind;
+      object: Pred;
+    }
+  | {
+      event: "draws";
+      player: PlayerExpr;
+    }
+  | {
+      event: "gains_life";
+      player: PlayerExpr;
+    }
+  | {
+      event: "sacrifices";
+      object: Pred;
+      player: PlayerExpr;
+    }
+  | {
+      card?: Pred;
+      cycled?: boolean;
+      event: "discards";
+      player: PlayerExpr;
+    }
+  | {
+      event: "leaves_battlefield";
+      object: Pred;
+      /**
+       * "Leaves the battlefield without dying": not put into a graveyard
+       * from the battlefield (CR 700.4).
+       */
+      without_dying?: boolean;
+    }
+  | {
+      blocker: Pred;
+      event: "blocks";
+    }
+  | {
+      attacker: Pred;
+      event: "becomes_blocked";
+    }
+  | {
+      attacker: Pred;
+      blocker: Pred;
+      event: "blocking_pair";
+      subject: BlockingSubject;
+    }
+  | {
+      combat: boolean;
+      event: "is_dealt_damage";
+      object: Pred;
+    }
+  | {
+      active: PlayerExpr;
+      event: "step_begins";
+      step: BeginningStep;
+    }
+  | {
+      combat: boolean;
+      event: "deals_damage";
+      recipient?: PlayerExpr | null;
+      source: Pred;
+    }
+  | {
+      by: EventGroupBy;
+      event: "grouped";
+      pattern: EventPattern;
+    }
+  | {
+      event: "any_of";
+      first: EventPattern;
+      second: EventPattern;
+    };
+/**
+ * CR 115.1: the kind of stack object that announced a target.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "TargetingKind".
+ */
+export type TargetingKind = "spell" | "ability" | "spell_or_ability";
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "BlockingSubject".
+ */
+export type BlockingSubject = "attacker" | "blocker";
+/**
+ * Exact step predicates; delayed and conditional boundaries are excluded.
+ * CR 503-507, 511-513: the beginning of the upkeep, draw, beginning of
+ * combat, end of combat and end steps, and of the precombat and postcombat
+ * main phases. A turn has one combat phase, so its postcombat main phase is
+ * its second main phase (CR 505.1a).
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "BeginningStep".
+ */
+export type BeginningStep =
+  "precombat_main" | "upkeep" | "draw" | "end" | "beginning_of_combat" | "end_of_combat" | "postcombat_main";
+/**
+ * CR 603.2c, 700.1: which matching members make one occurrence.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "EventGroupBy".
+ */
+export type EventGroupBy = "event" | "recipient" | "source";
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "FunctioningZone".
+ */
+export type FunctioningZone = ("hand" | "graveyard" | "battlefield" | "stack") | "any";
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "Instruction".
+ */
+export type Instruction = {
+  node: Node;
+  op: "kernel";
+  source_block: number;
+};
+/**
+ * Permanent resolution is distinct from an empty instruction program.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "SpellResolution".
+ */
+export type SpellResolution = "instructions" | "permanent";
+/**
+ * Supported announcement timing; permissions are checked by the runtime.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "SpellTiming".
+ */
+export type SpellTiming = "instant" | "main_phase";
+/**
+ * CR 601.2b-c: the sole occurrence's cardinality at announcement.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "VariableTargetCount".
+ */
+export type VariableTargetCount = "any" | "exactly_x" | "up_to_x";
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ReflexiveWhen".
+ */
+export type ReflexiveWhen =
+  | {
+      payment: ManaCost;
+      performed: "paid_mana";
+    }
+  | {
+      performed: "moved";
+      step: number;
+      to: ResultZone;
+    };
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "CreatureRestriction".
@@ -2191,7 +3331,7 @@ export interface VisibleObject {
   /**
    * CR 113.10a, 613.1f: abilities battlefield statics grant this
    * permanent now, in timestamp order; public like its keywords. Each
-   * names its grant; its text is the grantor's printed static.
+   * names its grant and carries the granted ability.
    */
   granted_abilities?: VisibleGrantedAbility[];
   handle: string;
@@ -2296,14 +3436,211 @@ export interface VisibleFaces {
   on_adventure?: boolean;
 }
 /**
- * One ability a battlefield static grants an object (CR 113.10a, 613.1f).
+ * One ability a battlefield static grants an object (CR 113.10a, 613.1f):
+ * its grant and the ability itself. The ability is published because a
+ * grantor need not have a catalog Oracle ID: a token copy (CR 111.1,
+ * 707.2) publishes none.
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "VisibleGrantedAbility".
  */
 export interface VisibleGrantedAbility {
+  ability: GrantedAbility;
   id: GrantedAbilityId;
-  kind: GrantedAbilityKind;
+}
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ManaAbility".
+ */
+export interface ManaAbility {
+  /**
+   * CR 602.5, 605.3a: "Activate only if"; one
+   * [`kir::Cond`] read as the activation begins, admitted by
+   * [`kir::check_cond`] at the activation site.
+   */
+  condition?: Cond | null;
+  costs: CostTerm[];
+  /**
+   * CR 107.4e, 602.2b, 605.3a: two-color hybrid symbols of the mana
+   * cost, in printed order, each announced as one of its colors before
+   * the nested payment.
+   */
+  hybrid_mana?: ColorHybridSymbol[];
+  production: ManaProduction;
+  restriction?: ManaActivationRestriction | null;
+  /**
+   * CR 605.1a, 605.3b: the ability's other printed instructions, Kernel
+   * nodes performed in order after the mana is added, while the ability
+   * resolves immediately and without the stack. A mana ability has no
+   * targets; [`kir::mana_rider`] admits each node.
+   */
+  riders?: Node[];
+  source_block: number;
+  spend_restriction?: ManaUnitRule | null;
+}
+/**
+ * CR 118.3, 122.1, 602.2b: remove exactly this many counters from the source.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "RemoveCounterCost".
+ */
+export interface RemoveCounterCost {
+  amount: ExactQuantity;
+  kind: CounterKind;
+}
+/**
+ * CR 111.3–4: precisely defined creature tokens, never copied card definitions.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "CreatureToken".
+ */
+export interface CreatureToken {
+  additional_types?: CardKind[];
+  /**
+   * CR 702.73a: the token has changeling.
+   */
+  all_creature_types?: boolean;
+  colors: Color[];
+  keywords: KeywordAbility[];
+  power: ExactQuantity;
+  subtypes: string[];
+  toughness: ExactQuantity;
+}
+/**
+ * CR 701.23: what a search looks for and where the found cards go. An
+ * empty filter is a search "simply for a quantity of cards": the searcher
+ * must find `maximum`, or as many as the library holds (CR 701.23d). With a
+ * stated quality they may find any number up to `maximum` (CR 701.23b). The
+ * found cards move together to `to`; `reveal` shows them first (CR 701.23e).
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "SearchSpec".
+ */
+export interface SearchSpec {
+  filter: Pred;
+  /**
+   * The searcher's zone the cards come from. Only a library choice is a
+   * search; a hand or graveyard choice is the instruction's own choice
+   * at resolution (CR 608.2c-d), which never fails to find.
+   */
+  from?: SelectionZone;
+  group?: SearchGroup | null;
+  maximum: Amount;
+  /**
+   * Hand and graveyard only: "may" or "up to", so the chooser may choose
+   * fewer than `maximum`, including none (CR 608.2d). Otherwise they
+   * choose as many matching cards as they can up to `maximum`.
+   */
+  optional?: boolean;
+  /**
+   * Graveyard only: the cards are selected at random among the matching
+   * cards rather than chosen (CR 608.2d), so no player decides.
+   */
+  random?: boolean;
+  reveal?: boolean;
+  to: Destination;
+}
+/**
+ * CR 615.1, 615.7, 611.2a: a prevention effect a resolving spell or
+ * ability creates. `to` names an announced recipient and `by` the damage
+ * source; absent parts match every recipient or source. `Next` is the
+ * CR 615.7 shield for exactly one recipient.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ResolvedPrevention".
+ */
+export interface ResolvedPrevention {
+  by?: PreventionSources | null;
+  kind: DamageKindFilter;
+  shield: PreventionShield;
+  to?: Ref | null;
+}
+/**
+ * A bounded selection from a privately inspected library prefix (CR 608.2d,
+ * 701.20e). The complement goes to the bottom of that library (CR 401.4).
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "LookSelection".
+ */
+export interface LookSelection {
+  filter: Pred;
+  maximum: number;
+  optional: boolean;
+  random_bottom: boolean;
+  reveal: boolean;
+}
+/**
+ * CR 701.20a, 608.2c: reveal "until" cards matching `filter` are found;
+ * the found cards are also bound as `BoundVar { id: found }`.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "RevealUntil".
+ */
+export interface RevealUntil {
+  filter: Pred;
+  found: number;
+}
+/**
+ * CR 118.12 and 608.2h: the mana the resolving instruction asks for.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ManaRequirement".
+ */
+export interface ManaRequirement {
+  colored: Color[];
+  generic: Amount;
+  hybrid_mana?: ColorHybridSymbol[];
+}
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "SpellProgram".
+ */
+export interface SpellProgram {
+  /**
+   * CR 601.2f–h: required printed additional costs on every cast.
+   */
+  additional_costs?: CostTerm[];
+  functioning_zone: FunctioningZone;
+  instructions: Instruction[];
+  optional_additional_costs?: OptionalAdditionalManaCost[];
+  resolution: SpellResolution;
+  targets: TargetSpec[];
+  timing: SpellTiming;
+  /**
+   * CR 115.3, 601.2b–c: cardinality of the sole announced occurrence.
+   * Its one target specification applies to every distinct chosen member.
+   */
+  variable_target_count?: VariableTargetCount | null;
+}
+/**
+ * CR 702.33a/e: one source-bound optional fixed mana declaration. The
+ * identity names the exact archived keyword; conditions cannot link by position.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "OptionalAdditionalManaCost".
+ */
+export interface OptionalAdditionalManaCost {
+  identity: string;
+  mana: ManaCost;
+  /**
+   * An effect of resolving a permanent spell whose alternative cost was paid.
+   */
+  permanent_completion?: PermanentCompletion | null;
+  /**
+   * CR 601.2b, 702.33c: the caster may announce this cost more than once.
+   */
+  repeatable?: boolean;
+  source_block: number;
+}
+/**
+ * CR 603.7c, 608.3: effects on the battlefield incarnation produced by the spell.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "PermanentCompletion".
+ */
+export interface PermanentCompletion {
+  delayed: Node;
+  grant_haste: boolean;
 }
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
