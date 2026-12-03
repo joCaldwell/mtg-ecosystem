@@ -747,33 +747,13 @@ impl RulesTxn {
             },
         };
         // CR 400.7, 611.2c, 702.26e: only battlefield incarnations present
-        // as the effect begins are captured.
+        // as the effect begins are captured. The set is fixed whatever the
+        // members are now: a creature-type addition applies to a member only
+        // while it is a creature (CR 205.3d, `layers/types.rs`).
         targets.retain(|target| {
             self.current(*target)
                 .is_ok_and(|o| o.present_on_battlefield())
         });
-        // CR 205.3d: creature-type additions alone change only a creature
-        // that lacks one of them.
-        let additions: Option<Vec<&String>> = changes
-            .iter()
-            .map(|change| match change {
-                Change::Subtypes {
-                    op: SubtypeOp::Add,
-                    family: SubtypeFamily::Creature,
-                    subtypes,
-                } => Some(subtypes),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>()
-            .map(|lists| lists.into_iter().flatten().collect());
-        if let Some(subtypes) = additions {
-            targets.retain(|target| {
-                self.characteristics(*target).is_ok_and(|c| {
-                    c.has_type(CardKind::Creature)
-                        && subtypes.iter().any(|subtype| !c.has_subtype(subtype))
-                })
-            });
-        }
         targets.sort_unstable();
         targets.dedup();
         if targets.is_empty() {

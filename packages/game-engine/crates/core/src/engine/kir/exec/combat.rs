@@ -22,32 +22,39 @@ impl RulesTxn {
                 let object = *self
                     .bound_object_target(self.entry(frame.stack_id)?, slot)
                     .ok_or("missing combat prohibition target")?;
+                // CR 608.2b: the checker admits only a creature target here
+                // (`check/modify.rs`), so a target that stopped being one
+                // is illegal on resolution.
                 if !self.is_battlefield_creature(object)? {
                     return Ok(None);
                 }
                 Scope::Target { target: object }
             }
-            // CR 611.2c: the ability's own source, while that incarnation
-            // remains a battlefield creature.
+            // CR 611.2c, 400.7: the ability's own source, while that
+            // incarnation remains on the battlefield. The affected object is
+            // fixed now; the rule asks it to be a creature only when it would
+            // attack or block (CR 508.1a, 509.1a), not when the effect begins.
             Scope::Target {
                 target: Ref::Source,
             } => {
                 let object = self.entry(frame.stack_id)?.source_id()?;
-                if !self.is_battlefield_creature(object)? {
+                if !self.is_battlefield_object(object) {
                     return Ok(None);
                 }
                 Scope::Target { target: object }
             }
             // CR 301.5f, 303.4m, 608.2h: the host the source is attached
             // to, or was attached to when it left; nothing when that host
-            // is no longer the same battlefield creature (CR 400.7).
+            // is no longer the same battlefield object (CR 400.7). As for
+            // the source, CR 611.2c fixes the host whether or not it is a
+            // creature now.
             Scope::Target {
                 target: Ref::AttachedTo,
             } => {
                 let Some(object) = self.source_host(self.entry(frame.stack_id)?)? else {
                     return Ok(None);
                 };
-                if !self.is_battlefield_creature(object)? {
+                if !self.is_battlefield_object(object) {
                     return Ok(None);
                 }
                 Scope::Target { target: object }
