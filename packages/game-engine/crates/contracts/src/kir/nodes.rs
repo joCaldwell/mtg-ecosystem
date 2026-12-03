@@ -202,8 +202,8 @@ pub enum ValueKind {
     CardType,
 }
 
-/// CR 205.2a: every card type a player can name, including those no
-/// admitted object has (battle and kindred cards are rejected at
+/// CR 205.2a: the card types a Commander object can have, including those
+/// no admitted object has (battle and kindred cards are rejected at
 /// admission, so naming one matches nothing).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
@@ -222,7 +222,8 @@ pub enum CardTypeName {
 }
 
 impl CardTypeName {
-    /// CR 205.2a, in its alphabetical order.
+    /// CR 205.2a: the card types a Commander object can have, in that
+    /// rule's alphabetical order.
     pub const ALL: [Self; 9] = [
         Self::Artifact,
         Self::Battle,

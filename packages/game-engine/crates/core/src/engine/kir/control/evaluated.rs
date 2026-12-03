@@ -1198,7 +1198,21 @@ impl RulesTxn {
                     None => None,
                 };
                 let live = players.into_iter().filter(|p| self.is_live(*p)).collect();
-                self.count_players(frame, live, such_that.as_ref(), value.as_ref())?
+                // CR 608.2c: a measure's "of the chosen type" reads this
+                // task's binding before any player is measured.
+                let test = match such_that {
+                    Some(test) => Some(match &test.measure {
+                        PlayerMeasure::Controls { filter } => PlayerTest {
+                            measure: PlayerMeasure::Controls {
+                                filter: super::bound_values(task, filter)?,
+                            },
+                            ..test.clone()
+                        },
+                        PlayerMeasure::HandSize => test.clone(),
+                    }),
+                    None => None,
+                };
+                self.count_players(frame, live, test.as_ref(), value.as_ref())?
             }
             Amount::LifeOf { player } => {
                 let player = match self.measured_player(task, player)? {
