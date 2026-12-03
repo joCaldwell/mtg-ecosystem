@@ -17,6 +17,8 @@
 //!   509.1c), a static replacement (CR 614.1a) and a per-event static
 //!   prevention (CR 615.10). In a static block a kindless condition is printed "if", "as
 //!   long as" or "during" (CR 611.3a), so those phrases count together.
+//! * "while" in the certified trigger event: the event's own condition
+//!   (CR 603.2), `trigger/gate/condition`. Elsewhere "while" is no clause.
 //! * "unless": a condition of kind `unless`; "if" and "unless" never stand
 //!   in for each other.
 //! * "up to" (CR 601.2c, 700.2): an `upTo` operand or a chosen count whose
@@ -206,6 +208,13 @@ struct Counts {
 }
 
 /// The printed words of `text` (already [`rules_text`]).
+/// CR 603.2: each "while" printed in a trigger event's certified span.
+fn event_whiles(text: &str) -> usize {
+    text.split(|c: char| !c.is_alphabetic())
+        .filter(|word| *word == "while")
+        .count()
+}
+
 fn printed(text: &str, statics: bool) -> Counts {
     // Phrases inside one clause: "rounded up, to you" is not "up to".
     let phrases = |phrase: &[&str]| -> usize {
@@ -456,7 +465,21 @@ pub(super) fn choices_printed(
     {
         return Err(disagrees());
     }
-    if printed(&text, statics) != found {
+    let event_span = |fields: &[String]| {
+        fields
+            .iter()
+            .any(|field| field == "/trigger" || field.starts_with("/trigger/"))
+    };
+    let mut expected = printed(&text, statics);
+    for (index, (fields, start, end)) in segments.iter().enumerate() {
+        if event_span(fields) && !segments[..index].iter().any(|(_, s, e)| (s, e) == (start, end)) {
+            let piece = line
+                .get(*start..*end)
+                .ok_or_else(|| invalid("resolution.spans", "segment outside the block"))?;
+            expected.condition += event_whiles(&rules_text(piece));
+        }
+    }
+    if expected != found {
         return Err(disagrees());
     }
     for (index, (fields, ..)) in segments.iter().enumerate() {
@@ -521,7 +544,11 @@ pub(super) fn choices_printed(
             }
             outcome_printed(&text, paths.condition(&format!("{field}/condition")))?;
         }
-        if printed(&text, statics) != found {
+        let mut expected = printed(&text, statics);
+        if event_span(fields) {
+            expected.condition += event_whiles(&text);
+        }
+        if expected != found {
             return Err(disagrees());
         }
     }

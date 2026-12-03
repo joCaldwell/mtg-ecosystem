@@ -6,7 +6,7 @@ mod invariants;
 mod placement;
 mod witness;
 use crate::query::{self, ObjectFacts, Tri};
-use history_query::{HistoryContext, HistoryFact, HistoryId};
+use history_query::{HistoryFact, HistoryId};
 use mtg_contracts::kir::{self, Atom, EventPattern, PlayerExpr, Pred, Ref};
 use std::borrow::Cow;
 

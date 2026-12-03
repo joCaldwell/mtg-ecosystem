@@ -1227,14 +1227,22 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     {
         return cell("trigger", "saga_chapter:source_or_restriction");
     }
-    if let Some(condition) = a.condition.match_if()
-        && !kir::HistoryQuery::compared(condition).is_some_and(|(query, cmp, value)| {
+    // CR 603.2: a condition of the triggering occurrence is either a turn
+    // ordinal over the event's own prefix of the turn, or a printed "while"
+    // gate. The rules core keeps one condition record per pending trigger,
+    // so it never stands beside an intervening "if" (CR 603.4).
+    if let Some(condition) = a.condition.match_if() {
+        let ordinal = kir::HistoryQuery::compared(condition).is_some_and(|(query, cmp, value)| {
             cmp == kir::Cmp::Exactly
                 && value.to_u32().is_some_and(|n| (1..=4).contains(&n))
                 && kir::HistoryQuery::event_prefix(pattern, query.player).as_ref() == Some(query)
-        })
-    {
-        return cell("trigger", "event_history_match");
+        });
+        if !ordinal && kir::check_trigger_gate(pattern, condition).is_err() {
+            return cell("trigger", "event_history_match");
+        }
+        if a.condition.intervening_if().is_some() {
+            return cell("trigger", "match_if:intervening_if");
+        }
     }
     if a.condition.once_each_turn()
         && pattern

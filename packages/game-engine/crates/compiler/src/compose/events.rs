@@ -205,6 +205,12 @@ impl Kind {
 pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPattern, Failure> {
     use ast::Trigger as T;
     use kir::AttachmentKind::{Enchanted, Equipped};
+    // CR 603.2c: a top-level "while" is lowered by [`gated`]. A gated
+    // branch beside an ungated sibling can't be one trigger with one
+    // condition of its occurrence, so the sibling would inherit the gate.
+    if let T::EventGated(_) = trigger {
+        return Err(gate_reject("branch"));
+    }
     // CR 714.2b: a Saga's final chapter is not an event these rows read.
     if let T::FinalChapterAbility(_) = trigger {
         return Err(unsupported(
@@ -1091,6 +1097,84 @@ pub(super) fn object_effect(
         signed_fixed(&pumped.toughness)?,
         source_block(block)?,
     )))
+}
+
+fn gate_reject(detail: &str) -> Failure {
+    unsupported("compose.block", format!("trigger:event_gated:{detail}"))
+}
+
+/// CR 603.2: "[event] while [condition]" is one trigger event: the
+/// ability triggers only if the condition holds as the event occurs, and the
+/// condition is never checked again (unlike an intervening "if", CR 603.4).
+/// It lowers to the event's pattern and its `match_if`, admitted by
+/// [`kir::check_trigger_gate`]. Each class it doesn't admit rejects by name:
+///
+/// - `subject_status:saddled` (CR 702.171b);
+/// - `look_back`: a leaves-the-battlefield or graveyard event, whose gate
+///   would be read before the event (CR 603.10a);
+/// - `cast`: a cast event (CR 601.2i);
+/// - `designation`: a player designation such as the monarch (CR 724);
+/// - `source_state`: the source's own status, counters or zone;
+/// - `pattern:<event>` and `predicate`: any other event or condition.
+pub(super) fn gated(
+    card: &Card<'_>,
+    gated: &ast::TriggerEventGated,
+) -> Result<(EventPattern, kir::Cond), Failure> {
+    use ast::Trigger as T;
+    if gated.caused_by.is_some()
+        || gated.controller.is_some()
+        || gated.group_size.is_some()
+        || gated.grouping.is_some()
+        || gated.in_phase.is_some()
+        || gated.not_occurrence.is_some()
+        || gated.during.is_some()
+        || gated.occurrence.is_some()
+    {
+        return Err(gate_reject("modifier"));
+    }
+    let clause = match &*gated.gate {
+        ast::TriggerEventGate::Condition(gate) => &*gate.condition,
+        ast::TriggerEventGate::SubjectStatus(_) => {
+            return Err(gate_reject("subject_status:saddled"));
+        }
+    };
+    match &*gated.event {
+        T::Dies(_)
+        | T::Leaves(_)
+        | T::LeavesZone(_)
+        | T::PutIntoGraveyard(_)
+        | T::PutIntoZone(_)
+        | T::Sacrifices(_) => return Err(gate_reject("look_back")),
+        T::Cast(_) => return Err(gate_reject("cast")),
+        _ => {}
+    }
+    let source = |what: &ast::ObjectRef| {
+        matches!(
+            what,
+            ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) | ast::ObjectRef::It(_)
+        )
+    };
+    match clause {
+        ast::Condition::Designation(_) => return Err(gate_reject("designation")),
+        ast::Condition::IsFilter(state) if source(&state.what) => {
+            return Err(gate_reject("source_state"));
+        }
+        ast::Condition::Status(state) if source(&state.what) => {
+            return Err(gate_reject("source_state"));
+        }
+        _ => {}
+    }
+    let pattern = pattern(card, &gated.event)?;
+    let reads = pattern.alternatives().all(|event| {
+        matches!(event, EventPattern::Attacks { attacker: object }
+            | EventPattern::Blocks { blocker: object } if *object == Pred::source())
+    });
+    if !reads {
+        return Err(gate_reject(&format!("pattern:{}", pattern.reporting_key())));
+    }
+    let cond = intervening(clause, &pattern).map_err(|_| gate_reject("predicate"))?;
+    kir::check_trigger_gate(&pattern, &cond).map_err(|_| gate_reject("predicate"))?;
+    Ok((pattern, cond))
 }
 
 /// CR 603.4: the intervening "if" clause of a trigger whose event is

@@ -250,6 +250,45 @@ fn frozen_temporal_operands_carry_their_exact_window_and_fields() {
     assert!(turn_facts::spell_cast(&paid, kir::HistoryWindow::CastInProgress).is_none());
 }
 
+/// CR 603.2: a "while" gate on a player designation (CR 724.1) or on a cast
+/// event (CR 601.2) is not read on the event row; each rejects by name before
+/// its event is lowered. The archive's gates of both classes reject earlier
+/// (Emberwilde Captain; Tamiyo, Upriser Crowned; Regal Behemoth and Fire Lord
+/// Azula at the account; Social Snub and Ancestral Communion at the block
+/// kind), so each class is shown here on a fragment.
+#[test]
+fn event_gates_reject_designations_and_casts_by_name() {
+    let creature = card(CardKind::Creature);
+    let attacks = json!({"trigger":"attacks","what":{"ref":"this","noun":"creature"}});
+    let gate = |condition| {
+        json!({"trigger":"event-gated","event":attacks,
+            "gate":{"gate":"condition","condition":condition}})
+    };
+    let read = |raw: serde_json::Value| {
+        sourced_trigger(raw, json!([]), |trigger, _| {
+            let ast::Trigger::EventGated(gated) = trigger else {
+                panic!("an event-gated trigger");
+            };
+            events::gated(&creature, gated)
+        })
+    };
+    let monarch = json!({"condition":"designation","who":{"player":"you"},"designation":"monarch"});
+    assert_eq!(
+        read(gate(monarch)).unwrap_err().reason,
+        "trigger:event_gated:designation"
+    );
+    let dinosaur = json!({"condition":"control","who":{"player":"you"},
+        "what":{"ref":"filter","filter":{"subtypes":["Dinosaur"]},
+            "count":{"amount":"fixed","value":1}}});
+    let (pattern, _) = read(gate(dinosaur.clone())).unwrap();
+    assert!(matches!(pattern, EventPattern::Attacks { .. }));
+    let cast = json!({"trigger":"event-gated",
+        "event":{"trigger":"cast","who":{"player":"you"},
+            "what":{"ref":"filter","filter":{"cls":"spell"},"count":{"amount":"fixed","value":1}}},
+        "gate":{"gate":"condition","condition":dinosaur}});
+    assert_eq!(read(cast).unwrap_err().reason, "trigger:event_gated:cast");
+}
+
 #[test]
 fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operands() {
     let creature = card(CardKind::Creature);
