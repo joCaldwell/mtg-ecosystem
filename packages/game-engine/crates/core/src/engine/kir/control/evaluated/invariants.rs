@@ -248,8 +248,9 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
     if let Some((var, players)) = txn.player_action_scope(task)? {
         match (task.iterations.as_slice(), task.bindings.get(&var)) {
             ([], None) if task.bindings.is_empty() => return Ok(()),
-            ([ordinal], Some(Binding::Player(player)))
-                if task.bindings.len() == 1
+            ([ordinal], Some(Binding::Players(members)))
+                if let [player] = members.as_slice()
+                    && task.bindings.len() == 1
                     && txn.apnap_seats().nth(*ordinal as usize) == Some(*player)
                     && matches!(txn.node_at(task)?.0, Node::Do(Verb::Draw { .. }))
                     && (!txn.is_live(*player)
