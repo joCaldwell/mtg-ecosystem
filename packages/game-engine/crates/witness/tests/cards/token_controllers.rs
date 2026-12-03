@@ -44,6 +44,7 @@ const PAIN_DISTRIBUTOR: &str = record!("435df16b-3dd4-446e-a643-f9478aaa47c0");
 /// player creates X 1/1 white and blue Bird creature tokens with flying,
 /// where X is the spell's mana value."
 const DOVESCAPE: &str = record!("d9f4af37-c85e-44ab-9fea-3c67e2f3cf27");
+const TRANSMOGRIFYING_WAND: &str = record!("921345ce-2eaf-4b95-b65d-1c27204665ed");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -127,6 +128,71 @@ fn tokens(g: &Game, player: PlayerId, name: &str) -> usize {
                 && g.copiable_definition(o.id).is_ok_and(|d| d.name == name)
         })
         .count()
+}
+
+/// CR 608.2b, 608.2h: a creature destroyed during resolution still has
+/// last-known information. A creature that left before resolution is illegal.
+#[test]
+fn transmogrifying_wand_uses_the_destroyed_creatures_controller() {
+    for quantum in [1, u64::MAX] {
+        for returned_in_response in [false, true] {
+            let mut g = game(
+                &[TRANSMOGRIFYING_WAND],
+                &[
+                    ("Transmogrifying Wand", 0, true),
+                    ("Unsummon", 0, true),
+                    ("Grizzly Bears", 1, false),
+                    ("Island", 0, false),
+                    ("Island", 0, false),
+                    ("Island", 0, false),
+                    ("Island", 0, false),
+                    ("Island", 0, false),
+                ],
+            );
+            Driver::cast(&mut g, CardId(0));
+            Driver::pay(&mut g, &[3, 4, 5]);
+            resolve(&mut g, quantum);
+            let wand = Driver::object(&g, 0);
+            let bears = Driver::object(&g, 2);
+            let island = Driver::object(&g, 6);
+            Driver::action(
+                &mut g,
+                Action::ActivateAbility {
+                    object: wand,
+                    ability: mtg_core::ActivatedAbilityIdentity::Printed { index: 0 },
+                },
+            );
+            let targets = Driver::request(&mut g, quantum);
+            assert!(
+                matches!(targets.reason, Reason::Targets { .. }),
+                "{targets:?}"
+            );
+            assert!(
+                targets
+                    .pick_one(&Candidate::Object { object: island })
+                    .is_err()
+            );
+            Driver::pick_object(&mut g, bears);
+            Driver::pay(&mut g, &[6]);
+            if returned_in_response {
+                Driver::cast(&mut g, CardId(1));
+                Driver::pick_object(&mut g, bears);
+                Driver::pay(&mut g, &[7]);
+            }
+            resolve(&mut g, quantum);
+            let zone = if returned_in_response {
+                Zone::Hand { owner: P1 }
+            } else {
+                Zone::Graveyard { owner: P1 }
+            };
+            assert_eq!(g.zone(Driver::object(&g, 2)), Some(zone));
+            assert_eq!(tokens(&g, P0, "Ox Token"), 0);
+            assert_eq!(
+                tokens(&g, P1, "Ox Token"),
+                usize::from(!returned_in_response)
+            );
+        }
+    }
 }
 
 /// Whether a trigger creates tokens for the event object's controller,

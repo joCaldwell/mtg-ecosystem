@@ -23,13 +23,10 @@ pub(super) fn replace_target_with_each(definition: &Definition) -> Result<SpellP
     let [target] = base.targets.as_slice() else {
         return Err(gap());
     };
-    let mut atoms = match target.domain {
-        TargetDomain::BattlefieldPermanent => vec![],
-        TargetDomain::BattlefieldCreature => vec![Atom::Type {
-            kind: CardKind::Creature,
-        }],
-        _ => return Err(gap()),
-    };
+    if target.domain != TargetDomain::BattlefieldPermanent {
+        return Err(gap());
+    }
+    let mut atoms = vec![];
     if let Some(filter) = &target.filter {
         if filter.tapped || filter.power.is_some() || filter.predicate.is_some() {
             return Err(gap());

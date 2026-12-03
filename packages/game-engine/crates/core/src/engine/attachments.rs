@@ -240,9 +240,6 @@ fn attachment_target_type_valid(
             .as_ref()
             .and_then(|p| p.targets.first())
             .is_some_and(|spec| match spec.domain {
-                TargetDomain::BattlefieldCreature => {
-                    target_characteristics.has_type(CardKind::Creature)
-                }
                 TargetDomain::BattlefieldPermanent => spec.filter.as_ref().is_some_and(|filter| {
                     filter.types.is_empty()
                         || filter

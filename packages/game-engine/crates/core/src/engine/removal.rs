@@ -157,10 +157,6 @@ fn tracks_target_slot(domain: &TargetDomain) -> bool {
             domain,
             TargetDomain::BattlefieldPermanent
                 | TargetDomain::ControlledBattlefieldPermanent
-                | TargetDomain::BattlefieldCreature
-                | TargetDomain::ControlledBattlefieldCreature
-                | TargetDomain::BlockingBattlefieldCreature
-                | TargetDomain::CreatureOrPlaneswalker
                 | TargetDomain::GraveyardCard { .. }
                 | TargetDomain::OwnGraveyardCard
                 | TargetDomain::OwnGraveyardCreatureCard
