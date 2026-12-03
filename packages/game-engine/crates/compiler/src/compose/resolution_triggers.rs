@@ -1,5 +1,6 @@
 //! Resolution-created abilities (CR 400.7j, 603.7, 603.12).
-//! Delayed step triggers lower a one-shot body through the shared verb lowerer.
+//! Delayed step triggers lower a one-shot body through the shared verb lowerer,
+//! or move the objects the immediately preceding creation made (CR 603.7c).
 //! Reflexive triggers bind one optional fixed mana payment to its own program.
 //! Departure-trigger returns require a captured object and are rejected until
 //! that capture and its event can be expressed in the ordinary delayed path.
@@ -19,6 +20,7 @@ pub(crate) fn delayed(
     effect: &ast::EffectCreateDelayedTrigger,
     context: Context,
     source_block: u32,
+    enclosing: &SpellProgram,
 ) -> Result<Instruction, Failure> {
     let reject = |field| {
         unsupported(
@@ -68,6 +70,39 @@ pub(crate) fn delayed(
         // A return needs a proved link to the exiled incarnation (CR 400.7j).
         return Err(reject("unproved_capture"));
     }
+    if let Some(producer) = created_result(child, enclosing) {
+        let to = match child {
+            ast::Effect::Exile(_) if child.first_unread_field(&["what"]).is_none() => {
+                kir::CapturedPermanentDestination::Exile
+            }
+            ast::Effect::ReturnToHand(step)
+                if child.first_unread_field(&["what", "to"]).is_none()
+                    && step.to == ast::EffectReturnToHandTo::Owner =>
+            {
+                kir::CapturedPermanentDestination::OwnersHand
+            }
+            // CR 701.21a: a sacrifice is its controller's action, which a
+            // captured-permanent move does not perform.
+            ast::Effect::Sacrifice(_) => return Err(reject("captured_sacrifice")),
+            _ => return Err(reject("captured_created_move")),
+        };
+        // CR 111.1, 603.7c, 607.3: "it" names each token the preceding
+        // creation made, however many a replacement made (CR 614.16), and
+        // the move affects only those still on the battlefield.
+        let mut program = SpellProgram::instructions(SpellTiming::Instant);
+        program.instructions.push(Instruction::act(
+            kir::Verb::MoveCapturedPermanent { to },
+            source_block,
+        ));
+        return Ok(Instruction::Kernel {
+            node: Node::Delayed {
+                event,
+                capture_from: Some(producer),
+                program: Box::new(program),
+            },
+            source_block,
+        });
+    }
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     direct_sentence(sentence)?;
     let body = std::slice::from_ref(sentence);
@@ -89,6 +124,37 @@ pub(crate) fn delayed(
         },
         source_block,
     })
+}
+
+/// The instruction whose created objects the delayed `step` acts on: the
+/// account resolves its object to the result of the step lowered to the
+/// enclosing program's last instruction, a token creation (CR 111.1, 608.2c).
+fn created_result(step: &ast::Effect, enclosing: &SpellProgram) -> Option<u32> {
+    use crate::resolution::vocabulary::{RefEntry, ResolvedRef, StepResultRole};
+    let what = match step {
+        ast::Effect::Exile(step) => &step.what,
+        ast::Effect::ReturnToHand(step) => &step.what,
+        ast::Effect::Sacrifice(step) => &step.what,
+        _ => return None,
+    };
+    let RefEntry::Ref(entry) = crate::references::object(what)?.entry else {
+        return None;
+    };
+    let ResolvedRef::StepResult(result) = *entry.r#ref else {
+        return None;
+    };
+    let producer = crate::references::instruction_of(&result.step)?;
+    (result.role == StepResultRole::Objects
+        && producer + 1 == enclosing.instructions.len()
+        && matches!(
+            enclosing.instructions[producer],
+            Instruction::Kernel {
+                node: Node::Do(kir::Verb::CreateTokens { .. }),
+                ..
+            }
+        ))
+    .then(|| u32::try_from(producer).ok())
+    .flatten()
 }
 
 pub(super) fn reflexive<'a>(

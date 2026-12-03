@@ -2123,13 +2123,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 let child = resolution_trigger_body(program)?;
                 match (event, capture_from, child) {
+                    // CR 603.7c: the capture's producer and destination are
+                    // checked against the enclosing program (`tiers/executes.rs`).
                     (
                         DelayedEvent::NextEndStep,
                         Some(_),
-                        Node::Do(Verb::MoveCapturedPermanent {
-                            to: CapturedPermanentDestination::Exile,
-                        }),
-                    ) if self.env.context == Context::Activated && program.targets.is_empty() => {}
+                        Node::Do(Verb::MoveCapturedPermanent { .. }),
+                    ) if matches!(self.env.context, Context::Activated | Context::Triggered)
+                        && program.targets.is_empty() => {}
                     (
                         DelayedEvent::NextUpkeep { of },
                         None,
