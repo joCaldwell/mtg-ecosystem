@@ -189,11 +189,9 @@ fn intervening_history_creature_death_uses_its_pre_move_controller() {
 }
 
 /// Nightpack Ambusher's "Other Wolves and Werewolves you control get +1/+1"
-/// is a creature scope over a union of creature subtypes (CR 613.4c), so the
-/// card now lowers with its intervening-if trigger. The other record's
-/// "other" outside a permanent's own context rejects at the block account.
+/// is a creature scope over a union of creature subtypes (CR 613.4c).
 #[test]
-fn intervening_history_keeps_other_frozen_blockers() {
+fn intervening_history_preserves_nightpack_scope() {
     let result = mtg_witness::compile_pinned(AMBUSHER);
     let mtg_compiler::CompileResult::Lowered { definition } = &result else {
         panic!("Nightpack Ambusher lowers: {result:?}");
@@ -207,9 +205,37 @@ fn intervening_history_keeps_other_frozen_blockers() {
             affects: mtg_contracts::kir::Scope::Matching { filter, .. }, ..
         } if filter.0.iter().any(|atom| matches!(atom, mtg_contracts::kir::Atom::AnyOf { .. }))))
     );
-    crate::account_rejects(
-        record!("0f208cd3-7673-4380-9cb8-5b6f09966ebd"),
-        "account:other:context",
+}
+
+#[test]
+fn intervening_history_toymaker_excludes_its_source() {
+    use mtg_contracts::kir::{Amount, Atom, Cmp, Cond, Ref};
+
+    let definitions = compiled(&[record!("0f208cd3-7673-4380-9cb8-5b6f09966ebd")], false);
+    let trigger = &definitions[0].triggered[0];
+    assert!(matches!(
+        trigger.condition.intervening_if(),
+        Some(Cond::Compare {
+            left: Amount::History { query },
+            cmp: Cmp::AtLeast,
+            right: Amount::Fixed { value },
+        }) if query.window == HistoryWindow::Turn
+            && query.player == HistoryPlayer::Controller
+            && matches!(query.event, HistoryEvent::Draw {})
+            && matches!(query.aggregate, HistoryAggregate::Count {})
+            && *value == 2.into()
+    ));
+    let [target] = trigger.program.targets.as_slice() else {
+        panic!("Toymaker announces one target for both effects");
+    };
+    assert!(
+        target
+            .filter
+            .as_ref()
+            .and_then(|filter| filter.predicate.as_ref())
+            .is_some_and(|pred| pred.0.contains(&Atom::IsNot {
+                object: Ref::Source
+            }))
     );
 }
 

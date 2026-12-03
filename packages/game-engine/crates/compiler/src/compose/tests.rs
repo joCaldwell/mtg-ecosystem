@@ -2767,6 +2767,41 @@ macro_rules! card_fixture {
     };
 }
 
+/// CR 115.3, 400.7e: an attached host, a moved graveyard card, or a
+/// competing target occurrence cannot be replaced by the ability's source.
+#[test]
+fn another_target_requires_a_proved_exclusion() {
+    let archive = accepted_manifest(CURRENT).unwrap();
+    for (raw, reason) in [
+        // Farrel's Mantle excludes the enchanted attacker, not the Aura.
+        (
+            card_fixture!("ffae3ff4-67f7-4e41-b166-c63f88c7aa08"),
+            "account:other:context",
+        ),
+        // Myr Retriever would exclude the card in its new zone.
+        (
+            card_fixture!("d07d3be3-f69d-4484-8467-cffd43871788"),
+            "account:other:context",
+        ),
+        // Arc Trail can exclude players as well as permanents.
+        (
+            card_fixture!("f1c26b25-371e-4fbf-a43d-7fd59a364d3a"),
+            "account:other:context",
+        ),
+        // Blue Dragon's third target must exclude more than one slot.
+        (
+            card_fixture!("1d00e54a-5897-43dc-9c38-a0e2ce6a7433"),
+            "account:other:ambiguous-target",
+        ),
+    ] {
+        let failure = lower(archive, raw).unwrap_err();
+        assert_eq!(
+            (failure.path.as_str(), failure.reason.as_str()),
+            ("account", reason)
+        );
+    }
+}
+
 /// The lowering mirror decides no rejection: a shape the complete typed AST
 /// holds and the mirror does not rejects by name at its single owner, on
 /// the current cut: the account (a cast without paying, an X it does not
