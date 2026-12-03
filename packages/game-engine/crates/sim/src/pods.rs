@@ -1023,6 +1023,7 @@ mod tests {
         }
     }
     #[test]
+    #[ignore = "slow tier"]
     fn live_seat_facts_match_detailed_replay_and_uninstrumented_journal() {
         let profile = mtg_core::match_profile("commander-foundations-v1").unwrap();
         let source = PodSource::Embedded(profile);

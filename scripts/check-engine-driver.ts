@@ -139,6 +139,8 @@ export interface CheckPhase {
   args: string[];
   /** Receives the held lock as fd 3 (MTG_ENGINE_LOCK_FD=3), so it may mutate the target. */
   lock?: boolean;
+  /** Variables added to the caller's environment for this phase only. */
+  env?: Record<string, string>;
 }
 
 // These verify the verifier against tiny fixtures/fake workers. Routine engine
@@ -225,14 +227,16 @@ export const engineCheckPlans = {
     coverage: "Everything in check:engine plus the parser typecheck and archive agreement, Clippy with warnings denied, every workspace unit, doc and integration test, and all verifier harness self-tests.",
     omitted: "Opt-in host witnesses that need external services; whole-archive coverage; release builds; deck benches (engine:decks).",
   },
-  // On demand only: the `#[ignore = "slow tier"]` simulator witnesses that
-  // play whole games. Other crates' ignored tests need external inputs.
+  // On demand only (Josh, 2026-12-02: no nightly run): the
+  // `#[ignore = "slow tier"]` simulator games, and every workspace test with
+  // the full recovery matrix. Other crates' ignored tests need external inputs.
   slow: {
     needsCargo: true,
     phases: [cachePreflight, ...liveGuards,
-      { label: "slow-sim-tests", command: "cargo", args: ["test", "--locked", "-p", "mtg-sim", "--features", "mtg-core/testkit", "--lib", "--bins", "--", "--ignored", testThreads] }],
-    coverage: "Live guards and cache admission, then the slow-tier full-game simulator witnesses (the Krenko capacity mirror, paired arms, staged pod replay).",
-    omitted: "Everything check:engine:gate runs; other crates' ignored qualification tests that need external inputs.",
+      { label: "slow-sim-tests", command: "cargo", args: ["test", "--locked", "-p", "mtg-sim", "--features", "mtg-core/testkit", "--lib", "--bins", "--", "--ignored", testThreads] },
+      { label: "full-recovery-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads], env: { MTG_RECOVERY: "full" } }],
+    coverage: "Live guards and cache admission, the slow-tier full-game simulator witnesses (the Krenko capacity mirror, paired arms, staged pod replay, live seat facts, Foundations stream delivery, search schedule equivalence), then every workspace unit and integration test with MTG_RECOVERY=full (every trace mode at both quanta at every recovery checkpoint).",
+    omitted: "Clippy, doc tests, parser checks and harness self-tests (run check:engine:gate); other crates' ignored qualification tests that need external inputs.",
   },
   tooling: {
     needsCargo: false,
@@ -265,7 +269,8 @@ export async function runCheckPhases(phases: readonly CheckPhase[], options: Mea
   for (const phase of phases) {
     // Only a lock phase inherits the held descriptor; engine-cache.py verifies it.
     const held = phase.lock && options.lockFd !== undefined;
-    const env = options.env ?? process.env;
+    const base = options.env ?? process.env;
+    const env = phase.env ? { ...base, ...phase.env } : base;
     const result = await execute(phase.label, phase.command, [...phase.args], {
       ...options,
       lockFd: held ? options.lockFd : undefined,

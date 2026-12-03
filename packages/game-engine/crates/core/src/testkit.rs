@@ -13,7 +13,7 @@ use crate::engine::{
     phasing::PhaseSelection, stored_history::StoredPermittedView,
 };
 pub use crate::{build_id, formats, query};
-pub use driver::{Driver, JournalCase, assert_recoverable};
+pub use driver::{Driver, JournalCase, assert_recoverable, assert_recoverable_pending};
 pub use mtg_contracts::kir::{Amount, Context, EventPlayerRole, PlayerExpr, Ref, SetExpr, Verb};
 pub use mtg_contracts::*;
 

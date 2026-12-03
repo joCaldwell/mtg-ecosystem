@@ -70,8 +70,8 @@ fn checked(g: &Game) {
 }
 
 /// Resolve to an empty stack, answering each sacrifice with `sacrifice`;
-/// replay is proven at every decision, in every trace mode and at both quanta
-/// (`assert_recoverable`).
+/// replay is proven at the empty stack and at a pending decision
+/// (`assert_recoverable_pending`; every decision under `MTG_RECOVERY=full`).
 fn resolve(g: &mut Game, sacrifice: &[ObjectId]) {
     for _ in 0..32 {
         let d = Driver::request(g, u64::MAX);
@@ -85,7 +85,7 @@ fn resolve(g: &mut Game, sacrifice: &[ObjectId]) {
             Reason::Sacrifice => d.pick_objects(sacrifice.to_vec()),
             reason => panic!("unexpected decision {reason:?}"),
         };
-        assert_recoverable((&*g).into());
+        assert_recoverable_pending(g);
         g.respond(d.player, d.id, answer).unwrap();
     }
     panic!("no empty-stack priority");

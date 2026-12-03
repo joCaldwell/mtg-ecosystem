@@ -52,6 +52,15 @@ affected witness when useful. Docs-only changes need `npm run check:docs` and
 qualification and extra reviews unless requested or needed to diagnose a
 failure. Confirm the selector executed; skipped and unrun checks are omissions.
 
+Recovery has two tiers (Josh, 2026-12-02). Per PR, `assert_recoverable` replays
+to the boundary in Off and Detailed, recovers the journal once in Detailed at
+quantum 1 and restores and forks it; a scenario proves recovery at its end and at
+most one pending decision (`assert_recoverable_pending`). On demand,
+`MTG_RECOVERY=full` runs every trace mode at both quanta at every checkpoint;
+`check:engine:slow` runs it with the slow-tier simulator games. There is no
+nightly run: run the slow tier when changing core recovery, snapshot or trace
+code or `sim/src/play`.
+
 Choose a witness for the changed boundary: exact frozen source for rules and
 compiler changes (synthetic AST/KIR witnesses for groundwork until real cards
 lower), affected harness tests for tooling, and a targeted shape, isolation,
@@ -89,7 +98,7 @@ sh scripts/engine-env.sh npm run check:engine:gate
 | --- | --- |
 | `npm run check:engine` | Live guards, formatting, workspace `cargo check` with `mtg-core/testkit`, production `mtg-server`/`mtg-sim` check |
 | `npm run check:engine:gate` | The above with Clippy `-D warnings`, the parser typecheck and archive agreement, every workspace unit, doc and integration test, and all harness self-tests |
-| `npm run check:engine:slow` | Live guards and the `#[ignore = "slow tier"]` simulator witnesses that play whole games; on demand, never per PR |
+| `npm run check:engine:slow` | Live guards, the `#[ignore = "slow tier"]` simulator games, and every workspace test under `MTG_RECOVERY=full`; on demand, never per PR |
 | `npm run check:engine:tooling` | Harness self-tests and live guards; no Cargo |
 
 Prefix with `sh scripts/engine-env.sh`; `--plan` prints commands and omissions.

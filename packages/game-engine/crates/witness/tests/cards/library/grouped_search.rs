@@ -75,7 +75,7 @@ fn search(game: &mut Game, candidates: &[u32], selected: Option<u32>) {
         (slots[0].min, slots[0].max),
         (0, u32::from(!candidates.is_empty()))
     );
-    assert_recoverable((&*game).into());
+    assert_recoverable_pending(game);
     private_to(game, 0, library(game, 0).len());
     let picks = selected
         .into_iter()
@@ -93,7 +93,7 @@ fn search(game: &mut Game, candidates: &[u32], selected: Option<u32>) {
         Answer::Pick { picks: vec![picks] },
     )
     .unwrap();
-    assert_recoverable((&*game).into());
+    assert_recoverable_pending(game);
 }
 
 fn finish(game: &mut Game) {

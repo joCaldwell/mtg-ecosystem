@@ -69,8 +69,8 @@ fn life_of(g: &Game, seat: usize) -> Quantity {
 
 /// Resolve to an empty stack, answering each target decision with `target`,
 /// ordering simultaneous triggers as offered and taking every "may" as
-/// `accept`; replay is proven at every decision, in every trace mode and at
-/// both quanta (`assert_recoverable`).
+/// `accept`; replay is proven at the empty stack and at a pending decision
+/// (`assert_recoverable_pending`; every decision under `MTG_RECOVERY=full`).
 fn resolve(g: &mut Game, accept: bool, target: Option<TargetEntity>) {
     for _ in 0..64 {
         let d = Driver::request(g, u64::MAX);
@@ -91,7 +91,7 @@ fn resolve(g: &mut Game, accept: bool, target: Option<TargetEntity>) {
             }
             reason => panic!("unexpected decision {reason:?}"),
         };
-        assert_recoverable((&*g).into());
+        assert_recoverable_pending(g);
         g.respond(d.player, d.id, answer).unwrap();
     }
     panic!("no empty-stack priority");
