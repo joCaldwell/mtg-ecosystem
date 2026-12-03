@@ -301,7 +301,8 @@ fn landwalk_prevents_block(
 }
 fn damage_keywords(
     txn: &mut RulesTxn,
-    actual: &[ActualDamage], // Assignment facts may predate control or grant changes.
+    actual: &[ActualDamage],
+    // Assignment facts may predate control or grant changes.
     source_appearances: &BTreeMap<DamageId, ObjectBefore>,
     gain_prior: &RulesTxn,
 ) -> Result<Vec<LifelinkGain>, String> {
