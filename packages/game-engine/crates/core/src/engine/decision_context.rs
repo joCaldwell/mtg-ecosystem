@@ -378,6 +378,9 @@ fn candidate_label(
             .unwrap_or_else(|| effect.0.clone()),
         Candidate::CreatureType { kind } => kind.name().into(),
         Candidate::CardType { kind } => kind.name().into(),
+        Candidate::Instruction { index } => txn
+            .instruction_option_label(*index)
+            .unwrap_or_else(|| format!("Option {}", u32::from(*index) + 1)),
         Candidate::Color { color } => format!("{color:?}"),
         Candidate::ManaBundle { symbols } => symbols
             .iter()
