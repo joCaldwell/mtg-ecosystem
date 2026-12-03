@@ -76,6 +76,10 @@ export type Candidate =
       kind: CardTypeName;
     }
   | {
+      candidate: "instruction";
+      index: number;
+    }
+  | {
       candidate: "mana_bundle";
       symbols: Color[];
     }
@@ -1182,7 +1186,7 @@ export type LibraryPartitionDestination = "bottom" | "graveyard";
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "ValueKind".
  */
-export type ValueKind = "creature_type" | "card_type";
+export type ValueKind = ("creature_type" | "card_type") | "instruction";
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "PlayerTargetEntity".
@@ -2432,6 +2436,10 @@ export type ChoiceDomain =
   | {
       domain: "value";
       kind: ValueDomain;
+    }
+  | {
+      domain: "instructions";
+      options: Node[];
     };
 /**
  * The kinds of value a resolution choice names.
