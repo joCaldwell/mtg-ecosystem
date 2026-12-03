@@ -57,6 +57,17 @@ impl Walk<'_, '_> {
             (SetExpr::Captured {}, Destination::Exile | Destination::OwnerHand) => {
                 Ok(Tiers::EXECUTES)
             }
+            // CR 110.2a, 603.7c: the validated delayed return names its
+            // captured member and the owner of that same object.
+            (
+                SetExpr::One { object },
+                Destination::Battlefield {
+                    controller: PlayerExpr::OwnerOf { object: owner_of },
+                    ..
+                },
+            ) if self.capture && object == owner_of && matches!(object, Ref::BoundVar { .. }) => {
+                Ok(Tiers::EXECUTES)
+            }
             (SetExpr::Targets { slots }, Destination::Battlefield { controller, .. })
                 if *controller == PlayerExpr::you(self.env.context)
                     && slots.iter().all(|slot| {

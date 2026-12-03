@@ -217,6 +217,23 @@ fn move_members(
     if matches!(what, SetExpr::Revealed { .. }) {
         return txn.evaluated_objects(task, what);
     }
+    // CR 400.7, 603.7c: the checked singleton move reads the member of
+    // the delayed capture, in its expected zone, rather than a permanent.
+    if let SetExpr::One {
+        object: object @ Ref::BoundVar { .. },
+    } = what
+    {
+        return Ok(match txn.evaluated_object(task, object)? {
+            Resolved::Present(id)
+                if txn
+                    .resolution_capture_members(txn.kernel_root()?)?
+                    .contains(&id) =>
+            {
+                Resolved::Present(vec![id])
+            }
+            _ => Resolved::Absent(AbsentReason::NoEventMember),
+        });
+    }
     if let SetExpr::One {
         object:
             object @ Ref::EventObject {
@@ -555,6 +572,16 @@ fn commit_moves(
         None
     };
     let graveyard = rules_txn.moves_graveyard_cards(&what)?;
+    let captured = if matches!(
+        what,
+        SetExpr::One {
+            object: Ref::BoundVar { .. }
+        }
+    ) {
+        rules_txn.resolution_capture_members(rules_txn.kernel_root()?)?
+    } else {
+        vec![]
+    };
     let mut live: Vec<ObjectId> = objects
         .iter()
         .copied()
@@ -569,6 +596,9 @@ fn commit_moves(
                 SetExpr::Revealed { .. } => rules_txn
                     .current(*o)
                     .is_ok_and(|object| matches!(object.zone, Zone::Library { .. })),
+                SetExpr::One {
+                    object: Ref::BoundVar { .. },
+                } => captured.contains(o),
                 SetExpr::One {
                     object:
                         Ref::EventObject {
@@ -825,6 +855,11 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
             txn.kernel_root()
                 .is_ok_and(|f| f.legal_targets.get(*slot as usize) == Some(&true))
                 && txn.bound_object_target(entry, *slot as usize) == Some(object)
+        }
+        SetExpr::One {
+            object: Ref::BoundVar { id },
+        } => {
+            matches!(task.bindings.get(id), Some(Binding::Objects(members)) if members.as_slice() == [*object])
         }
         SetExpr::LiveResult { .. } => result.is_some_and(|result| {
             result

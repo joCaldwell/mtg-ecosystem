@@ -307,6 +307,18 @@ pub struct RefEntryDerived {
     pub derived: Box<RefEntryDerivedDerived>,
 }
 
+impl RefEntryDerived {
+    /// CR 108.3, 110.2a: the owner of the same object result the move names.
+    pub(crate) fn owns_objects_result(&self, object: &RefEntry) -> bool {
+        self.scope.is_none()
+            && self.derived.relation == PlayerRelation::Owner
+            && matches!(object, RefEntry::Ref(row)
+                if row.scope.is_none() && row.r#ref == self.derived.of
+                    && matches!(row.r#ref.as_ref(), ResolvedRef::StepResult(result)
+                        if result.role == StepResultRole::Objects))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
 pub enum LitSelection {
     #[serde(rename = "selection")]

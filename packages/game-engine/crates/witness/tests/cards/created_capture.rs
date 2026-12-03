@@ -14,6 +14,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_core::testkit::*;
 
+mod public_exile;
+
 macro_rules! record {
     ($id:literal) => {
         include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
