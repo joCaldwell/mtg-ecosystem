@@ -150,7 +150,7 @@ fn transform_activation_turns_the_same_permanent_over_once_then_it_attacks() {
         &mut game,
         Action::ActivateAbility {
             object: captive,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut game, &[1, 2, 3, 4, 5, 6, 7]);
@@ -158,7 +158,7 @@ fn transform_activation_turns_the_same_permanent_over_once_then_it_attacks() {
         &mut game,
         Action::ActivateAbility {
             object: captive,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut game, &[8, 9, 10, 11, 12, 13, 14]);
@@ -342,7 +342,7 @@ fn transform_activation_from_the_back_face_turns_it_front_up_again() {
         &mut game,
         Action::ActivateAbility {
             object: tome,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut game, &[1, 2]);
@@ -370,7 +370,7 @@ fn transform_activation_from_the_back_face_turns_it_front_up_again() {
         &mut game,
         Action::ActivateAbility {
             object: tome,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pick_object(&mut game, bears);
@@ -403,7 +403,7 @@ fn once_each_turn_limit_belongs_to_the_activated_face() {
         &mut game,
         Action::ActivateAbility {
             object: heir,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pick_object(&mut game, discard);
@@ -816,7 +816,7 @@ fn transform_ability_snapshot_rejects_impossible_faces() {
         &mut game,
         Action::ActivateAbility {
             object: captive,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut game, &[1, 2, 3, 4, 5, 6, 7]);
@@ -927,7 +927,7 @@ fn front_face_effect_keeps_applying_after_the_permanent_transforms() {
         &mut game,
         Action::ActivateAbility {
             object: outcast,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut game, &[1]);
@@ -937,7 +937,7 @@ fn front_face_effect_keeps_applying_after_the_permanent_transforms() {
         &mut game,
         Action::ActivateAbility {
             object: outcast,
-            ability: 1,
+            ability: ActivatedAbilityIdentity::Printed { index: 1 },
         },
     );
     Driver::pay(&mut game, &[2, 3, 4, 5, 6, 7, 8]);
@@ -996,7 +996,7 @@ fn pre_e2_transform_timestamp_refresh_changes_layer_order() {
         &mut game,
         Action::ActivateAbility {
             object: source,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut game, &[5, 6, 7, 8, 9, 10, 11]);

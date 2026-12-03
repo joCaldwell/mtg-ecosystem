@@ -268,7 +268,7 @@ fn lane4_later_base_setter_keeps_the_locked_pump() {
         &mut g,
         Action::ActivateAbility {
             object: entity,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::answer(&mut g, u64::MAX, Answer::Number { value: 3.into() });
@@ -399,7 +399,7 @@ fn cor4_a_noncreature_source_gains_indestructible_and_publishes_its_keywords() {
         &mut g,
         Action::ActivateAbility {
             object: wall,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut g, &[11, 12]);
@@ -469,7 +469,7 @@ fn a_self_pump_takes_effect_when_its_source_later_becomes_a_creature() {
             &mut g,
             Action::ActivateAbility {
                 object: source,
-                ability,
+                ability: ActivatedAbilityIdentity::Printed { index: ability },
             },
         );
         Driver::pay(&mut g, &mana);
@@ -851,7 +851,7 @@ fn resolved_continuous_animated_land_keeps_counter_after_cleanup() {
         &mut g,
         Action::ActivateAbility {
             object: maverick,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pick_object(&mut g, land);
@@ -1048,7 +1048,7 @@ fn rogues_passage_makes_the_target_unblockable() {
         &mut g,
         Action::ActivateAbility {
             object: passage,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     let r = Driver::request(&mut g, u64::MAX);

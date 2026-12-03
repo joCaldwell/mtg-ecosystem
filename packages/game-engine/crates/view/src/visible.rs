@@ -77,7 +77,7 @@ pub struct VisibleAbility<H = StackHandle, O = ObjectHandle> {
     pub handle: H,
     pub source: VisibleTarget<O>,
     pub oracle_id: String,
-    pub ability: u32,
+    pub ability: ActivatedAbilityIdentity,
 }
 impl<H, O> VisibleAbility<H, O> {
     pub fn map_handles<T, P: for<'a> From<&'a O>>(
@@ -776,6 +776,25 @@ impl<O> ManaAbilityIdentity<O> {
             Self::Granted { grant } => ManaAbilityIdentity::Granted {
                 grant: grant.map_handles(convert),
             },
+        }
+    }
+}
+
+/// CR 602.1, 602.2: the activated ability an action activates or a stack
+/// item came from: an index into its source's printed activated abilities.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(tag = "ability", rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(rename = "ActivatedAbilityIdentity")]
+pub enum ActivatedAbilityIdentity {
+    Printed { index: u32 },
+}
+impl ActivatedAbilityIdentity {
+    /// The printed index this identity names.
+    pub fn printed_index(self) -> Option<u32> {
+        match self {
+            Self::Printed { index } => Some(index),
         }
     }
 }

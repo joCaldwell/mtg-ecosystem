@@ -615,7 +615,7 @@ fn hidden_nursery_discovering_nothing_returns_the_library() {
         &mut g,
         Action::ActivateAbility {
             object: nursery,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut g, &[1, 2, 3, 4, 5]);

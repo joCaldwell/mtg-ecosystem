@@ -28,6 +28,29 @@ impl RulesTxn {
         copiable_characteristics(self, object)
     }
 
+    /// CR 602.2: the activated ability `ability` of `object`, as its
+    /// copiable values now give it. Its presence and permission are the
+    /// caller's to check.
+    #[inline]
+    pub(crate) fn object_activated(
+        &self,
+        object: ObjectId,
+        ability: ActivatedAbilityIdentity,
+    ) -> Result<&ActivatedAbility, String> {
+        object_activated(self, object, ability)
+    }
+
+    /// CR 113.7a, 602.2: the activated ability a stack item came from, read
+    /// from the face it was activated from, so it resolves after its source
+    /// leaves or transforms.
+    #[inline]
+    pub(crate) fn entry_activated(
+        &self,
+        entry: &StackInstance,
+    ) -> Result<&ActivatedAbility, String> {
+        entry_activated(self, entry)
+    }
+
     /// CR 113.7a, 712.18: an activated or triggered ability on the stack is
     /// the ability of the face it was activated or triggered from, even after
     /// its source transforms; a spell has the characteristics of its object.
@@ -91,6 +114,34 @@ fn copiable_characteristics<'txn>(
             std::borrow::Cow::Borrowed(&definition.characteristics)
         },
     )
+}
+fn object_activated(
+    txn: &RulesTxn,
+    object: ObjectId,
+    ability: ActivatedAbilityIdentity,
+) -> Result<&ActivatedAbility, String> {
+    match ability {
+        ActivatedAbilityIdentity::Printed { index } => txn
+            .copiable_definition(object)?
+            .activated
+            .get(index as usize)
+            .ok_or_else(|| "unknown activated ability".into()),
+    }
+}
+fn entry_activated<'txn>(
+    txn: &'txn RulesTxn,
+    entry: &StackInstance,
+) -> Result<&'txn ActivatedAbility, String> {
+    let StackKind::Activated { ability, .. } = entry.kind else {
+        return Err("stack item is not an activated ability".into());
+    };
+    match ability {
+        ActivatedAbilityIdentity::Printed { index } => txn
+            .stack_definition(entry)?
+            .activated
+            .get(index as usize)
+            .ok_or_else(|| "missing activated ability".into()),
+    }
 }
 fn stack_definition<'txn>(
     txn: &'txn RulesTxn,

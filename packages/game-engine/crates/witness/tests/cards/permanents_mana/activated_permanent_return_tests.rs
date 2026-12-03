@@ -215,7 +215,7 @@ fn announce(g: &mut Game, q: u64, target: ObjectId) {
         g.next_test_decision().select(Candidate::Action {
             action: Action::ActivateAbility {
                 object: source,
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         }),
     );
@@ -284,7 +284,7 @@ fn activate(g: &mut Game, q: u64, target: ObjectId) -> StackId {
         g.next_test_decision().select(Candidate::Action {
             action: Action::ActivateAbility {
                 object: source,
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         }),
     );
@@ -365,7 +365,7 @@ fn activated_permanent_return_casts_ages_and_pays_three_blue_to_return_true_owne
             g.next_test_decision().select(Candidate::Action {
                 action: Action::ActivateAbility {
                     object: source,
-                    ability: 0
+                    ability: ActivatedAbilityIdentity::Printed { index: 0 }
                 }
             })
         )

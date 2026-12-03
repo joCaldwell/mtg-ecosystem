@@ -233,11 +233,8 @@ fn program_for<'a>(
             }
             EffectiveTriggerAbility::Rule { ability } => Ok(ability.program()),
         },
-        StackKind::Activated { ability, .. } => {
-            let ability = definition
-                .activated
-                .get(*ability as usize)
-                .ok_or_else(|| "missing activated program".to_string())?;
+        StackKind::Activated { .. } => {
+            let ability = txn.entry_activated(stack)?;
             selected(&ability.program, ability.modal.as_ref(), stack.mode_mask)
         }
     }

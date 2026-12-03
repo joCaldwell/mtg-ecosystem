@@ -153,7 +153,7 @@ fn cast_amount_reads_turn_history_when_each_trigger_resolves() {
         &mut game,
         Action::ActivateAbility {
             object: reservoir,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     let target = Driver::request(&mut game, 1);
@@ -549,7 +549,7 @@ fn graveyard_permissions_cast_at_printed_cost_with_their_required_authority() {
         &mut g,
         Action::ActivateAbility {
             object: zul,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pick_object(&mut g, reaver);
@@ -729,7 +729,7 @@ fn an_until_cleanup_graveyard_grant_applies_to_all_current_matching_cards() {
         &mut game,
         Action::ActivateAbility {
             object: walker,
-            ability: 2,
+            ability: ActivatedAbilityIdentity::Printed { index: 2 },
         },
     );
     settle(&mut game);

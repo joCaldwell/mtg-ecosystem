@@ -98,7 +98,7 @@ fn rich_fixture() -> PermittedView {
             handle: StackHandle("ability".into()),
             source: target.clone(),
             oracle_id: "ability-source".into(),
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         }),
         player_targets: vec![PlayerId(2)],
         controller: PlayerId(1),

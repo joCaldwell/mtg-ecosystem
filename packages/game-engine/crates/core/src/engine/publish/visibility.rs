@@ -764,14 +764,14 @@ fn visible_to(txn: &RulesTxn, viewer: PlayerId, object: &Object) -> bool {
     // this authority. Cancellation ends current visibility; the existing
     // public observation journal preserves legitimately announced identity.
     if txn.state.rules.stack.iter().any(|entry| {
-            entry.source == Some(object.id)
-                && entry.cast_from == object.zone
-                && matches!(entry.cast_from, Zone::Hand { owner } if owner == entry.controller)
-                && matches!(&entry.kind, StackKind::Activated { ability, .. }
-                    if txn.definition(object.id.card).is_ok_and(|d| d.activated.get(*ability as usize).is_some_and(hand_discard_activation)))
-        }) {
-            return true;
-        }
+        entry.source == Some(object.id)
+            && entry.cast_from == object.zone
+            && matches!(entry.cast_from, Zone::Hand { owner } if owner == entry.controller)
+            && matches!(&entry.kind, StackKind::Activated { ability: ActivatedAbilityIdentity::Printed { index }, .. }
+                    if txn.definition(object.id.card).is_ok_and(|d| d.activated.get(*index as usize).is_some_and(hand_discard_activation)))
+    }) {
+        return true;
+    }
     // CR 701.22a, 701.23a, 701.25a: only the player searching, scrying
     // or surveiling sees the library cards of their own choice, while it
     // waits; no position or other card is published.

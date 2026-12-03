@@ -114,7 +114,14 @@ fn temple_of_the_false_god_pays_only_with_five_lands() {
         assert_eq!(hand_size(&g, 0), 1);
         // A card in hand: the Tome is no longer offered.
         assert!(!actions(&mut g).contains(&activate(tome, 0)));
-        assert!(g.validate_activation(PlayerId(0), tome, 0).is_err());
+        assert!(
+            g.validate_activation(
+                PlayerId(0),
+                tome,
+                ActivatedAbilityIdentity::Printed { index: 0 }
+            )
+            .is_err()
+        );
     }
 }
 
@@ -181,7 +188,14 @@ fn forged_activation_condition_evidence_is_rejected() {
     let mut g = Game::with_trace(b.prepare(), TraceMode::Detailed);
     let stadium = Driver::object(&g, 0);
     assert!(!actions(&mut g).contains(&activate(stadium, 0)));
-    assert!(g.validate_activation(PlayerId(0), stadium, 0).is_err());
+    assert!(
+        g.validate_activation(
+            PlayerId(0),
+            stadium,
+            ActivatedAbilityIdentity::Printed { index: 0 }
+        )
+        .is_err()
+    );
 }
 
 /// Spire of Industry: "{T}, Pay 1 life: Add one mana of any color. Activate
@@ -367,8 +381,12 @@ fn ghost_town_returns_only_on_another_players_turn() {
         .prepare();
     let g = Game::with_trace(prepared, TraceMode::Detailed);
     let ok = |card, seat| {
-        g.validate_activation(PlayerId(seat), Driver::object(&g, card), 0)
-            .is_ok()
+        g.validate_activation(
+            PlayerId(seat),
+            Driver::object(&g, card),
+            ActivatedAbilityIdentity::Printed { index: 0 },
+        )
+        .is_ok()
     };
     assert!(!ok(0, 0));
     assert!(ok(1, 1));

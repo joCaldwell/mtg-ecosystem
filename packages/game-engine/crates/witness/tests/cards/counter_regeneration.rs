@@ -293,7 +293,7 @@ fn counter_regeneration_ability_counter_removes_only_the_invocation() {
         &mut game,
         Action::ActivateAbility {
             object: source,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut game, &[2]);
@@ -387,7 +387,7 @@ fn counter_regeneration_single_ability_class_targets_exactly_one_of_two() {
                 &mut game,
                 Action::ActivateAbility {
                     object: skeletons,
-                    ability: 0,
+                    ability: ActivatedAbilityIdentity::Printed { index: 0 },
                 },
             );
             Driver::pay(&mut game, &[land]);
@@ -488,7 +488,7 @@ fn counter_regeneration_sister_announces_a_spell_or_ability() {
             &mut game,
             Action::ActivateAbility {
                 object: source,
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         );
         Driver::pay(&mut game, &[6]);
@@ -820,7 +820,7 @@ fn counter_regeneration_self_shield_expires_at_cleanup() {
         &mut game,
         Action::ActivateAbility {
             object: source,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pay(&mut game, &[1]);

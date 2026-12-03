@@ -487,7 +487,13 @@ fn graveyard_creature_can_enter_untapped_from_a_spell_or_tapped_from_an_ability(
         let mut g = Game::new(setup.prepare());
         if tapped {
             let object = Driver::object(&g, 0);
-            Driver::action(&mut g, Action::ActivateAbility { object, ability: 0 });
+            Driver::action(
+                &mut g,
+                Action::ActivateAbility {
+                    object,
+                    ability: ActivatedAbilityIdentity::Printed { index: 0 },
+                },
+            );
         } else {
             Driver::cast(&mut g, CardId(0));
         }

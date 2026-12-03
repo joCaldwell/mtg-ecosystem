@@ -30,11 +30,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "2881b1ca186e92275a35b53cd6c79db2b58ca0a9c77d2d31f0af37820e3533bf",
+    "e93b08da071abf7297768173aab25377e6a18ad33fc445ae934b24172fbb2de6",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "78a8bbcda45196d84481a5d55b132cefa7720fe6df30518c45fd0eb933f7cee5",
+    "e9a2bf19129a344a29ed087501a9f6917acc3386bd6c5e9321d400567872c654",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -715,7 +715,7 @@ fn chosen_cost_shapes() -> Vec<Game> {
             &mut game,
             Action::ActivateAbility {
                 object: source,
-                ability,
+                ability: ActivatedAbilityIdentity::Printed { index: ability },
             },
         );
         assert!(matches!(
@@ -802,7 +802,7 @@ fn activation_condition_shapes() -> Vec<Game> {
         &mut game,
         Action::ActivateAbility {
             object: forest,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     let d = Driver::request(&mut game, u64::MAX);
@@ -1251,7 +1251,10 @@ fn suspended_activation_orders() -> Vec<Game> {
                 if mana {
                     Action::ActivateMana { object }
                 } else {
-                    Action::ActivateAbility { object, ability: 0 }
+                    Action::ActivateAbility {
+                        object,
+                        ability: ActivatedAbilityIdentity::Printed { index: 0 },
+                    }
                 },
             );
             assert_eq!(Driver::request(&mut game, 1).reason, Reason::SacrificeCost);
@@ -1685,7 +1688,7 @@ fn loyalty_activation() -> String {
         &mut game,
         Action::ActivateAbility {
             object: walker,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::request(&mut game, u64::MAX);
@@ -1971,7 +1974,13 @@ fn registered_move_capture() -> Game {
             .prepare(),
     );
     let object = Driver::object(&game, 0);
-    Driver::action(&mut game, Action::ActivateAbility { object, ability: 0 });
+    Driver::action(
+        &mut game,
+        Action::ActivateAbility {
+            object,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
     Driver::pay(&mut game, &[1]);
     for _ in 0..game.live_players().len() {
         Driver::pass(&mut game);

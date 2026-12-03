@@ -235,7 +235,7 @@ fn incoming_controller_pays_for_a_land_owned_by_another_player() {
         &mut game,
         Action::ActivateAbility {
             object: ghost,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pick_object(&mut game, land);
@@ -363,7 +363,7 @@ fn a_later_pump_measures_the_destroyed_targets_mana_value() {
         &mut game,
         Action::ActivateAbility {
             object: source,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pick_object(&mut game, target);
