@@ -16,7 +16,8 @@ export function PlayMenu({ label, items, x, y, returnFocus, onClose }: {
   x: number;
   y: number;
   returnFocus: HTMLElement | null;
-  onClose: () => void;
+  /** `inside` is true when a choice or key in the menu closed it. */
+  onClose: (inside: boolean) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ left: x, top: y });
@@ -38,7 +39,7 @@ export function PlayMenu({ label, items, x, y, returnFocus, onClose }: {
     onToggle={(e) => {
       if (e.newState !== 'closed') return;
       if (closing.current === 'inside' && returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
-      onClose();
+      onClose(closing.current === 'inside');
     }}
     onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Tab') { e.preventDefault(); close('inside'); } }}
     onContextMenu={(e) => e.preventDefault()}>
@@ -57,6 +58,8 @@ function MenuList({ label, items, onDone, onEscape, onBack }: {
   const list = useRef<HTMLUListElement>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [entry, setEntry] = useState<string | null>(null);
+  // Leaving a one-line entry with Escape returns focus to its item.
+  const refocus = useRef<string | null>(null);
   function keyDown(e: KeyboardEvent<HTMLUListElement>) {
     if (e.currentTarget !== list.current) return;
     // Nested lists handle their own keys first.
@@ -92,7 +95,7 @@ function MenuList({ label, items, onDone, onEscape, onBack }: {
           }}>
             <input name="value" aria-label={item.label} placeholder={input.placeholder} defaultValue={input.initial ?? ''}
               autoComplete="off" spellCheck={false} ref={(el) => el?.focus({ preventScroll: true })}
-              onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setEntry(null); } }} />
+              onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); refocus.current = item.id; setEntry(null); } }} />
             <button type="submit">{input.submitLabel}</button>
           </form>
         </li>;
@@ -100,6 +103,7 @@ function MenuList({ label, items, onDone, onEscape, onBack }: {
       return <li key={item.id} data-separated={item.separated || undefined} className={styles.row}
         onPointerEnter={() => setOpen(sub ? item.id : null)}>
         <button type="button" role="menuitem" tabIndex={-1} disabled={item.disabled} data-tone={item.tone}
+          ref={(el) => { if (el && refocus.current === item.id) { refocus.current = null; el.focus({ preventScroll: true }); } }}
           aria-haspopup={sub ? 'menu' : undefined} aria-expanded={sub ? open === item.id : undefined}
           onClick={(e) => {
             if (sub) { setOpen(item.id); return; }
@@ -135,18 +139,21 @@ function Submenu({ label, items, onDone, onEscape, onBack }: {
   onBack: () => void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
-  const [flip, setFlip] = useState({ x: false, y: 0 });
+  const [flip, setFlip] = useState({ x: false, y: 0, max: 0 });
   useLayoutEffect(() => {
     const element = panel.current;
     if (!element) return;
     const view = element.ownerDocument.defaultView, box = element.getBoundingClientRect();
     const width = view?.innerWidth ?? box.right, height = view?.innerHeight ?? box.bottom;
-    setFlip({ x: box.right > width - 8, y: Math.min(0, height - 8 - box.bottom) });
+    // Long lists such as "Attach to" scroll inside the viewport.
+    const max = height - 16;
+    setFlip({ x: box.right > width - 8, y: Math.max(8 - box.top, Math.min(0, height - 8 - Math.min(box.bottom, box.top + max))), max });
     const focused = element.ownerDocument.activeElement;
     // Keyboard opening moves into the submenu; pointer hover leaves focus alone.
     if (focused instanceof HTMLElement && focused.getAttribute('aria-expanded') === 'true') focusables(element.querySelector('ul'))[0]?.focus({ preventScroll: true });
   }, []);
-  return <div ref={panel} className={styles.submenu} data-flip={flip.x || undefined} style={{ marginBlockStart: flip.y }}>
+  return <div ref={panel} className={styles.submenu} data-flip={flip.x || undefined}
+    style={{ marginBlockStart: flip.y, ...(flip.max ? { maxBlockSize: flip.max, overflowY: 'auto' } : {}) }}>
     <MenuList label={label} items={items} onDone={onDone} onEscape={onEscape} onBack={onBack} />
   </div>;
 }

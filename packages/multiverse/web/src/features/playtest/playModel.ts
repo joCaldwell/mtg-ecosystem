@@ -14,6 +14,11 @@ export const COUNTER_LABELS = {
   oil: "Oil",
 } as const;
 export type CounterKind = keyof typeof COUNTER_LABELS;
+/** A counter's display name; any name that is not a known kind shows as typed
+ * (own keys only, so "constructor" is just a name). */
+export function counterLabel(key: string): string {
+  return Object.hasOwn(COUNTER_LABELS, key) ? COUNTER_LABELS[key as CounterKind] : key;
+}
 export const PLAYER_COUNTERS = [
   { key: "poison", label: "Poison", icon: "poison" },
   { key: "energy", label: "Energy", icon: "energy" },
@@ -31,9 +36,11 @@ export function isPlaneswalker(card: TableCard, face = 0): boolean {
 }
 
 /** Front and back images: a two-sided card has its own back image; other
- * multi-face cards (split, adventure, flip) share one printed image. */
+ * multi-face cards (split, adventure, flip) record `image_back: null` and share
+ * one printed image. A later face with no recorded back (sessions saved before
+ * back images, or a back the server could not verify) shows its text. */
 function faceImage(card: TableCard, face: number): string | null {
-  if (face > 0 && card.image_back) return card.image_back;
+  if (face > 0) return card.image_back ?? (card.image_back === null ? card.image_normal ?? card.image_small ?? null : null);
   return card.image_normal ?? card.image_small ?? null;
 }
 
@@ -44,7 +51,7 @@ function playFace(card: TableCard, face: number): PlayFace {
 }
 
 function counterBadge(key: string, value: number, adjustable: boolean): PlayBadge {
-  const label = COUNTER_LABELS[key as CounterKind] ?? key;
+  const label = counterLabel(key);
   const base = { key, value, adjustable, label: `${label} counters` };
   if (key === "p1p1") return { ...base, short: label, tone: "good" };
   if (key === "m1m1") return { ...base, short: label, tone: "bad" };
@@ -55,9 +62,14 @@ function counterBadge(key: string, value: number, adjustable: boolean): PlayBadg
 
 export function taxMark(obj: TableObject): PlayBadge | null {
   // CR 903.8 (2026-09-25): {2} more for each previous cast from the command zone.
-  return obj.role === "commander"
+  // Shown from the first cast on; until then there is no tax to pay.
+  return obj.role === "commander" && obj.cast_count > 0
     ? { key: "tax", short: "Tax", label: "Commander tax", value: obj.cast_count * 2, icon: "tax", tone: "accent" }
     : null;
+}
+
+export function hasCompanion(view: PlaytestView): boolean {
+  return Object.values(view.session.frame.objects).some((obj) => obj.role === "companion");
 }
 
 export interface ModelOptions {
@@ -115,9 +127,11 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       facts,
       faceDown: obj.face_down,
       // Identical permanents group; anything attached, a commander, or a card
-      // with set power/toughness stays on its own.
+      // with set power/toughness stays on its own. The key is a structured
+      // tuple, so no free-text name can collide with another field.
       stackKey: onField && !host && !tucked.length && obj.role === "card" && !manual
-        ? [obj.oracle_id, obj.token, obj.face, obj.tapped, ...Object.entries(obj.counters).sort().map(([k, v]) => `${k}=${v}`)].join("|")
+        ? JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, obj.tapped, obj.controller, obj.owner, obj.summoning_sick,
+          Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
       attachments: tucked.map(card),
     };
@@ -156,8 +170,9 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
         { key: "monarch", short: "Monarch", label: "You are the monarch", icon: "monarch", active: player.monarch },
         { key: "initiative", short: "Initiative", label: "You have the initiative", icon: "initiative", active: player.initiative },
       ],
+      // The companion zone stays a destination once the session has a companion.
       zones: (["command", "companion"] as const)
-        .filter((zone) => zone === "command" || f.zones.companion.length > 0)
+        .filter((zone) => zone === "command" || hasCompanion(view))
         .map((zone) => ({ id: zone, label: zone === "command" ? "Command" : "Companion", cards: f.zones[zone].map(card) })),
     },
     battlefield,
@@ -168,5 +183,6 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       { id: "exile", label: "Exile", count: f.zones.exile.length, top: top("exile") },
     ],
     stack: options.playing ? { id: "stack", label: "Stack", cards: f.zones.stack.map(card) } : null,
+    handReveal: options.playing ? "peek" : "full",
   };
 }

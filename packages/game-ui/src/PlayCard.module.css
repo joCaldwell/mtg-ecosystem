@@ -11,7 +11,8 @@
   transition: flex-basis var(--game-fast) ease-out;
 }
 .slot[data-size='mini'] { --game-w: var(--game-mini-w, 4.25rem); flex: none; inline-size: var(--game-w); }
-.slot[data-size='grid'] { --game-w: 100%; flex: none; inline-size: 100%; block-size: auto; aspect-ratio: 5 / 7; }
+/* A percentage width cannot size text, so grid text reads as a 9rem card. */
+.slot[data-size='grid'] { --game-w: 100%; --game-text-w: 9rem; flex: none; inline-size: 100%; block-size: auto; aspect-ratio: 5 / 7; }
 .slot[data-size='tucked'] {
   position: absolute;
   inset-block-start: calc(var(--game-tuck, 1) * var(--game-peek, 1.375rem) * -1);
@@ -22,9 +23,9 @@
 }
 .slot[data-tapped] { flex-basis: var(--game-h); }
 /* Hand cards overlap a little and rise when pointed at or focused. */
-.slot[data-size='hand'] { margin-inline-end: calc(var(--game-w) * -.12); }
+.slot[data-size='hand'] { --game-w: var(--game-hand-w, var(--game-card-w, 8rem)); margin-inline-end: calc(var(--game-w) * -.12); }
 .slot[data-size='hand']:hover, .slot[data-size='hand']:focus-within { z-index: 5; }
-.slot[data-size='hand']:hover > .card, .slot[data-size='hand']:focus-within > .card { transform: translateY(-26%); }
+.slot[data-size='hand']:hover > .card, .slot[data-size='hand']:focus-within > .card { transform: translateY(calc((var(--game-hand-show, .72) - 1) * 100% - .375rem)); }
 .slot[data-tapped][data-size='tucked'] { inline-size: var(--game-h); }
 
 .card {
@@ -102,7 +103,7 @@
   flex-direction: column;
   gap: .25em;
   padding: .5em .55em;
-  font-size: calc(var(--game-w) * .085);
+  font-size: calc(var(--game-text-w, var(--game-w)) * .085);
   line-height: 1.25;
   color: var(--game-text);
   overflow: hidden;
@@ -147,7 +148,9 @@
   z-index: 3;
   pointer-events: none;
 }
-.slot[data-tapped] > .marks { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + .375rem); }
+/* On the table, marks are a corner chip clear of the card's name. */
+.slot:not([data-size='hand']) > .marks { inset-block: auto -.375rem; inset-inline-start: -.25rem; }
+.slot[data-tapped] > .marks { inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 - .375rem); }
 .badge {
   display: inline-flex;
   align-items: center;

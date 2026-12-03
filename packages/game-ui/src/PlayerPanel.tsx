@@ -8,7 +8,8 @@ import styles from './PlayerPanel.module.css';
 /** Life, always-visible player counters and designations, and the compact
  * command zone. */
 export function PlayerPanel({ player }: { player: PlayPlayer }) {
-  const { adapter } = usePlay();
+  const { adapter, dragging } = usePlay();
+  const accepts = (zone: string, ids: readonly string[]) => adapter.canDrop?.(ids, { zone }) ?? true;
   const [editing, setEditing] = useState(false);
   const [target, setTarget] = useState<string | null>(null);
   const setLife = adapter.setLife;
@@ -44,9 +45,9 @@ export function PlayerPanel({ player }: { player: PlayPlayer }) {
     </div>
     {player.zones.map((zone) => <div key={zone.id} className={styles.zone} role="group" aria-label={zone.label}
       data-target={target === zone.id || undefined}
-      onDragOver={(e) => { if (carriesPlay(e.dataTransfer)) { e.preventDefault(); setTarget(zone.id); } }}
+      onDragOver={(e) => { if (carriesPlay(e.dataTransfer) && (!dragging || accepts(zone.id, dragging))) { e.preventDefault(); setTarget(zone.id); } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setTarget(null); }}
-      onDrop={(e) => { setTarget(null); const ids = readDrag(e.dataTransfer); if (ids.length) { e.preventDefault(); adapter.move(ids, { zone: zone.id }); } }}>
+      onDrop={(e) => { setTarget(null); const ids = readDrag(e.dataTransfer); if (ids.length && accepts(zone.id, ids)) { e.preventDefault(); adapter.move(ids, { zone: zone.id }); } }}>
       <span className={styles.zoneLabel}>{zone.label}</span>
       <div className={styles.zoneCards}>
         {zone.cards.length ? zone.cards.map((card) => <PlayCardView key={card.id} card={card} zone={zone.id} size="mini" />)

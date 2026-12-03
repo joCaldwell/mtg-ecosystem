@@ -90,6 +90,9 @@ export interface PlayTableModel {
   readonly hand: PlayZone;
   readonly piles: readonly PlayPile[];
   readonly stack?: PlayZone | null;
+  /** `full` shows every hand card whole, such as while choosing a mulligan;
+   * otherwise each card shows through its type line and rises on hover. */
+  readonly handReveal?: 'peek' | 'full';
 }
 
 /** Where a drop lands: a zone, optionally a lane, before a card or at the end. */
@@ -138,6 +141,8 @@ export interface PlayAdapter {
   menu(target: PlayMenuTarget): readonly PlayMenuItem[];
   canDrag(id: string, zone: string): boolean;
   move(ids: readonly string[], place: PlayPlace): void;
+  /** Whether a drop here would be carried out; targets highlight only then. */
+  canDrop?(ids: readonly string[], place: PlayPlace): boolean;
   adjustCounter?(id: string, key: string, delta: number): void;
   adjustPlayer?(key: string, delta: number): void;
   toggleDesignation?(key: string): void;
@@ -156,4 +161,17 @@ export interface PlayDrawer {
   readonly title: string;
   readonly onClose: () => void;
   readonly content: ReactNode;
+}
+
+/** Every card attached to this one, directly or through a chain, host-first. */
+export function attachmentTree(card: PlayCard): PlayCard[] {
+  return (card.attachments ?? []).flatMap((attached) => [attached, ...attachmentTree(attached)]);
+}
+
+/** Slot handles are encoded so a handle with spaces survives the attribute. */
+export function encodeHandles(ids: readonly string[]): string {
+  return ids.map(encodeURIComponent).join(' ');
+}
+export function decodeHandles(value: string | undefined): string[] {
+  return (value ?? '').split(' ').filter(Boolean).map(decodeURIComponent);
 }

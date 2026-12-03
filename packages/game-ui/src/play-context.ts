@@ -11,8 +11,9 @@ export interface PlayContextValue {
   readonly select: (ids: readonly string[], mode: 'replace' | 'toggle' | 'add') => void;
   readonly hover: (card: PlayCard | null, element: HTMLElement | null) => void;
   readonly openMenu: (target: PlayMenuTarget, x: number, y: number, element: HTMLElement) => void;
-  readonly dragging: boolean;
-  readonly setDragging: (dragging: boolean) => void;
+  /** The handles being dragged, or null. Drop targets ask the adapter about them. */
+  readonly dragging: readonly string[] | null;
+  readonly setDragging: (dragging: readonly string[] | null) => void;
   readonly renderText?: ((face: PlayFace) => ReactNode) | undefined;
 }
 

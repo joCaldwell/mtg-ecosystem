@@ -1,6 +1,6 @@
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
-import type { PlayBadge, PlayCard, PlayFace } from './play-model.ts';
+import { attachmentTree, encodeHandles, type PlayBadge, type PlayCard, type PlayFace } from './play-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
 import styles from './PlayCard.module.css';
 
@@ -95,7 +95,9 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
   function click(e: MouseEvent<HTMLElement>) {
     if (suppressClick.current) { suppressClick.current = false; return; }
     if (e.ctrlKey || e.metaKey || e.shiftKey) { play.select(ids, 'toggle'); return; }
-    if (play.settings.activation === 'click' && play.adapter.activate(card.id, zone, 'click', true)) return;
+    // The host decides per zone what a click means; the setting marks which
+    // gesture is primary.
+    if (play.adapter.activate(card.id, zone, 'click', play.settings.activation === 'click')) return;
     play.select([card.id], 'replace');
   }
   function doubleClick(e: MouseEvent<HTMLElement>) {
@@ -132,15 +134,16 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
     press.current = null;
   }
   const counters = card.counters ?? [], marks = card.marks ?? [];
-  // Attachments tuck under their host on the battlefield, peeking out above it.
-  const tucked = size === 'field' ? card.attachments ?? [] : [];
+  // Attachments tuck under their host on the battlefield, peeking out above
+  // it; a chain (A on B on C) tucks every link so each keeps its handle.
+  const tucked = size === 'field' ? attachmentTree(card) : [];
   return <div className={styles.slot} data-size={size} data-tapped={card.tapped || undefined} data-stacked={ids.length > 1 || undefined}
-    data-play-slot="" data-play-ids={ids.join(' ')} data-play-first={ids[0]}
+    data-play-slot="" data-play-ids={encodeHandles(ids)} data-play-first={ids[0]}
     style={tucked.length ? { ...style, '--game-tucked': tucked.length } as CSSProperties : style}>
     {tucked.map((attached, index) => <PlayCardView key={attached.id} card={attached} zone={zone} size="tucked"
       style={{ '--game-tuck': tucked.length - index } as CSSProperties} />)}
     {children}
-    <div className={styles.card} data-play-card="" data-selected={selected || undefined} data-text={showText || undefined}
+    <div className={styles.card} data-play-card="" data-play-id={card.id} data-selected={selected || undefined} data-text={showText || undefined}
       role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length)}
       draggable={draggable}
       onClick={click} onDoubleClick={doubleClick} onKeyDown={keyDown}
@@ -156,9 +159,9 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
         e.dataTransfer.setData(PLAY_DRAG_TYPE, JSON.stringify(moving));
         e.dataTransfer.effectAllowed = 'move';
         play.hover(null, null);
-        play.setDragging(true);
+        play.setDragging(moving);
       }}
-      onDragEnd={() => play.setDragging(false)}>
+      onDragEnd={() => play.setDragging(null)}>
       <PlayFaceView face={card.face} textOnly={showText} />
       {card.faceDown && <span className={styles.back} aria-hidden="true" />}
     </div>

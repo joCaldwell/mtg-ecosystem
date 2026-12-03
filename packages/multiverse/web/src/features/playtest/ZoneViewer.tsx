@@ -33,7 +33,8 @@ export function ZoneViewer({ zone, order, card, selected, playing, onSelect, onM
   const library = zone === "library";
   const count = Math.max(1, Math.min(1000, Number(top) || 1));
   const needle = query.trim().toLocaleLowerCase();
-  const visible = (library && kind === "top" && !needle ? order.slice(0, count) : order)
+  // "Top N" searches within those N cards.
+  const visible = (library && kind === "top" ? order.slice(0, count) : order)
     .filter((id) => !needle || card(id).face.name.toLocaleLowerCase().includes(needle));
   // Graveyard and exile read newest first.
   const shown = library ? visible : [...visible].reverse();

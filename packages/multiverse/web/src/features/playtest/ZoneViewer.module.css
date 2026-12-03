@@ -1,7 +1,7 @@
 .viewer {
   position: absolute;
   /* Over the battlefield only: the hand, piles and command zone stay drop targets. */
-  inset: var(--s-4) calc(var(--game-pile-w) + var(--s-7)) calc(var(--game-card-w) * 1.396 * .72 + var(--s-4)) calc(10.5rem + var(--s-7));
+  inset: var(--s-4) calc(var(--game-pile-w) + var(--s-7)) calc(var(--game-hand-h) + var(--s-4)) calc(10.5rem + var(--s-7));
   display: flex;
   flex-direction: column;
   background: var(--overlay);

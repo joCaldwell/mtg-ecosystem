@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { GameSurface, PlayTable, TablePrompt } from "@multiverse/game-ui";
-import type { DeckState, PlaytestAction, Zone } from "../../api/client.ts";
+import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { faceOf } from "../../domain/table.ts";
 import { Banner, Button, Dialog, Segmented, TextField, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
 import { HotkeySheet } from "./HotkeySheet.tsx";
@@ -20,6 +20,7 @@ import styles from "./PlaytestTable.module.css";
 /** How long a drawn card keeps its arrival mark. */
 const DRAWN_MARK_MS = 3000;
 const DEFAULT_SETTINGS: TableSettings = { textCards: false, activation: "click" };
+type Build = (latest: PlaytestView) => PlaytestAction | null;
 type Dialogs = "restart" | "token" | "draw" | "roll" | "proliferate" | "hotkeys" | null;
 
 function decodeSettings(raw: string | null): TableSettings {
@@ -52,11 +53,14 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
 
   // The frame a draw produced while its toast still offers Undo.
   const drawToast = useRef<string | null>(null);
-  const act = (action: PlaytestAction) => {
-    if (!c.pending) void perform(action);
+  // Edits queue behind any save in flight (such as a selection) and apply to
+  // the latest table, so a control never looks enabled and drops the edit.
+  const act = (action: PlaytestAction | Build) => {
+    void perform(action);
   };
-  async function perform(action: PlaytestAction) {
+  async function perform(action: PlaytestAction | Build) {
     const before = latest.current.session.frame;
+    if (typeof action === "function") { await c.act(action); return; }
     if (action.type === "undo") drawToast.current = null;
     const next = await c.act(action);
     if (!next) return;
@@ -139,7 +143,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const redo = () => v.computed.can_redo && act({ type: "redo" });
   useHotkeys({
     t: onTargets(play.toggleTap),
-    f: onTargets((ids) => play.flip(ids[0])),
+    f: onTargets(play.flip),
     h: moveKey("hand"),
     b: moveKey("battlefield"),
     g: moveKey("graveyard"),
@@ -147,7 +151,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     c: moveKey("command"),
     l: moveKey("library"),
     "shift+l": moveKey("library-bottom"),
-    x: onTargets((ids) => play.tokenCopy(ids[0])),
+    x: onTargets(play.tokenCopy),
     "+": onTargets((ids) => play.stepCounter(ids, 1)),
     "=": onTargets((ids) => play.stepCounter(ids, 1)),
     "-": onTargets((ids) => play.stepCounter(ids, -1)),

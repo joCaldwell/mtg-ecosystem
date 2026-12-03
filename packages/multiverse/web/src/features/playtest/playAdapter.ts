@@ -1,7 +1,7 @@
 import type { PlayAdapter, PlayMenuItem, PlayPlace } from "@multiverse/game-ui";
 import type { PlaytestAction, PlaytestView, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
-import { COUNTER_LABELS, isPlaneswalker, type CounterKind, type PlayerCounterKey } from "./playModel.ts";
+import { COUNTER_LABELS, counterLabel, hasCompanion, isPlaneswalker, type CounterKind, type PlayerCounterKey } from "./playModel.ts";
 
 export type Destination = Zone | "library-bottom";
 
@@ -13,13 +13,20 @@ const DESTINATIONS: { to: Destination; label: string; hint?: string }[] = [
   { to: "library", label: "Library top", hint: "L" },
   { to: "library-bottom", label: "Library bottom", hint: "Shift+L" },
   { to: "command", label: "Command zone", hint: "C" },
+  { to: "companion", label: "Companion" },
   { to: "stack", label: "Stack" },
 ];
 
 /** The manual table's meaning for each gesture: every result is an existing
  * playtest action, and the server stays the judge of what is allowed. */
-export function playtestActions(view: PlaytestView, act: (action: PlaytestAction) => void, openViewer: (zone: Zone) => void) {
+type Frame = PlaytestView["session"]["frame"];
+/** An edit computed from the table it lands on: edits queue behind saves in
+ * flight, so toggles and absolute values read the latest frame. */
+export type LateAction = (latest: PlaytestView) => PlaytestAction | null;
+
+export function playtestActions(view: PlaytestView, act: (action: PlaytestAction | LateAction) => void, openViewer: (zone: Zone) => void) {
   const s = view.session, f = s.frame;
+  const later = (build: (frame: Frame, latest: PlaytestView) => PlaytestAction | null) => act((latest) => build(latest.session.frame, latest));
   const playing = f.opening.stage === "playing";
   const required = view.computed.bottom_required;
   const zoneOf = (id: string) => TABLE_ZONES.find((zone) => f.zones[zone].includes(id));
@@ -27,36 +34,69 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   const name = (id: string) => faceOf(s.cards[f.objects[id].oracle_id], f.objects[id].face).name;
   const order = TABLE_ZONES.flatMap((zone) => f.zones[zone]);
   const inTableOrder = (ids: readonly string[]) => ids.filter(exists).sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  const companion = hasCompanion(view);
+  const reachable = (to: Destination) => to !== "companion" || companion;
 
-  function moveTo(ids: readonly string[], to: Destination, row?: TableRow, index?: number) {
+  function moveTo(ids: readonly string[], to: Destination, row?: TableRow, index?: number, cast?: boolean) {
     const live = inTableOrder(ids);
-    if (!live.length || !playing) return;
+    if (!live.length || !playing || !reachable(to)) return;
     if (to === "library-bottom") act({ type: "move", ids: live, zone: "library" });
-    else act({ type: "move", ids: live, zone: to, row, index: to === "library" && index === undefined ? 0 : index });
+    else act({ type: "move", ids: live, zone: to, row, index: to === "library" && index === undefined ? 0 : index, cast });
+  }
+  /** One undo step for any number of per-object edits. */
+  function batch(actions: Extract<PlaytestAction, { type: "batch" }>["actions"]) {
+    if (actions.length === 1) act(actions[0]);
+    else if (actions.length) act({ type: "batch", actions });
   }
   function toggleTap(ids: readonly string[]) {
-    const field = ids.filter((id) => exists(id) && f.zones.battlefield.includes(id));
-    if (playing && field.length) act({ type: "tap", ids: field, tapped: !field.every((id) => f.objects[id].tapped) });
+    if (!playing) return;
+    later((lf) => {
+      const field = ids.filter((id) => lf.zones.battlefield.includes(id));
+      return field.length ? { type: "tap", ids: field, tapped: !field.every((id) => lf.objects[id].tapped) } : null;
+    });
   }
-  function flip(id: string) {
-    const obj = f.objects[id], faces = obj ? s.cards[obj.oracle_id].faces.length : 0;
-    if (faces > 1) act({ type: "edit", id, face: (obj.face + 1) % faces });
+  /** Turns every multi-face target to its next face, as one step. */
+  function flip(ids: readonly string[]) {
+    later((lf, latest) => {
+      const edits = ids.filter((id) => lf.objects[id]).flatMap((id) => {
+        const obj = lf.objects[id], faces = latest.session.cards[obj.oracle_id].faces.length;
+        return faces > 1 ? [{ type: "edit" as const, id, face: (obj.face + 1) % faces }] : [];
+      });
+      return edits.length > 1 ? { type: "batch", actions: edits } : edits[0] ?? null;
+    });
   }
   function toggleBottom(id: string) {
-    const bottom = f.opening.bottom;
-    if (bottom.includes(id)) act({ type: "bottom", ids: bottom.filter((x) => x !== id) });
-    else if (bottom.length < required) act({ type: "bottom", ids: [...bottom, id] });
+    later((lf, latest) => {
+      const bottom = lf.opening.bottom;
+      if (bottom.includes(id)) return { type: "bottom", ids: bottom.filter((x) => x !== id) };
+      return bottom.length < latest.computed.bottom_required ? { type: "bottom", ids: [...bottom, id] } : null;
+    });
   }
-  /** +/- on a card: loyalty on a planeswalker, otherwise +1/+1. */
+  const primaryCounter = (id: string): CounterKind => {
+    const obj = f.objects[id];
+    return isPlaneswalker(s.cards[obj.oracle_id], obj.face) ? "loyalty" : "p1p1";
+  };
+  /** +/- on cards: loyalty on each planeswalker, otherwise +1/+1, as one
+   * step. Removing skips cards without that counter. */
   function stepCounter(ids: readonly string[], delta: number) {
     const field = ids.filter((id) => exists(id) && f.zones.battlefield.includes(id));
-    if (!playing || !field.length) return;
-    const first = f.objects[field[0]];
-    const kind: CounterKind = isPlaneswalker(s.cards[first.oracle_id], first.face) ? "loyalty" : "p1p1";
-    act({ type: "counter", ids: field, name: kind, delta });
+    if (!playing) return;
+    const byKind = new Map<CounterKind, string[]>();
+    for (const id of field) {
+      const kind = primaryCounter(id);
+      if (delta < 0 && !Object.hasOwn(f.objects[id].counters, kind)) continue;
+      byKind.set(kind, [...(byKind.get(kind) ?? []), id]);
+    }
+    batch([...byKind].map(([name, group]) => ({ type: "counter" as const, ids: group, name, delta })));
   }
-  function tokenCopy(id: string) {
-    if (playing && exists(id)) act({ type: "token", copy_id: id });
+  function taxStep(id: string, delta: number) {
+    later((lf) => {
+      const obj = lf.objects[id];
+      return obj && obj.cast_count + delta >= 0 ? { type: "edit", id, cast_count: obj.cast_count + delta } : null;
+    });
+  }
+  function tokenCopy(ids: readonly string[]) {
+    if (playing) batch(ids.filter((id) => exists(id) && f.zones.battlefield.includes(id)).map((id) => ({ type: "token" as const, copy_id: id })));
   }
   /** The position before `before` once the moving cards are lifted out. */
   function indexBefore(zone: Zone, before: string | null | undefined, moving: readonly string[]): number | undefined | "same" {
@@ -66,28 +106,36 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     return index < 0 ? undefined : index;
   }
 
+  /** The cards a drop moves. A drag onto the hand that holds hand cards is a
+   * reorder of those cards; other selected cards stay where they are. */
+  function dropping(ids: readonly string[], place: PlayPlace): string[] {
+    const moving = inTableOrder(ids);
+    if (place.zone !== "hand") return moving;
+    const inHand = moving.filter((id) => f.zones.hand.includes(id));
+    return inHand.length ? inHand : moving;
+  }
+
   function counterItems(ids: string[]): PlayMenuItem[] {
     const single = ids.length === 1 ? f.objects[ids[0]] : null;
-    const walker = single ? isPlaneswalker(s.cards[single.oracle_id], single.face) : false;
-    const primary: CounterKind = walker ? "loyalty" : "p1p1";
+    const primary: CounterKind | null = single ? primaryCounter(single.id) : null;
     const present = [...new Set(ids.flatMap((id) => Object.keys(f.objects[id].counters)))];
     const items: PlayMenuItem[] = (Object.keys(COUNTER_LABELS) as CounterKind[]).map((kind) => ({
       id: `add-${kind}`, label: COUNTER_LABELS[kind], keepOpen: true,
       hint: kind === primary ? "+" : undefined,
-      detail: single ? String(single.counters[kind] ?? 0) : undefined,
+      detail: single ? String(Object.hasOwn(single.counters, kind) ? single.counters[kind] : 0) : undefined,
       onSelect: () => act({ type: "counter", ids, name: kind, delta: 1 }),
     }));
     present.forEach((key, i) => items.push({
-      id: `remove-${key}`, label: `Remove ${COUNTER_LABELS[key as CounterKind] ?? key}`, keepOpen: true, separated: i === 0,
+      id: `remove-${key}`, label: `Remove ${counterLabel(key)}`, keepOpen: true, separated: i === 0,
       hint: key === primary ? "−" : undefined,
-      detail: single ? String(single.counters[key] ?? 0) : undefined,
-      onSelect: () => act({ type: "counter", ids: ids.filter((id) => f.objects[id].counters[key]), name: key, delta: -1 }),
+      detail: single ? String(single.counters[key]) : undefined,
+      onSelect: () => act({ type: "counter", ids: ids.filter((id) => Object.hasOwn(f.objects[id].counters, key)), name: key, delta: -1 }),
     }));
     items.push(
       { id: "custom", label: "Other counter", separated: true,
         input: { placeholder: "Counter name", submitLabel: "Add", onSubmit: (value) => act({ type: "counter", ids, name: value, delta: 1 }) } },
       { id: "proliferate", label: "Proliferate", disabled: !present.length,
-        onSelect: () => act({ type: "proliferate", ids: ids.filter((id) => Object.keys(f.objects[id].counters).length), player: [] }) },
+        onSelect: () => act({ type: "proliferate", ids: ids.filter((id) => Object.keys(f.objects[id].counters).length), player: false }) },
     );
     return items;
   }
@@ -98,7 +146,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     const card = single ? s.cards[single.oracle_id] : null;
     const items: PlayMenuItem[] = [];
     const flipItem = (): PlayMenuItem | null => single && card && card.faces.length > 1
-      ? { id: "flip", label: `Turn to ${faceOf(card, (single.face + 1) % card.faces.length).name}`, hint: "F", onSelect: () => flip(single.id) }
+      ? { id: "flip", label: `Turn to ${faceOf(card, (single.face + 1) % card.faces.length).name}`, hint: "F", onSelect: () => flip([single.id]) }
       : null;
     if (!playing) {
       if (single && zone === "hand" && required > 0) {
@@ -120,9 +168,10 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       { id: "play", label: "Play to battlefield", hint: "B", onSelect: () => moveTo(ids, "battlefield") },
       { id: "cast", label: "Cast to stack", onSelect: () => moveTo(ids, "stack") },
     );
+    // Only a cast counts toward commander tax (CR 903.8).
     if (zone === "command") items.push(
-      { id: "cast", label: "Cast to stack", onSelect: () => moveTo(ids, "stack") },
-      { id: "play", label: "Put onto battlefield", hint: "B", onSelect: () => moveTo(ids, "battlefield") },
+      { id: "cast", label: "Cast to stack", onSelect: () => moveTo(ids, "stack", undefined, undefined, true) },
+      { id: "play", label: "Put onto battlefield", hint: "B", onSelect: () => moveTo(ids, "battlefield", undefined, undefined, false) },
     );
     if (zone === "stack") items.push({ id: "resolve", label: "Resolve to battlefield", hint: "B", onSelect: () => moveTo(ids, "battlefield") });
     if (onField) {
@@ -153,12 +202,11 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       if (single.attached_to) items.push({ id: "detach", label: "Detach", onSelect: () => act({ type: "attach", id: single.id, host: null }) });
     }
     if (single?.role === "commander") items.push({ id: "tax", label: "Commander tax", detail: `+${single.cast_count * 2}`, items: [
-      { id: "tax-add", label: "Add a cast", keepOpen: true, onSelect: () => act({ type: "edit", id: single.id, cast_count: single.cast_count + 1 }) },
-      { id: "tax-remove", label: "Remove a cast", keepOpen: true, disabled: single.cast_count === 0,
-        onSelect: () => act({ type: "edit", id: single.id, cast_count: single.cast_count - 1 }) },
+      { id: "tax-add", label: "Add a cast", keepOpen: true, onSelect: () => taxStep(single.id, 1) },
+      { id: "tax-remove", label: "Remove a cast", keepOpen: true, disabled: single.cast_count === 0, onSelect: () => taxStep(single.id, -1) },
     ] });
     items.push({ id: "move", label: "Move to", separated: true, items: DESTINATIONS
-      .filter(({ to }) => to === "library" || to === "library-bottom" || zones.size !== 1 || !zones.has(to))
+      .filter(({ to }) => reachable(to) && (to === "library" || to === "library-bottom" || zones.size !== 1 || !zones.has(to)))
       .map(({ to, label, hint }) => ({ id: `move-${to}`, label, hint, onSelect: () => moveTo(ids, to) })) });
     if (onField) {
       const rows = new Set(objs.map((o) => o.row));
@@ -166,7 +214,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         .filter((row) => rows.size !== 1 || !rows.has(row))
         .map((row) => ({ id: `lane-${row}`, label: ROW_LABELS[row], onSelect: () => moveTo(ids, "battlefield", row) })) });
     }
-    if (single && onField) items.push({ id: "copy", label: "Create token copy", hint: "X", separated: true, onSelect: () => tokenCopy(single.id) });
+    if (single && onField) items.push({ id: "copy", label: "Create token copy", hint: "X", separated: true, onSelect: () => tokenCopy([single.id]) });
     if (objs.every((o) => o.token)) items.push({ id: "remove-token", label: "Remove token", tone: "cut", separated: !(single && onField),
       onSelect: () => act({ type: "remove-token", ids }) });
     return items;
@@ -175,17 +223,19 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   const adapter: PlayAdapter = {
     activate(id, zone, gesture, primary) {
       if (!exists(id)) return true;
+      // The single/double setting is the battlefield's tap gesture only.
       if (zone === "battlefield") {
-        if (primary) toggleTap([id]);
-        return true;
+        if (primary) { toggleTap([id]); return true; }
+        return gesture === "double";
       }
       if (zone === "hand") {
         if (!playing) {
-          if (primary && required > 0 && (f.opening.bottom.includes(id) || f.opening.bottom.length < required)) {
+          // Choosing bottom cards is always a single click.
+          if (gesture === "click" && required > 0 && (f.opening.bottom.includes(id) || f.opening.bottom.length < required)) {
             toggleBottom(id);
             return true;
           }
-          return false;
+          return gesture === "double";
         }
         if (gesture === "double") { moveTo([id], "battlefield"); return true; }
         return false;
@@ -206,38 +256,47 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     canDrag(id, zone) {
       return playing || (zone === "hand" && f.zones.hand.includes(id));
     },
+    canDrop(ids, place) {
+      const moving = dropping(ids, place);
+      if (!moving.length) return false;
+      if (!playing) return place.zone === "hand" && moving.every((id) => f.zones.hand.includes(id));
+      return TABLE_ZONES.includes(place.zone as Zone) && reachable(place.zone as Zone);
+    },
     move(ids, place: PlayPlace) {
-      const moving = inTableOrder(ids);
-      if (!moving.length) return;
+      if (!adapter.canDrop!(ids, place)) return;
+      const moving = dropping(ids, place);
       if (!playing) {
-        if (place.zone !== "hand" || !moving.every((id) => f.zones.hand.includes(id))) return;
         const index = indexBefore("hand", place.before, moving);
         if (index !== "same") act({ type: "move", ids: moving, zone: "hand", index });
         return;
       }
       const zone = place.zone as Zone;
-      if (!TABLE_ZONES.includes(zone)) return;
       const index = indexBefore(zone, place.before, moving);
       if (index === "same") return;
       const row = zone === "battlefield" && place.lane ? place.lane as TableRow : undefined;
       moveTo(moving, zone, row, zone === "library" ? 0 : index);
     },
-    adjustCounter(id, key, delta) {
-      if (playing && exists(id)) act({ type: "counter", ids: [id], name: key, delta });
-    },
-    adjustPlayer(key, delta) {
-      if (playing) act({ type: "player-counter", name: key as PlayerCounterKey, delta });
-    },
-    toggleDesignation(key) {
-      if (!playing || (key !== "monarch" && key !== "initiative")) return;
-      act({ type: "designation", name: key, value: !f.player?.[key] });
-    },
-    setLife(value) {
-      if (playing) act({ type: "life", value });
-    },
     openPile(id) {
       openViewer(id as Zone);
     },
+    // Before keep the server accepts only opening choices, so the counter,
+    // life and designation controls are offered only while playing.
+    ...(playing ? {
+      adjustCounter(id: string, key: string, delta: number) {
+        if (exists(id)) act({ type: "counter", ids: [id], name: key, delta });
+      },
+      adjustPlayer(key: string, delta: number) {
+        act({ type: "player-counter", name: key as PlayerCounterKey, delta });
+      },
+      toggleDesignation(key: string) {
+        if (key === "monarch" || key === "initiative") later((lf) => ({ type: "designation", name: key, value: !lf.player?.[key] }));
+      },
+      // The panel asks for an absolute total; repeated steps add up.
+      setLife(value: number) {
+        const delta = value - f.life;
+        later((lf) => ({ type: "life", value: lf.life + delta }));
+      },
+    } : {}),
   };
   return { adapter, moveTo, toggleTap, flip, stepCounter, tokenCopy, exists, zoneOf };
 }

@@ -46,7 +46,7 @@ export function tableCard(db: Database, _actor: Actor | null, oracleId: string):
   if (!c) throw new ServiceError("This card is not in the database", 404);
   return {
     image_small: c.image_small, image_normal: c.image_normal, image_art_crop: c.image_art_crop,
-    image_back: backImage(c.layout, c.image_normal),
+    ...withBack(backImage(c.layout, c.image_normal)),
     oracle_id: c.oracle_id,
     name: c.name,
     mana_cost: c.mana_cost,
@@ -60,10 +60,16 @@ export function tableCard(db: Database, _actor: Actor | null, oracleId: string):
 }
 // Two-sided layouts print a separate back image. Ingest stores only the front
 // URL; Scryfall serves the back at the same path under /back/
-// (https://scryfall.com/docs/api/images). The table falls back to text if not.
+// (https://scryfall.com/docs/api/images). null means every face shares the
+// front image (split, adventure, flip); an unknown back is left out, and the
+// table shows that face's text.
 const TWO_SIDED = new Set(["transform", "modal_dfc", "double_faced_token", "reversible_card"]);
-function backImage(layout: string | null, front: string | null | undefined): string | null {
-  return layout && TWO_SIDED.has(layout) && front?.includes("/front/") ? front.replace("/front/", "/back/") : null;
+function backImage(layout: string | null, front: string | null | undefined): string | null | undefined {
+  if (!layout || !TWO_SIDED.has(layout)) return null;
+  return front?.includes("/front/") ? front.replace("/front/", "/back/") : undefined;
+}
+function withBack(back: string | null | undefined): { image_back?: string | null } {
+  return back === undefined ? {} : { image_back: back };
 }
 function read(db: Database, actor: Actor, deckId: number): PlaytestSession | null {
   requireDeck(db, actor, deckId);
