@@ -29,27 +29,72 @@ export interface TableCard extends CardFace {
   image_small?: string | null;
   image_normal?: string | null;
   image_art_crop?: string | null;
+  /** The printed back of a two-sided card; null when every face shares the
+   * front image; absent when unknown (the table then shows the face's text). */
+  image_back?: string | null;
   oracle_id: string;
   faces: CardFace[];
 }
+/** One table object. The fields an engine import would need (zone, owner,
+ * controller, tapped, face, face-down, summoning sickness, counter kinds,
+ * attachments, commander identity) are kept even where the manual table has
+ * no behaviour for them yet (docs/play-table.md, phase 4). */
 export interface TableObject {
   id: string;
   oracle_id: string;
   token: boolean;
   role: "card" | "commander" | "companion";
+  /** Seat index; the solo table has one seat, 0. */
+  owner: number;
+  controller: number;
   tapped: boolean;
   face: number;
+  face_down: boolean;
+  summoning_sick: boolean;
   row: Row;
+  /** Known kinds use COUNTER_KINDS keys; any other name is free text. */
   counters: Record<string, number>;
   power: string | null;
   toughness: string | null;
   attached_to: string | null;
   cast_count: number;
 }
+/** Counter kinds with canonical keys. Their labels are what a player types. */
+export const COUNTER_KINDS = {
+  p1p1: "+1/+1",
+  m1m1: "-1/-1",
+  loyalty: "Loyalty",
+  charge: "Charge",
+  shield: "Shield",
+  stun: "Stun",
+  oil: "Oil",
+} as const;
+export type CounterKind = keyof typeof COUNTER_KINDS;
+/** Player counters and designations shown on the player panel. */
+export const PLAYER_COUNTERS = ["poison", "energy", "experience", "rad"] as const;
+export type PlayerCounter = (typeof PLAYER_COUNTERS)[number];
+export interface PlayerState {
+  counters: Partial<Record<PlayerCounter, number>>;
+  monarch: boolean;
+  initiative: boolean;
+}
+/** A counter's value, reading only the map's own keys, so names such as
+ * "constructor" are ordinary counters. */
+export function counterValue(counters: Record<string, number>, key: string): number {
+  return Object.hasOwn(counters, key) ? counters[key]! : 0;
+}
+/** A typed counter name becomes its canonical key when it names a known kind. */
+export function counterKey(name: string): string {
+  const typed = name.trim().replace(/[\u2212\u2013]/g, "-").toLowerCase();
+  for (const [key, label] of Object.entries(COUNTER_KINDS))
+    if (typed === key || typed === label.toLowerCase()) return key;
+  return name.trim();
+}
 export interface Frame {
   objects: Record<string, TableObject>;
   zones: Record<Zone, string[]>;
   life: number;
+  player: PlayerState;
   turn: number;
   opening: {
     stage: "choosing" | "playing";
@@ -100,6 +145,61 @@ const ids = z
   .max(1000)
   .refine((a) => new Set(a).size === a.length, "Select each object once");
 const integer = z.number().int().min(-1000000).max(1000000);
+const COUNTER_LIMIT = 1000000;
+// "__proto__" is the one name a JSON object cannot keep as a plain key.
+const counterName = z.string().trim().min(1).max(60).refine((name) => name !== "__proto__", "Choose another counter name");
+const moveAction = z.object({
+  type: z.literal("move"),
+  ids,
+  zone: z.enum(ZONES),
+  row: z.enum(ROWS).optional(),
+  index: z.number().int().min(0).max(10000).optional(),
+  /** A commander leaving the command zone counts toward tax only when cast
+   * (CR 903.8). Omitted, a move to the stack is a cast and any other move is a put. */
+  cast: z.boolean().optional(),
+});
+const tapAction = z.object({ type: z.literal("tap"), ids, tapped: z.boolean() });
+const counterAction = z
+  .object({
+    type: z.literal("counter"),
+    id: z.string().optional(),
+    ids: ids.optional(),
+    name: counterName,
+    delta: integer,
+  })
+  .refine((a) => !!a.id !== !!a.ids, "Choose the objects for this counter");
+const editAction = z.object({
+  type: z.literal("edit"),
+  id: z.string(),
+  power: z.string().max(20).nullable().optional(),
+  toughness: z.string().max(20).nullable().optional(),
+  face: z.number().int().min(0).max(20).optional(),
+  cast_count: z.number().int().min(0).max(10000).optional(),
+});
+const attachAction = z.object({
+  type: z.literal("attach"),
+  id: z.string(),
+  host: z.string().nullable(),
+});
+const tokenAction = z
+  .object({
+    type: z.literal("token"),
+    oracle_id: z.string().optional(),
+    copy_id: z.string().optional(),
+  })
+  .refine(
+    (a) => !!a.oracle_id !== !!a.copy_id,
+    "Choose a card or an object to copy",
+  );
+/** Several table edits as one undo step, such as a hotkey over a mixed selection. */
+const batchAction = z.object({
+  type: z.literal("batch"),
+  actions: z
+    .array(z.discriminatedUnion("type", [tapAction, counterAction, editAction, attachAction, tokenAction]))
+    .min(1)
+    .max(1000)
+    .refine((a) => a.every((x) => x.type !== "token" || !!x.copy_id), "A batch copies objects; it cannot add cards"),
+});
 export const actionSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("draw"),
@@ -123,45 +223,23 @@ export const actionSchema = z.discriminatedUnion("type", [
       .max(7)
       .refine((a) => new Set(a).size === a.length),
   }),
+  moveAction,
+  tapAction,
+  counterAction,
+  // CR 701.34a: choose permanents and/or players; the solo player is one choice.
   z.object({
-    type: z.literal("move"),
-    ids,
-    zone: z.enum(ZONES),
-    row: z.enum(ROWS).optional(),
-    index: z.number().int().min(0).max(10000).optional(),
+    type: z.literal("proliferate"),
+    ids: z.array(z.string()).max(1000).refine((a) => new Set(a).size === a.length, "Choose each permanent once"),
+    player: z.boolean(),
   }),
-  z.object({ type: z.literal("tap"), ids, tapped: z.boolean() }),
-  z.object({
-    type: z.literal("counter"),
-    id: z.string(),
-    name: z.string().trim().min(1).max(60),
-    delta: integer,
-  }),
+  z.object({ type: z.literal("player-counter"), name: z.enum(PLAYER_COUNTERS), delta: integer }),
+  z.object({ type: z.literal("designation"), name: z.enum(["monarch", "initiative"]), value: z.boolean() }),
   z.object({ type: z.literal("life"), value: integer }),
-  z.object({
-    type: z.literal("edit"),
-    id: z.string(),
-    power: z.string().max(20).nullable().optional(),
-    toughness: z.string().max(20).nullable().optional(),
-    face: z.number().int().min(0).max(20).optional(),
-    cast_count: z.number().int().min(0).max(10000).optional(),
-  }),
-  z.object({
-    type: z.literal("attach"),
-    id: z.string(),
-    host: z.string().nullable(),
-  }),
-  z
-    .object({
-      type: z.literal("token"),
-      oracle_id: z.string().optional(),
-      copy_id: z.string().optional(),
-    })
-    .refine(
-      (a) => !!a.oracle_id !== !!a.copy_id,
-      "Choose a card or an object to copy",
-    ),
+  editAction,
+  attachAction,
+  tokenAction,
   z.object({ type: z.literal("remove-token"), ids }),
+  batchAction,
 ]);
 export type PlaytestAction = z.infer<typeof actionSchema>;
 export const uiSchema = z.object({
@@ -203,8 +281,12 @@ export function makeObject(
     oracle_id: card.oracle_id,
     role,
     token: false,
+    owner: 0,
+    controller: 0,
     tapped: false,
     face: 0,
+    face_down: false,
+    summoning_sick: false,
     row: defaultRow(card.faces[0] ?? card),
     counters: {},
     power: null,
@@ -258,10 +340,15 @@ function move(
   zone: Zone,
   index?: number,
   row?: Row,
+  cast = zone === "stack",
 ) {
   for (const id of ids) {
     const obj = object(frame, id),
       source = zoneOf(frame, id);
+    // CR 903.8 (2026-09-25): commander tax counts each cast from the command
+    // zone. Putting a commander onto the battlefield is not a cast.
+    if (cast && obj.role === "commander" && source === "command" && (zone === "stack" || zone === "battlefield"))
+      obj.cast_count++;
     if (source === "battlefield" && zone !== "battlefield") {
       obj.attached_to = null;
       for (const other of Object.values(frame.objects))
@@ -279,6 +366,14 @@ function move(
     ...ids,
   );
 }
+/** Counters never go below zero; a kind at zero is gone. */
+function addCounter(counters: Record<string, number>, key: string, delta: number) {
+  if (key === "__proto__") throw new ServiceError("Choose another counter name");
+  const n = Math.max(0, counterValue(counters, key) + delta);
+  if (n > COUNTER_LIMIT) throw new ServiceError("Counter value is too large");
+  if (n) counters[key] = n;
+  else delete counters[key];
+}
 export function applyAction(
   session: PlaytestSession,
   action: PlaytestAction,
@@ -293,8 +388,17 @@ export function applyAction(
     session.frame = next;
     return;
   }
-  const before = structuredClone(session.frame),
-    f = session.frame;
+  const before = structuredClone(session.frame);
+  if (action.type === "batch")
+    for (const one of action.actions) perform(session, one);
+  else perform(session, action, tokenCard);
+  session.past.push(before);
+  if (session.past.length > 100) session.past.shift();
+  session.future = [];
+}
+type SingleAction = Exclude<PlaytestAction, { type: "batch" | "undo" | "redo" }>;
+function perform(session: PlaytestSession, action: SingleAction, tokenCard?: TableCard): void {
+  const f = session.frame;
   const openingActions = ["mode", "mulligan", "bottom", "keep"];
   const reorderingHand =
     action.type === "move" &&
@@ -334,7 +438,7 @@ export function applyAction(
       f.life = action.value;
       break;
     case "move":
-      move(f, action.ids, action.zone, action.index, action.row);
+      move(f, action.ids, action.zone, action.index, action.row, action.cast);
       break;
     case "tap":
       for (const id of action.ids) {
@@ -344,14 +448,34 @@ export function applyAction(
       }
       break;
     case "counter": {
-      const obj = object(f, action.id),
-        n = (obj.counters[action.name] ?? 0) + action.delta;
-      if (Math.abs(n) > 1000000)
-        throw new ServiceError("Counter value is too large");
-      if (n) obj.counters[action.name] = n;
-      else delete obj.counters[action.name];
+      const key = counterKey(action.name);
+      for (const id of action.ids ?? [action.id!]) {
+        const obj = object(f, id);
+        addCounter(obj.counters, key, action.delta);
+      }
       break;
     }
+    case "proliferate": {
+      // CR 701.34a (2026-09-25): choose any number of permanents and/or
+      // players; each chosen one gets one more counter of each kind it
+      // already has. https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+      for (const id of action.ids) {
+        if (zoneOf(f, id) !== "battlefield")
+          throw new ServiceError("Proliferate chooses battlefield permanents");
+        const obj = object(f, id);
+        for (const key of Object.keys(obj.counters)) addCounter(obj.counters, key, 1);
+      }
+      if (action.player)
+        for (const name of PLAYER_COUNTERS)
+          if (counterValue(f.player.counters, name) > 0) addCounter(f.player.counters, name, 1);
+      break;
+    }
+    case "player-counter":
+      addCounter(f.player.counters, action.name, action.delta);
+      break;
+    case "designation":
+      f.player[action.name] = action.value;
+      break;
     case "edit": {
       const obj = object(f, action.id);
       if (
@@ -394,6 +518,7 @@ export function applyAction(
           token: true,
           attached_to: null,
           cast_count: 0,
+          summoning_sick: false,
         };
       } else {
         if (!tokenCard)
@@ -450,9 +575,6 @@ export function applyAction(
       break;
     }
   }
-  session.past.push(before);
-  if (session.past.length > 100) session.past.shift();
-  session.future = [];
 }
 
 const faceSchema = z.object({
@@ -464,15 +586,37 @@ const faceSchema = z.object({
   toughness: z.string().nullable().optional(),
   loyalty: z.string().nullable().optional(),
 });
+// Fields added after the first saved sessions take defaults, so those
+// sessions still parse as format 1 (docs/play-table.md).
 const objectSchema = z.object({
   id: z.string(),
   oracle_id: z.string(),
   token: z.boolean(),
   role: z.enum(["card", "commander", "companion"]),
+  owner: z.number().int().min(0).default(0),
+  controller: z.number().int().min(0).default(0),
   tapped: z.boolean(),
   face: z.number().int().min(0),
+  face_down: z.boolean().default(false),
+  summoning_sick: z.boolean().default(false),
   row: z.enum(ROWS),
-  counters: z.record(z.string(), integer),
+  // Names that differ only by case or spelling merge into one kind. A merged
+  // value the table cannot store fails the parse, which takes the explicit
+  // "start a new session" path instead of saving an unloadable session.
+  counters: z.record(z.string(), integer).transform((counters, ctx) => {
+    const out: Record<string, number> = {};
+    for (const [name, n] of Object.entries(counters)) {
+      const key = counterKey(name);
+      const merged = counterValue(out, key) + n;
+      if (Math.abs(merged) > COUNTER_LIMIT) {
+        ctx.issues.push({ code: "custom", message: "Merged counter is too large", input: counters });
+        return z.NEVER;
+      }
+      if (merged) out[key] = merged;
+      else delete out[key];
+    }
+    return out;
+  }),
   power: z.string().nullable(),
   toughness: z.string().nullable(),
   attached_to: z.string().nullable(),
@@ -491,6 +635,14 @@ const frameSchema = z.object({
     stack: z.array(z.string()),
   }),
   life: integer,
+  player: z
+    .object({
+      counters: z.partialRecord(z.enum(PLAYER_COUNTERS), integer),
+      monarch: z.boolean(),
+      initiative: z.boolean(),
+    })
+    // A factory: each frame gets its own player and counter map.
+    .default(() => ({ counters: {}, monarch: false, initiative: false })),
   turn: z.number().int().min(0),
   opening: z.object({
     stage: z.enum(["choosing", "playing"]),
@@ -509,7 +661,14 @@ export const sessionSchema = z.object({
   updated_at: z.string(),
   cards: z.record(
     z.string(),
-    faceSchema.extend({ oracle_id: z.string(), faces: z.array(faceSchema) }),
+    faceSchema.extend({
+      oracle_id: z.string(),
+      faces: z.array(faceSchema),
+      image_small: z.string().nullable().optional(),
+      image_normal: z.string().nullable().optional(),
+      image_art_crop: z.string().nullable().optional(),
+      image_back: z.string().nullable().optional(),
+    }),
   ),
   frame: frameSchema,
   past: z.array(frameSchema).max(100),
