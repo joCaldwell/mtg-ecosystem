@@ -1273,6 +1273,10 @@ export type TokenSpec =
   | {
       kind: PredefinedToken;
       token: "predefined";
+    }
+  | {
+      original: Ref;
+      token: "copy";
     };
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
@@ -1733,39 +1737,26 @@ export type ValueDomain =
 export type CardTypeName =
   "artifact" | "battle" | "creature" | "enchantment" | "instant" | "kindred" | "land" | "planeswalker" | "sorcery";
 /**
- * The instruction performed on the selected subjects.
+ * The instruction performed on the selected subjects. Proliferate's
+ * remnant until CAP-10 slice 2d; no new producer.
  *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "SubjectChoiceAction".
  */
-export type SubjectChoiceAction =
-  | {
-      action: "return_to_owner_hand";
-    }
-  | {
-      action: "copy_token";
-    }
-  | {
-      action: "add_existing_counters";
-      amount: number;
-    }
-  | {
-      action: "attach_source";
-    };
+export type SubjectChoiceAction = {
+  action: "add_existing_counters";
+  amount: number;
+};
 /**
- * A public domain for a resolution choice.
+ * A public domain for a resolution choice. Proliferate's remnant: CAP-10
+ * slice 2d folds it into `Choose` and deletes it; no new producer.
  *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "ChoiceSubjects".
  */
-export type ChoiceSubjects =
-  | {
-      domain: "objects";
-      set: SetExpr;
-    }
-  | {
-      domain: "counter_holders";
-    };
+export type ChoiceSubjects = {
+  domain: "counter_holders";
+};
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "CostTerm2".

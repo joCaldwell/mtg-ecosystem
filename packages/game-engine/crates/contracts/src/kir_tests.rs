@@ -700,12 +700,14 @@ fn control_checks_branches_bindings_payments_and_capabilities() {
         Err(KirError::Unaudited(_))
     ));
     assert!(requirements.announced_x);
+    // CR 608.2d: the object choice derives its own capability.
     assert_eq!(
         requirements.capabilities,
         BTreeSet::from([
             Capability::KernelControlV1,
             Capability::LifeGainV1,
             Capability::LifeLossV1,
+            Capability::ResolutionObjectChoiceV1,
         ])
     );
     assert_eq!(requirements.capabilities, node_capabilities(&control));
@@ -2862,4 +2864,130 @@ fn instruction_choices_need_their_controller_evaluated_options_and_no_body() {
         ),
         Err(KirError::Unaudited(_))
     ));
+}
+
+#[test]
+fn object_choices_admit_token_copies_and_live_result_attachments() {
+    let event = TriggerCondition::on(EventPattern::self_enters());
+    let triggered = Env {
+        context: Context::Triggered,
+        source_zone: crate::FunctioningZone::Battlefield,
+        event: Some(&event),
+        ..spell(&[])
+    };
+    let you = PlayerExpr::you(Context::Triggered);
+    let choose = |set: SetExpr, body: Node| Node::Choose {
+        var: 0,
+        chooser: you.clone(),
+        domain: ChoiceDomain::Objects {
+            set,
+            minimum: Amount::fixed(1),
+            maximum: Amount::fixed(1),
+        },
+        body: Box::new(body),
+    };
+    // CR 701.36a, 707.2: populate copies a chosen creature token.
+    let copy = Node::Do(Verb::CreateTokens {
+        controller: you.clone(),
+        count: Amount::fixed(1),
+        token: TokenSpec::Copy {
+            original: Ref::BoundVar { id: 0 },
+        },
+        tapped: false,
+    });
+    let controlled = |token: bool| {
+        let mut atoms = vec![
+            Atom::Type {
+                kind: CardKind::Creature,
+            },
+            Atom::ControlledBy { player: you.clone() },
+        ];
+        if token {
+            atoms.push(Atom::Token);
+        }
+        SetExpr::battlefield(Pred(atoms))
+    };
+    let populate = choose(controlled(true), copy.clone());
+    let requirements = check(&populate, &triggered).unwrap();
+    assert!(requirements.capabilities.contains(&Capability::PopulateV1));
+    assert!(
+        requirements
+            .capabilities
+            .contains(&Capability::ResolutionObjectChoiceV1)
+    );
+    assert_eq!(requirements.capabilities, node_capabilities(&populate));
+    // A nontoken original is not proved to have only copiable token values.
+    assert!(matches!(
+        check(&choose(controlled(false), copy), &triggered),
+        Err(KirError::Unaudited(_))
+    ));
+
+    // CR 701.3a, 608.2c: attach the source to the token the first step made.
+    let germ = |context| {
+        Node::Do(Verb::CreateTokens {
+            controller: PlayerExpr::you(context),
+            count: Amount::fixed(1),
+            token: TokenSpec::Creature {
+                spec: crate::CreatureToken {
+                    additional_types: vec![],
+                    colors: vec![],
+                    subtypes: vec!["Germ".into()],
+                    all_creature_types: false,
+                    power: 0.into(),
+                    toughness: 0.into(),
+                    keywords: vec![],
+                },
+            },
+            tapped: false,
+        })
+    };
+    let attach = Node::Do(Verb::Attach {
+        what: Ref::Source,
+        to: Ref::BoundVar { id: 0 },
+    });
+    let live = SetExpr::LiveResult {
+        step: 0,
+        zone: ResultZone::Battlefield,
+        filter: Pred::default(),
+    };
+    let living_weapon = Node::Seq(vec![
+        germ(Context::Triggered),
+        choose(live.clone(), attach.clone()),
+    ]);
+    let requirements = check(&living_weapon, &triggered).unwrap();
+    assert!(requirements.capabilities.contains(&Capability::AttachmentsV1));
+    assert_eq!(requirements.capabilities, node_capabilities(&living_weapon));
+    // A spell has no source permanent to attach.
+    let in_spell = Node::Seq(vec![
+        germ(Context::Spell),
+        Node::Choose {
+            var: 0,
+            chooser: PlayerExpr::you(Context::Spell),
+            domain: ChoiceDomain::Objects {
+                set: live.clone(),
+                minimum: Amount::fixed(1),
+                maximum: Amount::fixed(1),
+            },
+            body: Box::new(attach.clone()),
+        },
+    ]);
+    assert!(matches!(
+        check(&in_spell, &spell(&[])),
+        Err(KirError::Unaudited(_))
+    ));
+    // The live result names at most one host only through a single choice.
+    let any_number = Node::Seq(vec![
+        germ(Context::Triggered),
+        Node::Choose {
+            var: 0,
+            chooser: you.clone(),
+            domain: ChoiceDomain::Objects {
+                set: live,
+                minimum: Amount::fixed(0),
+                maximum: Amount::fixed(2),
+            },
+            body: Box::new(attach),
+        },
+    ]);
+    assert!(check(&any_number, &triggered).is_err());
 }
