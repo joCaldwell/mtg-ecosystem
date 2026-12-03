@@ -7,7 +7,7 @@ import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayerPanel } from './PlayerPanel.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
-import { PlayPreview, PREVIEW_W, type PreviewDock } from './PlayPreview.tsx';
+import { PlayPreview, PREVIEW_MIN, PREVIEW_SIDE, PREVIEW_W, type PreviewDock } from './PlayPreview.tsx';
 import { fitCards, FIT, RATIO, type FitLane } from './play-fit.ts';
 import surface from './surface.module.css';
 import styles from './PlayTable.module.css';
@@ -37,7 +37,7 @@ export interface PlayTableProps {
 }
 
 interface Hovered { card: PlayCard; element: HTMLElement }
-interface MenuState { target: PlayMenuTarget; x: number; y: number; element: HTMLElement }
+interface MenuState { target: PlayMenuTarget; x: number; y: number; element: HTMLElement; beside?: { left: number; right: number } | undefined }
 
 /** The interactive single-seat table: battlefield lanes, hand, piles, player
  * panel, hover preview, card menu and side drawer. The host supplies the
@@ -48,8 +48,8 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
   const [over, setOver] = useState<string | null>(null);
   useEffect(() => { if (!dragging) setOver(null); }, [dragging]);
   const [menu, setMenu] = useState<MenuState | null>(null);
-  /** The counter panel: the card it shows, the cards it steps, the element focus returns to and its docked corner. */
-  const [counters, setCounters] = useState<{ id: string; ids: readonly string[]; element: HTMLElement; right: number; top: number } | null>(null);
+  /** The counter panel: the card it shows, the cards it steps and the card element it sits beside. */
+  const [counters, setCounters] = useState<{ id: string; ids: readonly string[]; element: HTMLElement } | null>(null);
   const pendingCounters = useRef<PlayMenuTarget | null>(null);
   const [shown, setShown] = useState<Hovered | null>(null);
   const [dock, setDock] = useState<PreviewDock | null>(null);
@@ -130,14 +130,17 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
     e.currentTarget.focus({ preventScroll: true });
   }, []);
 
+  // A card's menu opens beside the card, so it never hides the card's counters.
   const openMenu = useCallback((target: PlayMenuTarget, x: number, y: number, element: HTMLElement) => {
-    setMenu({ target, x, y, element });
+    if (!element.hasAttribute('data-play-card')) { setMenu({ target, x, y, element }); return; }
+    const box = element.getBoundingClientRect();
+    setMenu({ target, x: box.right + 6, y: Math.max(box.top, Math.min(y, box.bottom - 24)), element, beside: { left: box.left - 6, right: box.right + 6 } });
   }, []);
-  // The panel opens in the preview's docked spot, clear of the cards around its card.
+  // The panel sits beside the card it edits, whichever control opened it.
   const openCounters = useCallback((id: string, element: HTMLElement, ids: readonly string[] = [id]) => {
-    const frame = layout.current, rail = frame?.querySelector('[data-play-rail]')?.getBoundingClientRect();
-    const inner = frame?.getBoundingClientRect();
-    setCounters({ id, ids, element, right: (rail?.left ?? inner?.right ?? 0) - FIT.pad, top: (inner?.top ?? 0) + FIT.pad });
+    const card = element.hasAttribute('data-play-card') ? element
+      : element.closest('[data-play-slot]')?.querySelector<HTMLElement>(':scope > [data-play-card]') ?? element;
+    setCounters({ id, ids, element: card });
   }, []);
 
   const context = useMemo<PlayContextValue>(() => ({
@@ -180,25 +183,37 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
     '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px`,
   } : {}) as CSSProperties;
 
-  // The preview has one docked spot: the top right of the board, beside the
-  // rail, which the fit keeps clear when it can. A card under that spot sends
-  // the preview to the board's left instead. It follows the live card and
-  // goes when the card leaves its element.
+  // The preview sits on the half of the board away from the card, above or
+  // below the card's row (the hand counts as a row), so it never covers the
+  // card or its neighbours. It follows the live card and goes when the card
+  // leaves its element.
   useLayoutEffect(() => {
     const table = root.current, frame = layout.current;
     if (!shown || !table || !frame) { setDock(null); return; }
     if (!shown.element.isConnected) { setShown(null); return; }
     const outer = table.getBoundingClientRect(), inner = frame.getBoundingClientRect();
     const rail = frame.querySelector('[data-play-rail]')?.getBoundingClientRect();
-    const width = Math.min(PREVIEW_W, (outer.height - 6 * 16) / RATIO);
-    const top = inner.top - outer.top + FIT.pad, end = (rail?.left ?? inner.right) - FIT.pad;
     const card = shown.element.getBoundingClientRect();
-    const covers = card.right > end - width && card.left < end && card.top < outer.top + top + width * RATIO;
-    const next: PreviewDock = covers
-      ? { left: inner.left - outer.left + FIT.pad, top, width }
-      : { left: end - width - outer.left, top, width };
-    setDock((prev) => prev && prev.left === next.left && prev.top === next.top && prev.width === next.width ? prev : next);
-  }, [shown, model, box]);
+    const row = shown.element.closest('[data-play-row], [data-play-hand]')?.getBoundingClientRect() ?? card;
+    const start = inner.left + FIT.pad, end = (rail?.left ?? inner.right) - FIT.pad;
+    const top = inner.top + FIT.pad, bottom = inner.bottom - FIT.inset;
+    const live = cards.get(shown.card.id) ?? shown.card;
+    // Room for the state strip and the other-face hint under the image.
+    const below = ((live.counters?.length || live.marks?.length) ? 40 : 0) + (live.otherFace ? 24 : 0);
+    const side = attachmentTree(live).length ? PREVIEW_SIDE : 0;
+    const widthFor = (room: number) => Math.min(PREVIEW_W, (room - below) / RATIO, end - start - side);
+    const above = row.top - FIT.pad - top, under = bottom - row.bottom - FIT.pad;
+    const up = widthFor(above) >= widthFor(under);
+    let width = widthFor(Math.max(above, under)), y = up ? row.top - FIT.pad - width * RATIO - below : row.bottom + FIT.pad;
+    // Too little room either side of the row: use the board's full height on
+    // the far half, still clear of the card itself.
+    if (width < PREVIEW_MIN) { width = widthFor(bottom - top); y = top; }
+    y = Math.max(top, y);
+    const left = card.left + card.width / 2 < (start + end) / 2;
+    const x = left ? end - width - side : start;
+    const next: PreviewDock = { left: x - outer.left, top: y - outer.top, width, thumbs: left ? 'start' : 'end' };
+    setDock((prev) => prev && prev.left === next.left && prev.top === next.top && prev.width === next.width && prev.thumbs === next.thumbs ? prev : next);
+  }, [shown, model, box, cards]);
 
   // A viewer opens beside its pile, growing up and to the left from it.
   const [overlayBox, setOverlayBox] = useState<CSSProperties | null>(null);
@@ -225,7 +240,7 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
   const [front = [], ...rest] = model.battlefield;
   const stack = model.stack;
   const counterCard = counters ? cards.get(counters.id) : undefined;
-  const hand = <HandView hand={model.hand} scroll={fit?.handScroll ?? false} />;
+  const hand = <HandView hand={model.hand} scroll={fit?.handScroll ?? false} count={!opening} />;
   return <PlayContext.Provider value={context}>
     <div ref={root} tabIndex={-1} className={`${surface.surface} ${styles.table}`} role="region" aria-label={label} data-play-table=""
       data-dragging={dragging ? '' : undefined} data-drawer={drawer?.open || undefined} onPointerOver={pointerOver}
@@ -265,7 +280,7 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
         textOnly={settings.textCards} />}
       {menu && <PlayMenu key={`${menu.target.id}:${menu.x}:${menu.y}`} label={menuLabel}
         items={withPanels(adapter.menu(menu.target), () => { pendingCounters.current = menu.target; })}
-        x={menu.x} y={menu.y} returnFocus={menu.element} onClose={(inside) => {
+        x={menu.x} y={menu.y} beside={menu.beside} returnFocus={menu.element} onClose={(inside) => {
           const target = pendingCounters.current;
           pendingCounters.current = null;
           // The panel opens once the menu has handed focus back to the card.
@@ -275,7 +290,7 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
         }} />}
       {counters && counterCard && adapter.counterKinds && <PlayCounterPanel key={counters.id}
         title={counters.ids.length > 1 ? `${counters.ids.length} selected: counters` : `${counterCard.face.name}: counters`}
-        anchor={counters.element} dock={counters} rows={adapter.counterKinds(counters.id)}
+        anchor={counters.element} rows={adapter.counterKinds(counters.id)} suggestions={adapter.otherCounters}
         onStep={adapter.adjustCounter && ((key, delta) => adapter.adjustCounter!(counters.ids, key, delta))}
         onOther={adapter.adjustCounter && ((name) => adapter.adjustCounter!(counters.ids, name, 1))}
         onClose={() => setCounters(null)} />}
@@ -387,7 +402,10 @@ function Battlefield({ children }: { children: ReactNode }) {
   }
   return <div ref={field} className={styles.field} role="group" aria-label="Battlefield" {...drop.state} {...drop.handlers}
     onPointerDown={down} onPointerMove={move} onPointerUp={up}
-    onPointerCancel={() => { start.current = null; setBox(null); }}>
+    onPointerCancel={() => { start.current = null; setBox(null); }}
+    // Lanes overlap rather than scroll; a corner button at the edge must not
+    // scroll the board sideways when it takes focus.
+    onScroll={(e) => { if (e.currentTarget.scrollLeft) e.currentTarget.scrollLeft = 0; }}>
     {children}
     {box && <span className={styles.box} style={box} aria-hidden="true" />}
   </div>;
@@ -412,7 +430,7 @@ function LaneView({ lane, zone = 'battlefield', stack = false, gap = FIT.slotGap
   </div>;
 }
 
-function HandView({ hand, scroll }: { hand: PlayZone; scroll: boolean }) {
+function HandView({ hand, scroll, count }: { hand: PlayZone; scroll: boolean; count: boolean }) {
   const drop = useDrop({ zone: hand.id }, true);
   return <div ref={drop.ref} className={styles.hand} role="group" data-play-hand="" aria-label={`${hand.label}, ${hand.cards.length} cards`}
     data-scroll={scroll || undefined} {...drop.state} {...drop.handlers}>
@@ -421,6 +439,7 @@ function HandView({ hand, scroll }: { hand: PlayZone; scroll: boolean }) {
       <PlayCardView card={card} zone={hand.id} size="hand" />
     </Fragment>)}
     {drop.before === null && drop.gap}
+    {count && hand.cards.length > 0 && <span className={styles.handCount} aria-hidden="true" title={`${hand.cards.length} in hand`}>{hand.cards.length}</span>}
   </div>;
 }
 
@@ -447,7 +466,8 @@ function PileView({ pile }: { pile: PlayPile }) {
         play.setDragging([pile.dragId]);
       }}
       onDragEnd={() => play.setDragging(null)}>
-      {!empty && (top ? <PlayFaceView face={top.face} textOnly={text} /> : <span className={styles.back} aria-hidden="true" />)}
+      {empty ? <span aria-hidden="true">{pile.label}</span>
+        : top ? <PlayFaceView face={top.face} textOnly={text} /> : <span className={styles.back} aria-hidden="true" />}
       <span className={styles.pileBadge} aria-hidden="true">{pile.count}</span>
     </button>
     <span className={styles.pileLabel} aria-hidden="true">{pile.label}</span>

@@ -3,6 +3,9 @@ import type { PlaytestAction, PlaytestView, TableRow, Zone } from "../../api/cli
 import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
 import { COUNTER_LABELS, counterBadge, counterLabel, hasCompanion, isPlaneswalker, type CounterKind, type PlayerCounterKey } from "./playModel.ts";
 
+/** Counter rows every card's panel offers; other known kinds are suggested by name. */
+const COMMON_COUNTERS: readonly string[] = ["p1p1", "m1m1", "loyalty"];
+
 export type Destination = Zone | "library-bottom";
 
 const DESTINATIONS: { to: Destination; label: string; hint?: string }[] = [
@@ -260,12 +263,16 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     // Before keep the server accepts only opening choices, so the counter,
     // life and designation controls are offered only while playing.
     ...(playing ? {
-      // The common kinds, then any other kind the card already has.
+      // The card's own counters first, then the common kinds; the rest are
+      // suggested under "Other counter".
       counterKinds(id: string) {
         const counters = f.objects[id]?.counters ?? {};
-        const keys = [...Object.keys(COUNTER_LABELS), ...Object.keys(counters).filter((key) => !Object.hasOwn(COUNTER_LABELS, key))];
+        const own = Object.keys(counters).filter((key) => counters[key] !== 0);
+        const keys = [...own, ...COMMON_COUNTERS.filter((key) => !own.includes(key))];
         return keys.map((key) => ({ ...counterBadge(key, counters[key] ?? 0, true), short: counterLabel(key) }));
       },
+      otherCounters: (Object.keys(COUNTER_LABELS) as CounterKind[]).filter((key) => !COMMON_COUNTERS.includes(key))
+        .map((key) => ({ key, label: COUNTER_LABELS[key] })),
       adjustCounter(ids: readonly string[], key: string, delta: number) {
         const live = ids.filter((id) => exists(id) && (delta > 0 || Object.hasOwn(f.objects[id].counters, key)));
         if (live.length) act({ type: "counter", ids: live, name: key, delta });

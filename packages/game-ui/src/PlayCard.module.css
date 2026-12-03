@@ -63,7 +63,10 @@
 .card[data-selected]:focus-visible { outline-color: var(--game-accent); }
 .card[data-counting] { outline-color: var(--game-accent); box-shadow: 0 0 0 4px rgb(106 163 255 / .28), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 
-/* Stacked identical permanents show the cards beneath as offset edges. */
+/* Stacked identical permanents show the cards beneath as two offset edges,
+   whatever the count (the ×N badge carries it); the slot makes room for the
+   edges so a stack stays inside its lane. */
+.slot[data-stacked] { margin-block-start: calc(var(--game-tucked, 0) * var(--game-peek, 1.5rem) + .375rem); }
 .slot[data-stacked]::before, .slot[data-stacked]::after {
   content: '';
   position: absolute;
@@ -130,23 +133,44 @@
   border: 3px solid #120d08;
 }
 
-/* Badges stay upright and keep their size at any card size. They sit over the
-   bottom of the art, clear of the rules text and collector line. */
+/* Badges stay upright and keep their size at any card size: one column low
+   on the card's left edge, over the text box's margin rather than the art. */
 .badges {
   position: absolute;
-  inset-inline: 0;
-  inset-block-end: calc(var(--game-h) * .45);
+  inset-inline-start: .25rem;
+  inset-block-end: calc(var(--game-h) * .1);
   display: flex;
-  flex-wrap: wrap-reverse;
-  justify-content: center;
-  gap: .25rem;
-  padding-inline: .25rem;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: .1875rem;
+  max-inline-size: calc(100% - .5rem);
   z-index: 3;
   pointer-events: none;
 }
-.slot[data-tapped] > .badges { inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + var(--game-w) * .4); }
+.slot[data-tapped] > .badges { inset-block-end: auto; inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + .375rem); }
+.slot[data-size='tucked'] > .badges { display: none; }
+/* In the command zone the marks sit under the card. */
+.slot[data-size='mini']:has(> .badges) { margin-block-end: 1.75rem; }
+.slot[data-size='mini'] > .badges { inset-block-end: auto; inset-block-start: calc(100% + .3125rem); inset-inline: 0; align-items: center; max-inline-size: none; }
+/* The card's counters: one button that opens the counter panel. */
+.counters {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: .1875rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+button.counters { pointer-events: auto; cursor: pointer; }
+button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 /* Counters on a battlefield card in one click: a button just outside its
-   upper-right corner, clear of the mana cost, on hover or focus. */
+   upper-right corner on hover or focus; it stays lit while the panel is open,
+   however the panel was opened. */
 .corner {
   position: absolute;
   inset-block-start: -1.25rem;
@@ -166,31 +190,32 @@
   box-shadow: 0 2px 6px rgb(0 0 0 / .5);
   cursor: pointer;
 }
-.corner:hover { background: var(--game-accent); color: var(--game-ink); border-color: transparent; }
+.corner:hover, .corner[aria-expanded='true'] { background: var(--game-accent); color: var(--game-ink); border-color: transparent; }
 .slot[data-tapped] > .corner { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 - 1.25rem); }
 /* Only the innermost slot: a host's button stays hidden while its attachment is pointed at. */
-.slot:hover:not(:has(.slot:hover)) > .corner, .slot:focus-within:not(:has(.slot:focus-within)) > .corner { display: inline-flex; }
-/* The join between a host and what is attached to it: in the notch above the
-   host's top edge and left of the attachment, covering neither frame. */
-.link {
+.slot:hover:not(:has(.slot:hover)) > .corner, .slot:focus-within:not(:has(.slot:focus-within)) > .corner,
+.corner[aria-expanded='true'] { display: inline-flex; }
+/* How many cards are attached: a small chip in the host's top-right corner,
+   under the name line. */
+.chain {
   position: absolute;
-  inset-block-start: -1.3125rem;
-  inset-inline-start: .125rem;
+  inset-block-start: calc(var(--game-h) * .105);
+  inset-inline-end: .25rem;
   z-index: 3;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  inline-size: 1.125rem;
-  block-size: 1.125rem;
+  gap: .125rem;
+  padding: .125rem .3125rem;
   border: 1px solid rgb(255 255 255 / .35);
   border-radius: 999px;
   background: rgb(10 10 10 / .92);
-  color: var(--game-soft);
-  font-size: .8125rem;
+  color: var(--game-text);
+  font: 700 .6875rem/1 var(--game-sans);
+  font-variant-numeric: tabular-nums;
   box-shadow: 0 2px 6px rgb(0 0 0 / .5);
   pointer-events: none;
 }
-.slot[data-tapped] > .link { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 - 1.3125rem); }
+.slot[data-tapped] > .chain { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + .25rem); }
 .badge {
   display: inline-flex;
   align-items: center;
@@ -233,27 +258,36 @@
   font-size: .75rem;
 }
 .step:hover { background: rgb(255 255 255 / .16); }
-.slot:hover > .badges .step, .slot:focus-within > .badges .step { display: inline-flex; }
 .badge[data-persistent] .step { display: inline-flex; opacity: .45; }
 .badge[data-persistent]:hover .step, .badge[data-persistent] .step:focus-visible { opacity: 1; }
 .badge[data-zero] .badgeBody { opacity: .55; }
 .badge[data-tone='loyalty'] .step:hover { background: rgb(0 0 0 / .12); }
-/* Current power/toughness in the card's lower-right corner, upright and fixed in size. */
+/* Current power/toughness, opaque and covering the printed box in the card's
+   lower-right corner (lower-left once tapped), upright and readable at any size. */
 .stats {
   position: absolute;
-  inset-block-end: .25rem;
-  inset-inline-end: .25rem;
+  inset-block-end: calc(var(--game-h) * .039);
+  inset-inline-end: calc(var(--game-w) * .044);
   z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: max(calc(var(--game-w) * .17), 1.75rem);
+  min-block-size: max(calc(var(--game-h) * .066), 1.125rem);
+  padding-inline: .25rem;
   pointer-events: none;
-  padding: .1875rem .4375rem;
-  border-radius: .375rem;
+  border-radius: .3125rem;
   background: #f4efe2;
   color: #111;
-  font: 700 .8125rem/1 var(--game-sans);
+  font: 750 .75rem/1 var(--game-sans);
   font-variant-numeric: tabular-nums;
-  box-shadow: 0 0 0 2px var(--game-accent), 0 2px 6px rgb(0 0 0 / .5);
+  box-shadow: 0 0 0 1.5px var(--game-accent), 0 2px 6px rgb(0 0 0 / .5);
 }
-.slot[data-tapped] > .stats { inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + .25rem); }
+.slot[data-tapped] > .stats {
+  inset-inline-end: auto;
+  inset-inline-start: calc(var(--game-h) * .03);
+  inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + var(--game-w) * .04);
+}
 .mark { font-size: .6875rem; min-block-size: 1.125rem; }
 .mark:not(.badge) {
   display: inline-flex;

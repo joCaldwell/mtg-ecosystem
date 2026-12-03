@@ -147,8 +147,11 @@ export interface PlayAdapter {
   move(ids: readonly string[], place: PlayPlace): void;
   /** Whether a drop here would be carried out; targets highlight only then. */
   canDrop?(ids: readonly string[], place: PlayPlace): boolean;
-  /** The counter rows the panel offers for a card, with current values. */
+  /** The counter rows the panel offers for a card, with current values:
+   * its counters first, then the common kinds. */
   counterKinds?(id: string): readonly PlayBadge[];
+  /** Other known counter kinds, suggested by the panel's "Other counter" field. */
+  readonly otherCounters?: readonly { readonly key: string; readonly label: string }[];
   /** Steps a counter on each card; removing skips cards without it. */
   adjustCounter?(ids: readonly string[], key: string, delta: number): void;
   adjustPlayer?(key: string, delta: number): void;

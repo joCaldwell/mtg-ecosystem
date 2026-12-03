@@ -45,10 +45,10 @@
   outline: 1px dashed transparent;
   outline-offset: -1px;
 }
-/* Rows sit low, near the hand; auto margin rather than flex-end keeps overflow scrollable.
-   Lanes pack from the left and carry no visible title: the cards show which lane is which. */
+/* Rows start at the top of the board, so a solo table has no empty band
+   (an opponent area joins above only when there are opponents). Lanes pack
+   from the left and carry no visible title: the cards show which lane is which. */
 .row { display: flex; flex-wrap: wrap; justify-content: flex-start; align-items: flex-end; gap: .5rem; }
-.field::before { content: ''; flex: 1 0 0; margin-block-end: -.5rem; }
 /* Empty lanes, and rows of them, take no height: a drop on the field finds the row. */
 .row:not(:has([data-play-slot])) { display: none; }
 .lane:not(:has([data-play-slot])) { display: none; }
@@ -98,6 +98,22 @@
   border-radius: .625rem;
 }
 .hand[data-scroll] { overflow: auto hidden; scrollbar-width: thin; }
+/* How many cards are in hand, just after the last one. */
+.handCount {
+  align-self: flex-end;
+  flex: none;
+  margin-inline-start: .5rem;
+  margin-block-end: .25rem;
+  min-inline-size: 1.75rem;
+  padding: .25rem .4375rem;
+  border: 1px solid rgb(255 255 255 / .2);
+  border-radius: 999px;
+  background: rgb(10 10 10 / .85);
+  color: var(--game-soft);
+  font: 700 .75rem/1 var(--game-sans);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
 .prompt {
   grid-area: field;
   align-self: end;
@@ -154,7 +170,28 @@
   box-shadow: 1px 1px 0 #1b1b1b, 2px 2px 0 #151515, 3px 3px 0 #101010, 0 .5rem 1rem rgb(0 0 0 / .4);
   transition: transform var(--game-fast), box-shadow var(--game-fast);
 }
-.pile[data-empty] .pileCard { box-shadow: none; border-style: dashed; border-color: rgb(255 255 255 / .22); background: rgb(255 255 255 / .015); }
+/* An empty pile is a compact labelled count that grows to a card-sized target during a drag. */
+.pile[data-empty] .pileCard {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  aspect-ratio: auto;
+  inline-size: 100%;
+  block-size: 2rem;
+  padding-inline: .625rem .375rem;
+  box-shadow: none;
+  border-style: dashed;
+  border-color: rgb(255 255 255 / .22);
+  background: rgb(255 255 255 / .015);
+  color: var(--game-muted);
+  font: 600 .75rem/1 var(--game-sans);
+  transition: block-size var(--game-fast) ease-out;
+}
+.pile[data-empty] .pileBadge { position: static; translate: none; min-inline-size: 1.5rem; padding: .1875rem .375rem; box-shadow: none; }
+.pile[data-empty] { align-self: stretch; }
+.pile[data-empty] > .pileLabel { display: none; }
+.table[data-dragging] .pile[data-empty] .pileCard { inline-size: var(--game-pile-w); block-size: calc(var(--game-pile-w) * 1.396); flex-direction: column; justify-content: center; }
 .pileCard:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 0 0 1px rgb(255 255 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .pileCard:disabled { cursor: default; }
 .back {

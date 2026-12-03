@@ -10,11 +10,13 @@ function focusables(menu: HTMLElement | null): HTMLElement[] {
 
 /** A pointer-positioned card menu in the top layer, with submenus and one-line
  * entries. Focus returns to the card unless the menu was dismissed outside. */
-export function PlayMenu({ label, items, x, y, returnFocus, onClose }: {
+export function PlayMenu({ label, items, x, y, beside, returnFocus, onClose }: {
   label: string;
   items: readonly PlayMenuItem[];
   x: number;
   y: number;
+  /** A card's sides: the menu opens past one of them, never over the card. */
+  beside?: { readonly left: number; readonly right: number } | undefined;
   returnFocus: HTMLElement | null;
   /** `inside` is true when a choice or key in the menu closed it. */
   onClose: (inside: boolean) => void;
@@ -28,9 +30,11 @@ export function PlayMenu({ label, items, x, y, returnFocus, onClose }: {
     if (!element.matches(':popover-open')) element.showPopover();
     const view = element.ownerDocument.defaultView, box = element.getBoundingClientRect();
     const width = view?.innerWidth ?? box.right, height = view?.innerHeight ?? box.bottom;
-    setPosition({ left: Math.max(8, Math.min(x, width - box.width - 8)), top: Math.max(8, Math.min(y, height - box.height - 8)) });
+    const left = beside && x + box.width > width - 8 && beside.left - box.width >= 8 ? beside.left - box.width
+      : Math.max(8, Math.min(x, width - box.width - 8));
+    setPosition({ left, top: Math.max(8, Math.min(y, height - box.height - 8)) });
     focusables(element.querySelector<HTMLElement>('[role="menu"]'))[0]?.focus({ preventScroll: true });
-  }, [x, y]);
+  }, [x, y, beside?.left]);
   function close(how: 'outside' | 'inside') {
     closing.current = how;
     root.current?.hidePopover();

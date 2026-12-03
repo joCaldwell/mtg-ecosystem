@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { PlayBadge } from './play-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
 import styles from './PlayCounters.module.css';
@@ -11,15 +11,17 @@ export interface PlayToggle {
 }
 
 /** A small top-layer panel of counters, each with -/+ on its row, and
- * optionally designations and a named "Other" counter. Controls the host does
- * not offer stay visible and disabled. Escape returns focus to the opener. */
-export function PlayCounterPanel({ title, anchor, dock, rows, onStep, toggles = [], onToggle, onOther, onClose }: {
+ * optionally designations and a named "Other" counter with suggestions.
+ * Controls the host does not offer stay visible and disabled. It sits beside
+ * its anchor, flipping at the window's edge, and never covers it; Escape
+ * returns focus to the anchor. */
+export function PlayCounterPanel({ title, anchor, rows, suggestions, onStep, toggles = [], onToggle, onOther, onClose }: {
   title: string;
-  /** The opener: the panel sits beside it, and Escape returns focus to it. */
+  /** The opener, or the card it edits: the panel sits beside it, and Escape returns focus to it. */
   anchor: HTMLElement;
-  /** A fixed corner instead: the panel's top right, in viewport px. */
-  dock?: { readonly right: number; readonly top: number } | undefined;
   rows: readonly PlayBadge[];
+  /** Known names for "Other counter"; a typed label is sent as its key. */
+  suggestions?: readonly { readonly key: string; readonly label: string }[] | undefined;
   onStep?: ((key: string, delta: number) => void) | undefined;
   toggles?: readonly PlayToggle[];
   onToggle?: ((key: string) => void) | undefined;
@@ -29,6 +31,7 @@ export function PlayCounterPanel({ title, anchor, dock, rows, onStep, toggles = 
   const root = useRef<HTMLDivElement>(null);
   const escaped = useRef(false);
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+  const list = useId();
   useLayoutEffect(() => {
     const element = root.current;
     if (!element) return;
@@ -36,12 +39,11 @@ export function PlayCounterPanel({ title, anchor, dock, rows, onStep, toggles = 
     const view = element.ownerDocument.defaultView, box = element.getBoundingClientRect(), at = anchor.getBoundingClientRect();
     const width = view?.innerWidth ?? box.right, height = view?.innerHeight ?? box.bottom, gap = 8;
     const right = at.right + gap, left = at.left - gap - box.width;
-    const x = dock ? Math.max(gap, dock.right - box.width)
-      : right + box.width <= width - gap ? right : left >= gap ? left : Math.max(gap, width - box.width - gap);
-    const y = Math.max(gap, Math.min(dock?.top ?? at.top, height - box.height - gap));
+    const x = right + box.width <= width - gap ? right : left >= gap ? left : Math.max(gap, width - box.width - gap);
+    const y = Math.max(gap, Math.min(at.top, height - box.height - gap));
     setPosition({ left: x, top: y });
     element.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
-  }, [anchor, dock?.right, dock?.top]);
+  }, [anchor]);
   return <div ref={root} popover="auto" className={styles.panel} role="dialog" aria-label={title}
     style={position ?? { visibility: 'hidden' }}
     onToggle={(e) => {
@@ -70,9 +72,14 @@ export function PlayCounterPanel({ title, anchor, dock, rows, onStep, toggles = 
       e.preventDefault();
       const input = e.currentTarget.elements.namedItem('name') as HTMLInputElement | null;
       const value = input?.value.trim();
-      if (value) { onOther(value); input!.value = ''; }
+      if (!value) return;
+      const known = suggestions?.find((s) => s.label.toLowerCase() === value.toLowerCase() || s.key === value);
+      onOther(known?.key ?? value);
+      input!.value = '';
     }}>
-      <input name="name" aria-label="Other counter name" placeholder="Other counter" autoComplete="off" spellCheck={false} />
+      <input name="name" aria-label="Other counter name" placeholder="Other counter" autoComplete="off" spellCheck={false}
+        list={suggestions?.length ? list : undefined} />
+      {suggestions && suggestions.length > 0 && <datalist id={list}>{suggestions.map((s) => <option key={s.key} value={s.label} />)}</datalist>}
       <button type="submit">Add</button>
     </form>}
     {toggles.length > 0 && <div className={styles.toggles}>

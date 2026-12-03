@@ -29,22 +29,24 @@ test("a crowded board shrinks smoothly, then overlaps only below the minimum", (
   assert.ok(creatures < 0 && creatures >= -FIT.min * (1 - FIT.overlapShown), `gap ${creatures}`);
 });
 
-test("up to seven hand cards sit side by side; more overlap, then scroll", () => {
-  assert.equal(handCard(1440), 150);
-  const seven = fitCards({ ...at1440, rows: [] });
-  assert.ok(seven.handStep >= seven.hand + FIT.handGap - .01 && !seven.handScroll);
-  assert.ok(seven.hand <= 150);
+test("the hand is never larger than the base card; past eight it overlaps 35%, then scrolls", () => {
+  assert.equal(handCard(1440, 846), 120);
+  assert.ok(handCard(1280, 746) * RATIO <= 161, `${handCard(1280, 746)}`);
+  for (const box of [at1280, at1440, at1920]) assert.ok(fitCards({ ...box, rows: [] }).hand <= baseCard(box.width));
+  const eight = fitCards({ ...at1440, rows: [], hand: 8 });
+  assert.ok(eight.handStep >= eight.hand + FIT.handGap - .01 && !eight.handScroll);
   const twelve = fitCards({ ...at1440, rows: [], hand: 12 });
-  assert.ok(twelve.handStep < twelve.hand && !twelve.handScroll);
+  assert.ok(Math.abs(twelve.handStep - twelve.hand * .65) < .01 && !twelve.handScroll);
   assert.ok(fitCards({ ...at1440, rows: [], hand: 40 }).handScroll);
 });
 
-test("the opening hand spans about 85% of the board and fits with its choice", () => {
+test("the opening hand spans about 85% of the board, fits with its choice and outsizes the hand in play", () => {
   for (const box of [at1280, at1440, at1920]) {
     const opening = fitCards({ ...box, rows: [], opening: true });
     const board = box.width - FIT.pad * 3 - FIT.rail, span = opening.hand * 7 + FIT.openingGap * 6;
     assert.ok(span / board > .8 && span / board <= .86, `${box.width}: ${span / board}`);
     assert.ok(opening.hand * RATIO + FIT.promptRoom + FIT.pad * 2 <= box.height);
+    assert.ok(opening.hand >= fitCards({ ...box, rows: [] }).hand);
     assert.equal(opening.handStep, opening.hand + FIT.openingGap);
   }
 });

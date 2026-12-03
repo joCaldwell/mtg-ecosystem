@@ -85,6 +85,7 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
   const selected = ids.some((id) => play.selected.has(id));
   const press = useRef<{ x: number; y: number; timer: ReturnType<typeof setTimeout> } | null>(null);
   const suppressClick = useRef(false);
+  const cardRef = useRef<HTMLDivElement>(null);
   const draggable = play.adapter.canDrag(card.id, zone);
   const showText = play.settings.textCards || !card.face.image;
   const menuIds = () => (play.selected.has(card.id) ? [...play.selected] : [card.id]);
@@ -139,6 +140,11 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
   // it; a chain (A on B on C) tucks every link so each keeps its handle.
   const tucked = size === 'field' ? attachmentTree(card) : [];
   const counterButton = size === 'field' && play.adapter.counterKinds !== undefined;
+  const counting = play.counting === card.id;
+  function editCounters() {
+    play.hover(null, null);
+    if (cardRef.current) play.openCounters(card.id, cardRef.current);
+  }
   function enter(element: HTMLElement) {
     // One card looks active at a time: pointing at a card takes focus off
     // another card or its controls, onto the table.
@@ -154,9 +160,8 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
     {tucked.map((attached, index) => <PlayCardView key={attached.id} card={attached} zone={zone} size="tucked"
       style={{ '--game-tuck': tucked.length - index } as CSSProperties} />)}
     {children}
-    {tucked.length > 0 && <span className={styles.link} aria-hidden="true"><PlayIcon name="link" /></span>}
     <div className={styles.card} data-play-card="" data-play-id={card.id} data-selected={selected || undefined} data-text={showText || undefined}
-      data-counting={play.counting === card.id || undefined}
+      data-counting={counting || undefined} ref={cardRef}
       role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length)}
       draggable={draggable}
       onClick={click} onDoubleClick={doubleClick} onKeyDown={keyDown}
@@ -179,16 +184,26 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
       {card.faceDown && <span className={styles.back} aria-hidden="true" />}
     </div>
     {counterButton && <button type="button" className={styles.corner} aria-label={`Counters on ${card.face.name}`} aria-haspopup="dialog"
-      onClick={(e) => { e.stopPropagation(); play.hover(null, null); play.openCounters(card.id, e.currentTarget); }}>
+      aria-expanded={counting} onClick={(e) => { e.stopPropagation(); editCounters(); }}>
       <PlayIcon name="plus" />
     </button>}
-    {/* Stack count, token, marks and counters sit together over the art. */}
+    {/* What is attached, counted in the host's top-right corner. */}
+    {tucked.length > 0 && <span className={styles.chain} title={`${tucked.length} attached`} aria-hidden="true">
+      <PlayIcon name="link" />{tucked.length}
+    </span>}
+    {/* Stack count, token and marks, then counters, in one column low on the
+        card's left edge. The counter pills open the counter panel. */}
     {(ids.length > 1 || card.token || marks.length > 0 || counters.length > 0) && <div className={styles.badges}>
       {ids.length > 1 && <span className={`${styles.mark} ${styles.count}`} aria-hidden="true">×{ids.length}</span>}
       {card.token && <span className={styles.mark}>Token</span>}
       {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.mark} />)}
-      {/* Read-only here: counters are edited in the one counter panel. */}
-      {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
+      {counters.length > 0 && (counterButton
+        ? <button type="button" className={styles.counters} aria-haspopup="dialog" aria-expanded={counting} tabIndex={-1}
+          aria-label={`Counters on ${card.face.name}: ${counters.map((c) => `${c.value ?? ''} ${c.label}`.trim()).join(', ')}`}
+          onClick={(e) => { e.stopPropagation(); editCounters(); }}>
+          {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
+        </button>
+        : <span className={styles.counters}>{counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}</span>)}
     </div>}
     {stats && <span className={styles.stats} title={card.manualStats ? 'Power/toughness set on the table' : 'Current power/toughness'}>{stats}</span>}
   </div>;
