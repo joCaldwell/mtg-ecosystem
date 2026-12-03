@@ -48,13 +48,8 @@ pub(super) fn lower(
         kir::SetExpr::source()
     } else if let Some(object) = attached_host(cx, what, true)? {
         SetExpr::One { object }
-    } else if matches!(what, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
-        match referent::permanent(cx, what)? {
-            Ref::Target { slot } => SetExpr::target(slot),
-            Ref::Source if cx.context != Context::Spell => SetExpr::source(),
-            object @ Ref::EventObject { .. } => SetExpr::One { object },
-            _ => return Err(operand("object", "pump:antecedent")),
-        }
+    } else if let Some(set) = referent::pronoun(cx, what)? {
+        set
     } else if let Some(set) = referent::target_group(cx, what)? {
         // CR 608.2b: "they each get" names the announced group.
         set
