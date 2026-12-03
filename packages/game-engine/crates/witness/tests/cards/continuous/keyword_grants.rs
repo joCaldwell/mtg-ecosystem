@@ -55,14 +55,8 @@ fn slobad_grants_indestructible_to_a_noncreature_artifact() {
         choose.entity_targets(vec![target(recipient)]),
     )
     .unwrap();
-    Driver::pay(&mut g, &[]);
     let cost = Driver::request(&mut g, 1);
-    assert_eq!(
-        cost.reason,
-        Reason::ChosenObjectCost {
-            action: ChosenCostAction::Sacrifice,
-        }
-    );
+    assert_eq!(cost.reason, Reason::SacrificeCost);
     Driver::pick_object(&mut g, sacrifice);
     settle(&mut g, &[]);
     assert_eq!(
@@ -142,7 +136,9 @@ fn lorans_escape_grants_both_keywords_and_scries_for_either_target() {
         assert!(g.targetable_by(recipient, PlayerId(0)));
 
         if !starts_as_creature {
-            cast_on(&mut g, 4, &[target(recipient)], &[6, 7, 8]);
+            Driver::cast(&mut g, CardId(4));
+            Driver::pay(&mut g, &[6, 7, 8]);
+            settle(&mut g, &[target(recipient)]);
             assert!(
                 g.characteristics(recipient)
                     .unwrap()
