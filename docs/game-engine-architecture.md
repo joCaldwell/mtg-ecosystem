@@ -68,7 +68,7 @@ executable instruction. Under `contracts/src/kir/`: `refs.rs` holds the closed
 reference vocabulary; `amount.rs`, `pred.rs` and the `PlayerExpr`/`SetExpr`
 operands build values from references; `verbs.rs` defines one game action per
 `Verb`; `nodes.rs` composes them (`Do`, `Seq`, `If`, `Optional`, `ForEach`,
-`Choose`, `ChooseSubjects`, `UnlessPays`, `IfPays`, `Delayed`, `Reflexive`);
+`Choose`, `UnlessPays`, `IfPays`, `Delayed`, `Reflexive`);
 `events.rs` and `statics.rs` hold trigger patterns and continuous effects.
 `history.rs` checks the event, window, player and fields of an occurrence
 query. The same operand supplies quantities and predicates.
