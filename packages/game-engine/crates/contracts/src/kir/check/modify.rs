@@ -419,15 +419,24 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// CR 611.2c, 613.4c, 514.2: a signed P/T change until end of turn.
+    /// CR 208.3a, 611.2c, 613.4c, 514.2: a signed P/T change captures the
+    /// printed permanent recipients until end of turn. Layer 7 applies
+    /// the change while a captured permanent is a creature.
     fn audit_pump(
         &self,
         what: &SetExpr,
         power: &Amount,
         toughness: &Amount,
     ) -> Result<Tiers, KirError> {
-        // CR 611.2c, 613.4c: a fixed signed P/T modification of the exact
-        // source, one announced creature or a board-wide set.
+        let permanent_target = |slot| -> Result<bool, KirError> {
+            Ok(matches!(
+                self.domain(slot)?,
+                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
+            ))
+        };
+
+        // A fixed signed P/T modification of the exact source, announced
+        // recipients or a board-wide set.
         if power.as_fixed().is_some() && toughness.as_fixed().is_some() {
             return match what {
                 SetExpr::One {
@@ -444,30 +453,24 @@ impl Walk<'_, '_> {
                 } => Ok(Tiers::EXECUTES),
                 SetExpr::One {
                     object: Ref::Target { slot },
-                } => match self.creature_target(*slot)? {
+                } => match permanent_target(*slot)? {
                     true => Ok(Tiers::ALL),
                     false => unaudited("pump target domain"),
                 },
-                // CR 608.2b: each announced creature still legal as the
+                // CR 608.2b: each announced permanent still legal as the
                 // effect begins ("they each get").
                 SetExpr::Targets { slots } => {
                     for slot in slots {
-                        if !self.creature_target(*slot)? {
+                        if !permanent_target(*slot)? {
                             return unaudited("pump target domain");
                         }
                     }
                     Ok(Tiers::EXECUTES)
                 }
-                // CR 613.4c: a P/T change applies to creatures; the set is
-                // read through the general battlefield query and recovered
-                // as a creature-only capture.
                 SetExpr::Matching {
                     zone: ZoneExpr::Battlefield,
                     filter,
-                } if filter.0.contains(&Atom::Type {
-                    kind: CardKind::Creature,
-                }) =>
-                {
+                } => {
                     // CR 702.91a, 109.1: "each other": a permanent's own
                     // ability may exclude its exact source from the set.
                     Self::audited_filter(
@@ -497,7 +500,7 @@ impl Walk<'_, '_> {
                 } => self.env.context == Context::Activated,
                 SetExpr::One {
                     object: Ref::Target { slot },
-                } => self.creature_target(*slot)?,
+                } => permanent_target(*slot)?,
                 _ => false,
             };
             return if valid {
@@ -508,7 +511,7 @@ impl Walk<'_, '_> {
         }
         // CR 608.2h, 611.2c, 613.4c: a P/T change by a resolution count,
         // read once as the effect begins, of the exact source of an
-        // ability, one announced creature or a board-wide creature set.
+        // ability, one announced permanent or a board-wide set.
         // Both counted deltas read the same count.
         let x = read[0];
         if read.iter().any(|magnitude| *magnitude != x) {
@@ -539,20 +542,15 @@ impl Walk<'_, '_> {
             } => Ok(Tiers::EXECUTES),
             SetExpr::One {
                 object: Ref::Target { slot },
-            } if self.creature_target(*slot)? => Ok(Tiers::EXECUTES),
+            } if permanent_target(*slot)? => Ok(Tiers::EXECUTES),
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } if filter.0.contains(&Atom::Type {
-                kind: CardKind::Creature,
-            }) =>
-            {
-                Self::audited_filter(
-                    &ZoneExpr::Battlefield,
-                    &self.without_source_exclusion(filter)?,
-                )
-                .map(|()| Tiers::EXECUTES)
-            }
+            } => Self::audited_filter(
+                &ZoneExpr::Battlefield,
+                &self.without_source_exclusion(filter)?,
+            )
+            .map(|()| Tiers::EXECUTES),
             _ => unaudited("counted pump recipient"),
         }
     }
