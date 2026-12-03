@@ -332,7 +332,7 @@ pub(super) fn shuffle_into(
             // A separate announcement uses the ordinary antecedent proof.
             let slot = match owner.of.as_ref() {
                 target @ ast::ObjectRef::Target(_) => {
-                    bind_permanent_target(cx.program, cx.slots, target)?
+                    bind_printed_target(cx.program, cx.slots, target, TargetRequirement::Permanent)?
                 }
                 pronoun @ ast::ObjectRef::It(_) => {
                     let Ref::Target { slot } = referent::permanent(cx, pronoun)? else {

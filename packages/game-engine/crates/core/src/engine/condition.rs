@@ -251,6 +251,8 @@ impl Walk<'_, '_, '_> {
                 players,
                 condition,
             } => {
+                // Keep this site list aligned with the KIR CondSite check:
+                // CondCtx::Effect is the reader for Duration.
                 if matches!(self.ctx, CondCtx::Effect { .. }) {
                     return Err("player domain has no reader at this site".into());
                 }
@@ -447,7 +449,14 @@ impl Walk<'_, '_, '_> {
         let at_most = |limit: Quantity| !value.is_negative() && *value <= limit;
         Ok(match bound {
             Bound::Flag => *value == Quantity::zero() || *value == Quantity::from(1),
-            Bound::History(query) if query.window == HistoryWindow::CommittedCast => {
+            // A committed cast is immutable, and so is a turn's history up
+            // to a retained event (CR 603.2).
+            Bound::History(query)
+                if matches!(
+                    query.window,
+                    HistoryWindow::CommittedCast | HistoryWindow::EventPrefix
+                ) =>
+            {
                 *value == self.current_history(query)?
             }
             // CR 800.4a: the live defender count may shrink as players leave.
@@ -728,11 +737,19 @@ impl Walk<'_, '_, '_> {
             }
             _ => None,
         };
+        // CR 603.2: a trigger reads history up to its own event, whose
+        // player is the event's ("your second spell each turn").
+        let (event, event_player) = match self.ctx {
+            CondCtx::Trigger(read) => (read.witness.history_id(), read.witness.event_player()),
+            _ => (None, None),
+        };
         self.txn.read_history(
             query,
             HistoryContext {
                 source: self.source(),
                 cast,
+                event: event.as_ref(),
+                event_player,
                 ..HistoryContext::for_controller(self.ctx.you(self.txn)?)
             },
         )

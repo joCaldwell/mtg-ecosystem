@@ -33,7 +33,7 @@ pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruct
             what: SetExpr::source(),
         }));
     }
-    if let Some(object) = attached_host(cx, what, false)? {
+    if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
         return Ok(cx.act(Verb::Tap {
             what: SetExpr::One { object },
         }));
@@ -51,11 +51,7 @@ pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruct
             },
         }));
     }
-    let slot = if is_creature_target(what) {
-        bind_creature_target(cx.program, cx.slots, what)?
-    } else {
-        bind_permanent_target(cx.program, cx.slots, what)?
-    };
+    let slot = bind_printed_target(cx.program, cx.slots, what, TargetRequirement::Permanent)?;
     Ok(Instruction::tap_target(slot, cx.source_block))
 }
 
@@ -72,7 +68,7 @@ pub(super) fn untap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
             what: SetExpr::source(),
         }));
     }
-    if let Some(object) = attached_host(cx, what, false)? {
+    if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
         return Ok(cx.act(Verb::Untap {
             what: SetExpr::One { object },
         }));
@@ -96,7 +92,7 @@ pub(super) fn untap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
         }) => slot,
         // CR 608.2c: the source or its host the pronoun names.
         Some(what) => return Ok(cx.act(Verb::Untap { what })),
-        None => bind_permanent_target(cx.program, cx.slots, what)?,
+        None => bind_printed_target(cx.program, cx.slots, what, TargetRequirement::Permanent)?,
     };
     Ok(Instruction::untap_target(slot, cx.source_block))
 }

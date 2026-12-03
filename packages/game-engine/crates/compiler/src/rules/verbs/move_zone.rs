@@ -168,7 +168,7 @@ pub(super) fn lower(
             to,
         }));
     }
-    if let Some(object) = attached_host(cx, what, false)? {
+    if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::One { object },
             to,
@@ -177,13 +177,7 @@ pub(super) fn lower(
     if let Some(what) = referent::pronoun(cx, what)? {
         return Ok(cx.act(Verb::Move { what, to }));
     }
-    // CR 400.3, 401.4: any legal permanent can move to the top. Keep
-    // the existing plain-creature cell for the unqualified occurrence.
-    let slot = if to == Destination::OwnerLibraryTop && is_creature_target(what) {
-        bind_creature_target(cx.program, cx.slots, what)?
-    } else {
-        bind_permanent_target(cx.program, cx.slots, what)?
-    };
+    let slot = bind_printed_target(cx.program, cx.slots, what, TargetRequirement::Permanent)?;
     Ok(Instruction::move_target(slot, to, cx.source_block))
 }
 

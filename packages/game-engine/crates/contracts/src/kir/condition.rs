@@ -107,6 +107,47 @@ pub fn check_cond(site: CondSite<'_>, cond: &Cond) -> Result<(), KirError> {
     .cond(cond, false)
 }
 
+/// CR 603.2: a printed "while" is part of the trigger event. The ability
+/// triggers only if the condition holds as the event occurs; unlike an
+/// intervening "if" (CR 603.4) it is never checked again as the ability
+/// resolves. The rules core reads it once, as it checks the event
+/// (CR 603.10: the game state immediately after the event).
+///
+/// Admitted: this object attacking or blocking (CR 508.3a, 509.3a), gated on
+/// what "you" control: an object exists, does not exist, or a number of
+/// such objects compared with a fixed number. Once the declaration is
+/// complete, its costs are paid (CR 508.1g-h), so the board read is the one
+/// the declaration left. Every other gate is unaudited.
+pub fn check_trigger_gate(pattern: &EventPattern, cond: &Cond) -> Result<(), KirError> {
+    require(
+        pattern.alternatives().all(|event| {
+            matches!(event, EventPattern::Attacks { attacker: object }
+                | EventPattern::Blocks { blocker: object } if *object == Pred::source())
+        }),
+        "trigger gate event",
+    )?;
+    check_cond(CondSite::Trigger { pattern }, cond)?;
+    fn controlled(set: &SetExpr) -> bool {
+        matches!(set, SetExpr::Matching { zone: ZoneExpr::Battlefield, filter }
+        if filter.0.iter().any(|atom| {
+            matches!(atom, Atom::ControlledBy { player } if player.is_you())
+        }))
+    }
+    fn board(cond: &Cond) -> bool {
+        match cond {
+            Cond::Not { condition } => board(condition),
+            Cond::Exists { set } => controlled(set),
+            Cond::Compare {
+                left: Amount::Count { set },
+                right: Amount::Fixed { .. },
+                ..
+            } => controlled(set),
+            _ => false,
+        }
+    }
+    require(board(cond), "trigger gate predicate")
+}
+
 fn unread(what: &str) -> KirError {
     KirError::Unaudited(format!("condition:{what}"))
 }
@@ -139,6 +180,8 @@ impl Checker<'_> {
                 players,
                 condition,
             } => {
+                // Keep this site list aligned with the engine's CondCtx check:
+                // Duration is evaluated through CondCtx::Effect.
                 require(!matches!(self.site, CondSite::Duration), "player_domain")?;
                 require(designation_domain(players), "player_domain")?;
                 require(!self.vars.contains(var), "player_domain")?;

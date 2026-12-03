@@ -12,8 +12,8 @@
 //! step created. An explicit "exiled this way" names
 //! the unique earlier exile in its sequence. A singular mention needs a
 //! single-object producer.
-//! CR 608.2c: "that many" after the immediately preceding discard is the
-//! number of cards that instruction discarded.
+//! CR 608.2c: a quantity mention reads the event or the actual of the
+//! producing instruction named by the block account.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
@@ -598,25 +598,64 @@ pub(super) fn linked_count(
     }))
 }
 
-/// CR 608.2c: "Discard all the cards in your hand, then draw that many
-/// cards": "that many" counts the cards the immediately preceding
-/// instruction discarded. The account proved that printed
-/// producer; the program's last instruction must be its one lowering.
-pub(super) fn counted(cx: &mut StepCx<'_>) -> Result<Amount, Failure> {
-    let last = cx
-        .program
-        .instructions
-        .last()
-        .and_then(|Instruction::Kernel { node, .. }| node.verb());
-    if !last.is_some_and(|verb| ResultFamily::Discard.produces(verb)) {
-        return Err(operand("result", "unbound_counted_result"));
+/// CR 603.2, 608.2c: lower the account's quantity producer. A local
+/// discard yields its actual count in the same sequence (CR 701.9).
+pub(super) fn counted(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Amount, Failure> {
+    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+
+    let unproved = || operand("amount", "quantity_unproved");
+    let Some(references::Resolved {
+        entry: RefEntry::Ref(row),
+    }) = references::amount(amount)
+    else {
+        return Err(unproved());
+    };
+    let ResolvedRef::StepResult(producer) = row.r#ref.as_ref() else {
+        return Err(unproved());
+    };
+    if producer.role != StepResultRole::Quantity {
+        return Err(unproved());
     }
-    if link(cx, ResultFamily::Discard)? + 1 != cx.program.instructions.len() {
-        return Err(operand("result", "unbound_counted_result"));
+    if producer.step == "/trigger" {
+        return if cx.event.amount {
+            Ok(Amount::Var {
+                of: Ref::EventAmount,
+            })
+        } else {
+            Err(operand("amount", "quantity_event_unavailable"))
+        };
     }
+
+    let instructions = &cx.program.instructions;
+    let steps = &producer.step;
+    let (from, member, verb) = if let Some(from) = references::instruction_of(steps) {
+        (from, 0, instructions.get(from).and_then(Instruction::verb))
+    } else if let Some((from, member)) = references::member_enclosing(steps) {
+        let Some(Instruction::Kernel {
+            node: kir::Node::Seq(nodes),
+            ..
+        }) = instructions.get(from)
+        else {
+            return Err(unproved());
+        };
+        (from, member, nodes.get(member).and_then(kir::Node::verb))
+    } else {
+        return Err(unproved());
+    };
+    if from < cx.floor.instructions
+        || from + 1 != instructions.len()
+        || instructions[from].source_block() != cx.source_block
+        || !verb.is_some_and(|verb| ResultFamily::Discard.produces(verb))
+    {
+        return Err(unproved());
+    }
+    if cx.result_from.is_some_and(|previous| previous != from) {
+        return Err(operand("amount", "quantity_ambiguous"));
+    }
+    cx.result_from = Some(from);
     Ok(Amount::Var {
         of: Ref::StepResult {
-            step: 0,
+            step: u32::try_from(member).map_err(|_| unproved())?,
             role: kir::StepRole::Amount,
         },
     })

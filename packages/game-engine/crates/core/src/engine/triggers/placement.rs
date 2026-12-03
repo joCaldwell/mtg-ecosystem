@@ -18,17 +18,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn trigger_history_matches(
-        &self,
-        condition: &TriggerCondition,
-        witness: &TriggerEventWitness,
-        controller: PlayerId,
-        source: ObjectId,
-    ) -> Result<bool, String> {
-        trigger_history_matches(self, condition, witness, controller, source)
-    }
-
-    #[inline]
     pub(in crate::engine) fn followup_event_binding(
         &self,
         witness: &TriggerEventWitness,
@@ -194,35 +183,6 @@ fn validate_turn_history(txn: &RulesTxn) -> Result<(), String> {
         return Err("snapshot trigger use invariant".into());
     }
     Ok(())
-}
-
-fn trigger_history_matches(
-    txn: &RulesTxn,
-    condition: &TriggerCondition,
-    witness: &TriggerEventWitness,
-    controller: PlayerId,
-    source: ObjectId,
-) -> Result<bool, String> {
-    let Some(condition) = condition.match_if() else {
-        return Ok(true);
-    };
-    let (query, cmp, value) =
-        kir::HistoryQuery::compared(condition).ok_or("invalid trigger history comparison")?;
-    let event = witness.history_id();
-    let observed = txn.read_history(
-        query,
-        HistoryContext {
-            source: Some(source),
-            event_player: witness.event_player().or(match witness {
-                TriggerEventWitness::LifeGained { player, .. }
-                | TriggerEventWitness::Discarded { player, .. } => Some(*player),
-                _ => None,
-            }),
-            event: event.as_ref(),
-            ..HistoryContext::for_controller(controller)
-        },
-    )?;
-    Ok(condition::compare(&observed, cmp, value))
 }
 
 fn followup_event_binding(

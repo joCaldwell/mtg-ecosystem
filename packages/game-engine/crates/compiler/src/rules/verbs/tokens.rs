@@ -76,7 +76,7 @@ fn copy_of(
     if !matches!(what, ast::ObjectRef::Target(_)) {
         return Err(operand("token", "copy_of:original"));
     }
-    let slot = bind_permanent_target(cx.program, cx.slots, what)?;
+    let slot = bind_printed_target(cx.program, cx.slots, what, TargetRequirement::Permanent)?;
     let target = &cx.program.targets[slot as usize];
     let token_you_control = target.domain == TargetDomain::ControlledBattlefieldPermanent
         && target
