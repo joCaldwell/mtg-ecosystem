@@ -714,7 +714,7 @@ def seed_after_build(root, env, target, build, rows, outputs, now_ns):
         key = seed_key(checkout, env)
         seed = open_seed(root_path, target, create=True)
         try:
-            added = publish_seed(build, rows, outputs, workspace_packages(checkout), seed, key)
+            added = publish_seed(build, rows, outputs, external_packages(checkout), seed, key)
             keep = int(number_setting(env, 'ENGINE_CACHE_SEED_KEEP', DEFAULT_SEED_KEEP))
             retired = retire_seed_generations(seed, max(keep, 1), now_ns)
         finally:
@@ -906,6 +906,15 @@ def workspace_packages(checkout):
     return {tomllib.loads(manifest.read_text())['package']['name'] for manifest in workspace_manifests(checkout)}
 
 
+def external_packages(checkout):
+    """Registry and git packages of the workspace lockfile: the only units the
+    seed shares. Path packages, members or another project building in this
+    target, never qualify; their fingerprints track worktree sources."""
+    import tomllib
+    lock = tomllib.loads((checkout / 'Cargo.lock').read_text())
+    return {package['name'] for package in lock.get('package', []) if package.get('source')} - workspace_packages(checkout)
+
+
 def seed_key(checkout, env):
     """Generation key: lockfile, toolchain pin, manifests (features select
     external units), Cargo config and the environment that changes unit
@@ -1019,7 +1028,7 @@ def publish_seed(build, rows, outputs, packages, seed, key):
     try:
         present = {name for name, _ in entries(units_directory)}
         for row in rows:
-            if row['unit'].rpartition('-')[0] in packages or row['unit'] in present:
+            if row['unit'].rpartition('-')[0] not in packages or row['unit'] in present:
                 continue
             temporary = f".tmp-{os.getpid()}-{row['unit']}"
             try:
@@ -1235,12 +1244,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=['path', 'lock', 'status', 'check', 'list', 'prune', 'idle', 'reap', 'seed'])
     parser.add_argument('--now', action='store_true', help='idle: evict incremental/ without waiting')
+    parser.add_argument('--verbose', action='store_true', help='prune/idle: list every removed path, not counts by reason')
     args = parser.parse_args()
     try:
         if args.command in ('prune', 'idle'):
             report = prune() if args.command == 'prune' else idle(now=args.now)
+            errors = bool(report['errors'])
+            if not args.verbose:
+                reasons = {}
+                for item in report['removed']:
+                    reasons[item['reason']] = reasons.get(item['reason'], 0) + 1
+                report['removed'] = reasons
             print(json.dumps(report, indent=2))
-            return bool(report['errors'])
+            return errors
         if args.command == 'reap':
             print(reap())
             return 0

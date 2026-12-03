@@ -243,10 +243,15 @@ const liveGuards: CheckPhase[] = [
 ];
 // Runs under the target lock this driver holds, so it may evict an over-budget target.
 export const cachePreflight: CheckPhase = { label: "cache-preflight", command: "python3", args: ["-B", "scripts/engine-cache.py", "check"], lock: true };
+// check-engine.ts runs this after the phases, pass or fail, under the same lock:
+// it drops superseded incremental sessions and units, publishes external units
+// to the shared seed and starts the idle reaper (docs/game-engine-development.md#storage-and-cleanup).
+export const cachePrune: CheckPhase = { label: "cache-prune", command: "python3", args: ["-B", "scripts/engine-cache.py", "prune"], lock: true };
 
 // Each worktree selects its own target (explicit CARGO_TARGET_DIR wins). Cargo
 // profiles own incrementality: dev/test/quick are incremental and release is
-// not, so CARGO_INCREMENTAL stays unset unless the caller chose a value.
+// not, so CARGO_INCREMENTAL stays unset unless the caller or a gate phase
+// (GATE_METADATA_ONLY) chose a value.
 // Test threads keep libtest's default 2 MiB stack, the size production threads
 // get, so an inherited RUST_MIN_STACK never hides a deeper test.
 // https://doc.rust-lang.org/std/thread/index.html#stack-size
@@ -281,6 +286,11 @@ const SHAPE = ["--locked", "--workspace", "--features", "mtg-core/testkit"];
 // `cargo fmt --all -- --check`, rerun only when a Rust source, manifest or rustfmt changes.
 const format: CheckPhase = { label: "format", command: "python3", args: ["-B", "scripts/check-cached.py", "format"] };
 const productionCheck: CheckPhase = { label: "production-check", command: "cargo", args: ["check", "--locked", "-p", "mtg-server", "-p", "mtg-sim"] };
+// The gate's metadata-only phases run beside the test binaries (fast gate stage
+// 1) and nothing else reuses their incremental state, which held about 2 GiB per
+// worktree; check:engine keeps it, since a repeated check after an edit reuses it
+// (warm Clippy measured 13.0 s without, 5.2 s with). PR #555 has the numbers.
+const GATE_METADATA_ONLY = { CARGO_INCREMENTAL: "0" };
 const archiveAgreement: CheckPhase = { label: "archive-parser", command: "node", args: ["--test", "packages/oracle-parser/test/engine-archive-agreement.test.ts"] };
 // The parser's tests run under Node type stripping, which never type-checks, so
 // `tsc -p packages/oracle-parser` runs here, through check-cached.py so that
@@ -301,8 +311,8 @@ export const engineCheckPlans = {
   gate: {
     needsCargo: true,
     phases: [cachePreflight, ...liveGuards, parserTypecheck, archiveAgreement, format,
-      { label: "clippy", command: "cargo", args: ["clippy", ...SHAPE, "--all-targets", "--", "-D", "warnings"] },
-      productionCheck,
+      { label: "clippy", command: "cargo", args: ["clippy", ...SHAPE, "--all-targets", "--", "-D", "warnings"], env: GATE_METADATA_ONLY },
+      { ...productionCheck, env: GATE_METADATA_ONLY },
       { label: "workspace-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads] },
       { label: "doc-tests", command: "cargo", args: ["test", ...SHAPE, "--doc", "--", testThreads] },
       ...harnessSelfTests],

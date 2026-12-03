@@ -242,7 +242,8 @@ python3 packages/game-engine/rl/poolb.py "$cache/mtgjson" RECORDS BLOCKERS OUT "
 Every Cargo route, bare `cargo` included, builds in the worktree's
 `target/engine` ([.cargo/config.toml](../.cargo/config.toml)), which
 [engine-cache.py](../scripts/engine-cache.py) owns. `status|list|check` report
-and bound it; `engine:dev` runs `prune` after each Cargo command. Prune and idle
+and bound it; `engine:dev` and `check:engine*` run `prune` after Cargo, and the
+gate's Clippy and production check keep no incremental state. Prune and idle
 eviction act only inside the selected target, under its lock and Cargo's build
 locks. A unit is one Cargo compilation: its fingerprint and outputs. Prune
 deletes incremental sessions older than the newest finalized one, incremental

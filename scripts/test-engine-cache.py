@@ -472,13 +472,17 @@ class CacheTests(unittest.TestCase):
             self.assertTrue((target / 'debug/deps/mtg-sim').exists())
             self.assertTrue(sleep.called)
 
+    LOCK = ('[[package]]\nname = "mtg-core"\nversion = "0.1.0"\n\n'
+            '[[package]]\nname = "serde"\nversion = "1.0.0"\n'
+            'source = "registry+https://github.com/rust-lang/crates.io-index"\n')
+
     def seeded_checkout(self, tmp, name):
         repo = Path(tmp) / name
         git('init', '-q', str(repo))
         (repo / 'crates/core').mkdir(parents=True)
         (repo / 'Cargo.toml').write_text('[workspace]\nmembers = ["crates/core"]\n')
         (repo / 'crates/core/Cargo.toml').write_text('[package]\nname = "mtg-core"\n')
-        (repo / 'Cargo.lock').write_text('# lock\n')
+        (repo / 'Cargo.lock').write_text(self.LOCK)
         (repo / 'rust-toolchain.toml').write_text('[toolchain]\nchannel = "1.99.0"\n')
         env = {'ENGINE_CACHE_MIN_FREE_GIB': '0', 'ENGINE_CACHE_IDLE_MINUTES': '0', 'HOME': tmp,
                'MTG_ENGINE_LOCK_DIR': str(Path(tmp) / 'locks'), 'ENGINE_CACHE_SEED_DIR': str(Path(tmp) / 'seed')}
@@ -496,6 +500,8 @@ class CacheTests(unittest.TestCase):
             os.utime(serde / 'dep-lib-serde', ns=(now - 3 * hour,) * 2)
             self.unit(build, 'serde', 'b' * 16, 'run-build-script-build-script-build', ['build/serde-{h}/'], now - hour)
             core = self.unit(build, 'mtg-core', 'c' * 16, 'lib-mtg_core', ['deps/libmtg_core-{h}.rlib'], now - hour)
+            # A path package outside the workspace (a tool building in this target) is never shared.
+            self.unit(build, 'rulestxn-split', 'd' * 16, 'lib-rulestxn_split', ['deps/librulestxn_split-{h}.rlib'], now - hour)
             report = cache.prune(repo, env, now_ns=now)
             self.assertEqual(2, report['seed']['published_units'], report['seed'])
             generation = Path(tmp) / 'seed' / report['seed']['key'] / 'debug'
@@ -530,7 +536,7 @@ class CacheTests(unittest.TestCase):
             replacement.rename(copy)
             self.assertEqual(b'x' * 4096, seeded.read_bytes())
             # Other inputs select another generation; only the newest `keep` survive.
-            (repo / 'Cargo.lock').write_text('# changed\n')
+            (repo / 'Cargo.lock').write_text(self.LOCK + '# changed\n')
             report = cache.prune(repo, {**env, 'ENGINE_CACHE_SEED_KEEP': '1'}, now_ns=now)
             self.assertEqual(2, report['seed']['published_units'])
             self.assertEqual([generation.parent.name], report['seed']['retired_generations'])
