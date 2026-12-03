@@ -409,7 +409,6 @@ fn collect_trigger_witness_staged(
                     ability: ability as u32,
                 });
                 if matches
-                    && txn.trigger_history_matches(&definition.condition, &witness, you, object.id)?
                     && use_key.is_none_or(|key| !txn.state.rules.trigger_uses.contains(&key))
                     // CR 102.1, 500.1: "during your turn".
                     && (!definition.condition.your_turn() || txn.state.rules.active == Some(you))
@@ -535,8 +534,10 @@ fn collect_trigger_witness_staged(
                     {
                         break;
                     }
-                    // CR 603.4: the first of the condition's two reads.
-                    let condition = choices::intervening(definition)?;
+                    // CR 603.2, 603.4: the condition read as the event occurs:
+                    // the occurrence's own condition, read only now, or the
+                    // first of an intervening "if"'s two reads.
+                    let condition = choices::match_condition(definition)?;
                     let match_condition = condition
                         .as_ref()
                         .map(|condition| {
