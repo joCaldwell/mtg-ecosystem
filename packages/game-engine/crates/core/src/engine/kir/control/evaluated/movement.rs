@@ -745,10 +745,7 @@ fn commit_moves(
             Resolved::Present(target) => InstructionOutcome::ObjectNoLongerPresent { target },
             Resolved::Absent(_) => InstructionOutcome::Effect { actual: None },
         },
-        _ => InstructionOutcome::SetMoved {
-            movements,
-            destroyed_creatures: 0,
-        },
+        _ => InstructionOutcome::SetMoved { movements },
     };
     rules_txn.complete_evaluated(task, Some(result), [outcome])
 }

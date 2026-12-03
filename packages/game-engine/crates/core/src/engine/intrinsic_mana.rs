@@ -86,6 +86,7 @@ fn validate_simple_tap_mana(
     source: ObjectId,
 ) -> Result<(), String> {
     let o = txn.current(source)?;
+    // CR 302.6: a creature's {T} ability needs control since its controller's turn began.
     if !txn.is_live(player)
         || !o.present_on_battlefield()
         || o.controller != player

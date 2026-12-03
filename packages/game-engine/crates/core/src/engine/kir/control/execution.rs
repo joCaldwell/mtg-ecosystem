@@ -27,6 +27,7 @@ impl RulesTxn {
     ///   does not make a draw impossible (CR 121.3, 608.2d).
     /// * Mill: a live player whose library holds the whole amount (CR 701.17b).
     /// * A value choice: always (CR 608.2d).
+    /// * An instruction choice: when any of its options is (CR 608.2d).
     #[inline]
     pub(super) fn performable(&self, task: &Task, node: &Node) -> Result<bool, String> {
         performable(self, task, node)
@@ -204,7 +205,7 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             Stage::Ask(AskKind::Value { chooser }),
             Node::Choose {
                 chooser: named,
-                domain: ChoiceDomain::Value { .. },
+                domain: ChoiceDomain::Value { .. } | ChoiceDomain::Instructions { .. },
                 ..
             },
         ) if txn.control_players(task, named)? == [*chooser] => Ok(()),
@@ -423,6 +424,22 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             return txn.return_kernel(task.resume);
         }
         let input = input.ok_or("missing value decision")?;
+        if let Node::Choose {
+            domain: ChoiceDomain::Instructions { options },
+            ..
+        } = &node
+        {
+            let Candidate::Instruction { index } = input.one()? else {
+                return Err("expected an instruction option".into());
+            };
+            // CR 608.2d: the answer is one of the options offered.
+            if !txn.possible_options(&task, options)?.contains(index) {
+                return Err("instruction option not possible".into());
+            }
+            let child = task.child(u32::from(*index) + 1);
+            txn.install_kernel(child);
+            return Ok(());
+        }
         let value = match input.one()? {
             Candidate::CreatureType { kind } => ChosenValue::CreatureType { kind: *kind },
             Candidate::CardType { kind } => ChosenValue::CardType { kind: *kind },
@@ -598,12 +615,18 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         }
         Node::Choose {
             chooser,
-            domain: ChoiceDomain::Value { .. },
+            domain: domain @ (ChoiceDomain::Value { .. } | ChoiceDomain::Instructions { .. }),
             ..
         } => {
             let Some(chooser) = txn.chooser(&task, chooser)? else {
                 return txn.return_kernel(task.resume);
             };
+            // CR 608.2d: with no possible option, the choice does nothing.
+            if let ChoiceDomain::Instructions { options } = domain
+                && txn.possible_options(&task, options)?.is_empty()
+            {
+                return txn.return_kernel(task.resume);
+            }
             task.stage = Stage::Ask(AskKind::Value { chooser });
             txn.install_kernel(task);
         }
@@ -823,6 +846,10 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             domain: ChoiceDomain::Value { .. },
             ..
         } => true,
+        Node::Choose {
+            domain: ChoiceDomain::Instructions { options },
+            ..
+        } => !txn.possible_options(task, options)?.is_empty(),
         // The checker admits optional bodies of the verbs above only
         // (`kir::optional_feasible`).
         _ => return Err("optional body outside kir::optional_feasible".into()),

@@ -269,13 +269,7 @@ fn commit_set_moves(
             }
         }
     }
-    txn.finish_instruction(
-        frame,
-        InstructionOutcome::SetMoved {
-            movements,
-            destroyed_creatures: 0,
-        },
-    )
+    txn.finish_instruction(frame, InstructionOutcome::SetMoved { movements })
 }
 fn continue_board_return(
     txn: &mut RulesTxn,

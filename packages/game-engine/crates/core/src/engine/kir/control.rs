@@ -14,7 +14,7 @@ mod execution;
 mod queries;
 use mtg_contracts::kir::{
     ChoiceDomain, ChosenValue, Cond, CreatureType, Domain, ManaRequirement, ResolutionCost,
-    Resolved, StepDecision, ValueDomain,
+    Resolved, StepDecision, ValueDomain, ValueKind,
 };
 mod evaluated;
 pub(super) use evaluated::denoted_players;
@@ -271,5 +271,101 @@ impl Task {
             Stage::Ask(AskKind::PayLife { payer, .. })
             | Stage::Ask(AskKind::ObjectPayment { payer }) => Some(payer),
         }
+    }
+}
+
+impl RulesTxn {
+    /// CR 608.2d: a player chooses among the options it is possible to
+    /// perform; each option is an evaluated verb (`kir::check`), judged by
+    /// the same feasibility as an optional instruction.
+    #[inline]
+    fn possible_options(&self, task: &Task, options: &[Node]) -> Result<Vec<u8>, String> {
+        possible_options(self, task, options)
+    }
+
+    /// The pending instruction choice's option, named by its verb; options
+    /// sharing a verb also name the operands that tell them apart ("Move:
+    /// owner library top").
+    #[inline]
+    pub(in crate::engine) fn instruction_option_label(&self, index: u8) -> Option<String> {
+        instruction_option_label(self, index)
+    }
+}
+
+fn possible_options(txn: &RulesTxn, task: &Task, options: &[Node]) -> Result<Vec<u8>, String> {
+    let mut possible = Vec::new();
+    for (index, option) in options.iter().enumerate() {
+        let Node::Do(verb) = option else {
+            return Err("instruction option is not an evaluated verb".into());
+        };
+        if txn.evaluated_performable(task, verb)? {
+            possible.push(u8::try_from(index).map_err(|_| "too many options")?);
+        }
+    }
+    Ok(possible)
+}
+fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
+    let Frame::Kernel { task } = &txn.state.rules.frame else {
+        return None;
+    };
+    let (
+        Node::Choose {
+            domain: ChoiceDomain::Instructions { options },
+            ..
+        },
+        _,
+    ) = txn.node_at(task).ok()?
+    else {
+        return None;
+    };
+    let values = options
+        .iter()
+        .map(|option| serde_json::to_value(option.verb()?).ok())
+        .collect::<Option<Vec<_>>>()?;
+    let value = values.get(usize::from(index))?;
+    let verb = value.get("verb")?;
+    let mut name = verb.as_str()?.replace('_', " ");
+    if let Some(first) = name.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    let shared = values
+        .iter()
+        .filter(|other| other.get("verb") == Some(verb))
+        .count()
+        > 1;
+    if shared {
+        let operands: Vec<String> = value
+            .as_object()?
+            .iter()
+            .filter(|(field, operand)| {
+                *field != "verb"
+                    && values
+                        .iter()
+                        .any(|other| other.get(*field) != Some(*operand))
+            })
+            .map(|(_, operand)| operand_words(operand))
+            .collect();
+        if !operands.is_empty() {
+            name = format!("{name}: {}", operands.join(", "));
+        }
+    }
+    Some(name)
+}
+
+/// The scalar leaves of a verb operand, as words.
+fn operand_words(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => text.replace('_', " "),
+        serde_json::Value::Array(items) => items
+            .iter()
+            .map(operand_words)
+            .collect::<Vec<_>>()
+            .join(" "),
+        serde_json::Value::Object(fields) => fields
+            .values()
+            .map(operand_words)
+            .collect::<Vec<_>>()
+            .join(" "),
+        other => other.to_string(),
     }
 }

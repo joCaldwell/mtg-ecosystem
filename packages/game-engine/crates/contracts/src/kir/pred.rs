@@ -294,6 +294,20 @@ impl Pred {
             kind: CardKind::Creature,
         }])
     }
+    /// Whether every object this filter admits is a creature: it names the
+    /// creature type or a creature subtype, or each alternative of a printed
+    /// union does ("Skeletons you control and other Zombies you control").
+    pub fn only_creatures(&self) -> bool {
+        self.0.iter().any(|atom| match atom {
+            Atom::Type { kind } => *kind == CardKind::Creature,
+            // CR 205.3d,m: admitted definitions have no kindred card type.
+            Atom::Subtype { subtype } => is_creature_subtype(subtype),
+            Atom::AnyOf { alternatives } => {
+                !alternatives.is_empty() && alternatives.iter().all(Self::only_creatures)
+            }
+            _ => false,
+        })
+    }
     /// "Nonland permanent" (CR 110.1, 205.2a).
     pub fn nonland_permanents() -> Self {
         Self(vec![Atom::NotType {

@@ -1869,6 +1869,44 @@ impl<'a, 'e> Walk<'a, 'e> {
                 result
             }
             Node::Choose {
+                chooser,
+                domain: ChoiceDomain::Instructions { options },
+                body,
+                ..
+            } => {
+                self.control_player(chooser, true)?;
+                // Every option is walked, so a scan sees each option's
+                // targets and step reads.
+                for option in options {
+                    self.nested(option, true)?;
+                }
+                if self.scan {
+                    return Ok(());
+                }
+                // CR 608.2d: the controller chooses; another chooser waits
+                // for its consumer (CAP-10 slice 5).
+                if !chooser.is_you() {
+                    return unaudited("instruction choice needs its controller");
+                }
+                if options.len() < 2 || options.len() > usize::from(u8::MAX) {
+                    return kind("instruction choice needs two to 255 options");
+                }
+                // The choice binds nothing a body could read.
+                if !matches!(&**body, Node::Seq(nodes) if nodes.is_empty()) {
+                    return kind("instruction choice has no body");
+                }
+                // CR 608.2d: an option that is impossible now cannot be
+                // chosen, so each option is a verb whose possibility the
+                // resolving evaluator reads (`optional_feasible`).
+                if !options.iter().all(|option| {
+                    matches!(option, Node::Do(verb) if verb.is_evaluated())
+                        && super::optional_feasible(option)
+                }) {
+                    return unaudited("instruction choice option without evaluated feasibility");
+                }
+                Ok(())
+            }
+            Node::Choose {
                 var,
                 chooser,
                 domain:
@@ -2894,6 +2932,16 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
         }
         Node::Optional { node, .. } | Node::UnlessPays { node, .. } | Node::IfPays { node, .. } => {
             visit_verbs_in(node, enter_triggers, visit)
+        }
+        Node::Choose {
+            domain: ChoiceDomain::Instructions { options },
+            body,
+            ..
+        } => {
+            for option in options {
+                visit_verbs_in(option, enter_triggers, visit);
+            }
+            visit_verbs_in(body, enter_triggers, visit)
         }
         Node::ForEach { body, .. } | Node::Choose { body, .. } | Node::RevealTop { body, .. } => {
             visit_verbs_in(body, enter_triggers, visit)

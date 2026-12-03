@@ -171,6 +171,11 @@ pub enum ChoiceDomain {
     },
     /// One public value of a kind (CR 608.2d), not an object.
     Value { kind: ValueDomain },
+    /// CR 608.2d: one of `options`, each an instruction, chosen while
+    /// resolving. Only an option that is possible now can be chosen; when
+    /// none is, the choice does nothing. The chosen option is performed;
+    /// nothing is bound, so the enclosing `Choose`'s body is empty.
+    Instructions { options: Vec<Node> },
 }
 
 /// The kinds of value a resolution choice names.
@@ -201,6 +206,8 @@ impl ValueDomain {
 pub enum ValueKind {
     CreatureType,
     CardType,
+    /// CR 608.2d: one instruction of a [`ChoiceDomain::Instructions`].
+    Instruction,
 }
 
 /// CR 205.2a: the card types a Commander object can have, including those
@@ -374,7 +381,8 @@ pub enum Node {
     },
     /// CR 608.2d: `chooser` chooses from `domain` while resolving; the
     /// answer is bound as `var` while `body` is performed (objects as
-    /// `BoundVar { id: var }`, a value through [`Atom::ChosenValue`]).
+    /// `BoundVar { id: var }`, a value through [`Atom::ChosenValue`]). An
+    /// instruction choice performs the chosen option and binds nothing.
     /// Targets never come from a choice (CR 601.2c, 115).
     Choose {
         var: u32,

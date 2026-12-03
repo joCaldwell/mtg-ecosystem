@@ -2326,6 +2326,39 @@ fn condition_sites_admit_their_reads() {
     assert!(check_cond(CondSite::Activation { source: false }, &tapped).is_err());
 }
 
+/// CR 208.1, 208.3: only a creature has power, so a total-power read is
+/// admitted only over a filter that admits only creatures.
+#[test]
+fn total_power_reads_only_creatures() {
+    let you = Atom::ControlledBy {
+        player: PlayerExpr::you(Context::Triggered),
+    };
+    let total = |filter: Vec<Atom>| Cond::Compare {
+        left: Amount::Total {
+            set: SetExpr::battlefield(Pred(filter)),
+            stat: Stat::Power,
+        },
+        cmp: Cmp::AtLeast,
+        right: Amount::fixed(8),
+    };
+    let site = CondSite::Trigger {
+        pattern: &EventPattern::your_upkeep(),
+    };
+    let creatures = vec![
+        Atom::Type {
+            kind: CardKind::Creature,
+        },
+        you.clone(),
+    ];
+    assert_eq!(check_cond(site, &total(creatures)), Ok(()));
+    assert_eq!(
+        check_cond(site, &total(vec![you])),
+        Err(KirError::Unaudited(
+            "condition:total_power_of_noncreatures".into()
+        ))
+    );
+}
+
 /// CR 611.2b: a duration bound reads the source incarnation and the
 /// battlefield, with the effect's controller as "you"; a spell, which is
 /// never on the battlefield, has no such bound.
@@ -2839,4 +2872,62 @@ fn player_groups_require_scoped_members_and_audited_reads() {
     ] {
         assert!(serde_json::from_value::<Cond>(obsolete).is_err());
     }
+}
+
+/// CR 608.2d: an instruction choice is its controller's, between two or
+/// more single evaluated verbs whose feasibility the kernel can judge, and
+/// binds nothing for a body to read.
+#[test]
+fn instruction_choices_need_their_controller_evaluated_options_and_no_body() {
+    let you = PlayerExpr::you(Context::Spell);
+    let option = |amount| gain(you.clone(), Amount::fixed(amount));
+    let choice = |chooser: PlayerExpr, options: Vec<Node>, body: Node| Node::Choose {
+        var: 0,
+        chooser,
+        domain: ChoiceDomain::Instructions { options },
+        body: Box::new(body),
+    };
+    let empty = || Node::Seq(vec![]);
+    let targets = player_target();
+    let env = spell(&targets);
+    assert!(
+        check(
+            &choice(you.clone(), vec![option(1), option(2)], empty()),
+            &env
+        )
+        .is_ok()
+    );
+    // One option is no choice.
+    assert!(matches!(
+        check(&choice(you.clone(), vec![option(1)], empty()), &env),
+        Err(KirError::Type(_))
+    ));
+    // Nothing is bound for a body to read.
+    assert!(matches!(
+        check(
+            &choice(you.clone(), vec![option(1), option(2)], option(3)),
+            &env
+        ),
+        Err(KirError::Type(_))
+    ));
+    // An option the kernel cannot judge as one evaluated verb.
+    assert!(matches!(
+        check(
+            &choice(
+                you.clone(),
+                vec![option(1), Node::Seq(vec![option(2)])],
+                empty()
+            ),
+            &env
+        ),
+        Err(KirError::Unaudited(_))
+    ));
+    // Another player's choice.
+    assert!(matches!(
+        check(
+            &choice(PlayerExpr::target(0), vec![option(1), option(2)], empty()),
+            &env
+        ),
+        Err(KirError::Unaudited(_))
+    ));
 }

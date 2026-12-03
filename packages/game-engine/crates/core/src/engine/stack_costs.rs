@@ -511,6 +511,7 @@ fn pay_loyalty_counters(
     // CR 118.11, 614.16: a cost's placement is not produced by an
     // effect; only any-origin quantity replacements see it.
     let placed = if *change > zero {
+        // `creature` answers the printed recipient noun (replacement::applies).
         let creature = txn.is_battlefield_creature(object)?;
         let application = txn.replace_quantity(
             replacement::QuantityMember::Counters {

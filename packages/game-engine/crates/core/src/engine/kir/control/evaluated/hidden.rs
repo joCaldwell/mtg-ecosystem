@@ -421,10 +421,7 @@ fn perform_library_exile(
         return txn.complete_evaluated(
             task,
             Some(result),
-            [InstructionOutcome::SetMoved {
-                movements: vec![],
-                destroyed_creatures: 0,
-            }],
+            [InstructionOutcome::SetMoved { movements: vec![] }],
         );
     }
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
@@ -449,10 +446,7 @@ fn perform_library_exile(
     txn.complete_evaluated(
         task,
         Some(result),
-        [InstructionOutcome::SetMoved {
-            movements,
-            destroyed_creatures: 0,
-        }],
+        [InstructionOutcome::SetMoved { movements }],
     )
 }
 fn perform_library_exile_until(
@@ -528,10 +522,7 @@ fn perform_library_exile_until(
     txn.complete_evaluated(
         task,
         Some(result),
-        [InstructionOutcome::SetMoved {
-            movements,
-            destroyed_creatures: 0,
-        }],
+        [InstructionOutcome::SetMoved { movements }],
     )
 }
 fn perform_mill(
