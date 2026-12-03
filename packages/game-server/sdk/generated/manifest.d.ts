@@ -347,10 +347,21 @@ export type PlayerExpr =
       player: "owner_of";
     }
   | {
-      player: "each_opponent";
+      of: PlayerExpr;
+      player: "opponents_of";
     }
   | {
       player: "each_player";
+    }
+  | {
+      members: PlayerExpr[];
+      player: "union";
+    }
+  | {
+      condition: Cond;
+      player: "where";
+      players: PlayerExpr;
+      var: number;
     };
 /**
  * The closed reference vocabulary. Every operand that is not a literal is
@@ -366,6 +377,9 @@ export type Ref =
   | {
       ref: "controller";
       role: ControllerRole;
+    }
+  | {
+      ref: "active_player";
     }
   | {
       ref: "target";
@@ -463,6 +477,151 @@ export type EventPlayerRole =
  */
 export type StepRole = "objects" | "player" | "amount";
 /**
+ * Conditions evaluated against the current invocation and its results.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "Cond".
+ */
+export type Cond =
+  | {
+      cmp: Cmp;
+      cond: "compare";
+      left: Amount;
+      right: Amount;
+    }
+  | {
+      cond: "among";
+      player: PlayerExpr;
+      players: PlayerExpr;
+    }
+  | {
+      cond: "exists";
+      set: SetExpr;
+    }
+  | {
+      cond: "satisfies";
+      filter: Pred;
+      object: Ref;
+    }
+  | {
+      cond: "any_player";
+      condition: Cond;
+      players: PlayerExpr;
+      var: number;
+    }
+  | {
+      cond: "designated";
+      designation: PlayerDesignation;
+      players: PlayerExpr;
+    }
+  | {
+      cmp: Cmp;
+      cond: "measured";
+      measure: Measure;
+      value: ExactQuantity;
+    }
+  | {
+      cond: "decision";
+      is: StepDecision;
+      step: number;
+    }
+  | {
+      cond: "not";
+      condition: Cond;
+    }
+  | {
+      cond: "all";
+      conditions: Cond[];
+    };
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "Amount".
+ */
+export type Amount =
+  | {
+      amount: "history";
+      query: HistoryQuery;
+    }
+  | {
+      amount: "fixed";
+      value: ExactQuantity;
+    }
+  | {
+      amount: "var";
+      of: Ref;
+    }
+  | {
+      amount: "count";
+      set: SetExpr;
+    }
+  | {
+      amount: "count_players";
+      players: PlayerExpr;
+    }
+  | {
+      amount: "stat_of";
+      object: Ref;
+      stat: Stat;
+    }
+  | {
+      amount: "greatest";
+      set: SetExpr;
+      stat: Stat;
+    }
+  | {
+      amount: "times";
+      factor: ExactQuantity;
+      of: Amount;
+    }
+  | {
+      amount: "devotion";
+      colors: Color[];
+      player: PlayerExpr;
+    }
+  | {
+      amount: "life_of";
+      player: PlayerExpr;
+    }
+  | {
+      amount: "counters_on";
+      counter: CounterKind | null;
+      object: Ref;
+    }
+  | {
+      amount: "blockers_of";
+      beyond: number;
+      object: Ref;
+    }
+  | {
+      amount: "sum";
+      terms: Amount[];
+    }
+  | {
+      amount: "difference";
+      minuend: Amount;
+      subtrahend: Amount;
+    }
+  | {
+      amount: "half";
+      of: Amount;
+      round_up?: boolean;
+    }
+  | {
+      amount: "total";
+      set: SetExpr;
+      stat: Stat;
+    }
+  | {
+      amount: "upkeeps_in_control";
+      object: Ref;
+      player: PlayerExpr;
+    }
+  | {
+      amount: "distinct";
+      characteristic: DistinctCharacteristic;
+      set: SetExpr;
+    };
+/**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "SetExpr".
  */
@@ -546,6 +705,39 @@ export type ZoneExpr =
 export type ResultZone = "battlefield" | "exile";
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "Stat".
+ */
+export type Stat = "power" | "toughness" | "mana_value";
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "CounterKind".
+ */
+export type CounterKind =
+  | {
+      counter: "plus_one_plus_one";
+    }
+  | {
+      counter: "loyalty";
+    }
+  | {
+      counter: "minus_one_minus_one";
+    }
+  | {
+      counter: "keyword";
+      keyword: KeywordAbility;
+    }
+  | {
+      counter: "stun";
+    }
+  | {
+      counter: "lore";
+    }
+  | {
+      counter: "named";
+      name: string;
+    };
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "KeywordAbility".
  */
 export type KeywordAbility =
@@ -583,227 +775,12 @@ export type KeywordAbility =
   | "skulk"
   | "flanking";
 /**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "Amount".
- */
-export type Amount =
-  | {
-      amount: "history";
-      query: HistoryQuery;
-    }
-  | {
-      amount: "fixed";
-      value: ExactQuantity;
-    }
-  | {
-      amount: "var";
-      of: Ref;
-    }
-  | {
-      amount: "count";
-      set: SetExpr;
-    }
-  | {
-      amount: "count_players";
-      players: PlayerExpr;
-      such_that?: PlayerTest | null;
-    }
-  | {
-      amount: "stat_of";
-      object: Ref;
-      stat: Stat;
-    }
-  | {
-      amount: "greatest";
-      set: SetExpr;
-      stat: Stat;
-    }
-  | {
-      amount: "times";
-      factor: ExactQuantity;
-      of: Amount;
-    }
-  | {
-      amount: "devotion";
-      colors: Color[];
-      player: PlayerExpr;
-    }
-  | {
-      amount: "life_of";
-      player: PlayerExpr;
-    }
-  | {
-      amount: "counters_on";
-      counter: CounterKind | null;
-      object: Ref;
-    }
-  | {
-      amount: "blockers_of";
-      beyond: number;
-      object: Ref;
-    }
-  | {
-      amount: "sum";
-      terms: Amount[];
-    }
-  | {
-      amount: "difference";
-      minuend: Amount;
-      subtrahend: Amount;
-    }
-  | {
-      amount: "half";
-      of: Amount;
-      round_up?: boolean;
-    }
-  | {
-      amount: "total";
-      set: SetExpr;
-      stat: Stat;
-    }
-  | {
-      amount: "upkeeps_in_control";
-      object: Ref;
-      player: PlayerExpr;
-    }
-  | {
-      amount: "distinct";
-      characteristic: DistinctCharacteristic;
-      set: SetExpr;
-    };
-/**
- * A number each player has of their own.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "PlayerMeasure".
- */
-export type PlayerMeasure =
-  | {
-      filter: Pred;
-      measure: "controls";
-    }
-  | {
-      measure: "hand_size";
-    };
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "Stat".
- */
-export type Stat = "power" | "toughness" | "mana_value";
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "CounterKind".
- */
-export type CounterKind =
-  | {
-      counter: "plus_one_plus_one";
-    }
-  | {
-      counter: "loyalty";
-    }
-  | {
-      counter: "minus_one_minus_one";
-    }
-  | {
-      counter: "keyword";
-      keyword: KeywordAbility;
-    }
-  | {
-      counter: "stun";
-    }
-  | {
-      counter: "lore";
-    }
-  | {
-      counter: "named";
-      name: string;
-    };
-/**
  * The characteristic an [`Amount::Distinct`] counts the values of.
  *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "DistinctCharacteristic".
  */
 export type DistinctCharacteristic = "card_type" | "basic_land_type" | "color";
-/**
- * A conjunction of atoms. The empty predicate admits every object of the
- * zone it is evaluated in.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "Pred".
- */
-export type Pred = Atom[];
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "SpellCostChange".
- */
-export type SpellCostChange =
-  | {
-      increase: {
-        mana: ManaCost;
-      };
-    }
-  | {
-      reduce: {
-        mana: ManaCost;
-      };
-    };
-/**
- * Conditions evaluated against the current invocation and its results.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "Cond".
- */
-export type Cond =
-  | {
-      cmp: Cmp;
-      cond: "compare";
-      left: Amount;
-      right: Amount;
-    }
-  | {
-      cond: "active_player";
-      player: PlayerExpr;
-    }
-  | {
-      cond: "exists";
-      set: SetExpr;
-    }
-  | {
-      cond: "satisfies";
-      filter: Pred;
-      object: Ref;
-    }
-  | {
-      cond: "any_player";
-      condition: Cond;
-      players: PlayerExpr;
-      var: number;
-    }
-  | {
-      cond: "designated";
-      designation: PlayerDesignation;
-      players: PlayerExpr;
-    }
-  | {
-      cmp: Cmp;
-      cond: "measured";
-      measure: Measure;
-      value: ExactQuantity;
-    }
-  | {
-      cond: "decision";
-      is: StepDecision;
-      step: number;
-    }
-  | {
-      cond: "not";
-      condition: Cond;
-    }
-  | {
-      cond: "all";
-      conditions: Cond[];
-    };
 /**
  * CR 725.1: a designation belongs to a player, independently of any card.
  *
@@ -842,6 +819,29 @@ export type Measure =
  * via the `definition` "StepDecision".
  */
 export type StepDecision = "accepted" | "declined" | "unable";
+/**
+ * A conjunction of atoms. The empty predicate admits every object of the
+ * zone it is evaluated in.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "Pred".
+ */
+export type Pred = Atom[];
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "SpellCostChange".
+ */
+export type SpellCostChange =
+  | {
+      increase: {
+        mana: ManaCost;
+      };
+    }
+  | {
+      reduce: {
+        mana: ManaCost;
+      };
+    };
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "FunctioningZone".
@@ -2296,11 +2296,9 @@ export type Capability =
       | "linked_zone_return_v1"
       | "player_designation_v1"
       | "announced_x_draw_v1"
-      | "each_player_draw_v1"
       | "announced_x_effects_v1"
       | "target_player_discard_v1"
       | "random_player_discard_v1"
-      | "group_hand_discard_v1"
       | "composed_ability_v1"
     )
   | "sacrifice_source_v1"
@@ -2834,19 +2832,6 @@ export interface HistoryCast {
   paid_cost?: string | null;
   phase?: HistoryPhase | null;
   spell?: Pred;
-}
-/**
- * CR 608.2h: one player's own measure compared with a number read for the
- * resolving controller. A strict comparison is the inclusive one against
- * the number plus or minus one (CR 107.1: counts are integers).
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "PlayerTest".
- */
-export interface PlayerTest {
-  cmp: Cmp;
-  measure: PlayerMeasure;
-  value: Amount;
 }
 /**
  * CR 118.3, 122.1, 602.2b: remove exactly this many counters from the source.

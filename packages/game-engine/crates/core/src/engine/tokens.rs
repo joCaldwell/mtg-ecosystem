@@ -279,18 +279,18 @@ impl RulesTxn {
         cessation(self, object)
     }
 
-    /// CR 111.1–2, 608.2h: an evaluated recipe has one count and one creator.
-    /// Zero tokens or an absent creator leaves no creation occurrence.
+    /// CR 111.1–2, 608.2f: each creator's share is a separate occurrence
+    /// in the same batch. A zero count leaves no creation occurrence.
     #[inline]
     pub(super) fn create_evaluated_tokens(
         &mut self,
-        controller: PlayerId,
+        creators: Vec<PlayerId>,
         count: &Quantity,
         spec: TokenCreationSpec,
         tapped: bool,
         cause: BatchCause,
-    ) -> Result<Option<EventFacts>, String> {
-        create_evaluated_tokens(self, controller, count, spec, tapped, cause)
+    ) -> Result<Vec<EventFacts>, String> {
+        create_evaluated_tokens(self, creators, count, spec, tapped, cause)
     }
 
     /// CR 111.1–3, 614.1, 614.16: replace the creation as a whole before
@@ -495,31 +495,43 @@ fn cessation(txn: &RulesTxn, object: &Object) -> Option<ProposedEvent> {
 }
 fn create_evaluated_tokens(
     txn: &mut RulesTxn,
-    controller: PlayerId,
+    creators: Vec<PlayerId>,
     count: &Quantity,
     spec: TokenCreationSpec,
     tapped: bool,
     cause: BatchCause,
-) -> Result<Option<EventFacts>, String> {
-    if *count <= Quantity::zero() || !txn.is_live(controller) {
-        return Ok(None);
+) -> Result<Vec<EventFacts>, String> {
+    if *count <= Quantity::zero() || creators.is_empty() {
+        return Ok(Vec::new());
     }
     let count = count.to_u32().unwrap_or(u32::MAX);
-    txn.check_token_capacity(count)?;
+    txn.check_token_capacity(count.saturating_mul(creators.len() as u32))?;
     let BatchCause::Instruction { source, .. } = cause else {
         return Err("token creation outside an instruction".into());
     };
-    txn.commit(
-        ProposedEvent::CreateTokens {
+    let mut occurrences: Vec<_> = creators
+        .into_iter()
+        .map(|controller| ProposedEvent::CreateTokens {
             controller,
             source,
             count,
-            spec,
+            spec: spec.clone(),
             tapped,
-        },
-        cause,
-    )
-    .map(Some)
+        })
+        .collect();
+    let group = if occurrences.len() == 1 {
+        EventGroup::Occurrence {
+            proposed: occurrences.remove(0),
+        }
+    } else {
+        EventGroup::Simultaneous { occurrences }
+    };
+    let batch = txn.commit_batch(cause, group)?;
+    Ok(batch
+        .occurrences
+        .into_iter()
+        .map(|row| row.actual)
+        .collect())
 }
 fn apply_token_creation(
     txn: &mut RulesTxn,

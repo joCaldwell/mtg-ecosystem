@@ -53,7 +53,7 @@ pub(super) fn replace_target_with_each(definition: &Definition) -> Result<SpellP
         );
         if filter.opponent {
             atoms.push(Atom::ControlledBy {
-                player: PlayerExpr::EachOpponent,
+                player: PlayerExpr::opponents(Context::Spell),
             });
         }
     }

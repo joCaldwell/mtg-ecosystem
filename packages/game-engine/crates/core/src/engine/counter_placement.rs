@@ -472,16 +472,11 @@ fn player_counter_recipients(
     counter: PlayerCounterKind,
     amount: &Quantity,
 ) -> Result<Vec<PlayerCounterPlacement>, String> {
-    let controller = txn.entry(frame.stack_id)?.controller;
-    let players = match txn.kernel_players(frame, player)? {
-        kir::Players::One(player) => txn.is_live(player).then_some(player).into_iter().collect(),
-        kir::Players::EachOpponent => txn
-            .live_players()
-            .into_iter()
-            .filter(|p| *p != controller)
-            .collect(),
-        kir::Players::Nobody => vec![],
-    };
+    let denoted = txn.kernel_players(frame, player)?;
+    let players = txn
+        .live_players()
+        .into_iter()
+        .filter(|p| denoted.contains(p));
     Ok(players
         .into_iter()
         .map(|player| {

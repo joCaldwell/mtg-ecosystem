@@ -863,13 +863,15 @@ fn commit_batch_inner(
         )
     }) {
         // CR 111.1, 707.2: a copy is created only by a resolving
-        // instruction whose node holds a `Copy` recipe, for its controller.
+        // instruction whose node holds a `Copy` recipe with this event's
+        // count and entry, for its controller.
         let [
             ProposedEvent::CreateTokens {
                 controller,
                 source,
+                count,
                 spec: TokenCreationSpec::Copy { .. },
-                ..
+                tapped,
             },
         ] = events.as_slice()
         else {
@@ -878,7 +880,18 @@ fn commit_batch_inner(
         let frame = txn.kernel_root()?;
         let entry = txn.entry(frame.stack_id)?;
         let (node, block) = txn.resolving_node(frame)?;
-        if !node.any_verb(&mut super::tokens::copies_token) {
+        let proposed = Quantity::from(i64::from(*count));
+        if !node.any_verb(&mut |verb| {
+            super::tokens::copies_token(verb)
+                && matches!(
+                    verb,
+                    mtg_contracts::kir::Verb::CreateTokens {
+                        count: mtg_contracts::kir::Amount::Fixed { value },
+                        tapped: recipe_tapped,
+                        ..
+                    } if *value == proposed && recipe_tapped == tapped
+                )
+        }) {
             return Err("copy creation requires a token copy recipe".into());
         }
         if *controller != entry.controller

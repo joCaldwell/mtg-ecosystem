@@ -324,7 +324,7 @@ fn perform_step(
             Ok(())
         }
         (
-            Distribution::Single,
+            Distribution::EachSimultaneous,
             Evaluated::Tokens {
                 controller,
                 token,
@@ -339,19 +339,24 @@ fn perform_step(
             else {
                 return txn.complete_evaluated(&task, None, [empty]);
             };
-            let [controller] = players.as_slice() else {
-                return Err("token creation names one player".into());
-            };
             // CR 111.1, 608.2b, 707.2: a copy reads its original as the
-            // step is performed; an original that left is not copied.
+            // step is performed; an original that left is not copied. The
+            // checker admits a copy for its one controller only.
             let spec = match token {
                 mtg_contracts::kir::TokenSpec::Copy { original } => {
+                    let [controller] = players.as_slice() else {
+                        return Err("token copy names one creator".into());
+                    };
                     match txn.evaluated_object(&task, original)? {
                         Resolved::Present(original)
                             if txn.is_controlled_token(*controller, original)? =>
                         {
                             TokenCreationSpec::Copy { original }
                         }
+                        // A face-down or back-face token original is
+                        // unreachable: no admitted effect makes one. If one
+                        // is admitted, it must copy per CR 707.8 and 708.2
+                        // instead of creating nothing.
                         _ => return txn.complete_evaluated(&task, None, [empty]),
                     }
                 }
@@ -360,30 +365,39 @@ fn perform_step(
                 },
             };
             let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-            let actual = txn.create_evaluated_tokens(*controller, &amount, spec, tapped, cause)?;
+            let actuals = txn.create_evaluated_tokens(players, &amount, spec, tapped, cause)?;
             // CR 111.1, 614.1: the step's objects are the tokens it
             // created, however many a replacement made.
             let mut result = performed;
-            for &object in actual
-                .as_ref()
-                .and_then(|actual| actual.creation.as_ref())
-                .map_or(&[][..], |creation| &creation.objects)
-            {
+            for creation in actuals.iter().filter_map(|actual| actual.creation.as_ref()) {
                 result
                     .amount
                     .as_mut()
                     .expect("token count")
-                    .add(&Quantity::from(1));
-                result.objects.push(ResultObject {
-                    prior: object,
-                    successor: None,
-                    controller_before: *controller,
-                    destination: None,
-                    public_card: None,
-                    last_known: None,
-                });
+                    .add(&Quantity::from(creation.objects.len() as i64));
+                result
+                    .objects
+                    .extend(creation.objects.iter().copied().map(|object| ResultObject {
+                        prior: object,
+                        successor: None,
+                        controller_before: creation.controller,
+                        destination: None,
+                        public_card: None,
+                        last_known: None,
+                    }));
             }
-            txn.complete_evaluated(&task, Some(result), [InstructionOutcome::Effect { actual }])
+            if actuals.is_empty() {
+                return txn.complete_evaluated(&task, Some(result), [empty]);
+            }
+            txn.complete_evaluated(
+                &task,
+                Some(result),
+                actuals
+                    .into_iter()
+                    .map(|actual| InstructionOutcome::Effect {
+                        actual: Some(actual),
+                    }),
+            )
         }
         _ => Err("unsupported evaluated distribution".into()),
     }
@@ -915,10 +929,7 @@ fn collect_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>
     let count = (count.to_u32().unwrap_or(u32::MAX) as usize).min(options.len());
     let reason = match operands {
         Evaluated::Discard { .. } => Reason::ResolveDiscard,
-        Evaluated::Sacrifice {
-            player: PlayerExpr::EachPlayer | PlayerExpr::EachOpponent,
-            ..
-        } => Reason::ForcedSacrifice {
+        Evaluated::Sacrifice { player, .. } if player.is_group() => Reason::ForcedSacrifice {
             previous: chosen.clone(),
         },
         _ => Reason::Sacrifice,
@@ -1071,7 +1082,7 @@ fn finish_moves(
         result.record_move(player, movement, facts, departed_facts(movement, batch));
     }
     if let Some(Verb::Discard { player, .. }) = txn.node_at(task)?.0.verb()
-        && !matches!(player, PlayerExpr::EachPlayer | PlayerExpr::EachOpponent)
+        && !player.is_group()
         && let Resolved::Present(players) = txn.evaluated_players(task, player)?
         && let [player] = players.as_slice()
     {

@@ -10,7 +10,7 @@ use crate::{
 // ---------------------------------------------------------------------------
 
 /// Conditions evaluated against the current invocation and its results.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "cond", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Cond {
     Compare {
@@ -18,9 +18,10 @@ pub enum Cond {
         cmp: Cmp,
         right: Amount,
     },
-    /// CR 102.1: whether the active player is among these players.
-    ActivePlayer {
+    /// CR 102.1–3, 608.2h: whether one named player is in the denoted set.
+    Among {
         player: PlayerExpr,
+        players: PlayerExpr,
     },
     Exists {
         set: SetExpr,

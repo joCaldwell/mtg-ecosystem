@@ -158,7 +158,7 @@ fn counted_static_modifications_lower_over_public_counts() {
     let count = Amount::Count {
         set: SetExpr::Matching {
             zone: ZoneExpr::Graveyard {
-                of: PlayerExpr::EachOpponent,
+                of: PlayerExpr::opponents_of(PlayerExpr::static_controller()),
             },
             filter: Pred(vec![Atom::Type {
                 kind: CardKind::Creature,

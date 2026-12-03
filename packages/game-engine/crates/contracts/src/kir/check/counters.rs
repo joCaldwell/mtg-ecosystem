@@ -7,7 +7,7 @@ impl Walk<'_, '_> {
         player: &PlayerExpr,
         amount: &Amount,
     ) -> Result<(), KirError> {
-        if !player.is_you() && *player != PlayerExpr::EachOpponent {
+        if !player.is_you() && !player.is_opponents_of_you() {
             return unaudited("player counter recipient");
         }
         Self::fixed_at_least(amount, 1, "player counter amount")?;

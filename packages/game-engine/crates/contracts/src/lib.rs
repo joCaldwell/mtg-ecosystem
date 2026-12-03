@@ -519,12 +519,10 @@ pub enum Capability {
     /// exiled card matches.
     LibraryExileUntilV1,
     AnnouncedXDrawV1,
-    EachPlayerDrawV1,
     AnnouncedXEffectsV1,
 
     TargetPlayerDiscardV1,
     RandomPlayerDiscardV1,
-    GroupHandDiscardV1,
 
     // Admitted by `composition`, not by a whole-card family. A plain comment:
     // a documented variant would change the published enum schema shape.

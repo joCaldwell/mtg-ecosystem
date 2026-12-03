@@ -348,22 +348,56 @@ fn aggression(g: &mut Game, card: u32, object: ObjectId, lands: &[u32]) {
     Driver::pay(g, lands);
 }
 
-/// Neighbours that keep a located rejection: an "each opponent" token
-/// controller, which names several
-/// creating players (CR 111.1), and Zodiark's "they", which the account
-/// answers with an evaluated set of players.
+/// CR 111.1–2, 608.2f: all opponents create their own tokens in one batch.
 #[test]
-fn other_creating_players_stay_located() {
-    for (raw, reason) in [
-        (
-            SLAUGHTER_SPECIALIST,
-            "operand:token_controller:each_opponent",
-        ),
-        (ZODIARK, "operand:player:evaluated"),
-    ] {
-        match mtg_witness::compile_pinned(raw) {
-            mtg_compiler::CompileResult::Unsupported { reason: r, .. } => assert_eq!(r, reason),
-            other => panic!("expected {reason}: {other:?}"),
+fn slaughter_specialists_opponents_create_together() {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    catalog.definitions.push(lowered(SLAUGHTER_SPECIALIST));
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let mut g = Game::with_trace(
+        Board::new(catalog, "cap5-slaughter-specialist")
+            .step(TurnStep::PrecombatMain)
+            .seats(4)
+            .permanent_or_hand("Slaughter Specialist", 0, 0, true)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .libraries("Island", 6)
+            .prepare(),
+        TraceMode::Detailed,
+    );
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[1, 2]);
+    resolve(&mut g, 1);
+    let creators: Vec<_> = g
+        .trace()
+        .batches()
+        .filter_map(|batch| {
+            let creators: Vec<_> = batch
+                .occurrences
+                .iter()
+                .filter_map(|row| {
+                    row.actual
+                        .creation
+                        .as_ref()
+                        .map(|creation| creation.controller)
+                })
+                .collect();
+            (!creators.is_empty()).then_some(creators)
+        })
+        .collect();
+    assert_eq!(creators, [vec![P1, PlayerId(2), PlayerId(3)]]);
+}
+
+/// Zodiark's "they" still requires a per-member quantity and chooser.
+#[test]
+fn zodiarks_evaluated_players_stay_located() {
+    match mtg_witness::compile_pinned(ZODIARK) {
+        mtg_compiler::CompileResult::Unsupported { path, reason } => {
+            assert!(!path.is_empty());
+            assert_eq!(reason, "operand:player:evaluated");
         }
+        other => panic!("expected a located rejection: {other:?}"),
     }
 }

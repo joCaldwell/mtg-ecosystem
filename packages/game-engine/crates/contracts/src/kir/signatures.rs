@@ -64,6 +64,7 @@ impl OperandClass {
             Ref::Source => Self::Source,
             Ref::AttachedTo => Self::Attached,
             Ref::Controller { .. } => Self::Controller,
+            Ref::ActivePlayer => return None,
             Ref::Target { .. } => Self::Target,
             Ref::EventPlayer { .. } => Self::EventPlayer,
             Ref::EventObject { .. } => Self::EventObject,
@@ -78,6 +79,7 @@ impl OperandClass {
 
     pub fn player(player: &PlayerExpr) -> Option<Self> {
         match player {
+            player if player.is_group() => Some(Self::PlayerDomain),
             PlayerExpr::Is { who } => Self::reference(who),
             PlayerExpr::ControllerOf { object } | PlayerExpr::OwnerOf { object } => {
                 Self::reference(object).map(|class| match class {
@@ -85,7 +87,12 @@ impl OperandClass {
                     _ => Self::ObjectRelation,
                 })
             }
-            PlayerExpr::EachOpponent | PlayerExpr::EachPlayer => Some(Self::PlayerDomain),
+            PlayerExpr::Where { players, .. } => Self::player(players),
+            PlayerExpr::Union { members } => match members.as_slice() {
+                [player] => Self::player(player),
+                _ => Some(Self::PlayerDomain),
+            },
+            PlayerExpr::EachPlayer | PlayerExpr::OpponentsOf { .. } => Some(Self::PlayerDomain),
         }
     }
 
@@ -145,6 +152,8 @@ pub enum AbsentReason {
     IllegalTarget,
     NotChosen,
     DepartedPlayer,
+    /// The expression is defined and its condition selected no player.
+    NoMatchingPlayer,
     NoEventMember,
     NotPerformed,
     /// CR 301.5f, 303.4m: the source is attached to no object.
@@ -559,9 +568,12 @@ const TOKEN_SLOTS: &[OperandSlot] = &[
         field: "controller",
         accepts: &[
             OperandClass::Controller,
+            OperandClass::Target,
             OperandClass::TargetRelation,
             OperandClass::EventPlayer,
             OperandClass::ObjectRelation,
+            OperandClass::Bound,
+            OperandClass::PlayerDomain,
         ],
         quantity: None,
         absent: Absent::SkipVerb,
@@ -574,7 +586,7 @@ const TOKEN_SLOTS: &[OperandSlot] = &[
 const TOKENS: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::CreateTokens,
     slots: TOKEN_SLOTS,
-    distribution: Distribution::Single,
+    distribution: Distribution::EachSimultaneous,
     object_result_read: ObjectUse::ActOnLiveIncarnation,
     projections: &[StepRole::Objects],
 };
@@ -1078,9 +1090,7 @@ pub fn optional_feasible(node: &Node) -> bool {
 /// A choice made by each of several players is not one decision.
 pub fn records_decision(node: &Node) -> bool {
     match node {
-        Node::Optional { chooser, .. } => {
-            !matches!(chooser, PlayerExpr::EachPlayer | PlayerExpr::EachOpponent)
-        }
+        Node::Optional { chooser, .. } => !chooser.is_group(),
         Node::IfPays { .. } | Node::UnlessPays { .. } => true,
         _ => false,
     }

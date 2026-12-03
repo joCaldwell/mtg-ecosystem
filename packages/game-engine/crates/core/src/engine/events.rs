@@ -420,6 +420,7 @@ enum FactKey {
     ManaAbilityUse(CardId),
     ActivationUse(CardId),
     TokenAllocation,
+    TokenCreation(PlayerId),
     Stack(StackId),
     Turn,
     Object(CardId),
@@ -870,6 +871,18 @@ fn collect<'a>(
             {
                 return Err("unsupported simultaneous departure/control dependency".into());
             }
+            // CR 111.2, 608.2f: a pure recipe wave gives each creator their
+            // own occurrence. The allocation cursor is internal; every
+            // replacement and entrant reads the common prior battlefield.
+            let creation_wave = occurrences.iter().all(|event| {
+                matches!(
+                    event,
+                    ProposedEvent::CreateTokens {
+                        spec: TokenCreationSpec::Recipe { .. },
+                        ..
+                    }
+                )
+            });
             if occurrences.len() > 1
                 && occurrences.iter().any(|e| {
                     matches!(
@@ -880,12 +893,11 @@ fn collect<'a>(
                             | ProposedEvent::CleanupEffects
                             | ProposedEvent::ReversePermanentMana { .. }
                             | ProposedEvent::CounterStackObject { .. }
-                            | ProposedEvent::CreateTokens { .. }
                             | ProposedEvent::ClearDamage { .. }
                             | ProposedEvent::TurnTransition { .. }
                             | ProposedEvent::DeclareAttackers { .. }
                             | ProposedEvent::DeclareBlockers { .. }
-                    )
+                    ) || (!creation_wave && matches!(e, ProposedEvent::CreateTokens { .. }))
                 })
             {
                 return Err("global aggregate cannot compose simultaneously".into());
@@ -896,6 +908,12 @@ fn collect<'a>(
                 .all(|event| matches!(event, ProposedEvent::Mill { .. }));
             if !independent_footprints(occurrences.iter().map(|event| {
                 let (mut reads, mut writes) = access(event, game, entries);
+                if creation_wave && let ProposedEvent::CreateTokens { controller, .. } = event {
+                    reads.remove(&FactKey::TokenAllocation);
+                    writes.remove(&FactKey::TokenAllocation);
+                    // The creation step supplies each player at most once.
+                    writes.insert(FactKey::TokenCreation(*controller));
+                }
                 // CR 701.17a: in a pure mill group, a member changes only its
                 // own prefix. Any other kind of library operation retains the
                 // global order dependency.

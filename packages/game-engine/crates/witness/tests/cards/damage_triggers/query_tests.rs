@@ -292,7 +292,7 @@ fn sets(own: Slots) -> [(ZoneExpr, Pred, Slots); 12] {
         player: PlayerExpr::you(Context::Spell),
     };
     let opposing = Atom::ControlledBy {
-        player: PlayerExpr::EachOpponent,
+        player: PlayerExpr::opponents(mtg_contracts::kir::Context::Spell),
     };
     let creatures_with = |atom| {
         let mut filter = Pred::creatures();
@@ -576,7 +576,7 @@ fn query_matches_expected_board_sets_on_derived_and_permitted_facts() {
     let nonland = Pred::nonland_permanents();
     let mut opposing_nonland = nonland.clone();
     opposing_nonland.0.push(Atom::ControlledBy {
-        player: PlayerExpr::EachOpponent,
+        player: PlayerExpr::opponents(mtg_contracts::kir::Context::Spell),
     });
     for filter in [nonland, opposing_nonland] {
         assert_eq!(
@@ -760,7 +760,7 @@ fn kernel_filter_atoms_follow_derived_characteristics() {
                 vec![
                     Atom::NotToken,
                     Atom::ControlledBy {
-                        player: PlayerExpr::EachOpponent,
+                        player: PlayerExpr::opponents(mtg_contracts::kir::Context::Spell),
                     },
                 ],
                 o.controller != you,

@@ -547,10 +547,10 @@ fn spell_copier(
     if let Some(link) = frame.procedure {
         return txn.procedure_player(link, copier);
     }
-    Ok(match txn.kernel_players(frame, copier)? {
-        kir::Players::One(player) => Some(player),
-        kir::Players::Nobody => None,
-        kir::Players::EachOpponent => return Err("copy needs one copier".into()),
+    Ok(match txn.kernel_players(frame, copier)?.as_slice() {
+        [player] => Some(*player),
+        [] => None,
+        _ => return Err("copy needs one copier".into()),
     })
 }
 fn validate_copy_choice(

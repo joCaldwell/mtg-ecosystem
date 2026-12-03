@@ -388,7 +388,7 @@ fn opponent_combat_trigger(node: Node, battlefield: &[&str]) -> Game {
         .unwrap();
     let condition = TriggerCondition::on(EventPattern::StepBegins {
         step: BeginningStep::BeginningOfCombat,
-        active: PlayerExpr::EachOpponent,
+        active: PlayerExpr::opponents(mtg_contracts::kir::Context::Triggered),
     });
     mtg_contracts::kir::check(
         &node,

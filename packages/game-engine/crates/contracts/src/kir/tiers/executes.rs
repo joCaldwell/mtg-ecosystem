@@ -122,7 +122,7 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<()
             }
             kir::Cond::All { conditions } => conditions.iter().for_each(|c| cond(c, out)),
             kir::Cond::Exists { .. }
-            | kir::Cond::ActivePlayer { .. }
+            | kir::Cond::Among { .. }
             | kir::Cond::Designated { .. }
             | kir::Cond::Decision { .. }
             | kir::Cond::Satisfies { .. }
@@ -369,7 +369,10 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
             PlayerExpr::Is { who }
             | PlayerExpr::ControllerOf { object: who }
             | PlayerExpr::OwnerOf { object: who } => erase_member_slot(who),
-            PlayerExpr::EachOpponent | PlayerExpr::EachPlayer => {}
+            PlayerExpr::OpponentsOf { .. }
+            | PlayerExpr::EachPlayer
+            | PlayerExpr::Union { .. }
+            | PlayerExpr::Where { .. } => return false,
         },
         Amount::Fixed { .. } => {}
     }
@@ -2425,8 +2428,9 @@ mod tests {
             })
         };
         assert!(kir::definition_tiers(&definition(None)).is_ok());
-        let on_your_turn = kir::Cond::ActivePlayer {
-            player: kir::PlayerExpr::static_controller(),
+        let on_your_turn = kir::Cond::Among {
+            player: kir::PlayerExpr::active(),
+            players: kir::PlayerExpr::static_controller(),
         };
         let error = kir::definition_tiers(&definition(Some(on_your_turn))).unwrap_err();
         assert!(error.to_string().contains("rule-scope"), "{error}");
@@ -2607,7 +2611,7 @@ mod tests {
         }
         // A rider read from a target or another player is outside the row.
         let opponent = kir::Node::Do(Verb::GainLife {
-            player: PlayerExpr::EachOpponent,
+            player: PlayerExpr::opponents(kir::Context::Activated),
             amount: kir::Amount::Fixed { value: 1.into() },
         });
         let grove = mana(

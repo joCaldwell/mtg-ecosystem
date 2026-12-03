@@ -52,6 +52,13 @@ pub trait ResolutionScope {
     /// CR 118.12: whether sibling `step`, earlier in the same sequence, is a
     /// decision step whose record the resolving frame keeps.
     fn decision(&self, step: u32) -> Result<(), KirError>;
+    /// Whether the frame can read both sides of a player membership test.
+    fn membership(
+        &self,
+        player: &PlayerExpr,
+        players: &PlayerExpr,
+        negated: bool,
+    ) -> Result<(), KirError>;
 }
 
 impl std::fmt::Debug for dyn ResolutionScope + '_ {
@@ -106,7 +113,7 @@ fn unread(what: &str) -> KirError {
 /// CR 725.3: a designation read over a domain of players ("an opponent",
 /// "a player"): true when any member holds it, false when none does.
 fn designation_domain(players: &PlayerExpr) -> bool {
-    matches!(players, PlayerExpr::EachOpponent | PlayerExpr::EachPlayer)
+    players.is_opponents_of_you() || matches!(players, PlayerExpr::EachPlayer)
 }
 
 fn require(ok: bool, what: &str) -> Result<(), KirError> {
@@ -139,10 +146,7 @@ impl Checker<'_> {
                 condition,
             } => {
                 require(self.current_state(), "player_domain")?;
-                require(
-                    matches!(players, PlayerExpr::EachOpponent | PlayerExpr::EachPlayer),
-                    "player_domain",
-                )?;
+                require(designation_domain(players), "player_domain")?;
                 require(!self.vars.contains(var), "player_domain")?;
                 self.vars.push(*var);
                 let checked = self.cond(condition, negated);
@@ -164,14 +168,18 @@ impl Checker<'_> {
                 Ok(())
             }
             Cond::Exists { set } => self.set(set),
-            Cond::ActivePlayer { player } => match self.site {
+            Cond::Among { player, players } if *player == PlayerExpr::active() => match self.site {
                 CondSite::Static => {
-                    require(super::statics::player_is_bound(player), "active_player")
+                    require(super::statics::player_is_bound(players), "active_player")
                 }
                 CondSite::Entry | CondSite::Resolution { .. } | CondSite::Duration => {
                     Err(unread("active_player"))
                 }
-                _ => self.player(player),
+                _ => self.player(players),
+            },
+            Cond::Among { player, players } => match self.site {
+                CondSite::Resolution { scope } => scope.membership(player, players, negated),
+                _ => Err(unread("player_membership")),
             },
             // CR 725.3: the holder set is read at every admitting site; it
             // may be empty, a definite false (CR 725.1). Activation and
@@ -264,10 +272,7 @@ impl Checker<'_> {
                         },
                 } => require(super::statics::entry_pred(filter), "entry_count"),
                 // CR 102.3: the number of opponents.
-                Amount::CountPlayers {
-                    players: PlayerExpr::EachOpponent,
-                    such_that: None,
-                } => Ok(()),
+                Amount::CountPlayers { players } if players.is_opponents_of_you() => Ok(()),
                 _ => Err(unread("entry_amount")),
             },
             CondSite::Trigger { .. } | CondSite::Activation { .. } => match amount {
@@ -377,7 +382,7 @@ impl Checker<'_> {
         let mut controllers = Vec::new();
         collect_controllers(filter, &mut controllers);
         for player in controllers {
-            if !matches!(player, PlayerExpr::EachOpponent | PlayerExpr::EachPlayer) {
+            if !designation_domain(player) {
                 self.player(player)?;
             }
         }
@@ -569,10 +574,7 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             | Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
             // Bound by `Checker::board`.
             Atom::ControlledBy { .. } if depth == 0 && subject != Subject::Source => true,
-            Atom::ControlledBy { player } => {
-                player.is_you()
-                    || matches!(player, PlayerExpr::EachOpponent | PlayerExpr::EachPlayer)
-            }
+            Atom::ControlledBy { player } => player.is_you() || designation_domain(player),
             // CR 903.3: "your commander".
             Atom::CommanderOf { player } => player.is_you(),
             // "another": a count never names the source itself, which

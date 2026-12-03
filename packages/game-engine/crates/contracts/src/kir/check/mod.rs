@@ -363,6 +363,7 @@ struct Walk<'a, 'e> {
     /// Variables of enclosing object `Choose` nodes with fixed bounds of
     /// one: each names at most one object (CR 608.2d).
     single_choices: Vec<u32>,
+    player_filter: bool,
     /// Completed steps of the innermost enclosing `Seq`.
     steps: Vec<Option<StepProducer>>,
     /// Whether each completed step of that `Seq` records a decision
@@ -415,7 +416,7 @@ impl StepProducer {
             ),
             single_departure: match verb {
                 Verb::Sacrifice { player, count, .. } => {
-                    !matches!(player, PlayerExpr::EachOpponent | PlayerExpr::EachPlayer)
+                    !player.is_group()
                         && count
                             .as_ref()
                             .is_some_and(|count| count.as_fixed() == Some(&Quantity::from(1)))
@@ -444,6 +445,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             bound: vec![],
             token_choices: vec![],
             single_choices: vec![],
+            player_filter: false,
             steps: Vec::new(),
             decisions: Vec::new(),
             direct_sequence_member: false,
@@ -460,6 +462,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             bound: vec![],
             token_choices: vec![],
             single_choices: vec![],
+            player_filter: false,
             steps: Vec::new(),
             decisions: Vec::new(),
             direct_sequence_member: false,
@@ -519,6 +522,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 return unaudited("spell source as an object operand");
             }
             Ref::Source => RefKind::Object,
+            Ref::ActivePlayer => RefKind::Player,
             Ref::Controller { role } => {
                 if *role != self.env.context.controller_role() {
                     return scope(format!(
@@ -720,8 +724,35 @@ impl<'a, 'e> Walk<'a, 'e> {
             PlayerExpr::OwnerOf { object } => self
                 .expect(object, &[RefKind::Object], "owned object")
                 .map(drop),
-            PlayerExpr::EachOpponent | PlayerExpr::EachPlayer => Ok(()),
+            PlayerExpr::EachPlayer => Ok(()),
+            PlayerExpr::OpponentsOf { player } => self.single_player(player),
+            PlayerExpr::Union { members } => {
+                if members.is_empty() {
+                    return kind("empty union of players");
+                }
+                members.iter().try_for_each(|player| self.player(player))
+            }
+            PlayerExpr::Where {
+                players,
+                var,
+                condition,
+            } => {
+                self.player(players)?;
+                self.bind(*var, RefKind::Player)?;
+                let outer_filter = std::mem::replace(&mut self.player_filter, true);
+                let result = self.condition(condition);
+                self.player_filter = outer_filter;
+                self.bound.pop();
+                result
+            }
         }
+    }
+
+    fn single_player(&mut self, player: &PlayerExpr) -> Result<(), KirError> {
+        if player.is_group() {
+            return kind("one player required");
+        }
+        self.player(player)
     }
 
     fn supplies_event_player(&self, player: &PlayerExpr) -> bool {
@@ -994,13 +1025,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             Amount::Devotion { player, .. } | Amount::LifeOf { player } => self.player(player),
             // CR 102.2-102.3, 608.2h: the live players of a relative set as
             // the verb reads it.
-            Amount::CountPlayers { players, such_that } => {
-                self.player(players)?;
-                match such_that {
-                    Some(test) => self.player_test(test),
-                    None => Ok(()),
-                }
-            }
+            Amount::CountPlayers { players } => self.player(players),
             // CR 604.3: characteristic-defining values have no kernel reader.
             Amount::Distinct { .. } => kind("characteristic-defining amount outside its static"),
             Amount::Total { .. } => kind("total outside a cost change or trigger predicate"),
@@ -1089,7 +1114,12 @@ impl<'a, 'e> Walk<'a, 'e> {
             PlayerExpr::OwnerOf {
                 object: Ref::Source | Ref::BoundVar { .. },
             } => Ok(()),
-            PlayerExpr::EachPlayer | PlayerExpr::EachOpponent if !single => Ok(()),
+            player
+                if !single
+                    && (player.is_opponents_of_you() || *player == PlayerExpr::EachPlayer) =>
+            {
+                Ok(())
+            }
             // Object-derived players can need an absent object's last
             // known information (CR 608.2h). The continuation has no such
             // lookup, and a target may already be illegal at resolution.
@@ -1155,7 +1185,23 @@ impl<'a, 'e> Walk<'a, 'e> {
             Amount::Count {
                 set: SetExpr::Result { .. },
             } => Ok(()),
+            Amount::Count {
+                set: SetExpr::Matching { zone: ZoneExpr::Hand { of }, filter },
+            } if self.player_filter && filter.is_empty()
+                && (of.is_you() || matches!(of, PlayerExpr::Is { who: Ref::BoundVar { id } } if self.bound_player(*id))) => Ok(()),
+            Amount::Count {
+                set: SetExpr::Matching { zone: ZoneExpr::Battlefield, filter },
+            } if self.player_filter && filter.0.iter().any(|atom| matches!(atom, Atom::ControlledBy { player: PlayerExpr::Is { who: Ref::BoundVar { id } } } if self.bound_player(*id))) => {
+                self.audited_relative_filter(filter)
+            }
             Amount::Count { set } => self.audit_control_set(set),
+            Amount::Sum { terms } if self.player_filter && terms.len() >= 2 => {
+                terms.iter().try_for_each(|term| self.audit_control_amount(term))
+            }
+            Amount::Difference { minuend, subtrahend } if self.player_filter => {
+                self.audit_control_amount(minuend)?;
+                self.audit_control_amount(subtrahend)
+            }
             // A life subject may be absent or have departed (CR 800.4i).
             // Cast-history amounts require a paid spell, including when a
             // program can also be run by a spell copy (CR 707.10).
@@ -1246,7 +1292,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Ok(())
             }
             // No resolving reader: a scan stops here, as the check rejects.
-            Cond::ActivePlayer { .. } | Cond::AnyPlayer { .. } | Cond::Measured { .. } => {
+            Cond::Among { player, players } if *player != PlayerExpr::active() => {
+                self.single_player(player)?;
+                self.player(players)
+            }
+            Cond::Among { .. } | Cond::AnyPlayer { .. } | Cond::Measured { .. } => {
                 if self.scan {
                     unaudited("condition leaf without a resolution reader")
                 } else {
@@ -1254,22 +1304,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
             }
         }
-    }
-
-    /// CR 109.4, 402.1: a player's own measure counts that player's
-    /// permanents or hand; the compared number is read for the controller.
-    fn player_test(&mut self, test: &PlayerTest) -> Result<(), KirError> {
-        if let PlayerMeasure::Controls { filter } = &test.measure {
-            if filter
-                .0
-                .iter()
-                .any(|atom| matches!(atom, Atom::ControlledBy { .. }))
-            {
-                return kind("player measure names its own controller");
-            }
-            self.set(&SetExpr::battlefield(filter.clone()))?;
-        }
-        self.amount(&test.value)
     }
 
     fn delayed(&mut self, event: &DelayedEvent) -> Result<(), KirError> {
@@ -2383,10 +2417,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             | Amount::History { .. } => Ok(()),
             // CR 102.3, 608.2h: the controller's live opponents.
-            Amount::CountPlayers {
-                players: PlayerExpr::EachOpponent,
-                such_that: None,
-            } => Ok(()),
+            Amount::CountPlayers { players } if players.is_opponents_of_you() => Ok(()),
             _ => unaudited("resolution count"),
         }
     }
@@ -2639,7 +2670,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::Keyword { .. }
                 | Atom::NotKeyword { .. } => {}
                 Atom::ControlledBy { player } => {
-                    if !player.is_you() && *player != PlayerExpr::EachOpponent {
+                    if !player.is_you() && !player.is_opponents_of_you() {
                         return unaudited("set controller");
                     }
                 }
@@ -2678,6 +2709,33 @@ impl<'a, 'e> Walk<'a, 'e> {
 impl ResolutionScope for Walk<'_, '_> {
     fn amount(&self, amount: &Amount) -> Result<(), KirError> {
         self.audit_control_amount(amount)
+    }
+
+    fn membership(
+        &self,
+        player: &PlayerExpr,
+        players: &PlayerExpr,
+        negated: bool,
+    ) -> Result<(), KirError> {
+        fn always_present(player: &PlayerExpr, singleton: bool) -> bool {
+            match player {
+                PlayerExpr::Is {
+                    who: Ref::Controller { .. } | Ref::BoundVar { .. },
+                }
+                | PlayerExpr::EachPlayer => true,
+                PlayerExpr::OpponentsOf { player } => always_present(player, true),
+                PlayerExpr::Where { players, .. } => !singleton && always_present(players, false),
+                PlayerExpr::Union { members } => members
+                    .iter()
+                    .any(|member| always_present(member, singleton)),
+                _ => false,
+            }
+        }
+        if negated && (!always_present(player, true) || !always_present(players, false)) {
+            return unaudited("condition:negated_absent");
+        }
+        self.audit_evaluated_player(player)?;
+        self.audit_evaluated_player(players)
     }
 
     fn set(&self, set: &SetExpr) -> Result<(), KirError> {
@@ -2821,9 +2879,7 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
                 out.insert(Capability::RandomPlayerDiscardV1);
             }
             match player {
-                PlayerExpr::EachPlayer | PlayerExpr::EachOpponent => {
-                    out.insert(Capability::GroupHandDiscardV1);
-                }
+                player if player.is_group() => {}
                 PlayerExpr::Is {
                     who: Ref::Target { .. },
                 } if !random => {
