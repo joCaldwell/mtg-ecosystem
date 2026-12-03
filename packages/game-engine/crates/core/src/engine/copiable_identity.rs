@@ -151,9 +151,8 @@ fn entry_activated<'txn>(
         ActivatedAbilityIdentity::Granted { grant } => {
             let face = entry
                 .kind
-                .grantor()
-                .ok_or("granted ability without its grantor")?
-                .face;
+                .grantor_face()
+                .ok_or("granted ability without its grantor")?;
             ability_layers::granted_activated(txn.face_definition(grant.grantor.card, face)?, grant)
         }
     }

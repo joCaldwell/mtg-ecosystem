@@ -110,9 +110,8 @@ impl CreatorProgram {
                     grant,
                     face: entry
                         .kind
-                        .grantor()
-                        .ok_or("granted ability without its grantor")?
-                        .face,
+                        .grantor_face()
+                        .ok_or("granted ability without its grantor")?,
                 },
             }),
             StackKind::Triggered {
@@ -752,6 +751,7 @@ fn fire_resolution_trigger(
         Some(source_facts),
         None,
         None,
+        None,
         (occurrence.clone(), witness.clone(), binding),
     )?;
     txn.rules_mut()
@@ -909,7 +909,9 @@ impl RulesTxn {
 fn resolution_triggers_in_flight(txn: &RulesTxn) -> BTreeSet<StackId> {
     let creator = |ability| match ability {
         EffectiveTriggerAbility::Followup { creator } => Some(creator),
-        EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Rule { .. } => None,
+        EffectiveTriggerAbility::Intrinsic { .. }
+        | EffectiveTriggerAbility::Granted { .. }
+        | EffectiveTriggerAbility::Rule { .. } => None,
     };
     let rules = &txn.state.rules;
     rules

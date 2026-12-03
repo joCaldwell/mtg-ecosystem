@@ -212,11 +212,6 @@ Paths are under `packages/game-engine/crates/`.
   optional target destruction keeps a standalone route beside the shared
   signature evaluator ([Kernel IR](game-engine-architecture.md#kernel-ir)). Move
   them onto the evaluator and delete the side routes.
-- **Granted triggers.** Add `EffectiveTriggerAbility::Granted` beside
-  `Intrinsic` and `Followup` (`core/src/engine/triggers.rs`), identified by
-  recipient, grantor, granting ability and instance, with per-instance layer-6
-  membership and last-known grants for look-back; generalize the layer-4
-  dependency sorter to layer 6 (S4).
 - **Search reconstruction.** Sampled worlds must preserve public counters,
   attachments, relative timestamps, mana permissions and turn facts from the
   [root projection](game-engine-architecture.md#permitted-capture-and-information-constraints);

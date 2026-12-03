@@ -317,6 +317,9 @@ pub enum GrantedAbility {
     Mana(crate::ManaAbility),
     /// CR 113.10a, 602.1: an activated ability that uses the stack.
     Activated(crate::ActivatedAbility),
+    /// CR 113.10a, 603.1: a triggered ability; it functions on the
+    /// battlefield, and its source is the object that has it.
+    Triggered(crate::TriggeredAbility),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

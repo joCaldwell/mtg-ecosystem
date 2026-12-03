@@ -1,0 +1,478 @@
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
+import { PLAY_DRAG_TYPE, PlayContext, usePlay, type PlayContextValue } from './play-context.ts';
+import { useDrop } from './play-drop.tsx';
+import { attachmentTree, decodeHandles, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
+import { PlayCounterPanel } from './PlayCounters.tsx';
+import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
+import { PlayerPanel } from './PlayerPanel.tsx';
+import { PlayIcon } from './PlayIcon.tsx';
+import { PlayMenu } from './PlayMenu.tsx';
+import { PlayPreview, PREVIEW_MIN, PREVIEW_SIDE, PREVIEW_W, type PreviewDock } from './PlayPreview.tsx';
+import { fitCards, FIT, RATIO, type FitLane } from './play-fit.ts';
+import surface from './surface.module.css';
+import styles from './PlayTable.module.css';
+
+const HOVER_DELAY_MS = 150;
+const HOVER_LINGER_MS = 80;
+
+export interface PlayTableProps {
+  model: PlayTableModel;
+  adapter: PlayAdapter;
+  settings: PlaySettings;
+  selected: ReadonlySet<string>;
+  onSelectionChange: (ids: ReadonlySet<string>) => void;
+  /** The card under the pointer or focus, for host hotkeys. */
+  onHoverChange?: ((id: string | null) => void) | undefined;
+  /** Show other faces in the preview (the host tracks Shift). */
+  alternate?: boolean;
+  renderText?: ((face: PlayFace) => ReactNode) | undefined;
+  label?: string;
+  /** A short prompt over the bottom of the battlefield, such as the opening hand. */
+  prompt?: ReactNode;
+  /** A host panel over the table, such as a zone viewer. */
+  overlay?: ReactNode;
+  /** The pile the overlay belongs to: it opens beside that pile. */
+  overlayAnchor?: string | null | undefined;
+  drawer?: PlayDrawer | null | undefined;
+}
+
+interface Hovered { card: PlayCard; element: HTMLElement }
+interface MenuState { target: PlayMenuTarget; x: number; y: number; element: HTMLElement; beside?: { left: number; right: number } | undefined }
+
+/** The interactive single-seat table: battlefield lanes, hand, piles, player
+ * panel, hover preview, card menu and side drawer. The host supplies the
+ * model and decides what every gesture means. */
+export function PlayTable({ model, adapter, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
+  label = 'Table', prompt, overlay, overlayAnchor, drawer }: PlayTableProps) {
+  const [dragging, setDragging] = useState<readonly string[] | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  useEffect(() => { if (!dragging) setOver(null); }, [dragging]);
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  /** The counter panel: the card it shows, the cards it steps and the card element it sits beside. */
+  const [counters, setCounters] = useState<{ id: string; ids: readonly string[]; element: HTMLElement } | null>(null);
+  const pendingCounters = useRef<PlayMenuTarget | null>(null);
+  const [shown, setShown] = useState<Hovered | null>(null);
+  const [dock, setDock] = useState<PreviewDock | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showing = useRef(false);
+  showing.current = shown !== null;
+  const cards = useMemo(() => indexCards(model), [model]);
+  const hoverChange = useRef(onHoverChange);
+  hoverChange.current = onHoverChange;
+
+  const select = useCallback((ids: readonly string[], mode: 'replace' | 'toggle' | 'add') => {
+    if (mode === 'replace') { onSelectionChange(new Set(ids)); return; }
+    const next = new Set(selected);
+    const allIn = ids.every((id) => next.has(id));
+    for (const id of ids) {
+      if (mode === 'toggle' && allIn) next.delete(id);
+      else next.add(id);
+    }
+    onSelectionChange(next);
+  }, [selected, onSelectionChange]);
+
+  // The element the host's hotkey target came from, so a target that leaves
+  // the table (or a grouped slot that changes handle) stops being one.
+  const target = useRef<{ id: string; element: HTMLElement } | null>(null);
+  const hover = useCallback((card: PlayCard | null, element: HTMLElement | null) => {
+    if (timer.current) clearTimeout(timer.current);
+    target.current = card && element ? { id: card.id, element } : null;
+    hoverChange.current?.(card?.id ?? null);
+    if (!card || !element) {
+      timer.current = setTimeout(() => setShown(null), HOVER_LINGER_MS);
+      return;
+    }
+    if (showing.current) setShown({ card, element });
+    else timer.current = setTimeout(() => setShown({ card, element }), HOVER_DELAY_MS);
+  }, []);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  // A drawer or viewer opening takes over from the preview.
+  const covered = Boolean(drawer?.open) || Boolean(overlay);
+  useEffect(() => {
+    if (!covered) return;
+    if (timer.current) clearTimeout(timer.current);
+    setShown(null);
+  }, [covered]);
+
+  // A menu choice that moves its card: once the table updates, focus follows
+  // the card, or rests on the table when the card left it.
+  const root = useRef<HTMLDivElement>(null);
+  const refocus = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const id = refocus.current, table = root.current;
+    if (!id || !table) return;
+    const card = Array.from(table.querySelectorAll<HTMLElement>('[data-play-card]')).find((el) => el.dataset.playId === id);
+    const active = table.ownerDocument.activeElement;
+    const lost = !active || active === table.ownerDocument.body;
+    // Focus anywhere else means the player moved on.
+    if (!lost && active !== card) { refocus.current = null; return; }
+    if (card) { if (active !== card) card.focus({ preventScroll: true }); return; }
+    refocus.current = null;
+    table.focus({ preventScroll: true });
+  }, [model]);
+
+  useLayoutEffect(() => {
+    const t = target.current;
+    if (t && (!t.element.isConnected || t.element.dataset.playId !== t.id)) {
+      target.current = null;
+      hoverChange.current?.(null);
+      setShown(null);
+    }
+  }, [model]);
+
+  // One card looks active at a time: when the pointer moves to another card
+  // or zone, focus leaves the card it rested on.
+  const pointerOver = useCallback((e: PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== 'mouse') return;
+    const active = e.currentTarget.ownerDocument.activeElement;
+    const slot = active instanceof HTMLElement ? active.closest('[data-play-slot]') : null;
+    if (!slot || !e.currentTarget.contains(slot) || slot.contains(e.target as Node)) return;
+    e.currentTarget.focus({ preventScroll: true });
+  }, []);
+
+  // A card's menu opens beside the card, so it never hides the card's counters.
+  const openMenu = useCallback((target: PlayMenuTarget, x: number, y: number, element: HTMLElement) => {
+    if (!element.hasAttribute('data-play-card')) { setMenu({ target, x, y, element }); return; }
+    const box = element.getBoundingClientRect();
+    setMenu({ target, x: box.right + 6, y: Math.max(box.top, Math.min(y, box.bottom - 24)), element, beside: { left: box.left - 6, right: box.right + 6 } });
+  }, []);
+  // The panel sits beside the card it edits, whichever control opened it.
+  const openCounters = useCallback((id: string, element: HTMLElement, ids: readonly string[] = [id]) => {
+    const card = element.hasAttribute('data-play-card') ? element
+      : element.closest('[data-play-slot]')?.querySelector<HTMLElement>(':scope > [data-play-card]') ?? element;
+    setCounters({ id, ids, element: card });
+  }, []);
+
+  const context = useMemo<PlayContextValue>(() => ({
+    adapter, settings, selected, select, hover, openMenu, dragging, setDragging, over, setOver, openCounters,
+    counting: counters?.id ?? null, renderText,
+  }), [adapter, settings, selected, select, hover, openMenu, dragging, over, openCounters, counters, renderText]);
+
+  // Size cards from the measured layout box and what is on the table.
+  const layout = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState<{ width: number; height: number } | null>(null);
+  useLayoutEffect(() => {
+    const element = layout.current;
+    if (!element) return;
+    const measure = () => {
+      const width = element.clientWidth, height = element.clientHeight;
+      setBox((prev) => prev && prev.width === width && prev.height === height ? prev : { width, height });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const opening = model.handReveal === 'full';
+  const fit = useMemo(() => {
+    if (!box) return null;
+    const lane = (zone: PlayZone): FitLane => {
+      const groups = groupCards(zone.cards);
+      return {
+        slots: groups.length,
+        tapped: groups.filter(({ card }) => card.tapped).length,
+        tucked: Math.max(0, ...groups.map(({ card }) => attachmentTree(card).length)),
+        attached: groups.reduce((sum, { card }) => sum + attachmentTree(card).length, 0),
+      };
+    };
+    const rows = model.battlefield.map((row) => row.map(lane));
+    if (model.stack?.cards.length) rows[0] = [...(rows[0] ?? []), lane(model.stack)];
+    return fitCards({ ...box, rows, hand: model.hand.cards.length, opening });
+  }, [box, model, opening]);
+  const sizing = (fit ? {
+    '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px`,
+  } : {}) as CSSProperties;
+
+  // The preview sits on the half of the board away from the card, above or
+  // below the card's row (the hand counts as a row), so it never covers the
+  // card or its neighbours. It follows the live card and goes when the card
+  // leaves its element.
+  useLayoutEffect(() => {
+    const table = root.current, frame = layout.current;
+    if (!shown || !table || !frame) { setDock(null); return; }
+    if (!shown.element.isConnected) { setShown(null); return; }
+    const outer = table.getBoundingClientRect(), inner = frame.getBoundingClientRect();
+    const rail = frame.querySelector('[data-play-rail]')?.getBoundingClientRect();
+    const card = shown.element.getBoundingClientRect();
+    // The row's cards, not its band: lanes grow to share the board's height.
+    const band = shown.element.closest('[data-play-row], [data-play-hand]');
+    const row = Array.from(band?.querySelectorAll('[data-play-slot]') ?? [], (el) => el.getBoundingClientRect())
+      .reduce((acc, r) => ({ top: Math.min(acc.top, r.top), bottom: Math.max(acc.bottom, r.bottom) }), { top: card.top, bottom: card.bottom });
+    const start = inner.left + FIT.pad, end = (rail?.left ?? inner.right) - FIT.pad;
+    const top = inner.top + FIT.pad, bottom = inner.bottom - FIT.inset;
+    const live = cards.get(shown.card.id) ?? shown.card;
+    // Room for the state strip and the other-face hint under the image.
+    const below = ((live.counters?.length || live.marks?.length) ? 40 : 0) + (live.otherFace ? 24 : 0);
+    const side = attachmentTree(live).length ? PREVIEW_SIDE : 0;
+    const widthFor = (room: number) => Math.min(PREVIEW_W, (room - below) / RATIO, end - start - side);
+    const above = row.top - FIT.pad - top, under = bottom - row.bottom - FIT.pad;
+    const up = widthFor(above) >= widthFor(under);
+    let width = widthFor(Math.max(above, under)), y = up ? row.top - FIT.pad - width * RATIO - below : row.bottom + FIT.pad;
+    // Too little room either side of the row even at PREVIEW_MIN: as a last
+    // resort use the board's full height on the far half, still clear of the card.
+    if (width < PREVIEW_MIN) { width = widthFor(bottom - top); y = top; }
+    y = Math.max(top, y);
+    const left = card.left + card.width / 2 < (start + end) / 2;
+    const x = left ? end - width - side : start;
+    const next: PreviewDock = { left: x - outer.left, top: y - outer.top, width, thumbs: left ? 'start' : 'end' };
+    setDock((prev) => prev && prev.left === next.left && prev.top === next.top && prev.width === next.width && prev.thumbs === next.thumbs ? prev : next);
+  }, [shown, model, box, cards]);
+
+  // A viewer opens beside its pile, growing up and to the left from it.
+  const [overlayBox, setOverlayBox] = useState<CSSProperties | null>(null);
+  useLayoutEffect(() => {
+    const frame = layout.current;
+    if (!overlay || !frame) { setOverlayBox(null); return; }
+    const outer = frame.getBoundingClientRect(), gap = FIT.pad;
+    const rail = frame.querySelector('[data-play-rail]')?.getBoundingClientRect();
+    const pile = overlayAnchor ? Array.from(frame.querySelectorAll<HTMLElement>('[data-play-pile]'))
+      .find((el) => el.dataset.playPile === overlayAnchor)?.getBoundingClientRect() : undefined;
+    const right = rail ? outer.right - rail.left + gap : gap;
+    // It stays on the board, above the hand.
+    const hand = frame.querySelector('[data-play-hand]')?.getBoundingClientRect();
+    const bottom = Math.max(pile ? outer.bottom - pile.bottom : FIT.inset, hand ? outer.bottom - hand.top + FIT.rowGap : FIT.inset);
+    const next: CSSProperties = {
+      insetInlineEnd: right, insetBlockEnd: bottom,
+      maxInlineSize: Math.max(0, outer.width - right - gap), maxBlockSize: Math.max(0, outer.height - bottom - gap),
+    };
+    setOverlayBox((prev) => prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
+  }, [overlay, overlayAnchor, box, model]);
+
+  const live = shown ? cards.get(shown.card.id) ?? shown.card : null;
+  const menuLabel = menu ? menuTitle(menu.target, cards) : '';
+  const [front = [], ...rest] = model.battlefield;
+  const stack = model.stack;
+  const counterCard = counters ? cards.get(counters.id) : undefined;
+  const hand = <HandView hand={model.hand} scroll={fit?.handScroll ?? false} count={!opening} />;
+  return <PlayContext.Provider value={context}>
+    <div ref={root} tabIndex={-1} className={`${surface.surface} ${styles.table}`} role="region" aria-label={label} data-play-table=""
+      data-dragging={dragging ? '' : undefined} data-drawer={drawer?.open || undefined} onPointerOver={pointerOver}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && selected.size && !e.defaultPrevented) select([], 'replace');
+        else if (!e.defaultPrevented && moveFocus(e.currentTarget, e.target as HTMLElement, e.key)) e.preventDefault();
+      }}>
+      <div ref={layout} className={styles.layout} style={sizing} data-reveal={model.handReveal ?? 'peek'}>
+        {opening ? <div className={styles.opening}>
+          {hand}
+          {prompt && <div className={styles.openingPrompt}>{prompt}</div>}
+        </div> : <>
+          <Battlefield>
+            {[[...front.map((lane, i) => <LaneView key={lane.id} lane={lane} gap={fit?.gaps[0]?.[i]} />),
+              ...(stack && stack.cards.length > 0 ? [<LaneView key="stack" lane={stack} zone={stack.id} stack gap={fit?.gaps[0]?.[front.length]} />] : [])],
+            ...rest.map((row, r) => row.map((lane, i) => <LaneView key={lane.id} lane={lane} gap={fit?.gaps[r + 1]?.[i]} />))]
+              .map((row, index) => <div key={index} className={styles.row} data-play-row="">{row}</div>)}
+          </Battlefield>
+          {prompt && <div className={styles.prompt}>{prompt}</div>}
+          <div className={styles.handRow}>{hand}</div>
+        </>}
+        <aside className={styles.rail} aria-label={`${model.player.name}: life, command zone and piles`} data-play-rail="">
+          <PlayerPanel player={model.player} />
+          <div className={styles.piles}>{model.piles.map((pile) => <PileView key={pile.id} pile={pile} />)}</div>
+        </aside>
+        {overlay && <div className={styles.scrim} aria-hidden="true" />}
+        {overlay && <div className={styles.overlay} style={overlayBox ?? { visibility: 'hidden' }}>{overlay}</div>}
+      </div>
+      {drawer?.open && <aside className={styles.drawer} aria-label={drawer.title}>
+        <header className={styles.drawerHead}>
+          <h2>{drawer.title}</h2>
+          <button type="button" className={styles.close} aria-label={`Close ${drawer.title}`} onClick={drawer.onClose}><PlayIcon name="close" /></button>
+        </header>
+        <div className={styles.drawerBody}>{drawer.content}</div>
+      </aside>}
+      {live && dock && !dragging && !menu && !counters && <PlayPreview card={live} dock={dock} alternate={alternate}
+        textOnly={settings.textCards} />}
+      {menu && <PlayMenu key={`${menu.target.id}:${menu.x}:${menu.y}`} label={menuLabel}
+        items={withPanels(adapter.menu(menu.target), () => { pendingCounters.current = menu.target; })}
+        x={menu.x} y={menu.y} beside={menu.beside} returnFocus={menu.element} onClose={(inside) => {
+          const target = pendingCounters.current;
+          pendingCounters.current = null;
+          // The panel opens once the menu has handed focus back to the card.
+          if (target) openCounters(target.id, menu.element, target.ids);
+          else if (inside) refocus.current = menu.target.id;
+          setMenu(null);
+        }} />}
+      {counters && counterCard && adapter.counterKinds && <PlayCounterPanel key={counters.id}
+        title={counters.ids.length > 1 ? `${counters.ids.length} selected: counters` : `${counterCard.face.name}: counters`}
+        anchor={counters.element} rows={adapter.counterKinds(counters.id)} suggestions={adapter.otherCounters}
+        onStep={adapter.adjustCounter && ((key, delta) => adapter.adjustCounter!(counters.ids, key, delta))}
+        onOther={adapter.adjustCounter && ((name) => adapter.adjustCounter!(counters.ids, name, 1))}
+        onClose={() => setCounters(null)} />}
+    </div>
+  </PlayContext.Provider>;
+}
+
+/** Arrow keys move focus between cards: left and right along a row (the
+ * hand is the last row), up and down to the nearest card in the next row.
+ * The preview follows focus. Returns whether focus moved. */
+function moveFocus(table: HTMLElement, from: HTMLElement, key: string): boolean {
+  const step = key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1 : key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : 0;
+  if (!step || !from.hasAttribute('data-play-card')) return false;
+  const bands = Array.from(table.querySelectorAll<HTMLElement>('[data-play-row], [data-play-hand]'))
+    .map((band) => Array.from(band.querySelectorAll<HTMLElement>('[data-play-card]')))
+    .filter((cards) => cards.length > 0);
+  const at = bands.findIndex((cards) => cards.includes(from));
+  if (at < 0) return false;
+  let to: HTMLElement | undefined;
+  if (key === 'ArrowLeft' || key === 'ArrowRight') {
+    const cards = bands[at]!;
+    to = cards[cards.indexOf(from) + step];
+  } else {
+    const box = from.getBoundingClientRect(), x = box.left + box.width / 2;
+    const distance = (card: HTMLElement) => { const b = card.getBoundingClientRect(); return Math.abs(b.left + b.width / 2 - x); };
+    to = bands[at + step]?.reduce((best, card) => distance(card) < distance(best) ? card : best);
+  }
+  if (!to) return false;
+  to.focus();
+  return true;
+}
+
+/** Menu items that open a table panel get their action here. */
+function withPanels(items: readonly PlayMenuItem[], counters: () => void): readonly PlayMenuItem[] {
+  return items.map((item) => item.opens === 'counters' ? { ...item, onSelect: counters, keepOpen: false }
+    : item.items ? { ...item, items: withPanels(item.items, counters) } : item);
+}
+
+function menuTitle(target: PlayMenuTarget, cards: ReadonlyMap<string, PlayCard>): string {
+  const name = cards.get(target.id)?.face.name ?? 'Card';
+  if (target.ids.length > 1) return `${target.ids.length} selected`;
+  return target.group.length > 1 ? `${target.group.length} × ${name}` : name;
+}
+
+function indexCards(model: PlayTableModel): Map<string, PlayCard> {
+  const map = new Map<string, PlayCard>();
+  const add = (card: PlayCard) => { map.set(card.id, card); card.attachments?.forEach(add); };
+  for (const row of model.battlefield) for (const lane of row) lane.cards.forEach(add);
+  model.hand.cards.forEach(add);
+  model.stack?.cards.forEach(add);
+  for (const zone of model.player.zones) zone.cards.forEach(add);
+  for (const pile of model.piles) if (pile.top) add(pile.top);
+  return map;
+}
+
+/** Equal stack keys in a lane share one slot at the first card's position;
+ * the last card is on top. */
+function groupCards(cards: readonly PlayCard[]): { card: PlayCard; ids: string[] }[] {
+  const groups: PlayCard[][] = [], byKey = new Map<string, PlayCard[]>();
+  for (const card of cards) {
+    const existing = card.stackKey ? byKey.get(card.stackKey) : undefined;
+    if (existing) { existing.push(card); continue; }
+    const group = [card];
+    if (card.stackKey) byKey.set(card.stackKey, group);
+    groups.push(group);
+  }
+  return groups.map((group) => ({ card: group[group.length - 1]!, ids: group.map((card) => card.id) }));
+}
+
+/** The battlefield background: a drag-box selects, a plain click clears. */
+function Battlefield({ children }: { children: ReactNode }) {
+  const { select } = usePlay();
+  // Dropped between lanes, the host picks the card's row.
+  const drop = useDrop({ zone: 'battlefield' }, false);
+  const field = drop.ref;
+  const start = useRef<{ x: number; y: number; additive: boolean } | null>(null);
+  const [box, setBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  function local(x0: number, y0: number, x1: number, y1: number) {
+    const element = field.current!, rect = element.getBoundingClientRect();
+    return {
+      left: Math.min(x0, x1) - rect.left + element.scrollLeft, top: Math.min(y0, y1) - rect.top + element.scrollTop,
+      width: Math.abs(x1 - x0), height: Math.abs(y1 - y0),
+    };
+  }
+  function down(e: PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0 || e.pointerType === 'touch') return;
+    if ((e.target as HTMLElement).closest('[data-play-card], button, input, a, [data-play-keep]')) return;
+    start.current = { x: e.clientX, y: e.clientY, additive: e.ctrlKey || e.metaKey || e.shiftKey };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+  function move(e: PointerEvent<HTMLDivElement>) {
+    const s = start.current;
+    if (!s || (!box && Math.hypot(e.clientX - s.x, e.clientY - s.y) < 5)) return;
+    setBox(local(s.x, s.y, e.clientX, e.clientY));
+  }
+  function up(e: PointerEvent<HTMLDivElement>) {
+    const s = start.current;
+    start.current = null;
+    if (!s) return;
+    if (!box) { if (!s.additive) select([], 'replace'); return; }
+    setBox(null);
+    const left = Math.min(s.x, e.clientX), right = Math.max(s.x, e.clientX), top = Math.min(s.y, e.clientY), bottom = Math.max(s.y, e.clientY);
+    const ids: string[] = [];
+    for (const slot of field.current!.querySelectorAll<HTMLElement>('[data-play-ids]')) {
+      const card = slot.querySelector(':scope > [data-play-card]')?.getBoundingClientRect();
+      if (card && card.right > left && card.left < right && card.bottom > top && card.top < bottom) ids.push(...decodeHandles(slot.dataset.playIds));
+    }
+    select(ids, s.additive ? 'add' : 'replace');
+  }
+  return <div ref={field} className={styles.field} data-play-field="" role="group" aria-label="Battlefield" {...drop.state} {...drop.handlers}
+    onPointerDown={down} onPointerMove={move} onPointerUp={up}
+    onPointerCancel={() => { start.current = null; setBox(null); }}
+    // Lanes overlap rather than scroll; a corner button at the edge must not
+    // scroll the board sideways when it takes focus.
+    onScroll={(e) => { if (e.currentTarget.scrollLeft) e.currentTarget.scrollLeft = 0; }}>
+    {children}
+    {box && <span className={styles.box} style={box} aria-hidden="true" />}
+  </div>;
+}
+
+function LaneView({ lane, zone = 'battlefield', stack = false, gap = FIT.slotGap }: {
+  lane: PlayLane; zone?: string; stack?: boolean;
+  /** The fitted gap between slots; below FIT.slotGap the cards overlap. */
+  gap?: number | undefined;
+}) {
+  const drop = useDrop(stack ? { zone } : { zone, lane: lane.id }, true);
+  const groups = groupCards(lane.cards);
+  const shift = Math.min(0, gap - FIT.slotGap);
+  return <div ref={drop.ref} className={styles.lane} role="group" aria-label={lane.label} data-play-lane=""
+    data-stack={stack || undefined} data-overlap={shift < 0 || undefined}
+    style={shift < 0 ? { '--game-lane-shift': `${shift}px` } as CSSProperties : undefined} {...drop.state} {...drop.handlers}>
+    {groups.map(({ card, ids }) => <Fragment key={ids[0]}>
+      {drop.before === ids[0] && drop.gap}
+      <PlayCardView card={card} zone={zone} group={ids} />
+    </Fragment>)}
+    {drop.before === null && drop.gap}
+  </div>;
+}
+
+function HandView({ hand, scroll, count }: { hand: PlayZone; scroll: boolean; count: boolean }) {
+  const drop = useDrop({ zone: hand.id }, true);
+  return <div ref={drop.ref} className={styles.hand} role="group" data-play-hand="" aria-label={`${hand.label}, ${hand.cards.length} cards`}
+    data-scroll={scroll || undefined} {...drop.state} {...drop.handlers}>
+    {hand.cards.map((card) => <Fragment key={card.id}>
+      {drop.before === card.id && drop.gap}
+      <PlayCardView card={card} zone={hand.id} size="hand" />
+    </Fragment>)}
+    {drop.before === null && drop.gap}
+    {count && hand.cards.length > 0 && <span className={styles.handCount} aria-hidden="true" title={`${hand.cards.length} in hand`}>{hand.cards.length}</span>}
+  </div>;
+}
+
+function PileView({ pile }: { pile: PlayPile }) {
+  const play = usePlay();
+  const drop = useDrop({ zone: pile.id }, false);
+  const top = pile.top;
+  const text = play.settings.textCards || !top?.face.image;
+  const empty = pile.count === 0;
+  return <div ref={drop.ref} className={styles.pile} data-play-pile={pile.id} data-empty={empty || undefined} {...drop.state} {...drop.handlers}>
+    <button type="button" className={styles.pileCard} data-play-id={top?.id}
+      aria-label={`${pile.label}, ${pile.count} ${pile.count === 1 ? 'card' : 'cards'}${top ? `, top card ${top.face.name}` : ''}. Open`}
+      disabled={!play.adapter.openPile}
+      draggable={Boolean(pile.dragId)}
+      onClick={() => { play.hover(null, null); play.adapter.openPile?.(pile.id); }}
+      onContextMenu={(e) => { e.preventDefault(); play.hover(null, null); play.adapter.openPile?.(pile.id); }}
+      onPointerEnter={(e) => { if (top && e.pointerType !== 'touch') play.hover(top, e.currentTarget); }}
+      onPointerLeave={() => { if (top) play.hover(null, null); }}
+      onDragStart={(e) => {
+        if (!pile.dragId) return;
+        e.dataTransfer.setData(PLAY_DRAG_TYPE, JSON.stringify([pile.dragId]));
+        e.dataTransfer.effectAllowed = 'move';
+        play.hover(null, null);
+        play.setDragging([pile.dragId]);
+      }}
+      onDragEnd={() => play.setDragging(null)}>
+      {empty ? <span aria-hidden="true">{pile.label}</span>
+        : top ? <PlayFaceView face={top.face} textOnly={text} /> : <span className={styles.back} aria-hidden="true" />}
+      <span className={styles.pileBadge} aria-hidden="true">{pile.count}</span>
+    </button>
+    <span className={styles.pileLabel} aria-hidden="true">{pile.label}</span>
+  </div>;
+}

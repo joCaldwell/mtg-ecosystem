@@ -31,6 +31,7 @@ impl RulesTxn {
         ability: EffectiveTriggerAbility,
         controller: PlayerId,
         source_facts: Option<ObjectBefore>,
+        grantor: Option<ObjectBefore>,
         death_controller: Option<PlayerId>,
         match_condition: Option<ConditionEvidence>,
         arg5: (TriggerOccurrenceId, TriggerEventWitness, EventBinding),
@@ -40,6 +41,7 @@ impl RulesTxn {
             ability,
             controller,
             source_facts,
+            grantor,
             death_controller,
             match_condition,
             arg5,
@@ -213,10 +215,15 @@ fn enqueue_trigger(
     ability: EffectiveTriggerAbility,
     controller: PlayerId,
     source_facts: Option<ObjectBefore>,
+    grantor: Option<ObjectBefore>,
     death_controller: Option<PlayerId>,
     match_condition: Option<ConditionEvidence>,
     (occurrence, witness, binding): (TriggerOccurrenceId, TriggerEventWitness, EventBinding),
 ) -> Result<TriggerId, String> {
+    // CR 113.7a, 113.10a: exactly a granted trigger records its grantor.
+    if ability.granted().map(|grant| grant.grantor) != grantor.as_ref().map(|facts| facts.object) {
+        return Err("granted trigger grantor mismatch".into());
+    }
     txn.preflight_trigger_emission(1)?;
     let id = TriggerId(txn.state.rules.next_trigger_id);
     txn.rules_mut().next_trigger_id += 1;
@@ -225,6 +232,14 @@ fn enqueue_trigger(
         .map(|source| txn.capture_trigger_source_handles(source))
         .transpose()?
         .unwrap_or_default();
+    let grantor = grantor
+        .map(|facts| -> Result<_, String> {
+            Ok(Box::new(actions::GrantorFacts {
+                handles: txn.capture_trigger_source_handles(facts.object)?,
+                facts,
+            }))
+        })
+        .transpose()?;
     let source_face = source_facts.as_ref().map_or(CardFace::Front, |fact| {
         face_after(fact.object.face, fact.transforms)
     });
@@ -247,6 +262,7 @@ fn enqueue_trigger(
         receipt.announcement_sha256 = Some(digest);
     }
     txn.rules_mut().pending_triggers.push(PendingTrigger {
+        grantor,
         source_face,
         death_controller,
         match_condition,
@@ -481,7 +497,8 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     .checked_add(1)
                     .ok_or("stack ID resource limit")?;
                 let targeted = match trigger.ability {
-                    EffectiveTriggerAbility::Intrinsic { .. } => {
+                    EffectiveTriggerAbility::Intrinsic { .. }
+                    | EffectiveTriggerAbility::Granted { .. } => {
                         let ability = txn.effective_trigger(
                             trigger.source_id()?,
                             trigger.source_face,
@@ -504,7 +521,8 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     EffectiveTriggerAbility::Followup { creator } => {
                         txn.resolution_trigger_transforms(creator)?
                     }
-                    EffectiveTriggerAbility::Intrinsic { .. } => {
+                    EffectiveTriggerAbility::Intrinsic { .. }
+                    | EffectiveTriggerAbility::Granted { .. } => {
                         txn.current(trigger.source_id()?).map_or_else(
                             |_| trigger.source_facts.as_ref().map_or(0, |f| f.transforms),
                             |o| o.transforms,
@@ -535,7 +553,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     kind: StackKind::Triggered {
                         match_condition: trigger.match_condition,
                         ability: trigger.ability,
-
+                        grantor: trigger.grantor,
                         source_handles: trigger.source_handles,
                         trigger_id: id,
                         event: trigger.event,

@@ -120,6 +120,12 @@ impl Peeled<'_> {
 /// printed sentence's, so the block's account table answers for both
 /// (`crate::references`).
 pub(super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled<'_>, Failure> {
+    peel_at(effects, "")
+}
+
+/// [`peel`] for sentences at `root` in the block's tree: a quoted ability's
+/// sentences are read where the static's account certified them.
+pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Peeled<'e>, Failure> {
     if shows_prefix(effects)
         || private_selection(effects)
         || crate::rules::reveal::top_card_pair(effects)
@@ -144,10 +150,10 @@ pub(super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled<'_>, Failure> {
             paid_sentence(sentence, printed.peek().map(|(_, next)| *next))
         {
             payment = Some(Kind::Pays {
-                path: format!("/effects/{index}/steps/0"),
+                path: format!("{root}/effects/{index}/steps/0"),
                 step,
                 unless,
-                decider: named.then(|| format!("/effects/{}/condition/who", index + 1)),
+                decider: named.then(|| format!("{root}/effects/{}/condition/who", index + 1)),
             });
             continue;
         }
@@ -168,7 +174,7 @@ pub(super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled<'_>, Failure> {
         for (j, step) in sentence_steps.iter().enumerate() {
             peel_step(
                 step,
-                &format!("/effects/{index}/steps/{j}"),
+                &format!("{root}/effects/{index}/steps/{j}"),
                 core_index,
                 &mut steps,
                 &mut wraps,
@@ -189,7 +195,7 @@ pub(super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled<'_>, Failure> {
                 .ok_or_else(|| unsupported("compose.control", "value_choice_may"))?;
             peel_step(
                 &next.steps[0],
-                &format!("/effects/{next_index}/steps/0"),
+                &format!("{root}/effects/{next_index}/steps/0"),
                 core_index,
                 &mut steps,
                 &mut wraps,
@@ -209,7 +215,7 @@ pub(super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled<'_>, Failure> {
             let condition_kind =
                 condition_kind.ok_or_else(|| unsupported("compose.control", "condition_kind"))?;
             let unless = condition_kind == ast::SentenceConditionKind::Unless;
-            let path = format!("/effects/{index}/condition");
+            let path = format!("{root}/effects/{index}/condition");
             let kind = match condition {
                 ast::Condition::Pays(condition) => {
                     if !unless {
