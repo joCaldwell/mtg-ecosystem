@@ -1602,6 +1602,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 let steps = std::mem::take(&mut self.steps);
                 let decisions = std::mem::take(&mut self.decisions);
                 let direct = self.direct_sequence_member;
+                let mut own_until: Option<&Until> = None;
                 let result = nodes.iter().enumerate().try_for_each(|(index, node)| {
                     let final_followup = !in_control
                         && index + 1 == nodes.len()
@@ -1635,6 +1636,28 @@ impl<'a, 'e> Walk<'a, 'e> {
                                 ..
                             })
                         );
+                    if own_effect && let Node::Do(Verb::Continuous { until, .. }) = node {
+                        own_until = Some(until);
+                    }
+                    // CR 608.2c, 611.2c: a later member may be a continuous
+                    // instruction over the set that first member captured
+                    // ("... Untap them. They gain haste ..."), lasting as
+                    // long. Core proves it at restore by that sibling effect.
+                    let reads_own_effect = !in_control
+                        && index > 0
+                        && matches!(
+                            node,
+                            Node::Do(Verb::Continuous {
+                                what: SetExpr::Pool {
+                                    pool: Ref::StepResult {
+                                        step: 0,
+                                        role: StepRole::Objects,
+                                    },
+                                },
+                                until,
+                                ..
+                            }) if own_until == Some(until)
+                        );
                     // CR 608.2c: a member reads earlier steps directly or
                     // through single-child control bodies (`control_body`).
                     self.direct_sequence_member = final_followup
@@ -1646,7 +1669,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                                 | Node::IfPays { .. }
                                 | Node::UnlessPays { .. }
                         );
-                    self.node(node, !(final_followup || own_recipe || own_effect))?;
+                    self.node(
+                        node,
+                        !(final_followup || own_recipe || own_effect || reads_own_effect),
+                    )?;
                     self.steps.push(StepProducer::of(node));
                     self.decisions.push(super::records_decision(node));
                     Ok(())

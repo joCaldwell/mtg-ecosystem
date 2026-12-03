@@ -49,6 +49,7 @@ enum Owned {
     Player(ast::PlayerRef),
     Amount(ast::Amount),
     Filter(ast::ObjectFilter),
+    Recipient(ast::EffectGainAbilitiesWhat),
 }
 
 /// A node's kind and address: a field at offset 0 shares its parent's
@@ -71,6 +72,9 @@ struct Table {
     /// The program instruction each step path lowered to, as the block
     /// lowers (CR 608.2c: the objects that instruction affected).
     lowered: HashMap<String, usize>,
+    /// Each step joined into a result-sharing sequence: the instruction
+    /// holding that sequence and the step's member index in it.
+    joined: HashMap<String, (usize, usize)>,
 }
 
 impl Table {
@@ -128,7 +132,7 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
             return;
         };
         let answer = match node {
-            Node::Object(_) | Node::Player(_) => by_path.get(path),
+            Node::Object(_) | Node::Player(_) | Node::Recipient(_) => by_path.get(path),
             // CR 608.2c: the account's answer for the filter's printed
             // "that player controls" or "that player owns".
             Node::Filter(_) => by_path.get(format!("{path}/control").as_str()),
@@ -154,6 +158,28 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
                 path: path.to_owned(),
                 answer,
                 distinct_target,
+            },
+        );
+    });
+    // The recipient pronoun is placed at its grant's "what".
+    ability.visit_steps(|path, step| {
+        let ast::Effect::GainAbilities(grant) = step else {
+            return;
+        };
+        if !matches!(*grant.what, ast::EffectGainAbilitiesWhat::Recipient(_)) {
+            return;
+        }
+        let path = format!("{path}/what");
+        let node = Node::Recipient(&grant.what);
+        table.nodes.insert(
+            node.address(),
+            Held {
+                node: node.owned(),
+                answer: by_path.get(path.as_str()).map(|entry| Resolved {
+                    entry: (*entry).clone(),
+                }),
+                path,
+                distinct_target: None,
             },
         );
     });
@@ -234,6 +260,12 @@ pub(crate) fn distinct_target(node: &ast::ObjectRef) -> Option<String> {
     })
 }
 
+/// The account's entry for a grant's recipient pronoun ("they gain
+/// haste"), the grant's `what`, in the block lowering now.
+pub(crate) fn recipient(what: &ast::EffectGainAbilitiesWhat) -> Option<Resolved> {
+    lookup(Node::Recipient(what))
+}
+
 /// The account's entry for a player node of the block lowering now.
 pub(crate) fn player(node: &ast::PlayerRef) -> Option<Resolved> {
     lookup(Node::Player(node))
@@ -312,7 +344,7 @@ impl<T> Copied<T> {
         let copy = at(&self.value);
         let mut nodes = HashMap::new();
         original.operands(&mut |path, node| {
-            if let Some(found) = typed_node(&node) {
+            if let Some(found) = copied_node(&node) {
                 nodes.insert(path.to_owned(), found);
             }
         });
@@ -323,7 +355,7 @@ impl<T> Copied<T> {
                 return;
             };
             copy.operands(&mut |path, node| {
-                let Some(at) = typed_node(&node) else {
+                let Some(at) = copied_node(&node) else {
                     return;
                 };
                 // The copy lowers in place of the original, so its nodes
@@ -397,6 +429,10 @@ enum Node<'a> {
     Player(&'a ast::PlayerRef),
     Amount(&'a ast::Amount),
     Filter(&'a ast::ObjectFilter),
+    /// "They gain haste": a grant's recipient pronoun, held by the grant's
+    /// `what` field. The pronoun node itself is zero-sized, so every one
+    /// has the same address; the field's address is the grant's own.
+    Recipient(&'a ast::EffectGainAbilitiesWhat),
 }
 
 impl Node<'_> {
@@ -406,6 +442,7 @@ impl Node<'_> {
             Self::Player(node) => (1, key(node)),
             Self::Amount(node) => (2, key(node)),
             Self::Filter(node) => (3, key(node)),
+            Self::Recipient(node) => (4, key(node)),
         }
     }
 
@@ -415,6 +452,7 @@ impl Node<'_> {
             (Self::Player(a), Self::Player(b)) => a == b,
             (Self::Amount(a), Self::Amount(b)) => a == b,
             (Self::Filter(a), Self::Filter(b)) => a == b,
+            (Self::Recipient(a), Self::Recipient(b)) => a == b,
             _ => false,
         }
     }
@@ -426,6 +464,7 @@ impl Node<'_> {
             (Self::Player(a), Owned::Player(b)) => a == b,
             (Self::Amount(a), Owned::Amount(b)) => a == b,
             (Self::Filter(a), Owned::Filter(b)) => a == b,
+            (Self::Recipient(a), Owned::Recipient(b)) => a == b,
             _ => false,
         }
     }
@@ -436,7 +475,21 @@ impl Node<'_> {
             Self::Player(node) => Owned::Player(node.clone()),
             Self::Amount(node) => Owned::Amount(node.clone()),
             Self::Filter(node) => Owned::Filter(node.clone()),
+            Self::Recipient(node) => Owned::Recipient(node.clone()),
         }
+    }
+}
+
+/// A node a copy registers: a typed node, or a grant step whose recipient
+/// pronoun is held by its `what` field.
+fn copied_node<'a>(node: &ast::AbilityNode<'a>) -> Option<Node<'a>> {
+    match *node {
+        ast::AbilityNode::Effect(ast::Effect::GainAbilities(grant))
+            if matches!(*grant.what, ast::EffectGainAbilitiesWhat::Recipient(_)) =>
+        {
+            Some(Node::Recipient(&grant.what))
+        }
+        _ => typed_node(node),
     }
 }
 
@@ -502,9 +555,49 @@ fn placed(table: &Table, step: &ast::Effect) -> Option<String> {
 pub(crate) fn joined(from: usize) {
     BLOCK.with(|block| {
         if let Some(table) = block.borrow_mut().as_mut() {
-            table.lowered.retain(|_, instruction| *instruction < from);
+            let Table {
+                lowered, joined, ..
+            } = table;
+            lowered.retain(|step, instruction| {
+                if *instruction < from {
+                    return true;
+                }
+                joined.insert(step.clone(), (from, *instruction - from));
+                false
+            });
         }
     });
+}
+
+/// The instruction at `instruction` is a sequence earlier steps were joined
+/// into, so a later reader of one of its members extends it.
+pub(crate) fn is_joined(instruction: usize) -> bool {
+    BLOCK.with(|block| {
+        block.borrow().as_ref().is_some_and(|table| {
+            table
+                .joined
+                .values()
+                .any(|(joined, _)| *joined == instruction)
+        })
+    })
+}
+
+/// The joined sequence holding the account's step that encloses `path`,
+/// and that step's member index in it.
+pub(crate) fn member_enclosing(path: &str) -> Option<(usize, usize)> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let table = block.as_ref()?;
+        table
+            .joined
+            .iter()
+            .filter(|(step, _)| {
+                path.strip_prefix(step.as_str())
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            })
+            .max_by_key(|(step, _)| step.len())
+            .map(|(_, member)| *member)
+    })
 }
 
 /// The program instruction the account's step `step` (an archive path)
