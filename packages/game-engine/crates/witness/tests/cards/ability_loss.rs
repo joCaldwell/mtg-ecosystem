@@ -1585,3 +1585,55 @@ fn giant_growth_cannot_target_an_unanimated_land() {
         .collect();
     assert_eq!(offered, [elves]);
 }
+
+const MIRE_KAVU: &str = record!("0bc58096-7925-4870-bb95-58cce51ea8e7");
+
+/// COR-10: "Synthetic Colorless Land Aura" is a test definition: Song of the
+/// Dryads' frozen record without the Forest subtype, so the permanent it
+/// enchants becomes a colorless land and keeps its abilities (CR 305.7
+/// strips them only with a land type). No card on the pinned cut makes a
+/// creature a noncreature and leaves its abilities. Mire Kavu then still
+/// has its "gets +1/+1" static, which applies only while it is a creature
+/// (CR 208.3, 613.4c): it has no power or toughness.
+#[test]
+fn cor10_a_pt_static_on_a_noncreature_applies_to_nothing() {
+    let mut g = {
+        let mut started = unstarted_with(
+            &[
+                ("Mire Kavu", 0, B),
+                ("Swamp", 0, B),
+                ("Synthetic Colorless Land Aura", 0, H),
+                ("Forest", 0, B),
+                ("Forest", 0, B),
+                ("Forest", 0, B),
+            ],
+            |catalog| {
+                let mut aura = lowered(SONG_OF_THE_DRYADS);
+                aura.oracle_id = "6c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f".into();
+                aura.name = "Synthetic Colorless Land Aura".into();
+                let StaticEffect::Continuous { changes, .. } = &mut aura.static_abilities[0].effect
+                else {
+                    panic!("Song of the Dryads changed shape");
+                };
+                changes.retain(|change| !matches!(change, Change::Subtypes { .. }));
+                aura.capabilities = aura.requirements();
+                aura.validate().unwrap();
+                definition_tiers(&aura).unwrap();
+                catalog.definitions.push(aura);
+                catalog.definitions.push(lowered(MIRE_KAVU));
+                catalog
+                    .definitions
+                    .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+            },
+        );
+        Driver::request(&mut started, u64::MAX);
+        started
+    };
+    let kavu = object(&g, 0);
+    assert_eq!(pt(&g, kavu), (q(4), q(3)));
+    cast_on(&mut g, 2, &[kavu], &[3, 4, 5]);
+    let c = g.characteristics(kavu).unwrap();
+    assert_eq!(c.kind, CardKind::Land);
+    assert!(c.subtypes.is_empty() && c.power.is_none() && c.toughness.is_none());
+    checked(&g);
+}

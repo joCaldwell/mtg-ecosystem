@@ -746,3 +746,70 @@ fn this_equipment_enters_triggers_only_for_the_source() {
         checked(&g);
     }
 }
+
+/// COR-10: Manacles of Decay enchants a Forest that Living Lands animates.
+/// Naturalize destroys Living Lands in response to the {R} ability, and the
+/// Aura goes to the graveyard (CR 704.5m). "Can't block" resolves on the
+/// last-known host, a land that is not a creature, and still fixes that
+/// object (CR 611.2c, 608.2h): being a creature matters only when it would
+/// block (CR 509.1a). It applies once Nature's Revolt animates the land.
+#[test]
+fn cor10_a_combat_restriction_fixes_a_host_that_is_not_a_creature() {
+    let mut cards = vec![
+        ("Manacles of Decay", 0, true),
+        ("Plains", 0, false),
+        ("Plains", 0, false),
+        ("Mountain", 0, false),
+        ("Forest", 0, false),
+        ("Living Lands", 0, false),
+        ("Naturalize", 0, true),
+        ("Nature's Revolt", 0, true),
+    ];
+    cards.extend([("Forest", 0, false); 7]);
+    let mut g = game(
+        &[
+            ("Manacles of Decay", MANACLES_OF_DECAY),
+            ("Living Lands", LIVING_LANDS),
+            ("Nature's Revolt", NATURES_REVOLT),
+            ("Naturalize", NATURALIZE),
+        ],
+        &cards,
+    );
+    let forest = Driver::object(&g, 4);
+    Driver::cast(&mut g, CardId(0));
+    let r = Driver::request(&mut g, u64::MAX);
+    g.respond(r.player, r.id, r.targets(vec![forest])).unwrap();
+    Driver::pay(&mut g, &[1, 2]);
+    resolve_all(&mut g);
+    let cant_block = g.definition(CardId(0)).unwrap().activated.len() as u32 - 1;
+    activate(&mut g, 0, cant_block, vec![]);
+    let living_lands = Driver::object(&g, 5);
+    Driver::cast(&mut g, CardId(6));
+    Driver::pick_object(&mut g, living_lands);
+    Driver::pay(&mut g, &[8, 9]);
+    resolve_all(&mut g);
+    assert_eq!(
+        g.current(Driver::object(&g, 0)).unwrap().zone,
+        Zone::Graveyard { owner: PlayerId(0) }
+    );
+    assert_eq!(g.characteristics(forest).unwrap().power, None);
+    let restricted = |g: &Game| {
+        g.state.rules.effects.iter().any(|effect| {
+            matches!(
+                &effect.kind,
+                ResolvedEffectKind::CombatProhibition {
+                    affects: CombatProhibitionScope::Target { target },
+                    restriction: CombatRequirement::CantBlock,
+                } if *target == forest
+            )
+        })
+    };
+    assert!(restricted(&g));
+    checked(&g);
+    Driver::cast(&mut g, CardId(7));
+    Driver::pay(&mut g, &[10, 11, 12, 13, 14]);
+    resolve_all(&mut g);
+    assert_eq!(pt(&g, forest), (2.into(), 2.into()));
+    assert!(restricted(&g));
+    checked(&g);
+}
