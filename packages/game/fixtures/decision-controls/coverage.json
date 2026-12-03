@@ -1,6 +1,6 @@
 {
   "protocol_version": 2,
-  "protocol_schema_sha256": "1e06f4251bc7edc698afe97462a83cebb9946377c1e327bbfa064c86686cfcc6",
+  "protocol_schema_sha256": "e7cc07e55f6aff54ecd49670235165c35ce79bd8f3075656f1479d1b80396821",
   "opening_provenance_sha256": "ebbd290ed649cb7e0ef4d9e11633aa61b662c527362a7e851b7ec9714caac723",
   "shapes": [
     "combat_distribute",
