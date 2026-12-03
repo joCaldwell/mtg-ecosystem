@@ -19,6 +19,7 @@ mod counters;
 mod damage_sources;
 mod damage_triggers;
 mod entry_color_mana;
+mod entry_x;
 mod evaluated_moves;
 mod evasion;
 mod evasion_rules;

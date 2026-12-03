@@ -3049,6 +3049,22 @@ impl RulesTxn {
         evidence: (&TriggerEventWitness, bool),
     ) -> Result<(), String> {
         let definition = self.effective_trigger(source, face, ability)?;
+        // CR 107.3m: a suspended entry trigger that may read the spell's X
+        // keeps the exact entry row it reads; a token's entry has none.
+        if self
+            .face_definition(source.card, face)?
+            .entry_trigger_reads_x(&definition)
+        {
+            match evidence.0 {
+                TriggerEventWitness::ZoneChange { member, change }
+                    if change.successor == source =>
+                {
+                    self.state.rules.history.entry_x(member, change)?;
+                }
+                TriggerEventWitness::TokenEntered { object } if *object == source => {}
+                _ => return Err("snapshot entry X trigger without its entry".into()),
+            }
+        }
         let pattern = definition.condition.pattern();
         let mut alternatives = pattern.alternatives();
         let first = alternatives.next().ok_or("missing trigger event")?;

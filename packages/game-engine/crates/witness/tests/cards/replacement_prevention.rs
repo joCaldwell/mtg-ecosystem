@@ -631,7 +631,9 @@ fn loyalty(g: &Game, id: u32) -> Quantity {
 /// spell creates is on that planeswalker. Two Bears attack Jace Beleren
 /// (loyalty 3) for 4; Jace's controller orders the two applicable events,
 /// the shield prevents 3 of them and is used up, and Jace loses 1 loyalty
-/// (CR 120.3c). The live shield survives restore before combat.
+/// (CR 120.3c). The live shield survives restore twice: in `cast`, whose
+/// `checked` runs once the spell resolves, and at the damage-order choice,
+/// where `checked` runs with both events waiting on the shield.
 #[test]
 fn replacement_prevention_shield_on_a_planeswalker_is_created_and_used_up() {
     let mut g = game(&[
