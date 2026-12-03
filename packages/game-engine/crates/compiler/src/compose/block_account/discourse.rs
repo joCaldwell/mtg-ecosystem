@@ -1364,6 +1364,20 @@ impl Walker<'_> {
         {
             return false;
         }
+        // A later action may use the same announcement already bound by
+        // this sequence. A fresh occurrence there still needs an antecedent.
+        if step != "/effects/0/steps/0"
+            && !self.out.iter().any(|entry| {
+                matches!(entry, RefEntry::Ref(row)
+                if matches!(row.r#ref.as_ref(), ResolvedRef::Target(_))
+                    && self.paths.selection_id(&row.path) == Some(own)
+                    && step_of(&row.path).is_some_and(|prior| {
+                        prior != step && after(prior, object) && in_scope(&row.path, object)
+                    }))
+            })
+        {
+            return false;
+        }
         // A non-target antecedent may still own the exclusion. For example,
         // Farrel's Mantle names the enchanted attacker, whose damage goes to
         // another creature. Excluding the Aura would admit that attacker.
