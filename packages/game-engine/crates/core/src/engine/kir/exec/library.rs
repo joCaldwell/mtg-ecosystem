@@ -377,6 +377,8 @@ fn historical_host_compatible(
             TargetDomain::BattlefieldPermanent => spec.filter.as_ref().is_some_and(|filter| {
                 filter.types.is_empty()
                     || filter.types.iter().any(|kind| match kind {
+                        // CR 303.4f: the Aura can enter only attached to a
+                        // legal host. Replay proves its type at entry.
                         CardKind::Creature => txn.historical_creature_possible(printed),
                         _ => printed.has_type(*kind),
                     })
