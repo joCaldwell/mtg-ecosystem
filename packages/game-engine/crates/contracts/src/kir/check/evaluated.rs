@@ -50,9 +50,9 @@ impl Walk<'_, '_> {
             Evaluated::Sacrifice {
                 player,
                 count,
-                filter,
+                what,
                 greatest_power,
-            } => self.audit_evaluated_sacrifice(&operands, player, count, filter, greatest_power),
+            } => self.audit_evaluated_sacrifice(&operands, player, count, what, greatest_power),
             Evaluated::Tokens {
                 controller,
                 count,
@@ -134,6 +134,7 @@ impl Walk<'_, '_> {
                     SetExpr::Pool { .. } | SetExpr::One { .. } => true,
                     SetExpr::Matching { .. }
                     | SetExpr::Revealed { .. }
+                    | SetExpr::Captured {}
                     | SetExpr::Result { .. } => false,
                 };
                 if !admitted {
@@ -645,7 +646,7 @@ impl Walk<'_, '_> {
         operands: &Evaluated<'_>,
         player: &PlayerExpr,
         count: Option<&Amount>,
-        filter: &Pred,
+        what: &SetExpr,
         greatest_power: bool,
     ) -> Result<Tiers, KirError> {
         self.audit_evaluated_player(player)?;
@@ -656,6 +657,9 @@ impl Walk<'_, '_> {
             // each player controls; nobody chooses among them.
             None if greatest_power => return unaudited("sacrifice all greatest power"),
             _ => {}
+        }
+        if matches!(what, SetExpr::Captured {}) && count.is_none() {
+            return Ok(Tiers::EXECUTES);
         }
         let count = count.and_then(Amount::as_fixed);
         if let Some(object) = operands.designated() {
@@ -670,6 +674,13 @@ impl Walk<'_, '_> {
             }
             return Ok(Tiers::EXECUTES);
         }
+        let SetExpr::Matching {
+            zone: ZoneExpr::Battlefield,
+            filter,
+        } = what
+        else {
+            return unaudited("sacrifice permanent set");
+        };
         for atom in &filter.0 {
             // CR 608.2c-d: a resolution choice's value is read as the one
             // type atom it names before the candidates are evaluated.

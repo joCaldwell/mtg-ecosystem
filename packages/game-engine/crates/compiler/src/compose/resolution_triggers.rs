@@ -70,39 +70,7 @@ pub(crate) fn delayed(
         // A return needs a proved link to the exiled incarnation (CR 400.7j).
         return Err(reject("unproved_capture"));
     }
-    if let Some(producer) = created_result(child, enclosing) {
-        let to = match child {
-            ast::Effect::Exile(_) if child.first_unread_field(&["what"]).is_none() => {
-                kir::CapturedPermanentDestination::Exile
-            }
-            ast::Effect::ReturnToHand(step)
-                if child.first_unread_field(&["what", "to"]).is_none()
-                    && step.to == ast::EffectReturnToHandTo::Owner =>
-            {
-                kir::CapturedPermanentDestination::OwnersHand
-            }
-            // CR 701.21a: a sacrifice is its controller's action, which a
-            // captured-permanent move does not perform.
-            ast::Effect::Sacrifice(_) => return Err(reject("captured_sacrifice")),
-            _ => return Err(reject("captured_created_move")),
-        };
-        // CR 111.1, 603.7c, 607.3: "it" names each token the preceding
-        // creation made, however many a replacement made (CR 614.16), and
-        // the move affects only those still on the battlefield.
-        let mut program = SpellProgram::instructions(SpellTiming::Instant);
-        program.instructions.push(Instruction::act(
-            kir::Verb::MoveCapturedPermanent { to },
-            source_block,
-        ));
-        return Ok(Instruction::Kernel {
-            node: Node::Delayed {
-                event,
-                capture_from: Some(producer),
-                program: Box::new(program),
-            },
-            source_block,
-        });
-    }
+    let capture_from = created_result(child, enclosing, context)?;
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     direct_sentence(sentence)?;
     let body = std::slice::from_ref(sentence);
@@ -111,7 +79,10 @@ pub(crate) fn delayed(
         body,
         source_block as usize,
         &mut BTreeMap::new(),
-        Scope::default(),
+        Scope {
+            captured_result: capture_from,
+            ..Scope::default()
+        },
         Context::Triggered,
         // CR 603.7, 603.12: the created trigger is its own ability.
         &VarIds::default(),
@@ -119,7 +90,7 @@ pub(crate) fn delayed(
     Ok(Instruction::Kernel {
         node: Node::Delayed {
             event,
-            capture_from: None,
+            capture_from,
             program: Box::new(program),
         },
         source_block,
@@ -129,32 +100,37 @@ pub(crate) fn delayed(
 /// The instruction whose created objects the delayed `step` acts on: the
 /// account resolves its object to the result of the step lowered to the
 /// enclosing program's last instruction, a token creation (CR 111.1, 608.2c).
-fn created_result(step: &ast::Effect, enclosing: &SpellProgram) -> Option<u32> {
-    use crate::resolution::vocabulary::{RefEntry, ResolvedRef, StepResultRole};
+fn created_result(
+    step: &ast::Effect,
+    enclosing: &SpellProgram,
+    context: Context,
+) -> Result<Option<u32>, Failure> {
     let what = match step {
         ast::Effect::Exile(step) => &step.what,
         ast::Effect::ReturnToHand(step) => &step.what,
         ast::Effect::Sacrifice(step) => &step.what,
-        _ => return None,
+        _ => return Ok(None),
     };
-    let RefEntry::Ref(entry) = crate::references::object(what)?.entry else {
-        return None;
+    let Some(producer) = crate::references::objects_result_instruction(what) else {
+        return Ok(None);
     };
-    let ResolvedRef::StepResult(result) = *entry.r#ref else {
-        return None;
+    if producer.checked_add(1) != Some(enclosing.instructions.len()) {
+        return Ok(None);
+    }
+    let Instruction::Kernel {
+        node: Node::Do(kir::Verb::CreateTokens { controller, .. }),
+        ..
+    } = &enclosing.instructions[producer]
+    else {
+        return Ok(None);
     };
-    let producer = crate::references::instruction_of(&result.step)?;
-    (result.role == StepResultRole::Objects
-        && producer + 1 == enclosing.instructions.len()
-        && matches!(
-            enclosing.instructions[producer],
-            Instruction::Kernel {
-                node: Node::Do(kir::Verb::CreateTokens { .. }),
-                ..
-            }
-        ))
-    .then(|| u32::try_from(producer).ok())
-    .flatten()
+    if *controller != kir::PlayerExpr::you(context) {
+        return Err(unsupported(
+            "effects.steps",
+            "verb:create-delayed-trigger:capture_creator",
+        ));
+    }
+    Ok(u32::try_from(producer).ok())
 }
 
 pub(super) fn reflexive<'a>(

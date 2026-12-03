@@ -1478,7 +1478,7 @@ fn sacrifice_siblings_read_actual_amount_objects_and_player() {
         Node::Do(Verb::Sacrifice {
             player: PlayerExpr::target(0),
             count: Some(Amount::fixed(1)),
-            filter: Pred::creatures(),
+            what: SetExpr::battlefield(Pred::creatures()),
             greatest_power: false,
         }),
         gain(

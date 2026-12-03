@@ -1094,12 +1094,14 @@ fn dash_return_respects_the_commander_replacement_choice() {
         let d = advance(&mut g, &[], |_, request| {
             matches!(request.reason, Reason::CommanderReturn { .. })
         });
+        let owner = PlayerId(0);
+        assert_eq!(d.player, owner);
         assert!(matches!(
             d.reason,
             Reason::CommanderReturn {
-                destination: Zone::Hand { .. },
+                destination: Zone::Hand { owner: destination_owner },
                 ..
-            }
+            } if destination_owner == owner
         ));
         assert_recoverable((&g).into());
         let flag = if choose_command_zone {
@@ -1110,7 +1112,6 @@ fn dash_return_respects_the_commander_replacement_choice() {
         let answer = d.pick_one(&Candidate::Flag { flag }).unwrap();
         g.respond(d.player, d.id, answer).unwrap();
         resolve_all(&mut g);
-        let owner = PlayerId(0);
         let expected = if choose_command_zone {
             Zone::Command { owner }
         } else {

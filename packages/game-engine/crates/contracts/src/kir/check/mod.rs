@@ -126,7 +126,16 @@ impl Default for DerivedRequirements {
 
 /// The single scope-and-type checker for kernel nodes.
 pub fn check(node: &Node, env: &Env<'_>) -> Result<DerivedRequirements, KirError> {
+    check_with_capture(node, env, false)
+}
+
+fn check_with_capture(
+    node: &Node,
+    env: &Env<'_>,
+    capture: bool,
+) -> Result<DerivedRequirements, KirError> {
     let mut walk = Walk::new(env);
+    walk.capture = capture;
     walk.node(node, false)?;
     if node.uses_continuation() {
         walk.out.capabilities.insert(Capability::KernelControlV1);
@@ -355,6 +364,8 @@ struct Walk<'a, 'e> {
     env: &'a Env<'e>,
     /// Collect references only: no scope, kind or audit judgement.
     scan: bool,
+    /// CR 603.7c: the enclosing delayed ability supplies a captured result.
+    capture: bool,
     /// When scanning event subjects, whether any reference was found.
     event_subject: Option<bool>,
     /// When scanning, every step index read ([`step_reads`]).
@@ -452,6 +463,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         Self {
             env,
             scan: false,
+            capture: false,
             event_subject: None,
             bound: vec![],
             bound_reads: BTreeSet::new(),
@@ -471,6 +483,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         Self {
             env,
             scan: true,
+            capture: false,
             event_subject,
             bound: vec![],
             bound_reads: BTreeSet::new(),
@@ -875,6 +888,8 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     fn set(&mut self, set: &SetExpr) -> Result<(), KirError> {
         match set {
+            SetExpr::Captured {} if self.capture || self.scan => Ok(()),
+            SetExpr::Captured {} => scope("captured objects outside a delayed ability"),
             SetExpr::One { object } => self
                 .expect(
                     object,
@@ -1394,7 +1409,6 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             Verb::SetDesignation { holder, .. } => self.player(holder),
             Verb::ReturnFromLinkedExile => Ok(()),
-            Verb::MoveCapturedPermanent { .. } => Ok(()),
             Verb::Discard { player, amount, .. } => {
                 self.player(player)?;
                 if let Some(amount) = amount {
@@ -1530,26 +1544,21 @@ impl<'a, 'e> Walk<'a, 'e> {
             Verb::Sacrifice {
                 player,
                 count,
-                filter,
+                what,
                 ..
             } => {
                 self.player(player)?;
-                match count {
-                    Some(count) => self.amount(count)?,
-                    // "Sacrifice all" names a set, never one permanent.
-                    None if matches!(filter.0.as_slice(), [Atom::Is { .. }]) => {
-                        return Err(KirError::Type("sacrifice all of one object".into()));
-                    }
-                    None => {}
+                if let Some(count) = count {
+                    self.amount(count)?;
                 }
                 // CR 701.21a: "sacrifice it" names one permanent, which a
                 // spell's own source never is.
-                if let [Atom::Is { object }] = filter.0.as_slice() {
+                if let SetExpr::One { object } = what {
                     return self
                         .expect(object, &[RefKind::Object], "sacrificed object")
                         .map(|_| ());
                 }
-                self.pred(filter)
+                self.set(what)
             }
             Verb::AdditionalLandPlays { player, amount } => {
                 self.player(player)?;
@@ -2207,14 +2216,24 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 let child = resolution_trigger_body(program)?;
                 match (event, capture_from, child) {
-                    // CR 603.7c: the capture's producer and destination are
-                    // checked against the enclosing program (`tiers/executes.rs`).
+                    // CR 603.7c: the enclosing program proves the capture's
+                    // producer. The child checks its verb and capture read normally.
                     (
                         DelayedEvent::NextEndStep,
                         Some(_),
-                        Node::Do(Verb::MoveCapturedPermanent { .. }),
-                    ) if matches!(self.env.context, Context::Activated | Context::Triggered)
-                        && program.targets.is_empty() => {}
+                        Node::Do(
+                            Verb::Move {
+                                what: SetExpr::Captured {},
+                                ..
+                            }
+                            | Verb::Sacrifice {
+                                what: SetExpr::Captured {},
+                                ..
+                            },
+                        ),
+                    ) if program.targets.is_empty() => {
+                        self.resolution_trigger_child(program, child, true)?;
+                    }
                     (
                         DelayedEvent::NextUpkeep { of },
                         None,
@@ -2228,7 +2247,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         && amount.as_fixed().is_some_and(|n| *n > Quantity::zero())
                         && program.targets.is_empty() =>
                     {
-                        self.resolution_trigger_child(program, child)?;
+                        self.resolution_trigger_child(program, child, false)?;
                     }
                     (
                         DelayedEvent::NextEndStep
@@ -2245,12 +2264,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                         {
                             return unaudited("delayed upkeep player");
                         }
-                        self.resolution_trigger_child(program, child)?;
+                        self.resolution_trigger_child(program, child, false)?;
                     }
                     (DelayedEvent::NextEndStep, None, Node::Do(Verb::CreateTokens { .. }))
                         if program.targets.is_empty() =>
                     {
-                        self.resolution_trigger_child(program, child)?
+                        self.resolution_trigger_child(program, child, false)?
                     }
                     _ => return unaudited("delayed trigger event and body"),
                 }
@@ -2298,7 +2317,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     _ => {}
                 }
                 let child = resolution_trigger_body(program)?;
-                self.resolution_trigger_child(program, child)?;
+                self.resolution_trigger_child(program, child, false)?;
                 self.resolution_trigger();
                 Ok(())
             }
@@ -2316,9 +2335,10 @@ impl<'a, 'e> Walk<'a, 'e> {
         &mut self,
         program: &SpellProgram,
         child: &Node,
+        capture: bool,
     ) -> Result<(), KirError> {
         super::tiers::validate_resolution_targets(program).map_err(KirError::Unaudited)?;
-        let admitted = check(
+        let admitted = check_with_capture(
             child,
             &Env {
                 granted: false,
@@ -2329,6 +2349,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 announced_x: false,
                 single_cost_object: false,
             },
+            capture,
         )?;
         if admitted
             .target_slots
@@ -2651,7 +2672,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 production,
                 spend_restriction,
             } => self.stack_mana_output(player, production, spend_restriction.as_ref()),
-            Verb::Attach { .. } | Verb::MoveCapturedPermanent { .. } => unaudited("verb"),
+            Verb::Attach { .. } => unaudited("verb"),
         }?;
         Ok(Tiers::EXECUTES)
     }
@@ -3006,7 +3027,7 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
                 _ => {}
             }
         }
-        Verb::Sacrifice { player, filter, .. } => sacrifice::capabilities(player, filter, out),
+        Verb::Sacrifice { player, what, .. } => sacrifice::capabilities(player, what, out),
         Verb::Search { search, .. } if search.from != SelectionZone::Library => {
             out.insert(Capability::ResolutionCardChoiceV1);
         }
@@ -3030,7 +3051,6 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         | Verb::AddMana { .. }
         | Verb::AdditionalLandPlays { .. }
         | Verb::Search { .. }
-        | Verb::MoveCapturedPermanent { .. }
         | Verb::CopySpell { .. }
         | Verb::Shuffle { .. } => {}
     }

@@ -181,13 +181,13 @@ fn is_entry_effect_move(instruction: &Instruction) -> bool {
 }
 
 /// CR 111.1, 701.7a: one creation, whose actual result is the created set.
-fn is_token_creation(instruction: &Instruction) -> bool {
+fn is_controller_token_creation(instruction: &Instruction, context: Context) -> bool {
     matches!(
         instruction,
         Instruction::Kernel {
-            node: kir::Node::Do(kir::Verb::CreateTokens { .. }),
+            node: kir::Node::Do(kir::Verb::CreateTokens { controller, .. }),
             ..
-        }
+        } if *controller == kir::PlayerExpr::you(context)
     )
 }
 
@@ -327,8 +327,9 @@ fn validate_program(
             let exiles = matches!(
                 body.instructions.as_slice(),
                 [Instruction::Kernel {
-                    node: kir::Node::Do(kir::Verb::MoveCapturedPermanent {
-                        to: kir::CapturedPermanentDestination::Exile,
+                    node: kir::Node::Do(kir::Verb::Move {
+                        what: kir::SetExpr::Captured {},
+                        to: kir::Destination::Exile,
                     }),
                     ..
                 }]
@@ -339,7 +340,7 @@ fn validate_program(
                         && ((is_entry_effect_move(instruction)
                             && context == Context::Activated
                             && exiles)
-                            || is_token_creation(instruction))
+                            || is_controller_token_creation(instruction, context))
                 });
             if !admitted {
                 return cell("program", "delayed_capture_requires_preceding_move");
@@ -2102,8 +2103,9 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 && !cost.mana.colored.contains(&Color::C)
                 && matches!(evoke_triggers.as_slice(), [t]
                     if **t == TriggeredAbility::evoke_sacrifice(cost.source_block)) => {}
-        // CR 702.109a: dash is a fixed mana alternative cost of a creature
-        // card whose own cost announces no X or hybrid choice.
+        // CR 702.109a, 603.7d: dash alone admits a delayed trigger created by
+        // a static ability functioning on the stack, via permanent completion.
+        // The spell as it resolved supplies the source and controller.
         Some(cost)
             if cost.identity == crate::DASH_COST
                 && !cost.repeatable
@@ -2122,7 +2124,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                                 == kir::Node::delayed_permanent_move(
                                     cost.source_block,
                                     kir::DelayedEvent::NextEndStep,
-                                    kir::CapturedPermanentDestination::OwnersHand,
+                                    kir::Destination::OwnerHand,
                                 )
                     }) => {}
         Some(cost)
