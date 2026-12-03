@@ -18,6 +18,10 @@ tests admit; no document lists it.
 - Core imports only IR and permitted-view contracts: no compiler/parser
   dependency, I/O, clocks, OS randomness, async inference or unsafe code.
   `scripts/engine-structure-check.py` enforces declared boundaries.
+- Outside `core/src/engine/api/game.rs`, `impl RulesTxn` methods are `#[inline]`
+  wrappers over same-module free functions (codegen-unit isolation): write full
+  bodies, then run `sh scripts/rulestxn-split.sh` (its `splits.txt` maps methods
+  into split child modules); the structure check rejects unconverted methods.
 - Rust IR types own executable contracts; schema stays 1, evolved in place
   with strict capabilities/shapes and exact [build/catalog fencing](../../docs/game-engine-architecture.md#ir-and-build-identity).
   No old decoder or downgrade matrix.

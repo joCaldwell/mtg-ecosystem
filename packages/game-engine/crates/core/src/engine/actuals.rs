@@ -499,6 +499,7 @@ impl RulesTxn {
     /// Read the settled balances exactly once, at the leaf's commit boundary.
     /// A zone change forgets old counters (CR 122.2), so only the entrant's
     /// initial counters count as changes. Reversal restores rows directly.
+    #[inline]
     pub(super) fn committed_counter_changes(
         &self,
         prior: &Self,
@@ -507,159 +508,17 @@ impl RulesTxn {
         proposed: &ProposedEvent,
         outcome: &EventFacts,
     ) -> Result<Vec<CounterChange>, String> {
-        let putter = match cause {
-            BatchCause::Instruction { player, .. }
-            | BatchCause::AbilityActivation { player, .. }
-            | BatchCause::SpecialAction { player, .. } => Some(*player),
-            BatchCause::PrecombatMainLore => prior.state.rules.active,
-            _ => None,
-        };
-        let mut changes = vec![];
-        let mut permanent = |object, with_entry: Option<EventId>| -> Result<(), String> {
-            let next = self.current(object)?;
-            let previous = if with_entry.is_some() {
-                None
-            } else {
-                Some(prior.current(object)?)
-            };
-            let holder = CounterHolder::Permanent {
-                object,
-                controller: previous.unwrap_or(next).controller,
-            };
-            let kinds: BTreeSet<_> = next
-                .counter_kinds()
-                .chain(previous.into_iter().flat_map(Object::counter_kinds))
-                .collect();
-            for counter in kinds {
-                let before = previous.map_or_else(Quantity::zero, |o| o.counter_count(&counter));
-                let current = next.counter_count(&counter);
-                if before != current {
-                    let row = if current > before {
-                        next
-                    } else {
-                        previous.unwrap_or(next)
-                    };
-                    let timestamp = row
-                        .counters
-                        .iter()
-                        .find(|stack| stack.kind == counter)
-                        .map(|stack| stack.timestamp);
-                    let placed_by = if current <= before {
-                        None
-                    } else if with_entry.is_some() {
-                        // CR 122.6a: intrinsic entry counters are put on by
-                        // the entering permanent's controller.
-                        Some(next.controller)
-                    } else {
-                        putter
-                    };
-                    changes.push(CounterChange {
-                        holder,
-                        counter,
-                        previous: before,
-                        current,
-                        placed_by,
-                        timestamp,
-                        with_entry: with_entry.clone(),
-                    });
-                }
-            }
-            Ok(())
-        };
-        match proposed {
-            ProposedEvent::PutCounters { object, .. }
-            | ProposedEvent::PayCounterCost { object, .. }
-            | ProposedEvent::RemoveCounters { object, .. }
-            | ProposedEvent::ChangeFace {
-                object,
-                change: mtg_contracts::kir::FaceChange::RevealFront,
-            }
-            | ProposedEvent::Untap { object } => permanent(*object, None)?,
-            _ => {}
-        }
-        if let EventFacts {
-            damage: Some(DamageSettlement { hits: actual, .. }),
-            ..
-        } = outcome
-        {
-            let recipients: BTreeSet<_> = actual
-                .iter()
-                .filter_map(|damage| match damage.recipient {
-                    DamageRecipient::Permanent { object } => Some(object),
-                    DamageRecipient::Player { .. } => None,
-                })
-                .collect();
-            for object in recipients {
-                permanent(object, None)?;
-            }
-        }
-
-        let entry = &mut |member: usize, object| {
-            permanent(
-                object,
-                Some(EventId {
-                    occurrence: id.clone(),
-                    member: u32::try_from(member).map_err(|_| "event member limit")?,
-                }),
-            )
-        };
-        if let Some(creation) = &outcome.creation {
-            for (member, object) in creation.objects.iter().enumerate() {
-                entry(member, *object)?;
-            }
-        } else {
-            for (member, movement) in outcome.moves().enumerate() {
-                if movement.from != Zone::Battlefield && movement.destination == Zone::Battlefield {
-                    entry(member, movement.successor)?;
-                }
-            }
-        }
-
-        if let ProposedEvent::GivePlayerCounters { player, .. } = proposed {
-            let previous = &prior.state.rules.players[player.0 as usize];
-            let current = &self.state.rules.players[player.0 as usize];
-            for (kind, before, after) in [
-                (
-                    "poison",
-                    &previous.poison_counters,
-                    &current.poison_counters,
-                ),
-                (
-                    "energy",
-                    &previous.energy_counters,
-                    &current.energy_counters,
-                ),
-            ] {
-                if before != after {
-                    changes.push(CounterChange {
-                        holder: CounterHolder::Player { player: *player },
-                        counter: CounterKind::Named { name: kind.into() },
-                        previous: before.clone(),
-                        current: after.clone(),
-                        placed_by: (after > before).then_some(putter).flatten(),
-                        timestamp: None,
-                        with_entry: None,
-                    });
-                }
-            }
-        }
-        Ok(changes)
+        committed_counter_changes(self, prior, id, cause, proposed, outcome)
     }
 
+    #[inline]
     fn entered_facet(&self, object: ObjectId) -> Result<Facet, String> {
-        let current = self.current(object)?;
-        Ok(Facet::Entered {
-            object,
-            controller: current.controller,
-            tapped: current.tapped,
-            token: self.state.rules.tokens.contains_key(&object.card),
-            attached_to: current.attached_to,
-            face: current.face(),
-        })
+        entered_facet(self, object)
     }
 
     /// The single writer of creation, entry, movement and counter facts: the actual
     /// members of one committed occurrence, read against its prior.
+    #[inline]
     pub(crate) fn occurrence_actuals(
         &self,
         before: &RulesTxn,
@@ -667,501 +526,34 @@ impl RulesTxn {
         group: Option<&GroupId>,
         occurrence: &OccurrenceResult,
     ) -> Result<Vec<Actual>, String> {
-        let mut origin = Origin::of(cause, before);
-        if matches!(
-            occurrence.proposed,
-            ProposedEvent::PayCounterCost {
-                cost: CounterCost::Loyalty { .. },
-                ..
-            }
-        ) {
-            origin.root = Root::Cost(CostOf::Loyalty);
-        }
-        let mut members: Vec<Vec<Facet>> = vec![];
-        let created = |object: &ObjectId, creator: PlayerId| -> Result<Vec<Facet>, String> {
-            let recipe = self
-                .state
-                .rules
-                .tokens
-                .get(&object.card)
-                .ok_or("created token has no recipe")?
-                .spec
-                .clone();
-            Ok(vec![
-                Facet::Created {
-                    creator,
-                    recipe: Box::new(recipe),
-                    invocation: origin.invocation,
-                },
-                self.entered_facet(*object)?,
-            ])
-        };
-        if let Some(creation) = &occurrence.actual.creation {
-            for object in &creation.objects {
-                members.push(created(object, creation.controller)?);
-            }
-        } else if let ProposedEvent::LeaveGame {
-            object,
-            departing_owner,
-        } = &occurrence.proposed
-        {
-            let current = before.current(*object)?;
-            members.push(vec![Facet::LeftGame {
-                object: *object,
-                prior: current
-                    .present_on_battlefield()
-                    .then(|| before.object_before(*object).map(Box::new))
-                    .transpose()?,
-                from: current.zone,
-                owner: *departing_owner,
-            }]);
-        } else {
-            for m in occurrence.actual.moves() {
-                let prior = before
-                    .current(m.previous)
-                    .is_ok_and(|o| o.present_on_battlefield())
-                    .then(|| before.object_before(m.previous).map(Box::new))
-                    .transpose()?;
-                let how = match cause {
-                    BatchCause::SpellCompletion {
-                        stack_id, source, ..
-                    } if m.from == Zone::Stack && *source == m.previous => MoveKind::Resolved {
-                        stack_id: *stack_id,
-                    },
-                    _ => MoveKind::Put,
-                };
-                let mut facets = vec![Facet::Moved {
-                    change: m.clone(),
-                    prior,
-                    how,
-                }];
-                // CR 603.6a: a move onto the battlefield is an entry and
-                // never a creation, so a resolving permanent-spell copy
-                // enters as a token without a creation facet (CR 111.13).
-                if m.from != Zone::Battlefield && m.destination == Zone::Battlefield {
-                    facets.push(self.entered_facet(m.successor)?);
-                }
-                members.push(facets);
-            }
-        }
-        let counter_group = !occurrence.counter_changes.is_empty()
-            && members.len() + occurrence.counter_changes.len() > 1;
-        members.extend(
-            occurrence
-                .counter_changes
-                .iter()
-                .cloned()
-                .map(|change| vec![Facet::Counters(change)]),
-        );
-        let existing_members = members.len();
-        match &occurrence.actual {
-            EventFacts {
-                action: Some(action),
-                ..
-            } => match action {
-                ZoneAction::Discard { .. } | ZoneAction::Sacrifice { .. } => {
-                    let [member] = members.as_mut_slice() else {
-                        return Err("single-card zone action must move one card".into());
-                    };
-                    member.push(Facet::ZoneAction(*action));
-                }
-                ZoneAction::Mill { player } => {
-                    members.push(vec![Facet::Mill {
-                        player: *player,
-                        count: members.len(),
-                    }]);
-                }
-            },
-            EventFacts {
-                object: Some(object),
-                tapped: Some(tapped),
-                ..
-            } => {
-                members.push(vec![Facet::TapStatus {
-                    object: *object,
-                    tapped: *tapped,
-                }]);
-            }
-            EventFacts {
-                object: Some(object),
-                replacement: Some(_),
-                prevented: true,
-                ..
-            } if !before.current(*object)?.tapped && self.current(*object)?.tapped => {
-                members.push(vec![Facet::TapStatus {
-                    object: *object,
-                    tapped: true,
-                }]);
-            }
-            EventFacts { attacks, .. } if !attacks.is_empty() => {
-                for (object, _, _) in attacks {
-                    // CR 508.1f: the declaration may have tapped this
-                    // object before its mana window. A distinct mana tap
-                    // of a vigilant attacker is already its own occurrence.
-                    if before.declaration_tap_recorded(*object) {
-                        members.push(vec![Facet::TapStatus {
-                            object: *object,
-                            tapped: true,
-                        }]);
-                    }
-                }
-            }
-            EventFacts {
-                life: Some(change), ..
-            } => {
-                members.push(vec![Facet::Life(change.clone())]);
-            }
-            EventFacts {
-                damage:
-                    Some(DamageSettlement {
-                        transaction,
-                        hits: actual,
-                        results,
-                        life_gains,
-                        ..
-                    }),
-                ..
-            } => {
-                let ProposedEvent::Damage { group: tx } = &occurrence.proposed else {
-                    return Err("damage result without damage proposal".into());
-                };
-                if tx.id != *transaction {
-                    return Err("damage transaction identity changed".into());
-                }
-                let mut seen = BTreeSet::new();
-                for hit in actual {
-                    let entry = tx
-                        .entries
-                        .get(hit.id.0 as usize)
-                        .filter(|entry| entry.id == hit.id)
-                        .ok_or("missing prior damage member")?;
-                    if !seen.insert(hit.id)
-                        || hit.amount <= Quantity::zero()
-                        || entry.source != hit.source
-                        || entry.controller != hit.controller
-                        || entry.recipient != hit.recipient
-                        || entry.amount != hit.amount
-                    {
-                        return Err("invalid settled damage member".into());
-                    }
-                    members.push(vec![Facet::Damage {
-                        transaction: *transaction,
-                        kind: tx.kind,
-                        hit: Box::new(hit.clone()),
-                        assigned: entry.original_amount.clone(),
-                        replacements: entry.applied.clone(),
-                    }]);
-                }
-                for result in results {
-                    if let DamageRecipient::Player { player } = result.recipient
-                        && result.previous != result.current
-                    {
-                        members.push(vec![Facet::Life(LifeChange {
-                            player,
-                            previous: result.previous.clone(),
-                            current: result.current.clone(),
-                            source: None,
-                        })]);
-                    }
-                }
-                for gain in life_gains {
-                    members.push(vec![Facet::Life(LifeChange {
-                        player: gain.player,
-                        previous: gain.previous.clone(),
-                        current: gain.current.clone(),
-                        source: Some(gain.source),
-                    })]);
-                }
-            }
-            _ => {}
-        }
-        if let ProposedEvent::DrawInstruction { player, amount } = &occurrence.proposed {
-            let count = match occurrence.quantities.as_slice() {
-                [] => amount.clone(),
-                [application]
-                    if application.player == Some(*player) && application.original == *amount =>
-                {
-                    application.amount.clone()
-                }
-                _ => return Err("draw count differs from its replaced quantity".into()),
-            };
-            members.push(vec![Facet::DrawInstruction {
-                player: *player,
-                count,
-            }]);
-        }
-        if let ProposedEvent::DrawAttempt { player, .. } = occurrence.proposed {
-            match (&occurrence.actual, members.as_mut_slice()) {
-                (
-                    EventFacts {
-                        movement: Some(movement),
-                        ..
-                    },
-                    [member],
-                ) => {
-                    let status = if movement.destination == (Zone::Hand { owner: player }) {
-                        DrawStatus::Completed
-                    } else {
-                        DrawStatus::Replaced
-                    };
-                    member.push(Facet::Draw { player, status });
-                }
-                (EventFacts { movement: None, .. }, []) => {
-                    let status = match occurrence.quantities.as_slice() {
-                        [] => DrawStatus::Failed,
-                        [application]
-                            if application.player == Some(player)
-                                && application.original == Quantity::from(1)
-                                && application.amount == Quantity::zero() =>
-                        {
-                            DrawStatus::Replaced
-                        }
-                        _ => return Err("draw attempt differs from its replacement".into()),
-                    };
-                    members.push(vec![Facet::Draw { player, status }]);
-                }
-                _ => return Err("draw actual settlement mismatch".into()),
-            }
-        }
-        let group = group.cloned().or_else(|| {
-            (counter_group || (existing_members != members.len() && members.len() > 1)).then(|| {
-                GroupId {
-                    batch: occurrence.id.batch,
-                    path: occurrence.id.path.clone(),
-                }
-            })
-        });
-        members
-            .into_iter()
-            .enumerate()
-            .map(|(member, facets)| {
-                let lineage = Self::member_lineage(occurrence, &facets)?;
-                Ok(Actual {
-                    id: EventId {
-                        occurrence: occurrence.id.clone(),
-                        member: u32::try_from(member).map_err(|_| "event member limit")?,
-                    },
-                    group: group.clone(),
-                    cause: cause.clone(),
-                    origin,
-                    lineage,
-                    facets,
-                })
-            })
-            .collect()
+        occurrence_actuals(self, before, cause, group, occurrence)
     }
 
     /// CR 614.5, 614.16: the replacements applied to a created token or a
     /// counter member, checked against the committed count.
+    #[inline]
     fn member_lineage(
         occurrence: &OccurrenceResult,
         facets: &[Facet],
     ) -> Result<Option<Lineage>, String> {
-        if let Some(Facet::Moved { change, .. }) =
-            facets.iter().find(|f| f.kind() == FacetKind::Moved)
-            && let Some(redirect) = &change.redirect
-        {
-            if change.destination != redirect.destination
-                || redirect.proposed_destination == redirect.destination
-            {
-                return Err("zone-change replacement disagrees with the settled move".into());
-            }
-            return Ok(Some(Lineage {
-                proposal: occurrence.id.clone(),
-                original: Box::new(occurrence.proposed.clone()),
-                applied: vec![],
-                resolved_effect: redirect.effect,
-            }));
-        }
-        if let EventFacts {
-            replacement: Some(effect),
-            prevented: true,
-            ..
-        } = &occurrence.actual
-        {
-            return Ok(Some(Lineage {
-                proposal: occurrence.id.clone(),
-                original: Box::new(occurrence.proposed.clone()),
-                applied: vec![],
-                resolved_effect: Some(*effect),
-            }));
-        }
-        let application = facets.iter().find_map(|facet| match facet {
-            Facet::Created { .. } => occurrence
-                .quantities
-                .iter()
-                .find(|q| q.holder.is_none() && q.player.is_none()),
-            Facet::DrawInstruction { player, .. } => occurrence
-                .quantities
-                .iter()
-                .find(|q| q.player == Some(*player)),
-            Facet::Draw {
-                player,
-                status: DrawStatus::Replaced,
-            } => occurrence
-                .quantities
-                .iter()
-                .find(|q| q.player == Some(*player)),
-            Facet::Life(change) if change.current > change.previous => occurrence
-                .quantities
-                .iter()
-                .find(|q| q.player == Some(change.player) && q.holder == change.source),
-            Facet::Counters(change) => {
-                let CounterHolder::Permanent { object, .. } = change.holder else {
-                    return None;
-                };
-                let found = occurrence.quantities.iter().find(|q| {
-                    q.holder == Some(object) && q.counter.as_ref() == Some(&change.counter)
-                })?;
-                Some(found)
-            }
-            _ => None,
-        });
-        let Some(application) = application else {
-            return Ok(None);
-        };
-        if let Some(Facet::Counters(change)) =
-            facets.iter().find(|f| f.kind() == FacetKind::Counters)
-            && change.delta() != application.amount
-        {
-            return Err("counter change differs from its replaced quantity".into());
-        }
-        if let Some(Facet::Life(change)) = facets.iter().find(|f| f.kind() == FacetKind::Life)
-            && change.amount() != application.amount
-        {
-            return Err("life gain differs from its replaced quantity".into());
-        }
-        Ok(Some(Lineage {
-            proposal: occurrence.id.clone(),
-            original: Box::new(occurrence.proposed.clone()),
-            applied: application.applied.clone(),
-            resolved_effect: None,
-        }))
+        member_lineage(occurrence, facets)
     }
 
     /// CR 119.9, 603.6a, 603.10a, 700.4: keep the actual action and its
     /// appropriate pre- or post-event appearance exactly once.
+    #[inline]
     pub(crate) fn reduce_history<'a>(
         &self,
         actuals: impl IntoIterator<Item = &'a Actual>,
     ) -> Result<LedgerDelta, String> {
-        let mut delta = LedgerDelta::default();
-        for actual in actuals {
-            let mut push = |player, fact| {
-                delta.records.push(self.history_record(
-                    HistoryId::Actual(actual.id.clone()),
-                    player,
-                    fact,
-                ));
-            };
-            if let Some(entrant) = actual.entrant() {
-                let appearance = self.object_before(entrant)?;
-                let resolved = match (actual.facet(FacetKind::Moved), &actual.cause) {
-                    (
-                        Some(Facet::Moved {
-                            change,
-                            how: MoveKind::Resolved { stack_id },
-                            ..
-                        }),
-                        BatchCause::SpellCompletion { player, .. },
-                    ) => Some((change, *stack_id, *player)),
-                    _ => None,
-                };
-                let completed_cast = resolved.and_then(|(change, stack_id, player)| {
-                    self.state.rules.history.cast(stack_id).and_then(|cast| {
-                        (cast.spell.object == Some(change.previous)
-                            && cast.spell.controller == player)
-                            .then_some(stack_id)
-                    })
-                });
-                // CR 107.3m, 608.3f, 707.10: the resolving spell, cast or
-                // copied, is still owned by its detached entry until the
-                // rule step commits.
-                let completing_spell = resolved
-                    .map(|(_, stack_id, _)| {
-                        Ok::<_, String>(CompletedSpell {
-                            stack_id,
-                            x: self
-                                .entry(stack_id)
-                                .map_err(|e| e.to_string())?
-                                .x
-                                .clone()
-                                .unwrap_or_default(),
-                        })
-                    })
-                    .transpose()?;
-                push(
-                    appearance.controller,
-                    HistoryFact::Moved {
-                        from: actual.zone_change().map(|change| change.from),
-                        to: Some(Zone::Battlefield),
-                        appearance: Box::new((&appearance).into()),
-                        completed_cast,
-                        completing_spell,
-                    },
-                );
-            }
-            if let Some((prior, _)) = actual.departure() {
-                push(
-                    prior.controller,
-                    HistoryFact::Moved {
-                        from: Some(Zone::Battlefield),
-                        to: actual.zone_change().map(|change| change.destination),
-                        appearance: Box::new(prior.into()),
-                        completed_cast: None,
-                        completing_spell: None,
-                    },
-                );
-            }
-            if let Some(Facet::Created { creator, .. }) = actual.facet(FacetKind::Created) {
-                push(*creator, HistoryFact::CreatedToken {});
-            }
-            if let Some(Facet::Life(change)) = actual.facet(FacetKind::Life)
-                && change.current != change.previous
-            {
-                push(
-                    change.player,
-                    HistoryFact::Life {
-                        gain: change.current > change.previous,
-                        amount: change.amount(),
-                    },
-                );
-            }
-            if let Some(Facet::ZoneAction(ZoneAction::Discard { player, cycled })) =
-                actual.facet(FacetKind::ZoneAction)
-            {
-                push(*player, HistoryFact::Discarded { cycled: *cycled });
-            }
-            if let Some(Facet::Draw {
-                player,
-                status: DrawStatus::Completed,
-            }) = actual.facet(FacetKind::Draw)
-            {
-                push(*player, HistoryFact::Drew {});
-            }
-            if let Some(Facet::Damage { kind, hit, .. }) = actual.facet(FacetKind::Damage)
-                && let DamageRecipient::Player { player } = hit.recipient
-            {
-                let source = self
-                    .settled_damage_source(hit)?
-                    .unwrap_or_else(|| Box::new(hit.source.clone()));
-                push(
-                    player,
-                    HistoryFact::Damaged {
-                        source: Box::new(source.as_ref().into()),
-                        combat: *kind == DamageKind::Combat,
-                        amount: hit.amount.clone(),
-                    },
-                );
-            }
-        }
-        Ok(delta)
+        reduce_history(self, actuals)
     }
 
     /// The one publication of committed occurrences, in fixed order:
     /// last-known facts, history, control, triggers and watchers, then the
     /// step results. Every step runs whether or not anything matches, and
     /// none reads the trace.
+    #[inline]
     pub(super) fn publish_actuals(
         &mut self,
         before: &RulesTxn,
@@ -1170,167 +562,828 @@ impl RulesTxn {
         occurrences: &[OccurrenceResult],
         reconcile: bool,
     ) -> Result<(), String> {
-        let actuals = occurrences
-            .iter()
-            .map(|o| self.occurrence_actuals(before, cause, group.as_ref(), o))
-            .collect::<Result<Vec<_>, _>>()?;
-        // 1. CR 603.10a, 702.15c/702.2e: simultaneous departures keep the
-        // common prior layer-6 view, even if a granting source happened to
-        // be applied first by deterministic event order.
-        if group.is_some() {
-            for o in before
-                .state
-                .rules
-                .objects
-                .values()
-                .filter(|o| o.zone == Zone::Battlefield)
-            {
-                if self.current(o.id).is_err() {
-                    self.retain_source_facts(&before.object_before(o.id)?);
-                }
-            }
-        }
-        // 2. Declaration facts share the settlement identity. Each attack
-        // and distinct blocker is one member of its declaration (CR 508–509).
-        let mut delta = LedgerDelta::default();
-        for (occurrence, members) in occurrences.iter().zip(&actuals) {
-            if occurrence.actual.turn.as_ref().is_some_and(|change| {
-                change.current.step == TurnStep::BeginningCombat
-                    && change.previous.step != TurnStep::BeginningCombat
-            }) || (self.state.rules.history.combat.is_none()
-                && (!occurrence.actual.attacks.is_empty() || !occurrence.actual.blocks.is_empty()))
-            {
-                self.rules_mut().history.combat = Some(occurrence.id.batch);
-            }
-            delta.merge(&self.reduce_history(members)?);
-            let mut declaration =
-                |role, participant: ObjectBefore, defender, counterparts| -> Result<(), String> {
-                    let member = u32::try_from(delta.records.len())
-                        .map_err(|_| "history declaration member limit")?;
-                    delta.records.push(self.history_record(
-                        HistoryId::Declaration(EventId {
-                            occurrence: occurrence.id.clone(),
-                            member,
-                        }),
-                        participant.controller,
-                        HistoryFact::Declared {
-                            role,
-                            participant: Box::new((&participant).into()),
-                            defender,
-                            counterparts,
-                        },
-                    ));
-                    Ok(())
+        publish_actuals(self, before, cause, group, occurrences, reconcile)
+    }
+}
+
+fn committed_counter_changes(
+    txn: &RulesTxn,
+    prior: &RulesTxn,
+    id: &OccurrenceId,
+    cause: &BatchCause,
+    proposed: &ProposedEvent,
+    outcome: &EventFacts,
+) -> Result<Vec<CounterChange>, String> {
+    let putter = match cause {
+        BatchCause::Instruction { player, .. }
+        | BatchCause::AbilityActivation { player, .. }
+        | BatchCause::SpecialAction { player, .. } => Some(*player),
+        BatchCause::PrecombatMainLore => prior.state.rules.active,
+        _ => None,
+    };
+    let mut changes = vec![];
+    let mut permanent = |object, with_entry: Option<EventId>| -> Result<(), String> {
+        let next = txn.current(object)?;
+        let previous = if with_entry.is_some() {
+            None
+        } else {
+            Some(prior.current(object)?)
+        };
+        let holder = CounterHolder::Permanent {
+            object,
+            controller: previous.unwrap_or(next).controller,
+        };
+        let kinds: BTreeSet<_> = next
+            .counter_kinds()
+            .chain(previous.into_iter().flat_map(Object::counter_kinds))
+            .collect();
+        for counter in kinds {
+            let before = previous.map_or_else(Quantity::zero, |o| o.counter_count(&counter));
+            let current = next.counter_count(&counter);
+            if before != current {
+                let row = if current > before {
+                    next
+                } else {
+                    previous.unwrap_or(next)
                 };
-            use mtg_contracts::kir::HistoryCombatRole::{Attacker, Blocker};
-            for (attacker, defender, planeswalker) in &occurrence.actual.attacks {
-                declaration(
-                    Attacker,
-                    before.object_before(*attacker)?,
-                    planeswalker.is_none().then_some(*defender),
-                    vec![],
-                )?;
+                let timestamp = row
+                    .counters
+                    .iter()
+                    .find(|stack| stack.kind == counter)
+                    .map(|stack| stack.timestamp);
+                let placed_by = if current <= before {
+                    None
+                } else if with_entry.is_some() {
+                    // CR 122.6a: intrinsic entry counters are put on by
+                    // the entering permanent's controller.
+                    Some(next.controller)
+                } else {
+                    putter
+                };
+                changes.push(CounterChange {
+                    holder,
+                    counter,
+                    previous: before,
+                    current,
+                    placed_by,
+                    timestamp,
+                    with_entry: with_entry.clone(),
+                });
             }
-            let mut attackers_by_blocker = BTreeMap::<_, BTreeSet<_>>::new();
-            for (blocker, attacker) in &occurrence.actual.blocks {
-                attackers_by_blocker
-                    .entry(*blocker)
-                    .or_default()
-                    .insert(*attacker);
-            }
-            // Keep the existing first-seen row order and declaration IDs.
-            for (blocker, _) in &occurrence.actual.blocks {
-                if let Some(attackers) = attackers_by_blocker.remove(blocker) {
-                    let counterparts = attackers
-                        .into_iter()
-                        .map(|attacker| Ok((&before.object_before(attacker)?).into()))
-                        .collect::<Result<_, String>>()?;
-                    declaration(Blocker, before.object_before(*blocker)?, None, counterparts)?;
-                }
-            }
-        }
-        if !delta.is_empty() {
-            delta.apply(&mut self.rules_mut().history);
-        }
-        for member in actuals.iter().flatten() {
-            if let Some(Facet::Damage {
-                kind: DamageKind::Combat,
-                hit,
-                ..
-            }) = member.facet(FacetKind::Damage)
-                && let DamageRecipient::Player { player } = hit.recipient
-                && self
-                    .state
-                    .rules
-                    .commanders
-                    .history(hit.source.object.card)
-                    .is_some()
-            {
-                // CR 903.10a tracks the physical commander through zone,
-                // face and controller changes.
-                self.rules_mut().commanders.record_damage(
-                    hit.source.object.card,
-                    player,
-                    true,
-                    &hit.amount,
-                )?;
-            }
-            if let Some(Facet::Mill { player, count }) = member.facet(FacetKind::Mill) {
-                self.remember_library_action(
-                    *player,
-                    OwnKnowledgeAction::Milled { count: *count },
-                )?;
-            }
-        }
-        // 3. CR 611.2b: "as long as" durations end or start, read from the
-        // committed group. CR 110.2, 800.4a: control follows both.
-        let durations = self.end_durations()?;
-        if reconcile || durations {
-            self.reconcile_controllers()?;
-        }
-        // 4. Trigger matching and delayed watchers read the facets.
-        self.collect_triggers(before, occurrences, &actuals)?;
-        self.collect_linked_returns();
-        // 5. Bounded procedures and the resolving counter step bind the
-        // members from this publication.
-        if let Some(journal) = self.actual_journal.as_deref_mut() {
-            for (occurrence, members) in occurrences.iter().zip(&actuals) {
-                if members.is_empty() {
-                    journal.events.push(EventId {
-                        occurrence: occurrence.id.clone(),
-                        member: 0,
-                    });
-                }
-                journal.events.extend(members.iter().map(|a| a.id.clone()));
-                journal.actuals.extend(members.iter().cloned());
-            }
-            journal.ledger.merge(&delta);
-        }
-        if matches!(&self.state.rules.frame, Frame::CounterPlacement { transaction }
-            if &transaction.cause == cause)
-        {
-            self.finish_counter_batch(actuals.iter().flatten())?;
         }
         Ok(())
+    };
+    match proposed {
+        ProposedEvent::PutCounters { object, .. }
+        | ProposedEvent::PayCounterCost { object, .. }
+        | ProposedEvent::RemoveCounters { object, .. }
+        | ProposedEvent::ChangeFace {
+            object,
+            change: mtg_contracts::kir::FaceChange::RevealFront,
+        }
+        | ProposedEvent::Untap { object } => permanent(*object, None)?,
+        _ => {}
     }
+    if let EventFacts {
+        damage: Some(DamageSettlement { hits: actual, .. }),
+        ..
+    } = outcome
+    {
+        let recipients: BTreeSet<_> = actual
+            .iter()
+            .filter_map(|damage| match damage.recipient {
+                DamageRecipient::Permanent { object } => Some(object),
+                DamageRecipient::Player { .. } => None,
+            })
+            .collect();
+        for object in recipients {
+            permanent(object, None)?;
+        }
+    }
+
+    let entry = &mut |member: usize, object| {
+        permanent(
+            object,
+            Some(EventId {
+                occurrence: id.clone(),
+                member: u32::try_from(member).map_err(|_| "event member limit")?,
+            }),
+        )
+    };
+    if let Some(creation) = &outcome.creation {
+        for (member, object) in creation.objects.iter().enumerate() {
+            entry(member, *object)?;
+        }
+    } else {
+        for (member, movement) in outcome.moves().enumerate() {
+            if movement.from != Zone::Battlefield && movement.destination == Zone::Battlefield {
+                entry(member, movement.successor)?;
+            }
+        }
+    }
+
+    if let ProposedEvent::GivePlayerCounters { player, .. } = proposed {
+        let previous = &prior.state.rules.players[player.0 as usize];
+        let current = &txn.state.rules.players[player.0 as usize];
+        for (kind, before, after) in [
+            (
+                "poison",
+                &previous.poison_counters,
+                &current.poison_counters,
+            ),
+            (
+                "energy",
+                &previous.energy_counters,
+                &current.energy_counters,
+            ),
+        ] {
+            if before != after {
+                changes.push(CounterChange {
+                    holder: CounterHolder::Player { player: *player },
+                    counter: CounterKind::Named { name: kind.into() },
+                    previous: before.clone(),
+                    current: after.clone(),
+                    placed_by: (after > before).then_some(putter).flatten(),
+                    timestamp: None,
+                    with_entry: None,
+                });
+            }
+        }
+    }
+    Ok(changes)
+}
+fn entered_facet(txn: &RulesTxn, object: ObjectId) -> Result<Facet, String> {
+    let current = txn.current(object)?;
+    Ok(Facet::Entered {
+        object,
+        controller: current.controller,
+        tapped: current.tapped,
+        token: txn.state.rules.tokens.contains_key(&object.card),
+        attached_to: current.attached_to,
+        face: current.face(),
+    })
+}
+fn occurrence_actuals(
+    txn: &RulesTxn,
+    before: &RulesTxn,
+    cause: &BatchCause,
+    group: Option<&GroupId>,
+    occurrence: &OccurrenceResult,
+) -> Result<Vec<Actual>, String> {
+    let mut origin = Origin::of(cause, before);
+    if matches!(
+        occurrence.proposed,
+        ProposedEvent::PayCounterCost {
+            cost: CounterCost::Loyalty { .. },
+            ..
+        }
+    ) {
+        origin.root = Root::Cost(CostOf::Loyalty);
+    }
+    let mut members: Vec<Vec<Facet>> = vec![];
+    let created = |object: &ObjectId, creator: PlayerId| -> Result<Vec<Facet>, String> {
+        let recipe = txn
+            .state
+            .rules
+            .tokens
+            .get(&object.card)
+            .ok_or("created token has no recipe")?
+            .spec
+            .clone();
+        Ok(vec![
+            Facet::Created {
+                creator,
+                recipe: Box::new(recipe),
+                invocation: origin.invocation,
+            },
+            txn.entered_facet(*object)?,
+        ])
+    };
+    if let Some(creation) = &occurrence.actual.creation {
+        for object in &creation.objects {
+            members.push(created(object, creation.controller)?);
+        }
+    } else if let ProposedEvent::LeaveGame {
+        object,
+        departing_owner,
+    } = &occurrence.proposed
+    {
+        let current = before.current(*object)?;
+        members.push(vec![Facet::LeftGame {
+            object: *object,
+            prior: current
+                .present_on_battlefield()
+                .then(|| before.object_before(*object).map(Box::new))
+                .transpose()?,
+            from: current.zone,
+            owner: *departing_owner,
+        }]);
+    } else {
+        for m in occurrence.actual.moves() {
+            let prior = before
+                .current(m.previous)
+                .is_ok_and(|o| o.present_on_battlefield())
+                .then(|| before.object_before(m.previous).map(Box::new))
+                .transpose()?;
+            let how = match cause {
+                BatchCause::SpellCompletion {
+                    stack_id, source, ..
+                } if m.from == Zone::Stack && *source == m.previous => MoveKind::Resolved {
+                    stack_id: *stack_id,
+                },
+                _ => MoveKind::Put,
+            };
+            let mut facets = vec![Facet::Moved {
+                change: m.clone(),
+                prior,
+                how,
+            }];
+            // CR 603.6a: a move onto the battlefield is an entry and
+            // never a creation, so a resolving permanent-spell copy
+            // enters as a token without a creation facet (CR 111.13).
+            if m.from != Zone::Battlefield && m.destination == Zone::Battlefield {
+                facets.push(txn.entered_facet(m.successor)?);
+            }
+            members.push(facets);
+        }
+    }
+    let counter_group = !occurrence.counter_changes.is_empty()
+        && members.len() + occurrence.counter_changes.len() > 1;
+    members.extend(
+        occurrence
+            .counter_changes
+            .iter()
+            .cloned()
+            .map(|change| vec![Facet::Counters(change)]),
+    );
+    let existing_members = members.len();
+    match &occurrence.actual {
+        EventFacts {
+            action: Some(action),
+            ..
+        } => match action {
+            ZoneAction::Discard { .. } | ZoneAction::Sacrifice { .. } => {
+                let [member] = members.as_mut_slice() else {
+                    return Err("single-card zone action must move one card".into());
+                };
+                member.push(Facet::ZoneAction(*action));
+            }
+            ZoneAction::Mill { player } => {
+                members.push(vec![Facet::Mill {
+                    player: *player,
+                    count: members.len(),
+                }]);
+            }
+        },
+        EventFacts {
+            object: Some(object),
+            tapped: Some(tapped),
+            ..
+        } => {
+            members.push(vec![Facet::TapStatus {
+                object: *object,
+                tapped: *tapped,
+            }]);
+        }
+        EventFacts {
+            object: Some(object),
+            replacement: Some(_),
+            prevented: true,
+            ..
+        } if !before.current(*object)?.tapped && txn.current(*object)?.tapped => {
+            members.push(vec![Facet::TapStatus {
+                object: *object,
+                tapped: true,
+            }]);
+        }
+        EventFacts { attacks, .. } if !attacks.is_empty() => {
+            for (object, _, _) in attacks {
+                // CR 508.1f: the declaration may have tapped this
+                // object before its mana window. A distinct mana tap
+                // of a vigilant attacker is already its own occurrence.
+                if before.declaration_tap_recorded(*object) {
+                    members.push(vec![Facet::TapStatus {
+                        object: *object,
+                        tapped: true,
+                    }]);
+                }
+            }
+        }
+        EventFacts {
+            life: Some(change), ..
+        } => {
+            members.push(vec![Facet::Life(change.clone())]);
+        }
+        EventFacts {
+            damage:
+                Some(DamageSettlement {
+                    transaction,
+                    hits: actual,
+                    results,
+                    life_gains,
+                    ..
+                }),
+            ..
+        } => {
+            let ProposedEvent::Damage { group: tx } = &occurrence.proposed else {
+                return Err("damage result without damage proposal".into());
+            };
+            if tx.id != *transaction {
+                return Err("damage transaction identity changed".into());
+            }
+            let mut seen = BTreeSet::new();
+            for hit in actual {
+                let entry = tx
+                    .entries
+                    .get(hit.id.0 as usize)
+                    .filter(|entry| entry.id == hit.id)
+                    .ok_or("missing prior damage member")?;
+                if !seen.insert(hit.id)
+                    || hit.amount <= Quantity::zero()
+                    || entry.source != hit.source
+                    || entry.controller != hit.controller
+                    || entry.recipient != hit.recipient
+                    || entry.amount != hit.amount
+                {
+                    return Err("invalid settled damage member".into());
+                }
+                members.push(vec![Facet::Damage {
+                    transaction: *transaction,
+                    kind: tx.kind,
+                    hit: Box::new(hit.clone()),
+                    assigned: entry.original_amount.clone(),
+                    replacements: entry.applied.clone(),
+                }]);
+            }
+            for result in results {
+                if let DamageRecipient::Player { player } = result.recipient
+                    && result.previous != result.current
+                {
+                    members.push(vec![Facet::Life(LifeChange {
+                        player,
+                        previous: result.previous.clone(),
+                        current: result.current.clone(),
+                        source: None,
+                    })]);
+                }
+            }
+            for gain in life_gains {
+                members.push(vec![Facet::Life(LifeChange {
+                    player: gain.player,
+                    previous: gain.previous.clone(),
+                    current: gain.current.clone(),
+                    source: Some(gain.source),
+                })]);
+            }
+        }
+        _ => {}
+    }
+    if let ProposedEvent::DrawInstruction { player, amount } = &occurrence.proposed {
+        let count = match occurrence.quantities.as_slice() {
+            [] => amount.clone(),
+            [application]
+                if application.player == Some(*player) && application.original == *amount =>
+            {
+                application.amount.clone()
+            }
+            _ => return Err("draw count differs from its replaced quantity".into()),
+        };
+        members.push(vec![Facet::DrawInstruction {
+            player: *player,
+            count,
+        }]);
+    }
+    if let ProposedEvent::DrawAttempt { player, .. } = occurrence.proposed {
+        match (&occurrence.actual, members.as_mut_slice()) {
+            (
+                EventFacts {
+                    movement: Some(movement),
+                    ..
+                },
+                [member],
+            ) => {
+                let status = if movement.destination == (Zone::Hand { owner: player }) {
+                    DrawStatus::Completed
+                } else {
+                    DrawStatus::Replaced
+                };
+                member.push(Facet::Draw { player, status });
+            }
+            (EventFacts { movement: None, .. }, []) => {
+                let status = match occurrence.quantities.as_slice() {
+                    [] => DrawStatus::Failed,
+                    [application]
+                        if application.player == Some(player)
+                            && application.original == Quantity::from(1)
+                            && application.amount == Quantity::zero() =>
+                    {
+                        DrawStatus::Replaced
+                    }
+                    _ => return Err("draw attempt differs from its replacement".into()),
+                };
+                members.push(vec![Facet::Draw { player, status }]);
+            }
+            _ => return Err("draw actual settlement mismatch".into()),
+        }
+    }
+    let group = group.cloned().or_else(|| {
+        (counter_group || (existing_members != members.len() && members.len() > 1)).then(|| {
+            GroupId {
+                batch: occurrence.id.batch,
+                path: occurrence.id.path.clone(),
+            }
+        })
+    });
+    members
+        .into_iter()
+        .enumerate()
+        .map(|(member, facets)| {
+            let lineage = RulesTxn::member_lineage(occurrence, &facets)?;
+            Ok(Actual {
+                id: EventId {
+                    occurrence: occurrence.id.clone(),
+                    member: u32::try_from(member).map_err(|_| "event member limit")?,
+                },
+                group: group.clone(),
+                cause: cause.clone(),
+                origin,
+                lineage,
+                facets,
+            })
+        })
+        .collect()
+}
+fn member_lineage(
+    occurrence: &OccurrenceResult,
+    facets: &[Facet],
+) -> Result<Option<Lineage>, String> {
+    if let Some(Facet::Moved { change, .. }) = facets.iter().find(|f| f.kind() == FacetKind::Moved)
+        && let Some(redirect) = &change.redirect
+    {
+        if change.destination != redirect.destination
+            || redirect.proposed_destination == redirect.destination
+        {
+            return Err("zone-change replacement disagrees with the settled move".into());
+        }
+        return Ok(Some(Lineage {
+            proposal: occurrence.id.clone(),
+            original: Box::new(occurrence.proposed.clone()),
+            applied: vec![],
+            resolved_effect: redirect.effect,
+        }));
+    }
+    if let EventFacts {
+        replacement: Some(effect),
+        prevented: true,
+        ..
+    } = &occurrence.actual
+    {
+        return Ok(Some(Lineage {
+            proposal: occurrence.id.clone(),
+            original: Box::new(occurrence.proposed.clone()),
+            applied: vec![],
+            resolved_effect: Some(*effect),
+        }));
+    }
+    let application = facets.iter().find_map(|facet| match facet {
+        Facet::Created { .. } => occurrence
+            .quantities
+            .iter()
+            .find(|q| q.holder.is_none() && q.player.is_none()),
+        Facet::DrawInstruction { player, .. } => occurrence
+            .quantities
+            .iter()
+            .find(|q| q.player == Some(*player)),
+        Facet::Draw {
+            player,
+            status: DrawStatus::Replaced,
+        } => occurrence
+            .quantities
+            .iter()
+            .find(|q| q.player == Some(*player)),
+        Facet::Life(change) if change.current > change.previous => occurrence
+            .quantities
+            .iter()
+            .find(|q| q.player == Some(change.player) && q.holder == change.source),
+        Facet::Counters(change) => {
+            let CounterHolder::Permanent { object, .. } = change.holder else {
+                return None;
+            };
+            let found = occurrence.quantities.iter().find(|q| {
+                q.holder == Some(object) && q.counter.as_ref() == Some(&change.counter)
+            })?;
+            Some(found)
+        }
+        _ => None,
+    });
+    let Some(application) = application else {
+        return Ok(None);
+    };
+    if let Some(Facet::Counters(change)) = facets.iter().find(|f| f.kind() == FacetKind::Counters)
+        && change.delta() != application.amount
+    {
+        return Err("counter change differs from its replaced quantity".into());
+    }
+    if let Some(Facet::Life(change)) = facets.iter().find(|f| f.kind() == FacetKind::Life)
+        && change.amount() != application.amount
+    {
+        return Err("life gain differs from its replaced quantity".into());
+    }
+    Ok(Some(Lineage {
+        proposal: occurrence.id.clone(),
+        original: Box::new(occurrence.proposed.clone()),
+        applied: application.applied.clone(),
+        resolved_effect: None,
+    }))
+}
+fn reduce_history<'a>(
+    txn: &RulesTxn,
+    actuals: impl IntoIterator<Item = &'a Actual>,
+) -> Result<LedgerDelta, String> {
+    let mut delta = LedgerDelta::default();
+    for actual in actuals {
+        let mut push = |player, fact| {
+            delta.records.push(txn.history_record(
+                HistoryId::Actual(actual.id.clone()),
+                player,
+                fact,
+            ));
+        };
+        if let Some(entrant) = actual.entrant() {
+            let appearance = txn.object_before(entrant)?;
+            let resolved = match (actual.facet(FacetKind::Moved), &actual.cause) {
+                (
+                    Some(Facet::Moved {
+                        change,
+                        how: MoveKind::Resolved { stack_id },
+                        ..
+                    }),
+                    BatchCause::SpellCompletion { player, .. },
+                ) => Some((change, *stack_id, *player)),
+                _ => None,
+            };
+            let completed_cast = resolved.and_then(|(change, stack_id, player)| {
+                txn.state.rules.history.cast(stack_id).and_then(|cast| {
+                    (cast.spell.object == Some(change.previous) && cast.spell.controller == player)
+                        .then_some(stack_id)
+                })
+            });
+            // CR 107.3m, 608.3f, 707.10: the resolving spell, cast or
+            // copied, is still owned by its detached entry until the
+            // rule step commits.
+            let completing_spell = resolved
+                .map(|(_, stack_id, _)| {
+                    Ok::<_, String>(CompletedSpell {
+                        stack_id,
+                        x: txn
+                            .entry(stack_id)
+                            .map_err(|e| e.to_string())?
+                            .x
+                            .clone()
+                            .unwrap_or_default(),
+                    })
+                })
+                .transpose()?;
+            push(
+                appearance.controller,
+                HistoryFact::Moved {
+                    from: actual.zone_change().map(|change| change.from),
+                    to: Some(Zone::Battlefield),
+                    appearance: Box::new((&appearance).into()),
+                    completed_cast,
+                    completing_spell,
+                },
+            );
+        }
+        if let Some((prior, _)) = actual.departure() {
+            push(
+                prior.controller,
+                HistoryFact::Moved {
+                    from: Some(Zone::Battlefield),
+                    to: actual.zone_change().map(|change| change.destination),
+                    appearance: Box::new(prior.into()),
+                    completed_cast: None,
+                    completing_spell: None,
+                },
+            );
+        }
+        if let Some(Facet::Created { creator, .. }) = actual.facet(FacetKind::Created) {
+            push(*creator, HistoryFact::CreatedToken {});
+        }
+        if let Some(Facet::Life(change)) = actual.facet(FacetKind::Life)
+            && change.current != change.previous
+        {
+            push(
+                change.player,
+                HistoryFact::Life {
+                    gain: change.current > change.previous,
+                    amount: change.amount(),
+                },
+            );
+        }
+        if let Some(Facet::ZoneAction(ZoneAction::Discard { player, cycled })) =
+            actual.facet(FacetKind::ZoneAction)
+        {
+            push(*player, HistoryFact::Discarded { cycled: *cycled });
+        }
+        if let Some(Facet::Draw {
+            player,
+            status: DrawStatus::Completed,
+        }) = actual.facet(FacetKind::Draw)
+        {
+            push(*player, HistoryFact::Drew {});
+        }
+        if let Some(Facet::Damage { kind, hit, .. }) = actual.facet(FacetKind::Damage)
+            && let DamageRecipient::Player { player } = hit.recipient
+        {
+            let source = txn
+                .settled_damage_source(hit)?
+                .unwrap_or_else(|| Box::new(hit.source.clone()));
+            push(
+                player,
+                HistoryFact::Damaged {
+                    source: Box::new(source.as_ref().into()),
+                    combat: *kind == DamageKind::Combat,
+                    amount: hit.amount.clone(),
+                },
+            );
+        }
+    }
+    Ok(delta)
+}
+fn publish_actuals(
+    txn: &mut RulesTxn,
+    before: &RulesTxn,
+    cause: &BatchCause,
+    group: Option<GroupId>,
+    occurrences: &[OccurrenceResult],
+    reconcile: bool,
+) -> Result<(), String> {
+    let actuals = occurrences
+        .iter()
+        .map(|o| txn.occurrence_actuals(before, cause, group.as_ref(), o))
+        .collect::<Result<Vec<_>, _>>()?;
+    // 1. CR 603.10a, 702.15c/702.2e: simultaneous departures keep the
+    // common prior layer-6 view, even if a granting source happened to
+    // be applied first by deterministic event order.
+    if group.is_some() {
+        for o in before
+            .state
+            .rules
+            .objects
+            .values()
+            .filter(|o| o.zone == Zone::Battlefield)
+        {
+            if txn.current(o.id).is_err() {
+                txn.retain_source_facts(&before.object_before(o.id)?);
+            }
+        }
+    }
+    // 2. Declaration facts share the settlement identity. Each attack
+    // and distinct blocker is one member of its declaration (CR 508–509).
+    let mut delta = LedgerDelta::default();
+    for (occurrence, members) in occurrences.iter().zip(&actuals) {
+        if occurrence.actual.turn.as_ref().is_some_and(|change| {
+            change.current.step == TurnStep::BeginningCombat
+                && change.previous.step != TurnStep::BeginningCombat
+        }) || (txn.state.rules.history.combat.is_none()
+            && (!occurrence.actual.attacks.is_empty() || !occurrence.actual.blocks.is_empty()))
+        {
+            txn.rules_mut().history.combat = Some(occurrence.id.batch);
+        }
+        delta.merge(&txn.reduce_history(members)?);
+        let mut declaration =
+            |role, participant: ObjectBefore, defender, counterparts| -> Result<(), String> {
+                let member = u32::try_from(delta.records.len())
+                    .map_err(|_| "history declaration member limit")?;
+                delta.records.push(txn.history_record(
+                    HistoryId::Declaration(EventId {
+                        occurrence: occurrence.id.clone(),
+                        member,
+                    }),
+                    participant.controller,
+                    HistoryFact::Declared {
+                        role,
+                        participant: Box::new((&participant).into()),
+                        defender,
+                        counterparts,
+                    },
+                ));
+                Ok(())
+            };
+        use mtg_contracts::kir::HistoryCombatRole::{Attacker, Blocker};
+        for (attacker, defender, planeswalker) in &occurrence.actual.attacks {
+            declaration(
+                Attacker,
+                before.object_before(*attacker)?,
+                planeswalker.is_none().then_some(*defender),
+                vec![],
+            )?;
+        }
+        let mut attackers_by_blocker = BTreeMap::<_, BTreeSet<_>>::new();
+        for (blocker, attacker) in &occurrence.actual.blocks {
+            attackers_by_blocker
+                .entry(*blocker)
+                .or_default()
+                .insert(*attacker);
+        }
+        // Keep the existing first-seen row order and declaration IDs.
+        for (blocker, _) in &occurrence.actual.blocks {
+            if let Some(attackers) = attackers_by_blocker.remove(blocker) {
+                let counterparts = attackers
+                    .into_iter()
+                    .map(|attacker| Ok((&before.object_before(attacker)?).into()))
+                    .collect::<Result<_, String>>()?;
+                declaration(Blocker, before.object_before(*blocker)?, None, counterparts)?;
+            }
+        }
+    }
+    if !delta.is_empty() {
+        delta.apply(&mut txn.rules_mut().history);
+    }
+    for member in actuals.iter().flatten() {
+        if let Some(Facet::Damage {
+            kind: DamageKind::Combat,
+            hit,
+            ..
+        }) = member.facet(FacetKind::Damage)
+            && let DamageRecipient::Player { player } = hit.recipient
+            && txn
+                .state
+                .rules
+                .commanders
+                .history(hit.source.object.card)
+                .is_some()
+        {
+            // CR 903.10a tracks the physical commander through zone,
+            // face and controller changes.
+            txn.rules_mut().commanders.record_damage(
+                hit.source.object.card,
+                player,
+                true,
+                &hit.amount,
+            )?;
+        }
+        if let Some(Facet::Mill { player, count }) = member.facet(FacetKind::Mill) {
+            txn.remember_library_action(*player, OwnKnowledgeAction::Milled { count: *count })?;
+        }
+    }
+    // 3. CR 611.2b: "as long as" durations end or start, read from the
+    // committed group. CR 110.2, 800.4a: control follows both.
+    let durations = txn.end_durations()?;
+    if reconcile || durations {
+        txn.reconcile_controllers()?;
+    }
+    // 4. Trigger matching and delayed watchers read the facets.
+    txn.collect_triggers(before, occurrences, &actuals)?;
+    txn.collect_linked_returns();
+    // 5. Bounded procedures and the resolving counter step bind the
+    // members from this publication.
+    if let Some(journal) = txn.actual_journal.as_deref_mut() {
+        for (occurrence, members) in occurrences.iter().zip(&actuals) {
+            if members.is_empty() {
+                journal.events.push(EventId {
+                    occurrence: occurrence.id.clone(),
+                    member: 0,
+                });
+            }
+            journal.events.extend(members.iter().map(|a| a.id.clone()));
+            journal.actuals.extend(members.iter().cloned());
+        }
+        journal.ledger.merge(&delta);
+    }
+    if matches!(&txn.state.rules.frame, Frame::CounterPlacement { transaction }
+            if &transaction.cause == cause)
+    {
+        txn.finish_counter_batch(actuals.iter().flatten())?;
+    }
+    Ok(())
 }
 
 impl RulesTxn {
     /// Run `f` with a journal open, returning what it published. An
     /// enclosing journal also receives everything.
+    #[inline]
     pub(super) fn with_actual_journal<T>(
         &mut self,
         f: impl FnOnce(&mut Self) -> Result<T, String>,
     ) -> Result<(T, ActualJournal), String> {
-        let outer = self.actual_journal.replace(Box::default());
-        let result = f(self);
-        let inner = std::mem::replace(&mut self.actual_journal, outer).unwrap_or_default();
-        let result = result?;
-        if let Some(outer) = self.actual_journal.as_deref_mut() {
-            outer.events.extend(inner.events.iter().cloned());
-            outer.actuals.extend(inner.actuals.iter().cloned());
-            outer.ledger.merge(&inner.ledger);
-        }
-        Ok((result, *inner))
+        with_actual_journal(self, f)
     }
+}
+
+fn with_actual_journal<T>(
+    txn: &mut RulesTxn,
+    f: impl FnOnce(&mut RulesTxn) -> Result<T, String>,
+) -> Result<(T, ActualJournal), String> {
+    let outer = txn.actual_journal.replace(Box::default());
+    let result = f(txn);
+    let inner = std::mem::replace(&mut txn.actual_journal, outer).unwrap_or_default();
+    let result = result?;
+    if let Some(outer) = txn.actual_journal.as_deref_mut() {
+        outer.events.extend(inner.events.iter().cloned());
+        outer.actuals.extend(inner.actuals.iter().cloned());
+        outer.ledger.merge(&inner.ledger);
+    }
+    Ok((result, *inner))
 }
