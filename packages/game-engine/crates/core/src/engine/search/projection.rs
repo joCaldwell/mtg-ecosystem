@@ -181,6 +181,7 @@ impl SampledWorldProjection {
                             x: x.clone(),
                         }
                     }),
+                    exiling_instruction: None,
                 },
                 ProjectedHistoryFact::Declared {
                     role,

@@ -10,7 +10,9 @@
 //! 603.10a, 700.4, 701.9, 701.17, 701.21, 701.26, 702.29, 733.1:
 //! <https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt>
 use super::*;
-use history_query::{CompletedSpell, HistoryFact, HistoryId, HistoryLedger, HistoryRecord};
+use history_query::{
+    CompletedSpell, ExilingInstruction, HistoryFact, HistoryId, HistoryLedger, HistoryRecord,
+};
 use mtg_contracts::kir::CounterKind;
 use tokens::TokenTemplate;
 
@@ -1152,6 +1154,7 @@ fn reduce_history<'a>(
                     appearance: Box::new((&appearance).into()),
                     completed_cast,
                     completing_spell,
+                    exiling_instruction: None,
                 },
             );
         }
@@ -1164,6 +1167,7 @@ fn reduce_history<'a>(
                     appearance: Box::new(prior.into()),
                     completed_cast: None,
                     completing_spell: None,
+                    exiling_instruction: exiling_instruction(txn, actual),
                 },
             );
         }
@@ -1210,6 +1214,54 @@ fn reduce_history<'a>(
         }
     }
     Ok(delta)
+}
+
+/// CR 400.7j, 603.7c: the capture joins the committing instruction's
+/// cause to this actual departure, independent of the configured trace.
+fn exiling_instruction(txn: &RulesTxn, actual: &Actual) -> Option<ExilingInstruction> {
+    let movement = actual.zone_change()?;
+    if movement.from != Zone::Battlefield || movement.destination != Zone::Exile {
+        return None;
+    }
+    let BatchCause::Instruction {
+        stack_id,
+        cursor,
+        source_block,
+        source,
+        ..
+    } = actual.cause
+    else {
+        return None;
+    };
+    let program = txn.program_for(txn.entry(stack_id).ok()?).ok()?;
+    let producer = program.instructions.get(cursor as usize)?;
+    let Instruction::Kernel {
+        node:
+            mtg_contracts::kir::Node::Delayed {
+                capture_from: Some(from),
+                ..
+            },
+        ..
+    } = program
+        .instructions
+        .get(usize::try_from(cursor.checked_add(1)?).ok()?)?
+    else {
+        return None;
+    };
+    if *from != cursor
+        || producer
+            .battlefield_exile_target(&program.targets)
+            .is_none()
+    {
+        return None;
+    }
+    Some(ExilingInstruction {
+        stack_id,
+        cursor,
+        source_block,
+        source,
+        successor: movement.successor,
+    })
 }
 fn publish_actuals(
     txn: &mut RulesTxn,

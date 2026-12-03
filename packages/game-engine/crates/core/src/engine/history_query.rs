@@ -79,6 +79,9 @@ pub enum HistoryFact {
         /// entry. Its X is the X an entry trigger reads (CR 107.3m).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         completing_spell: Option<CompletedSpell>,
+        /// CR 400.7j, 603.7c: the committed exile a delayed return captures.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exiling_instruction: Option<ExilingInstruction>,
     },
     Declared {
         role: HistoryCombatRole,
@@ -111,6 +114,16 @@ pub enum HistoryFact {
 pub struct CompletedSpell {
     pub stack_id: StackId,
     pub x: Quantity,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExilingInstruction {
+    pub stack_id: StackId,
+    pub cursor: u32,
+    pub source_block: u32,
+    pub source: ObjectId,
+    pub successor: ObjectId,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -512,11 +525,26 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                         appearance,
                         completed_cast,
                         completing_spell,
+                        exiling_instruction,
                     } if (from == &Some(Zone::Battlefield)) != (to == &Some(Zone::Battlefield))
                         && appearance.zone == Zone::Battlefield
                         && appearance.controller == record.player =>
                     {
                         txn.validate_history_appearance(appearance, record.turn)?;
+                        if let Some(origin) = exiling_instruction
+                            && (*from != Some(Zone::Battlefield)
+                                || *to != Some(Zone::Exile)
+                                || origin.stack_id.0 >= rules.next_stack_id
+                                || !rules.cards.contains_key(&origin.source.card)
+                                || !appearance.object.is_some_and(|prior| {
+                                    prior.card == origin.successor.card
+                                        && prior.incarnation.checked_add(1)
+                                            == Some(origin.successor.incarnation)
+                                        && origin.successor.face.is_front()
+                                }))
+                        {
+                            return Err("snapshot history exiling instruction invariant".into());
+                        }
                         if let Some(stack_id) = completed_cast {
                             let valid = *from == Some(Zone::Stack)
                                 && *to == Some(Zone::Battlefield)
