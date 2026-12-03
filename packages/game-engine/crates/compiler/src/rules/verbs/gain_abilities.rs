@@ -85,11 +85,16 @@ fn object_recipient(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExp
         lower_board_set(what, cx.context)?
     } else if crate::references::names_source(what) && cx.context != Context::Spell {
         SetExpr::source()
-    } else if let Some(object) = attached_host(cx, what, true)? {
+    } else if let Some(object) = attached_host(cx, what, TargetRequirement::AdmittedCreature)? {
         SetExpr::One { object }
     } else if let Some(set) = referent::pronoun(cx, what)? {
         set
     } else {
-        SetExpr::target(bind_creature_target(cx.program, cx.slots, what)?)
+        SetExpr::target(bind_printed_target(
+            cx.program,
+            cx.slots,
+            what,
+            TargetRequirement::AdmittedCreature,
+        )?)
     })
 }
