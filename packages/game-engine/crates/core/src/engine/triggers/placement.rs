@@ -225,13 +225,17 @@ fn enqueue_trigger(
         return Err("granted trigger grantor mismatch".into());
     }
     // CR 603.3a: an object's triggered ability is controlled by whoever
-    // controlled its source when it triggered.
+    // controlled its source when it triggered, unless it is a delayed
+    // triggered ability. A "when that mana is spent" rider is one, created
+    // by the mana ability (CR 106.6a), so the player who controlled that
+    // ability controls it (CR 603.7e), whoever controls the producer now.
     if matches!(
         ability,
         EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. }
-    ) && source_facts
-        .as_ref()
-        .is_some_and(|fact| fact.controller != controller)
+    ) && !matches!(occurrence, TriggerOccurrenceId::ManaSpent(_))
+        && source_facts
+            .as_ref()
+            .is_some_and(|fact| fact.controller != controller)
     {
         return Err("trigger controller is not its source's controller".into());
     }

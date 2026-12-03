@@ -26,7 +26,7 @@ const GENESIS_CHAMBER: &str = record!("150ab025-5cc3-4468-a724-bbba8838445d");
 const BOOMERANG: &str = record!("dc4a4996-108a-4aac-850f-2d9f76403446");
 /// "Gain control of target creature an opponent controls until end of turn.
 /// Untap that creature. It gains haste until end of turn."
-const ACT_OF_AGGRESSION: &str = record!("9d7624ea-ffff-470b-928b-bbac66ddbd1c");
+pub(crate) const ACT_OF_AGGRESSION: &str = record!("9d7624ea-ffff-470b-928b-bbac66ddbd1c");
 /// "When this creature enters, each opponent creates a 1/1 white Human
 /// creature token."
 const SLAUGHTER_SPECIALIST: &str = record!("ab431f93-73bb-49d9-9321-a0712f096ed7");
@@ -465,8 +465,8 @@ fn a_stolen_entering_sources_trigger_keeps_its_controller() {
 }
 
 /// Cast Act of Aggression (`card`) on `object`, paying {R} for each
-/// Phyrexian symbol with `lands`.
-fn aggression(g: &mut Game, card: u32, object: ObjectId, lands: &[u32]) {
+/// Phyrexian symbol with `lands`. Shared by the other stolen-source witnesses.
+pub(crate) fn aggression(g: &mut Game, card: u32, object: ObjectId, lands: &[u32]) {
     Driver::cast(g, CardId(card));
     loop {
         let d = Driver::request(g, u64::MAX);

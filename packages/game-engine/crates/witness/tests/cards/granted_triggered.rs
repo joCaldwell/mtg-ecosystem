@@ -12,6 +12,8 @@ use mtg_contracts::kir::{Change, StaticEffect, Tiers, definition_tiers};
 use mtg_core::testkit::*;
 use mtg_core::{ActivatedAbilityIdentity, GrantedAbilityId};
 
+use crate::token_controllers::{ACT_OF_AGGRESSION, aggression};
+
 macro_rules! record {
     ($id:literal) => {
         include_str!(concat!(
@@ -49,9 +51,6 @@ const MYSTIC_SUBDUAL: &str = record!("fdd423d5-f19b-4bb2-98ca-75cc3c058d32");
 const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
 /// "Flying"
 const ORNITHOPTER: &str = record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
-/// "Gain control of target creature an opponent controls until end of
-/// turn. Untap that creature. It gains haste until end of turn."
-const ACT_OF_AGGRESSION: &str = record!("9d7624ea-ffff-470b-928b-bbac66ddbd1c");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -631,34 +630,6 @@ fn grantor_reading_dormant() -> Definition {
     definition.validate().unwrap();
     assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
     definition
-}
-
-/// Cast Act of Aggression (`card`) on `object`, paying {R} for each
-/// Phyrexian symbol with `lands`.
-fn aggression(g: &mut Game, card: u32, object: ObjectId, lands: &[u32]) {
-    Driver::cast(g, CardId(card));
-    loop {
-        let d = Driver::request(g, u64::MAX);
-        let answer = match d.reason {
-            Reason::ManaCostChoices => {
-                let Shape::Pick { slots, .. } = &d.shape else {
-                    panic!("expected pick: {d:?}");
-                };
-                let red = d
-                    .index(&Candidate::HybridPayment {
-                        payment: HybridPayment::Mana(Color::R),
-                    })
-                    .unwrap();
-                Answer::Pick {
-                    picks: slots.iter().map(|_| vec![red]).collect(),
-                }
-            }
-            Reason::Targets { .. } => d.pick_one(&Candidate::Object { object }).unwrap(),
-            _ => break,
-        };
-        g.respond(d.player, d.id, answer).unwrap();
-    }
-    Driver::pay(g, lands);
 }
 
 /// CR 608.2h, 113.7a: a granted trigger that reads its grantor reads it as
