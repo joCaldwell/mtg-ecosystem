@@ -134,19 +134,6 @@ fn entity_matches(visible: &VisibleEntityTarget, target: &PlayerTargetEntity) ->
         _ => false,
     }
 }
-fn blocking_pump_program(p: &SpellProgram) -> bool {
-    !p.targets.is_empty()
-        && p.targets
-            .iter()
-            .all(|t| t.domain == TargetDomain::BlockingBattlefieldCreature)
-        && !p.instructions.is_empty()
-        && p.instructions.iter().all(|i| {
-            matches!(i.verb().and_then(kir::Verb::temporary_modification),
-                Some((target_object!(_), kir::Change::PowerToughness { power: fixed!(power), toughness: fixed!(toughness) }))
-                if !power.is_negative() && !toughness.is_negative()
-                    && (*power > Quantity::zero() || *toughness > Quantity::zero()))
-        })
-}
 /// The board-wide destruction or movement this policy weighs, with its set.
 ///
 /// The policy has always weighed ordinary wipes and left three reviewed
@@ -193,8 +180,7 @@ fn removal_target(i: &I) -> Option<u32> {
     }
 }
 fn reactive_program(p: &SpellProgram) -> bool {
-    blocking_pump_program(p)
-        || !p.additional_costs.is_empty()
+    !p.additional_costs.is_empty()
         || p.instructions.iter().any(|i| {
             matches!(scored_wipe(i), Some(SetExpr::Matching {
                 zone: kir::ZoneExpr::Battlefield,
@@ -1404,16 +1390,6 @@ impl Strategy<'_> {
             )
         }) && !defensive_untap_spell(d, p)
             && !tap_source_creature_untap(d, p)
-        {
-            return false;
-        }
-        // Priority during these steps precedes remaining combat damage.
-        // End-of-combat priority has legal blockers but no damage left to boost.
-        if blocking_pump_program(p)
-            && !matches!(
-                v.turn.step,
-                TurnStep::DeclareBlockers | TurnStep::FirstStrikeDamage
-            )
         {
             return false;
         }

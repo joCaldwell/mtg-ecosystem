@@ -2,8 +2,8 @@
 //! It derives the capabilities and execution tiers of each checked node.
 use super::*;
 use crate::{
-    ChosenCostAction, ChosenObjectCost, FunctioningZone, Instruction, ObjectCost, SpellProgram,
-    SpellResolution, SpellTiming,
+    ChosenCostAction, ChosenObjectCost, FunctioningZone, Instruction, ObjectCost, PermanentFilter,
+    SpellProgram, SpellResolution, SpellTiming,
 };
 
 mod counter;
@@ -488,15 +488,21 @@ impl<'a, 'e> Walk<'a, 'e> {
     // The permanent filter is checked at both target boundaries (CR 601.2c,
     // 608.2b). A disjunction that includes another type cannot prove creature.
     fn creature_target(&self, slot: u32) -> Result<bool, KirError> {
-        let domain = self.domain(slot)?;
-        Ok(domain == &TargetDomain::BattlefieldCreature
-            || (matches!(
-                domain,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            ) && self.env.targets[slot as usize]
+        Ok(matches!(
+            self.domain(slot)?,
+            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
+        ) && self.env.targets[slot as usize]
+            .filter
+            .as_ref()
+            .is_some_and(PermanentFilter::requires_creature))
+    }
+
+    fn unqualified_creature_target(&self, slot: u32) -> Result<bool, KirError> {
+        Ok(self.domain(slot)? == &TargetDomain::BattlefieldPermanent
+            && self.env.targets[slot as usize]
                 .filter
                 .as_ref()
-                .is_some_and(|filter| filter.types == [CardKind::Creature])))
+                .is_some_and(PermanentFilter::is_unqualified_creature))
     }
 
     fn reference(&mut self, reference: &Ref) -> Result<RefKind, KirError> {
@@ -538,10 +544,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                 match domain {
                     TargetDomain::BattlefieldPermanent
                     | TargetDomain::ControlledBattlefieldPermanent
-                    | TargetDomain::BattlefieldCreature
-                    | TargetDomain::ControlledBattlefieldCreature
-                    | TargetDomain::BlockingBattlefieldCreature
-                    | TargetDomain::CreatureOrPlaneswalker
                     | TargetDomain::OwnGraveyardCreatureCard
                     | TargetDomain::GraveyardCard { .. }
                     | TargetDomain::OwnGraveyardCard => RefKind::Object,
@@ -1173,10 +1175,15 @@ impl<'a, 'e> Walk<'a, 'e> {
         if self.scan {
             return Ok(());
         }
-        self.audit_control_amount(amount)
+        self.audit_control_amount(amount, &[])
     }
 
-    fn audit_control_amount(&self, amount: &Amount) -> Result<(), KirError> {
+    fn audit_control_amount(&self, amount: &Amount, members: &[u32]) -> Result<(), KirError> {
+        let member = |player: &PlayerExpr| {
+            matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } }
+                if self.bound_player(*id) || members.contains(id))
+        };
+        let scoped = self.player_filter || !members.is_empty();
         match amount {
             Amount::Fixed { .. } | Amount::History { .. } => Ok(()),
             Amount::Var {
@@ -1186,21 +1193,43 @@ impl<'a, 'e> Walk<'a, 'e> {
                 set: SetExpr::Result { .. },
             } => Ok(()),
             Amount::Count {
-                set: SetExpr::Matching { zone: ZoneExpr::Hand { of }, filter },
-            } if self.player_filter && filter.is_empty()
-                && (of.is_you() || matches!(of, PlayerExpr::Is { who: Ref::BoundVar { id } } if self.bound_player(*id))) => Ok(()),
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Hand { of },
+                        filter,
+                    },
+            } if scoped && filter.is_empty() && (of.is_you() || member(of)) => Ok(()),
             Amount::Count {
-                set: SetExpr::Matching { zone: ZoneExpr::Battlefield, filter },
-            } if self.player_filter && filter.0.iter().any(|atom| matches!(atom, Atom::ControlledBy { player: PlayerExpr::Is { who: Ref::BoundVar { id } } } if self.bound_player(*id))) => {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    },
+            } if scoped
+                && filter.0.iter().any(
+                    |atom| matches!(atom, Atom::ControlledBy { player } if member(player)),
+                ) =>
+            {
+                for atom in &filter.0 {
+                    if let Atom::ControlledBy { player } = atom
+                        && !player.is_you()
+                        && !member(player)
+                    {
+                        return unaudited("control count controller");
+                    }
+                }
                 self.audited_relative_filter(filter)
             }
             Amount::Count { set } => self.audit_control_set(set),
-            Amount::Sum { terms } if self.player_filter && terms.len() >= 2 => {
-                terms.iter().try_for_each(|term| self.audit_control_amount(term))
-            }
-            Amount::Difference { minuend, subtrahend } if self.player_filter => {
-                self.audit_control_amount(minuend)?;
-                self.audit_control_amount(subtrahend)
+            Amount::Sum { terms } if scoped && terms.len() >= 2 => terms
+                .iter()
+                .try_for_each(|term| self.audit_control_amount(term, members)),
+            Amount::Difference {
+                minuend,
+                subtrahend,
+            } if scoped => {
+                self.audit_control_amount(minuend, members)?;
+                self.audit_control_amount(subtrahend, members)
             }
             // A life subject may be absent or have departed (CR 800.4i).
             // Cast-history amounts require a paid spell, including when a
@@ -1291,12 +1320,23 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
-            // No resolving reader: a scan stops here, as the check rejects.
-            Cond::Among { player, players } if *player != PlayerExpr::active() => {
+            Cond::Among { player, players } => {
                 self.single_player(player)?;
                 self.player(players)
             }
-            Cond::Among { .. } | Cond::AnyPlayer { .. } | Cond::Measured { .. } => {
+            Cond::AnyPlayer {
+                var,
+                players,
+                condition,
+            } => {
+                self.player(players)?;
+                self.bind(*var, RefKind::Player)?;
+                let checked = self.condition_operands(condition);
+                self.bound.pop();
+                checked
+            }
+            // No resolving reader: a scan stops here, as the check rejects.
+            Cond::Measured { .. } => {
                 if self.scan {
                     unaudited("condition leaf without a resolution reader")
                 } else {
@@ -2548,7 +2588,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 what: Ref::Source,
                 to: Ref::Target { slot: 0 },
             } if self.env.context == Context::Activated
-                && self.domain(0)? == &TargetDomain::ControlledBattlefieldCreature =>
+                && self.domain(0)? == &TargetDomain::ControlledBattlefieldPermanent
+                && self.creature_target(0)? =>
             {
                 Ok(())
             }
@@ -2708,8 +2749,8 @@ impl<'a, 'e> Walk<'a, 'e> {
 /// CR 608.2c, 608.2h: the resolving frame's operand audits for
 /// [`super::check_cond`].
 impl ResolutionScope for Walk<'_, '_> {
-    fn amount(&self, amount: &Amount) -> Result<(), KirError> {
-        self.audit_control_amount(amount)
+    fn amount(&self, amount: &Amount, members: &[u32]) -> Result<(), KirError> {
+        self.audit_control_amount(amount, members)
     }
 
     fn membership(
@@ -2718,24 +2759,30 @@ impl ResolutionScope for Walk<'_, '_> {
         players: &PlayerExpr,
         negated: bool,
     ) -> Result<(), KirError> {
-        fn always_present(player: &PlayerExpr, singleton: bool) -> bool {
+        fn always_present(player: &PlayerExpr) -> bool {
             match player {
                 PlayerExpr::Is {
                     who: Ref::Controller { .. } | Ref::BoundVar { .. },
                 }
                 | PlayerExpr::EachPlayer => true,
-                PlayerExpr::OpponentsOf { player } => always_present(player, true),
-                PlayerExpr::Where { players, .. } => !singleton && always_present(players, false),
-                PlayerExpr::Union { members } => members
-                    .iter()
-                    .any(|member| always_present(member, singleton)),
+                PlayerExpr::OpponentsOf { player } => always_present(player),
+                // A filter can exclude its member when a read is absent.
+                // Its input alone cannot prove the filtered membership.
+                PlayerExpr::Where { .. } => false,
+                PlayerExpr::Union { members } => members.iter().all(always_present),
                 _ => false,
             }
         }
-        if negated && (!always_present(player, true) || !always_present(players, false)) {
+        // CR 800.4j: a turn can continue without an active player. The
+        // active-player set is then known and empty, so "not your turn"
+        // is decidable. An absent target is a different read (CR 608.2b).
+        let active = *player == PlayerExpr::active();
+        if negated && ((!active && !always_present(player)) || !always_present(players)) {
             return unaudited("condition:negated_absent");
         }
-        self.audit_evaluated_player(player)?;
+        if !active {
+            self.audit_evaluated_player(player)?;
+        }
         self.audit_evaluated_player(players)
     }
 
@@ -2757,10 +2804,6 @@ impl ResolutionScope for Walk<'_, '_> {
                     self.domain(*slot)?,
                     TargetDomain::BattlefieldPermanent
                         | TargetDomain::ControlledBattlefieldPermanent
-                        | TargetDomain::BattlefieldCreature
-                        | TargetDomain::ControlledBattlefieldCreature
-                        | TargetDomain::BlockingBattlefieldCreature
-                        | TargetDomain::CreatureOrPlaneswalker
                         | TargetDomain::GraveyardCard { .. }
                         | TargetDomain::OwnGraveyardCard
                         | TargetDomain::OwnGraveyardCreatureCard
@@ -2917,18 +2960,14 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         Verb::LookChooseHand { .. } => {
             out.insert(Capability::PrivateLibrarySelectionV1);
         }
-        // CR 701.3a: the source attaches to a host chosen as it resolves.
-        Verb::Attach {
-            to: Ref::BoundVar { .. },
-            ..
-        } => {
+        // CR 701.3a: attaching can use a target or a host chosen during resolution.
+        Verb::Attach { .. } => {
             out.insert(Capability::AttachmentsV1);
         }
         Verb::PartitionLibraryTop { .. }
         | Verb::AddMana { .. }
         | Verb::AdditionalLandPlays { .. }
         | Verb::Search { .. }
-        | Verb::Attach { .. }
         | Verb::MoveCapturedPermanent { .. }
         | Verb::CopySpell { .. }
         | Verb::Shuffle { .. } => {}

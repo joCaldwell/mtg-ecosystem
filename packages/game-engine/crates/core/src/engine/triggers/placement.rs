@@ -621,8 +621,6 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     t.domain,
                     TargetDomain::BattlefieldPermanent
                         | TargetDomain::ControlledBattlefieldPermanent
-                        | TargetDomain::BattlefieldCreature
-                        | TargetDomain::ControlledBattlefieldCreature
                         | TargetDomain::OwnGraveyardCreatureCard
                         | TargetDomain::GraveyardCard { .. }
                         | TargetDomain::OwnGraveyardCard

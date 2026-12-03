@@ -12,8 +12,9 @@
 //!
 //! | Site | Operand reader |
 //! | --- | --- |
-//! | Static | `static_amount` / `static_count` (type-layer facts) |
+//! | Static | `static_amount` / `static_count` (type-layer facts) and public life totals |
 //! | Resolution | `control_amount` / `control_objects` (the resolving frame) |
+//! | Entry | `entry_amount` / `entry_count` and public life totals before the move |
 //! | Trigger, activation, mana `Instead` | the current-state reader below, over derived `object_facts` |
 //! | Effect (an "as long as" duration) | the same current-state reader, with the effect's source and controller |
 //!
@@ -250,22 +251,13 @@ impl Walk<'_, '_, '_> {
                 players,
                 condition,
             } => {
-                if matches!(
-                    self.ctx,
-                    CondCtx::Static { .. }
-                        | CondCtx::Resolution { .. }
-                        | CondCtx::Entry { .. }
-                        | CondCtx::Effect { .. }
-                ) {
+                if matches!(self.ctx, CondCtx::Effect { .. }) {
                     return Err("player domain has no reader at this site".into());
                 }
                 let members = self.members(players)?;
                 let mut any = Some(false);
                 for member in members {
-                    self.vars.push((*var, member));
-                    let held = self.holds(condition);
-                    self.vars.pop();
-                    match held? {
+                    match self.holds_for_member(*var, member, condition)? {
                         Some(true) => any = Some(true),
                         None if any == Some(false) => any = None,
                         _ => {}
@@ -294,6 +286,25 @@ impl Walk<'_, '_, '_> {
                 .value(&Bound::Flag, |walk| Ok(walk.read_leaf(cond)?.map(flag)))?
                 .map(|value| value != Quantity::zero()),
         })
+    }
+
+    fn holds_for_member(
+        &mut self,
+        var: u32,
+        member: PlayerId,
+        cond: &Cond,
+    ) -> Result<Option<bool>, String> {
+        if let CondCtx::Resolution { task } = self.ctx {
+            // Resolution shares the quantifier's lexical binding with its
+            // operand reader, including any nested player filter.
+            let task = task.with_player(var, member)?;
+            let ctx = CondCtx::Resolution { task: &task };
+            return self.txn.walk(&ctx, Mode::Live(None)).holds(cond);
+        }
+        self.vars.push((var, member));
+        let held = self.holds(cond);
+        self.vars.pop();
+        held
     }
 
     /// One recorded operand: read and recorded live, or replayed within
@@ -689,6 +700,13 @@ impl Walk<'_, '_, '_> {
     }
 
     fn read_amount(&self, amount: &Amount) -> Result<Option<Quantity>, String> {
+        // CR 119.1, 614.12: each static or entry quantifier member is
+        // read in the same game state as its surrounding condition.
+        if let Amount::LifeOf { player } = amount
+            && matches!(self.ctx, CondCtx::Static { .. } | CondCtx::Entry { .. })
+        {
+            return self.life_of(player).map(Some);
+        }
         match self.ctx {
             CondCtx::Static { source, types } => self.txn.static_amount(source, amount, *types),
             CondCtx::Resolution { task } => self.txn.control_amount(task, amount).map(Some),
@@ -696,6 +714,11 @@ impl Walk<'_, '_, '_> {
             CondCtx::Trigger(_) | CondCtx::Activation { .. } => self.current_amount(amount),
             CondCtx::Effect { .. } => Err("condition amount has no reader at this site".into()),
         }
+    }
+
+    fn life_of(&self, player: &PlayerExpr) -> Result<Quantity, String> {
+        let player = self.one_player(player)?;
+        Ok(self.txn.state.rules.players[player.0 as usize].life.clone())
     }
 
     fn current_history(&self, query: &HistoryQuery) -> Result<Quantity, String> {
@@ -852,10 +875,7 @@ impl Walk<'_, '_, '_> {
             Amount::Fixed { value } => value.clone(),
             Amount::Count { set } => quantity(self.current_count(set)?)?,
             // CR 119.1: a player's life total.
-            Amount::LifeOf { player } => txn.state.rules.players
-                [self.one_player(player)?.0 as usize]
-                .life
-                .clone(),
+            Amount::LifeOf { player } => self.life_of(player)?,
             // CR 208.1, 208.3: total power of the matching creatures. Admission
             // requires a filter that admits only creatures (`kir/condition.rs`),
             // so every member has power; a missing one is an invariant break.

@@ -128,10 +128,6 @@ fn known(
 }
 
 /// CR 205.2b, 613.1d: a creature can gain or retain other card types.
-fn creature(object: &impl ObjectFacts) -> Tri {
-    known(object.structural(), |c| c.has_type(CardKind::Creature))
-}
-
 /// CR 601.2c/608.2b: whether a battlefield permanent satisfies a finite
 /// filter, relative to `you`. An empty type list admits any permanent type.
 pub fn matches_permanent_filter(
@@ -427,13 +423,6 @@ pub fn matches_target_domain(
     you: PlayerId,
     domain: &TargetDomain,
 ) -> Tri {
-    let battlefield_creature = || {
-        if present(object) {
-            creature(object)
-        } else {
-            Tri::No
-        }
-    };
     let own_graveyard_card = || {
         if object.zone() != (Zone::Graveyard { owner: you }) || object.is_token() {
             return Tri::No;
@@ -458,9 +447,8 @@ pub fn matches_target_domain(
         TargetDomain::OwnGraveyardCreatureCard => {
             own_graveyard_card().and(known(object.copiable(), |c| c.kind == CardKind::Creature))
         }
-        TargetDomain::BattlefieldCreature => battlefield_creature(),
         // CR 115.4: damage targets may be creatures, players, planeswalkers or battles.
-        TargetDomain::AnyDamageTarget | TargetDomain::CreatureOrPlaneswalker => {
+        TargetDomain::AnyDamageTarget => {
             if present(object) {
                 known(object.structural(), |c| {
                     c.has_type(CardKind::Creature) || c.has_type(CardKind::Planeswalker)
@@ -476,10 +464,6 @@ pub fn matches_target_domain(
                 Tri::No
             }
         }
-        TargetDomain::ControlledBattlefieldCreature => {
-            battlefield_creature().and((object.controller() == you).into())
-        }
-        TargetDomain::BlockingBattlefieldCreature => battlefield_creature().and(object.blocking()),
         TargetDomain::BattlefieldPermanent => present(object).into(),
         TargetDomain::ControlledBattlefieldPermanent => {
             (present(object) && object.controller() == you).into()

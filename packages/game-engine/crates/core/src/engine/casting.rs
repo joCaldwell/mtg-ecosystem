@@ -1302,12 +1302,8 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
             Frame::PlayerTargets { cast }
         }
         Some(
-            TargetDomain::ControlledBattlefieldCreature
-            | TargetDomain::ControlledBattlefieldPermanent
+            TargetDomain::ControlledBattlefieldPermanent
             | TargetDomain::BattlefieldPermanent
-            | TargetDomain::BattlefieldCreature
-            | TargetDomain::CreatureOrPlaneswalker
-            | TargetDomain::BlockingBattlefieldCreature
             | TargetDomain::OwnGraveyardCreatureCard
             | TargetDomain::GraveyardCard { .. }
             | TargetDomain::OwnGraveyardCard,

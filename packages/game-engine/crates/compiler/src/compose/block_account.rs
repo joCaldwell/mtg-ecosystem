@@ -1062,6 +1062,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::PrecedingAction(_)
             | C::Remains(_)
             | C::Status(_)
+            | C::TurnOf(_)
             | C::WasCast(_)
             | C::YouDo(_)
             | C::YouDont(_)

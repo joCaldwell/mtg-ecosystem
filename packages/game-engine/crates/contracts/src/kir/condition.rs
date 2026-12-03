@@ -10,10 +10,10 @@
 //!
 //! | Site | Reader | Reads |
 //! | --- | --- | --- |
-//! | [`CondSite::Static`] | type-layer static reader | counts, counters, devotion, active player, designation holders, command-zone casts |
+//! | [`CondSite::Static`] | type-layer static reader | counts, counters, devotion, active player, member life totals, designation holders, command-zone casts |
 //! | [`CondSite::Trigger`] | current-state reader over derived facts | board, graveyard and hand-size counts, life, total power, greatest mana value, card types, designation holders, the source's facts and control interval, turn history, the committed cast on a self-entry |
 //! | [`CondSite::Activation`] | the same reader | the same, plus the activation measures |
-//! | [`CondSite::Entry`] | the pre-entry static reader | battlefield counts and the number of opponents |
+//! | [`CondSite::Entry`] | the pre-entry static reader | battlefield counts, the number of opponents and member life totals |
 //! | [`CondSite::Resolution`] | the resolving frame (`control_amount` / `control_objects`) | what its [`ResolutionScope`] admits: amounts, counted sets and bound objects; designation holders for "you" or a domain; an earlier sibling's decision (CR 118.12) |
 //! | [`CondSite::Duration`] | the current-state reader over layered facts, in the effect's context | the source's facts and battlefield sets, with the effect's controller as "you" |
 //!
@@ -43,8 +43,9 @@ use super::*;
 /// CR 608.2c, 608.2h: what a resolving instruction's scope reads. The
 /// kernel node checker implements it over the instruction it checks.
 pub trait ResolutionScope {
-    /// An amount the resolving frame reads; never absent.
-    fn amount(&self, amount: &Amount) -> Result<(), KirError>;
+    /// An amount the resolving frame reads with these existential player
+    /// bindings; never absent.
+    fn amount(&self, amount: &Amount, members: &[u32]) -> Result<(), KirError>;
     /// A set the resolving frame counts.
     fn set(&self, set: &SetExpr) -> Result<(), KirError>;
     /// Whether the frame reads `filter` on the object `object` names.
@@ -167,13 +168,6 @@ struct Checker<'a> {
 }
 
 impl Checker<'_> {
-    fn current_state(&self) -> bool {
-        matches!(
-            self.site,
-            CondSite::Trigger { .. } | CondSite::Activation { .. }
-        )
-    }
-
     fn cond(&mut self, cond: &Cond, negated: bool) -> Result<(), KirError> {
         match cond {
             Cond::Not { condition } => self.cond(condition, true),
@@ -186,7 +180,7 @@ impl Checker<'_> {
                 players,
                 condition,
             } => {
-                require(self.current_state(), "player_domain")?;
+                require(!matches!(self.site, CondSite::Duration), "player_domain")?;
                 require(designation_domain(players), "player_domain")?;
                 require(!self.vars.contains(var), "player_domain")?;
                 self.vars.push(*var);
@@ -213,8 +207,20 @@ impl Checker<'_> {
                 CondSite::Static => {
                     require(super::statics::player_is_bound(players), "active_player")
                 }
-                CondSite::Entry | CondSite::Resolution { .. } | CondSite::Duration => {
-                    Err(unread("active_player"))
+                CondSite::Resolution { scope } => scope.membership(player, players, negated),
+                CondSite::Entry | CondSite::Duration => Err(unread("active_player")),
+                // CR 601.2, 603.4, 800.4j: the cast records its caster
+                // even if that caster later leaves the game. This compares
+                // identities and needs no further facts about the caster.
+                CondSite::Trigger { pattern }
+                    if *players == PlayerExpr::event(EventPlayerRole::Caster) =>
+                {
+                    require(
+                        pattern
+                            .alternatives()
+                            .all(|event| matches!(event, EventPattern::Cast { .. })),
+                        "player",
+                    )
                 }
                 _ => self.player(players),
             },
@@ -301,8 +307,20 @@ impl Checker<'_> {
             return Ok(false);
         }
         match self.site {
-            CondSite::Resolution { scope } => scope.amount(amount),
+            CondSite::Resolution { scope } => scope.amount(amount, &self.vars),
             CondSite::Duration => Err(unread("duration_amount")),
+            // CR 119.1, 614.12: each existential member is a live seat
+            // with a public life total, including before the entrant moves.
+            CondSite::Static | CondSite::Entry
+                if let Amount::LifeOf {
+                    player:
+                        PlayerExpr::Is {
+                            who: Ref::BoundVar { id },
+                        },
+                } = amount =>
+            {
+                require(self.vars.contains(id), "player")
+            }
             CondSite::Static => require(super::statics::condition_amount(amount), "static_amount"),
             CondSite::Entry => match amount {
                 Amount::Count {

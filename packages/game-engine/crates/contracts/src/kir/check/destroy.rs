@@ -17,8 +17,13 @@ impl Walk<'_, '_> {
             SetExpr::One {
                 object: Ref::Target { slot },
             } => match self.domain(*slot)? {
-                TargetDomain::BattlefieldPermanent => Ok(Tiers::EXECUTES),
-                TargetDomain::BattlefieldCreature if !regeneration_forbidden => Ok(Tiers::HOSTING),
+                TargetDomain::BattlefieldPermanent => Ok(
+                    if self.unqualified_creature_target(*slot)? && !regeneration_forbidden {
+                        Tiers::HOSTING
+                    } else {
+                        Tiers::EXECUTES
+                    },
+                ),
                 _ => unaudited("destroy target domain"),
             },
             SetExpr::Targets { slots } if !regeneration_forbidden => {
@@ -75,7 +80,7 @@ impl Walk<'_, '_> {
 /// CR 701.8: destroying every creature names the reviewed creature
 /// destruction surface; every other board-wide destruction shares the
 /// reviewed wipe surface. A target destroy's surface depends on its target
-/// domain and is named with the program (`Definition::requirements`).
+/// filter and is named with the program (`Definition::requirements`).
 pub(super) fn capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
     match what {
         SetExpr::Matching { zone, filter }

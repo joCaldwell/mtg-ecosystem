@@ -315,9 +315,7 @@ fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
     if !graveyard
         && !matches!(
             cx.program.targets[0].domain,
-            TargetDomain::BattlefieldCreature
-                | TargetDomain::BattlefieldPermanent
-                | TargetDomain::ControlledBattlefieldPermanent
+            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
         )
     {
         return None;

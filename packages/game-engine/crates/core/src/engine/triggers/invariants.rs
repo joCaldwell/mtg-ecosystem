@@ -1346,9 +1346,7 @@ fn validate_trigger_entry(
                 !matches!(
                     t.domain,
                     TargetDomain::BattlefieldPermanent
-                        | TargetDomain::BattlefieldCreature
                         | TargetDomain::ControlledBattlefieldPermanent
-                        | TargetDomain::ControlledBattlefieldCreature
                         | TargetDomain::OwnGraveyardCreatureCard
                         | TargetDomain::GraveyardCard { .. }
                         | TargetDomain::OwnGraveyardCard
