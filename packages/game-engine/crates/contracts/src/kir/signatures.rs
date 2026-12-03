@@ -999,9 +999,12 @@ pub fn group_movement_player(verb: &Verb) -> Option<&PlayerExpr> {
         Verb::Sacrifice {
             player,
             count,
-            filter,
+            what: SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                ..
+            },
             greatest_power: false,
-        } if !matches!(filter.0.as_slice(), [Atom::Is { .. }]) => (player, count),
+        } => (player, count),
         _ => return None,
     };
     (amount.as_ref().and_then(Amount::as_fixed) == Some(&Quantity::from(1))
