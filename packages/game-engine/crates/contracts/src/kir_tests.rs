@@ -2764,3 +2764,61 @@ fn unqualified_damage_groups_supply_amount_without_a_recipient_or_object() {
         .is_err()
     );
 }
+
+/// CR 608.2d: an instruction choice is its controller's, between two or
+/// more single evaluated verbs whose feasibility the kernel can judge, and
+/// binds nothing for a body to read.
+#[test]
+fn instruction_choices_need_their_controller_evaluated_options_and_no_body() {
+    let you = PlayerExpr::you(Context::Spell);
+    let option = |amount| gain(you.clone(), Amount::fixed(amount));
+    let choice = |chooser: PlayerExpr, options: Vec<Node>, body: Node| Node::Choose {
+        var: 0,
+        chooser,
+        domain: ChoiceDomain::Instructions { options },
+        body: Box::new(body),
+    };
+    let empty = || Node::Seq(vec![]);
+    let targets = player_target();
+    let env = spell(&targets);
+    assert!(
+        check(
+            &choice(you.clone(), vec![option(1), option(2)], empty()),
+            &env
+        )
+        .is_ok()
+    );
+    // One option is no choice.
+    assert!(matches!(
+        check(&choice(you.clone(), vec![option(1)], empty()), &env),
+        Err(KirError::Type(_))
+    ));
+    // Nothing is bound for a body to read.
+    assert!(matches!(
+        check(
+            &choice(you.clone(), vec![option(1), option(2)], option(3)),
+            &env
+        ),
+        Err(KirError::Type(_))
+    ));
+    // An option the kernel cannot judge as one evaluated verb.
+    assert!(matches!(
+        check(
+            &choice(
+                you.clone(),
+                vec![option(1), Node::Seq(vec![option(2)])],
+                empty()
+            ),
+            &env
+        ),
+        Err(KirError::Unaudited(_))
+    ));
+    // Another player's choice.
+    assert!(matches!(
+        check(
+            &choice(PlayerExpr::target(0), vec![option(1), option(2)], empty()),
+            &env
+        ),
+        Err(KirError::Unaudited(_))
+    ));
+}

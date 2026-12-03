@@ -844,9 +844,10 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
 /// An instruction is a step of a sentence or of a grouping instruction,
 /// a sentence's "Otherwise" steps (CR 608.2c; each lowerer that reads
 /// them proves its own shape, and every other one rejects the field),
-/// or a self-replacement's original or replacing instruction (or a step of
-/// either's sequence); one anywhere else (a choice's options) declines as
-/// `scope:<field>`.
+/// a self-replacement's original or replacing instruction (or a step of
+/// either's sequence), or an option of a choice between instructions (CR
+/// 608.2d; its lowerer proves each option's shape); one anywhere else
+/// declines as `scope:<field>`.
 fn instruction_position(tree: &Tree<'_>, path: &str) -> Proof<()> {
     use ast::AbilityNode as N;
     let Some((parent, field)) = holder(path) else {
@@ -866,6 +867,9 @@ fn instruction_position(tree: &Tree<'_>, path: &str) -> Proof<()> {
                     }))
         }
         "original" | "instead" => instruction(parent),
+        "options" => tree
+            .nodes(parent)
+            .any(|node| matches!(node, N::Effect(ast::Effect::Choice(_)))),
         _ => false,
     };
     if proved {
@@ -907,6 +911,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Amass(_)
                 | E::Become(_)
                 | E::Cant(_)
+                | E::Choice(_)
                 | E::CardType(_)
                 | E::Color(_)
                 | E::CombatRule(_)

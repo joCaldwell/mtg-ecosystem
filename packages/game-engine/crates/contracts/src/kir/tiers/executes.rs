@@ -156,6 +156,16 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<()
         kir::Node::Optional { node, .. }
         | kir::Node::UnlessPays { node, .. }
         | kir::Node::IfPays { node, .. } => cost_conditions(node, out),
+        kir::Node::Choose {
+            domain: kir::ChoiceDomain::Instructions { options },
+            body,
+            ..
+        } => {
+            for option in options {
+                cost_conditions(option, out)?;
+            }
+            cost_conditions(body, out)
+        }
         kir::Node::ForEach { body, .. }
         | kir::Node::Choose { body, .. }
         | kir::Node::RevealTop { body, .. } => cost_conditions(body, out),

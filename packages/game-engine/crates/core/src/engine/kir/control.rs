@@ -12,7 +12,7 @@
 use super::*;
 use mtg_contracts::kir::{
     ChoiceDomain, ChosenValue, Cond, CreatureType, Domain, ManaRequirement, ResolutionCost,
-    Resolved, StepDecision, ValueDomain,
+    Resolved, StepDecision, ValueDomain, ValueKind,
 };
 mod evaluated;
 mod procedure;
@@ -324,6 +324,12 @@ impl RulesTxn {
                     1 => otherwise.as_deref(),
                     _ => None,
                 },
+                // CR 608.2d: option `i` of an instruction choice is at
+                // `i + 1`; its (empty) body keeps index 0.
+                Node::Choose {
+                    domain: ChoiceDomain::Instructions { options },
+                    ..
+                } if index > 0 => options.get(index as usize - 1),
                 Node::ForEach { body, .. }
                 | Node::Choose { body, .. }
                 | Node::RevealTop { body, .. }
@@ -703,28 +709,40 @@ impl RulesTxn {
             ));
         }
         if matches!(task.stage, Stage::Ask(AskKind::Value { .. })) {
-            let (
-                Node::Choose {
-                    domain: ChoiceDomain::Value { kind },
-                    ..
-                },
-                _,
-            ) = self.node_at(task)?
-            else {
+            let (Node::Choose { domain, .. }, _) = self.node_at(task)? else {
                 return Err("missing value choice node".into());
             };
-            let candidates = match kind {
-                ValueDomain::CreatureType => CreatureType::all()
-                    .map(|kind| Candidate::CreatureType { kind })
-                    .collect(),
-                ValueDomain::CardType { among } => among
-                    .iter()
-                    .map(|&kind| Candidate::CardType { kind })
-                    .collect(),
+            let (kind, candidates) = match domain {
+                ChoiceDomain::Value {
+                    kind: ValueDomain::CreatureType,
+                } => (
+                    ValueKind::CreatureType,
+                    CreatureType::all()
+                        .map(|kind| Candidate::CreatureType { kind })
+                        .collect(),
+                ),
+                ChoiceDomain::Value {
+                    kind: ValueDomain::CardType { among },
+                } => (
+                    ValueKind::CardType,
+                    among
+                        .iter()
+                        .map(|&kind| Candidate::CardType { kind })
+                        .collect(),
+                ),
+                // CR 608.2d: only the options possible now are offered.
+                ChoiceDomain::Instructions { options } => (
+                    ValueKind::Instruction,
+                    self.possible_options(task, options)?
+                        .into_iter()
+                        .map(|index| Candidate::Instruction { index })
+                        .collect(),
+                ),
+                ChoiceDomain::Objects { .. } => return Err("missing value choice node".into()),
             };
             return Ok(Some(self.pick(
                 player,
-                Reason::ChooseValue { kind: kind.kind() },
+                Reason::ChooseValue { kind },
                 candidates,
                 1,
                 1,
@@ -940,7 +958,7 @@ impl RulesTxn {
                 Stage::Ask(AskKind::Value { chooser }),
                 Node::Choose {
                     chooser: named,
-                    domain: ChoiceDomain::Value { .. },
+                    domain: ChoiceDomain::Value { .. } | ChoiceDomain::Instructions { .. },
                     ..
                 },
             ) if self.control_players(task, named)? == [*chooser] => Ok(()),
@@ -1159,6 +1177,22 @@ impl RulesTxn {
                 return self.return_kernel(task.resume);
             }
             let input = input.ok_or("missing value decision")?;
+            if let Node::Choose {
+                domain: ChoiceDomain::Instructions { options },
+                ..
+            } = &node
+            {
+                let Candidate::Instruction { index } = input.one()? else {
+                    return Err("expected an instruction option".into());
+                };
+                // CR 608.2d: the answer is one of the options offered.
+                if !self.possible_options(&task, options)?.contains(index) {
+                    return Err("instruction option not possible".into());
+                }
+                let child = task.child(u32::from(*index) + 1);
+                self.install_kernel(child);
+                return Ok(());
+            }
             let value = match input.one()? {
                 Candidate::CreatureType { kind } => ChosenValue::CreatureType { kind: *kind },
                 Candidate::CardType { kind } => ChosenValue::CardType { kind: *kind },
@@ -1334,12 +1368,18 @@ impl RulesTxn {
             }
             Node::Choose {
                 chooser,
-                domain: ChoiceDomain::Value { .. },
+                domain: domain @ (ChoiceDomain::Value { .. } | ChoiceDomain::Instructions { .. }),
                 ..
             } => {
                 let Some(chooser) = self.chooser(&task, chooser)? else {
                     return self.return_kernel(task.resume);
                 };
+                // CR 608.2d: with no possible option, the choice does nothing.
+                if let ChoiceDomain::Instructions { options } = domain
+                    && self.possible_options(&task, options)?.is_empty()
+                {
+                    return self.return_kernel(task.resume);
+                }
                 task.stage = Stage::Ask(AskKind::Value { chooser });
                 self.install_kernel(task);
             }
@@ -1543,6 +1583,7 @@ impl RulesTxn {
     ///   does not make a draw impossible (CR 121.3, 608.2d).
     /// * Mill: a live player whose library holds the whole amount (CR 701.17b).
     /// * A value choice: always (CR 608.2d).
+    /// * An instruction choice: when any of its options is (CR 608.2d).
     fn performable(&self, task: &Task, node: &Node) -> Result<bool, String> {
         Ok(match node {
             Node::Seq(nodes) => {
@@ -1571,10 +1612,81 @@ impl RulesTxn {
                 domain: ChoiceDomain::Value { .. },
                 ..
             } => true,
+            Node::Choose {
+                domain: ChoiceDomain::Instructions { options },
+                ..
+            } => !self.possible_options(task, options)?.is_empty(),
             // The checker admits optional bodies of the verbs above only
             // (`kir::optional_feasible`).
             _ => return Err("optional body outside kir::optional_feasible".into()),
         })
+    }
+
+    /// CR 608.2d: a player chooses among the options it is possible to
+    /// perform; each option is an evaluated verb (`kir::check`), judged by
+    /// the same feasibility as an optional instruction.
+    fn possible_options(&self, task: &Task, options: &[Node]) -> Result<Vec<u8>, String> {
+        let mut possible = Vec::new();
+        for (index, option) in options.iter().enumerate() {
+            let Node::Do(verb) = option else {
+                return Err("instruction option is not an evaluated verb".into());
+            };
+            if self.evaluated_performable(task, verb)? {
+                possible.push(u8::try_from(index).map_err(|_| "too many options")?);
+            }
+        }
+        Ok(possible)
+    }
+
+    /// The pending instruction choice's option, named by its verb; options
+    /// sharing a verb also name the operands that tell them apart ("Move:
+    /// owner library top").
+    pub(in crate::engine) fn instruction_option_label(&self, index: u8) -> Option<String> {
+        let Frame::Kernel { task } = &self.state.rules.frame else {
+            return None;
+        };
+        let (
+            Node::Choose {
+                domain: ChoiceDomain::Instructions { options },
+                ..
+            },
+            _,
+        ) = self.node_at(task).ok()?
+        else {
+            return None;
+        };
+        let values = options
+            .iter()
+            .map(|option| serde_json::to_value(option.verb()?).ok())
+            .collect::<Option<Vec<_>>>()?;
+        let value = values.get(usize::from(index))?;
+        let verb = value.get("verb")?;
+        let mut name = verb.as_str()?.replace('_', " ");
+        if let Some(first) = name.get_mut(0..1) {
+            first.make_ascii_uppercase();
+        }
+        let shared = values
+            .iter()
+            .filter(|other| other.get("verb") == Some(verb))
+            .count()
+            > 1;
+        if shared {
+            let operands: Vec<String> = value
+                .as_object()?
+                .iter()
+                .filter(|(field, operand)| {
+                    *field != "verb"
+                        && values
+                            .iter()
+                            .any(|other| other.get(*field) != Some(*operand))
+                })
+                .map(|(_, operand)| operand_words(operand))
+                .collect();
+            if !operands.is_empty() {
+                name = format!("{name}: {}", operands.join(", "));
+            }
+        }
+        Some(name)
     }
 
     pub(in crate::engine) fn kernel_mana_requirement(
@@ -1728,5 +1840,23 @@ impl RulesTxn {
             self.install_kernel(task);
         }
         Ok(())
+    }
+}
+
+/// The scalar leaves of a verb operand, as words.
+fn operand_words(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => text.replace('_', " "),
+        serde_json::Value::Array(items) => items
+            .iter()
+            .map(operand_words)
+            .collect::<Vec<_>>()
+            .join(" "),
+        serde_json::Value::Object(fields) => fields
+            .values()
+            .map(operand_words)
+            .collect::<Vec<_>>()
+            .join(" "),
+        other => other.to_string(),
     }
 }

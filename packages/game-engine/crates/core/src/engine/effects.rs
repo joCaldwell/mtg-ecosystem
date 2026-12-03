@@ -4073,6 +4073,11 @@ fn local_node(node: &Node, found: &impl Fn(&Node) -> bool) -> bool {
                 local_node(then, found)
                     || otherwise.as_deref().is_some_and(|n| local_node(n, found))
             }
+            Node::Choose {
+                domain: mtg_contracts::kir::ChoiceDomain::Instructions { options },
+                body,
+                ..
+            } => options.iter().any(|n| local_node(n, found)) || local_node(body, found),
             Node::ForEach { body, .. }
             | Node::Choose { body, .. }
             | Node::RevealTop { body, .. }

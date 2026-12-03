@@ -1187,6 +1187,10 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             reads_only(s, &["what", "rule", "duration"])?;
             combat::lower_rule(cx, &e.what, &e.rule, required(name, &e.duration)?)
         }
+        E::Choice(e) => {
+            reads_only(s, &["who", "options"])?;
+            instruction_choice(cx, e)
+        }
         E::Variant105(e) => {
             if e.who.is_some() && e.effect == ast::EffectVariant105Effect::Untap {
                 reads_only(s, &["what", "who"])?;
@@ -1379,7 +1383,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::SelfReplacement(_)
         | E::OptionalGroup(_)
         | E::RepeatProcess(_)
-        | E::Choice(_)
         | E::VillainousChoice(_)
         | E::PayCost(_)
         | E::GrantLookPermission(_)
@@ -1461,6 +1464,44 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
 
 /// CR 608.2c: a lowerer that reads only `read` rejects a step that prints
 /// any other field, at that field.
+/// CR 608.2d: "tap or untap target permanent". The controller chooses one
+/// of the options it is possible to perform as the instruction resolves;
+/// each option is one evaluated verb, so the kernel judges what is possible
+/// with the same feasibility as an optional instruction. Every option acts
+/// on the same announcement, so the options announce at most one new
+/// target between them.
+fn instruction_choice(cx: &mut StepCx<'_>, e: &ast::EffectChoice) -> Result<Instruction, Failure> {
+    let reject = |detail| step("choice", detail);
+    if !matches!(&*e.who, ast::PlayerRef::You(_)) {
+        return Err(reject("chooser"));
+    }
+    if !(2..=usize::from(u8::MAX)).contains(&e.options.len()) {
+        return Err(reject("options"));
+    }
+    let announced = cx.program.targets.len();
+    let mut options = Vec::with_capacity(e.options.len());
+    for option in &e.options {
+        let Instruction::Kernel { node, .. } = lower_step(cx, option)?;
+        if !matches!(&node, kir::Node::Do(verb) if verb.is_evaluated()) || cx.result_from.is_some()
+        {
+            return Err(reject("option"));
+        }
+        options.push(node);
+    }
+    if cx.program.targets.len() > announced + 1 {
+        return Err(reject("announcement"));
+    }
+    Ok(Instruction::Kernel {
+        source_block: cx.source_block,
+        node: kir::Node::Choose {
+            var: cx.vars.bind().id(),
+            chooser: PlayerExpr::you(cx.context),
+            domain: kir::ChoiceDomain::Instructions { options },
+            body: Box::new(kir::Node::Seq(vec![])),
+        },
+    })
+}
+
 pub(crate) fn reads_only(s: &ast::Effect, read: &[&str]) -> Result<(), Failure> {
     match s.first_unread_field(read) {
         Some(field) => Err(step(s.tag(), field)),

@@ -161,6 +161,7 @@ impl RulesTxn {
             },
             Candidate::CreatureType { kind } => Candidate::CreatureType { kind },
             Candidate::CardType { kind } => Candidate::CardType { kind },
+            Candidate::Instruction { index } => Candidate::Instruction { index },
             Candidate::Color { color } => Candidate::Color { color },
             Candidate::CostTerm { order } => Candidate::CostTerm { order },
             Candidate::ManaBundle { symbols } => Candidate::ManaBundle { symbols },
