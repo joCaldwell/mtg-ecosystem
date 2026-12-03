@@ -10,6 +10,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::tokens::{TokenOrigin, TokenTemplate};
 use super::*;
+use history_query::{ExilingInstruction, HistoryFact, HistoryId};
 use mtg_contracts::kir::{DelayedEvent, Node};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +47,18 @@ enum Capture {
     /// CR 111.1, 603.7c, 607.3: every token one creation made, each as the
     /// incarnation that entered, in creation order.
     Created { created: Vec<ObjectId> },
+    /// CR 400.7j, 603.7c: a single announced permanent's actual exile.
+    Exiled { exiled: Vec<ObjectId> },
+}
+
+impl Capture {
+    fn members(&self) -> &[ObjectId] {
+        match self {
+            Self::Moved { actual, .. } => std::slice::from_ref(&actual.successor),
+            Self::Created { created } => created.as_slice(),
+            Self::Exiled { exiled } => exiled.as_slice(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -201,7 +214,7 @@ impl RulesTxn {
         &'a self,
         row: &'a ResolutionTrigger,
         index: u32,
-    ) -> Result<&'a Instruction, String> {
+    ) -> Result<(&'a Instruction, &'a [TargetSpec]), String> {
         resolution_trigger_producer(self, row, index)
     }
 
@@ -382,11 +395,16 @@ fn resolution_trigger_producer<'a>(
     txn: &'a RulesTxn,
     row: &'a ResolutionTrigger,
     index: u32,
-) -> Result<&'a Instruction, String> {
+) -> Result<(&'a Instruction, &'a [TargetSpec]), String> {
     let definition = creator_definition(txn, row)?;
     row.creator_program
         .program(definition)
-        .and_then(|program| program.instructions.get(index as usize))
+        .and_then(|program| {
+            Some((
+                program.instructions.get(index as usize)?,
+                program.targets.as_slice(),
+            ))
+        })
         .filter(|_| index < row.cursor)
         .ok_or_else(|| "missing resolution trigger capture producer".into())
 }
@@ -587,8 +605,8 @@ fn execute_delayed_trigger(
             .get(producer as usize)
             .ok_or("missing delayed capture outcome")?;
         let entry = txn.entry(frame.stack_id)?;
-        let instruction = txn
-            .program_for(entry)?
+        let program = txn.program_for(entry)?;
+        let instruction = program
             .instructions
             .get(producer as usize)
             .ok_or("missing delayed capture instruction")?;
@@ -619,6 +637,26 @@ fn execute_delayed_trigger(
                 return Err("invalid delayed capture creation".into());
             }
             Some(Capture::Created { created })
+        } else if let Some(slot) = instruction.battlefield_exile_target(&program.targets) {
+            let target = *txn
+                .bound_object_target(entry, slot as usize)
+                .ok_or("missing delayed capture target")?;
+            let exiled = exiled_member(outcome, target)?;
+            let recorded = recorded_exile(
+                txn,
+                frame.stack_id,
+                producer,
+                entry.source_id()?,
+                instruction.source_block(),
+                txn.state.rules.turn.number,
+                txn.state.rules.next_batch_id,
+            )?;
+            if exiled != recorded.map(|receipt| receipt.successor) {
+                return Err("delayed capture differs from committed exile".into());
+            }
+            Some(Capture::Exiled {
+                exiled: exiled.into_iter().collect(),
+            })
         } else {
             RulesTxn::entry_move_outcome(entry, outcome)?.map(|actual| Capture::Moved {
                 target: actual.previous,
@@ -632,6 +670,176 @@ fn execute_delayed_trigger(
         txn.register_resolution_trigger(&frame, None)?;
     }
     txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+}
+
+/// CR 400.7j, 614.6: only the successor in the zone the effect specified.
+fn exiled_member(
+    outcome: &InstructionOutcome,
+    target: ObjectId,
+) -> Result<Option<ObjectId>, String> {
+    match outcome {
+        InstructionOutcome::Moved { movement }
+            if movement.previous == target && movement.from == Zone::Battlefield =>
+        {
+            Ok((movement.destination == Zone::Exile).then_some(movement.successor))
+        }
+        InstructionOutcome::IllegalTarget { target: prior }
+        | InstructionOutcome::ObjectNoLongerPresent { target: prior }
+            if *prior == target =>
+        {
+            Ok(None)
+        }
+        _ => Err("invalid delayed exile outcome".into()),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn exiling_instruction_captures_only_the_actual_exile() {
+    let previous = ObjectId {
+        card: CardId(1),
+        incarnation: 2,
+        face: CardFace::Front,
+    };
+    let successor = ObjectId {
+        incarnation: 3,
+        ..previous
+    };
+    let movement = MoveOutcome {
+        previous,
+        successor,
+        from: Zone::Battlefield,
+        destination: Zone::Exile,
+        redirect: None,
+    };
+    assert_eq!(
+        exiled_member(
+            &InstructionOutcome::Moved {
+                movement: movement.clone()
+            },
+            previous
+        ),
+        Ok(Some(successor))
+    );
+    let destination = Zone::Graveyard { owner: PlayerId(0) };
+    let replaced = InstructionOutcome::Moved {
+        movement: MoveOutcome {
+            destination,
+            redirect: Some(ZoneRedirect {
+                proposed_destination: Zone::Exile,
+                destination,
+                effect: None,
+            }),
+            ..movement
+        },
+    };
+    assert_eq!(exiled_member(&replaced, previous), Ok(None));
+    assert_eq!(
+        exiled_member(
+            &InstructionOutcome::ObjectNoLongerPresent { target: previous },
+            previous
+        ),
+        Ok(None)
+    );
+}
+
+/// CR 400.7j, 603.7c: authenticate membership by the producer's committed
+/// departure, including an empty result, without depending on trace output.
+fn recorded_exile(
+    txn: &RulesTxn,
+    creator: StackId,
+    producer: u32,
+    source: ObjectId,
+    block: u32,
+    turn: u64,
+    before_batch: u64,
+) -> Result<Option<&ExilingInstruction>, String> {
+    let mut found = None;
+    for record in txn.state.rules.history.records.iter().rev() {
+        if record.turn < turn {
+            break;
+        }
+        let HistoryFact::Moved {
+            exiling_instruction: Some(receipt),
+            ..
+        } = &record.fact
+        else {
+            continue;
+        };
+        if receipt.stack_id != creator || receipt.cursor != producer {
+            continue;
+        }
+        if receipt.source != source
+            || receipt.source_block != block
+            || record.turn != turn
+            || !matches!(&record.id, HistoryId::Actual(id) if id.occurrence.batch < before_batch)
+            || found.replace(receipt).is_some()
+        {
+            return Err("invalid committed exile origin".into());
+        }
+    }
+    Ok(found)
+}
+
+fn validate_exile_capture(
+    txn: &RulesTxn,
+    creator: StackId,
+    row: &ResolutionTrigger,
+    index: u32,
+    source_block: u32,
+    slot: u32,
+) -> Result<(), String> {
+    let Some(Capture::Exiled { exiled }) = &row.capture else {
+        return Err("resolution trigger lacks an exile capture".into());
+    };
+    if exiled.len() > 1 {
+        return Err("resolution trigger exile capture cardinality invariant".into());
+    }
+    if let Some(id) = exiled.first() {
+        if id.incarnation == 0
+            || !id.face.is_front()
+            || txn.face_definition(id.card, id.face).is_err()
+            || txn
+                .state
+                .rules
+                .objects
+                .get(&id.card)
+                .is_some_and(|current| {
+                    current.id.incarnation < id.incarnation
+                        || (current.id.incarnation == id.incarnation && current.zone != Zone::Exile)
+                })
+        {
+            return Err("resolution trigger exiled incarnation invariant".into());
+        }
+        if let Ok(entry) = txn.entry(creator)
+            && txn
+                .bound_object_target(entry, slot as usize)
+                .is_none_or(|target| {
+                    target.card != id.card
+                        || target.incarnation.checked_add(1) != Some(id.incarnation)
+                })
+        {
+            return Err("resolution trigger exiled target invariant".into());
+        }
+    }
+    // CR 603.7a-b: the next end step is in the creating turn or the next.
+    // A retired watch can outlive the ledger's two-turn horizon; the
+    // accepted-input replay still proves its original committed movement.
+    if !row.retired || row.turn >= txn.state.rules.turn.number.saturating_sub(1) {
+        let receipt = recorded_exile(
+            txn,
+            creator,
+            index,
+            row.source,
+            source_block,
+            row.turn,
+            row.first_batch,
+        )?;
+        if exiled.as_slice() != receipt.map(|receipt| receipt.successor).as_slice() {
+            return Err("resolution trigger committed exile invariant".into());
+        }
+    }
+    Ok(())
 }
 fn collect_reflexive_payment(
     txn: &mut RulesTxn,
@@ -796,6 +1004,10 @@ fn resolution_trigger_created_token(
 }
 /// CR 603.7c: membership survives the departure of any captured incarnation.
 fn resolution_capture<'a>(txn: &'a RulesTxn, frame: &Resolving) -> Result<&'a [ObjectId], String> {
+    capture_for(txn, frame).map(Capture::members)
+}
+
+fn capture_for<'a>(txn: &'a RulesTxn, frame: &Resolving) -> Result<&'a Capture, String> {
     let StackKind::Triggered {
         ability: EffectiveTriggerAbility::Followup { creator },
         ..
@@ -803,28 +1015,28 @@ fn resolution_capture<'a>(txn: &'a RulesTxn, frame: &Resolving) -> Result<&'a [O
     else {
         return Err("capture read outside a resolution-created ability".into());
     };
-    let capture = txn
-        .state
+    txn.state
         .rules
         .resolution_triggers
         .get(&creator)
         .and_then(|row| row.capture.as_ref())
-        .ok_or("missing resolution trigger capture")?;
-    Ok(match capture {
-        Capture::Moved { actual, .. } => std::slice::from_ref(&actual.successor),
-        Capture::Created { created } => created.as_slice(),
-    })
+        .ok_or_else(|| "missing resolution trigger capture".into())
 }
 
 /// CR 400.7, 712.18, 702.26b: changing zones makes a new object.
 /// Transforming keeps the incarnation. Act on the current face if present.
 fn resolution_capture_members(txn: &RulesTxn, frame: &Resolving) -> Result<Vec<ObjectId>, String> {
-    Ok(resolution_capture(txn, frame)?
+    let capture = capture_for(txn, frame)?;
+    Ok(capture
+        .members()
         .iter()
         .filter_map(|member| {
             let current = txn.state.rules.objects.get(&member.card)?;
-            (current.id.incarnation == member.incarnation && current.present_on_battlefield())
-                .then_some(current.id)
+            let present = match capture {
+                Capture::Exiled { .. } => current.zone == Zone::Exile,
+                _ => current.present_on_battlefield(),
+            };
+            (current.id.incarnation == member.incarnation && present).then_some(current.id)
         })
         .collect())
 }
@@ -1063,10 +1275,24 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 let producer = capture_from
                     .map(|index| txn.resolution_trigger_producer(row, index))
                     .transpose()?;
-                if let Some(Capture::Created { created }) = &row.capture {
+                if let Some((index, block, slot)) =
+                    capture_from
+                        .zip(producer)
+                        .and_then(|(index, (instruction, targets))| {
+                            Some((
+                                index,
+                                instruction.source_block(),
+                                instruction.battlefield_exile_target(targets)?,
+                            ))
+                        })
+                {
+                    validate_exile_capture(txn, creator, row, index, block, slot)?;
+                } else if matches!(row.capture, Some(Capture::Exiled { .. })) {
+                    return Err("resolution trigger has no exiling instruction".into());
+                } else if let Some(Capture::Created { created }) = &row.capture {
                     let holds = *event == DelayedEvent::NextEndStep
                         && capture_from
-                            .zip(producer.and_then(Instruction::token_recipe))
+                            .zip(producer.and_then(|(instruction, _)| instruction.token_recipe()))
                             .is_some_and(|(instruction, recipe)| {
                                 created_members_match(
                                     txn,
@@ -1101,7 +1327,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                                 })
                                 && capture_target == row.source
                                 && row.source_facts.owner == row.controller
-                                && producer.is_some_and(|i| i.token_recipe().is_none())
+                                && producer.is_some_and(|(i, _)| i.token_recipe().is_none())
                         }
                         _ => false,
                     };

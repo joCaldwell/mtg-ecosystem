@@ -315,9 +315,9 @@ fn validate_program(
         .collect();
     if let [(offset, node, body, source_block)] = followups.as_slice() {
         // CR 400.7, 603.7c: the capture names the objects the immediately
-        // preceding instruction of the same block put onto the battlefield:
-        // the source an activated entry effect returned, which only exile
-        // follows, or every token a creation made (CR 111.1, 614.16).
+        // preceding instruction of the same block moved to a proved zone:
+        // the source an activated entry effect returned, every token a
+        // creation made, or the one announced permanent exiled (CR 111.1, 614.16).
         if let kir::Node::Delayed {
             capture_from: Some(producer),
             ..
@@ -334,13 +334,19 @@ fn validate_program(
                     ..
                 }]
             );
+            let returns = matches!(body.instructions.as_slice(),
+                [Instruction::Kernel { node, .. }] if node.returns_captured_members());
             let admitted = producer.checked_add(1) == Some(*offset)
                 && p.instructions.get(producer).is_some_and(|instruction| {
                     instruction.source_block() == *source_block
-                        && ((is_entry_effect_move(instruction)
-                            && context == Context::Activated
-                            && exiles)
-                            || is_controller_token_creation(instruction, context))
+                        && (if returns {
+                            instruction.battlefield_exile_target(&p.targets).is_some()
+                        } else {
+                            (is_entry_effect_move(instruction)
+                                && context == Context::Activated
+                                && exiles)
+                                || is_controller_token_creation(instruction, context)
+                        })
                 });
             if !admitted {
                 return cell("program", "delayed_capture_requires_preceding_move");

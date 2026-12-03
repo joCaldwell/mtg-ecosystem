@@ -572,6 +572,27 @@ pub(in crate::engine::kir) fn denoted_players_in_frame(
         } => {
             vec![txn.event_stack_controller(frame.stack_id)?]
         }
+        PlayerExpr::OwnerOf {
+            object: Ref::BoundVar { id },
+        } => {
+            let Some(Binding::Objects(objects)) = task.and_then(|task| task.bindings.get(id))
+            else {
+                return Err("missing owner binding".into());
+            };
+            let [object] = objects.as_slice() else {
+                return Err("expected one owned object".into());
+            };
+            // CR 108.3: the card's owner is fixed even if the object leaves
+            // during an entry choice. Move membership is checked separately.
+            vec![
+                txn.state
+                    .rules
+                    .cards
+                    .get(&object.card)
+                    .ok_or("missing owned card")?
+                    .owner,
+            ]
+        }
         PlayerExpr::ControllerOf { object } | PlayerExpr::OwnerOf { object } => {
             let owner = matches!(player, PlayerExpr::OwnerOf { .. });
             if let Ref::Target { slot } = object {

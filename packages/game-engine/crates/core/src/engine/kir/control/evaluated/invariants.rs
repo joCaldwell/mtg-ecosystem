@@ -267,6 +267,21 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
     for &index in &task.path {
         match txn.node_at(&prefix)?.0 {
             Node::ForEach { var, over, .. } => {
+                if matches!(
+                    over,
+                    Domain::Objects {
+                        set: SetExpr::Captured {}
+                    }
+                ) {
+                    let members = txn.resolution_capture(txn.kernel_root()?)?;
+                    if task.iterations.as_slice() != [0]
+                        || !matches!(task.bindings.get(var), Some(Binding::Objects(bound))
+                            if matches!((bound.as_slice(), members), ([bound], [member])
+                                if bound.card == member.card && bound.incarnation == member.incarnation))
+                    {
+                        return Err("invalid captured object iteration binding".into());
+                    }
+                }
                 let kind = match over {
                     Domain::Players { .. } => kir::RefKind::Player,
                     Domain::Objects { .. } => kir::RefKind::Object,
