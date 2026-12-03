@@ -50,13 +50,9 @@ struct ManaOrder {
 pub struct ManaActivation {
     pub(super) player: PlayerId,
     pub source: ObjectId,
-    /// CR 605.3a: which of the source's printed (or, when `granted`,
-    /// granted) mana abilities this is.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    index: u32,
-    /// CR 113.10a: the ability is one a battlefield static grants the source.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    granted: bool,
+    /// CR 605.3a: which of the source's mana abilities this is.
+    #[serde(default, skip_serializing_if = "ManaSlot::is_first_printed")]
+    slot: ManaSlot,
     pub(super) ability: ManaAbility,
     /// CR 608.2c: the next rider to perform once the mana is added.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -106,14 +102,10 @@ impl ManaActivation {
 
     /// The printed ability's index; none for a granted one.
     pub(crate) fn printed_index(&self) -> Option<u32> {
-        (!self.granted).then_some(self.index)
+        self.slot.printed()
     }
     fn slot(&self) -> ManaSlot {
-        if self.granted {
-            ManaSlot::Granted(self.index)
-        } else {
-            ManaSlot::Printed(self.index)
-        }
+        self.slot
     }
 
     /// CR 733.1: a player may reverse a legal mana ability, so reversal is
@@ -138,18 +130,32 @@ impl ManaActivation {
 }
 
 /// CR 113.10a, 605.3a: one of an object's current mana abilities: printed on
-/// it, or granted by a battlefield static (in the granting effects'
-/// timestamp order, CR 613.7a).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ManaSlot {
+/// it, or granted by a battlefield static and named by its grant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ManaSlot {
     Printed(u32),
-    Granted(u32),
+    Granted(mtg_view::GrantedAbilityId<ObjectId>),
+}
+impl Default for ManaSlot {
+    fn default() -> Self {
+        Self::Printed(0)
+    }
 }
 impl ManaSlot {
-    pub(crate) fn identity(self) -> ManaAbilityIdentity {
+    pub(crate) fn identity(self) -> ManaAbilityIdentity<ObjectId> {
         match self {
             Self::Printed(index) => ManaAbilityIdentity::Printed { index },
-            Self::Granted(index) => ManaAbilityIdentity::Granted { index },
+            Self::Granted(grant) => ManaAbilityIdentity::Granted { grant },
+        }
+    }
+    fn is_first_printed(&self) -> bool {
+        *self == Self::Printed(0)
+    }
+    pub(crate) fn printed(self) -> Option<u32> {
+        match self {
+            Self::Printed(index) => Some(index),
+            Self::Granted(_) => None,
         }
     }
 }
@@ -202,6 +208,13 @@ testkit_fields! {
         /// before the activation, and a reversal never follows its successor.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub tapped_other: Option<ObjectId>,
+        /// CR 602.2b, 605.3a: another permanent the written tap used, as
+        /// the activation began; restore tests the cost's filter against it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub tapped_other_before: Option<Box<ObjectBefore>>,
+        /// CR 605.3a: the ability this receipt's activation used.
+        #[serde(default, skip_serializing_if = "ManaSlot::is_first_printed")]
+        pub slot: ManaSlot,
         /// CR 733.1: every actual its costs published. A reversal removes
         /// the triggers and watcher firings of exactly these occurrences.
         pub cost_events: Vec<EventId>,
@@ -236,19 +249,19 @@ pub(super) fn reversible_receipts(receipts: &[ManaActivationUndo]) -> bool {
 
 impl RulesTxn {
     /// CR 113.10a, 613.1f: the mana abilities battlefield statics grant
-    /// `object` now that no later removal took, with each granting object,
-    /// in timestamp order.
+    /// `object` now that no later removal took, with each grant, in
+    /// timestamp order.
     pub(crate) fn granted_mana_abilities(
         &self,
         object: ObjectId,
-    ) -> Result<Vec<(ObjectId, &ManaAbility)>, String> {
+    ) -> Result<Vec<(ability_layers::GrantKey, &ManaAbility)>, String> {
         self.granted_mana_with_sources(object, None)
     }
     pub(super) fn granted_mana_with_sources<'a>(
         &'a self,
         object: ObjectId,
         sources: Option<&'a [CardId]>,
-    ) -> Result<Vec<(ObjectId, &'a ManaAbility)>, String> {
+    ) -> Result<Vec<(ability_layers::GrantKey, &'a ManaAbility)>, String> {
         if self.current(object).is_ok_and(|o| o.hideaway.is_some()) {
             return Ok(vec![]);
         }
@@ -257,8 +270,8 @@ impl RulesTxn {
         let mut granted = vec![];
         for row in self.ability_rows(object, sources)?.0 {
             match row {
-                ability_layers::AbilityRow::GrantMana(source, abilities) => {
-                    granted.extend(abilities.iter().map(|a| (source, a)))
+                ability_layers::AbilityRow::GrantMana(grant, ability) => {
+                    granted.push((grant, ability))
                 }
                 ability_layers::AbilityRow::RemoveAll => granted.clear(),
                 _ => {}
@@ -288,9 +301,8 @@ impl RulesTxn {
                 self.bind_mana_production(object, a.clone())?,
             ));
         }
-        for (index, (_, a)) in self.granted_mana_abilities(object)?.into_iter().enumerate() {
-            let index = u32::try_from(index).map_err(|_| "mana ability index overflow")?;
-            out.push((ManaSlot::Granted(index), a.clone()));
+        for (grant, a) in self.granted_mana_abilities(object)? {
+            out.push((ManaSlot::Granted(grant), a.clone()));
         }
         Ok(out)
     }
@@ -300,10 +312,11 @@ impl RulesTxn {
                 .printed_mana_abilities(source)?
                 .get(index as usize)
                 .cloned(),
-            ManaSlot::Granted(index) => self
+            ManaSlot::Granted(grant) => self
                 .granted_mana_abilities(source)?
-                .get(index as usize)
-                .map(|(_, a)| (*a).clone()),
+                .into_iter()
+                .find(|(key, _)| *key == grant)
+                .map(|(_, a)| a.clone()),
         }
         .ok_or("missing mana ability")?;
         self.bind_mana_production(source, ability)
@@ -357,7 +370,7 @@ impl RulesTxn {
             .chosen()
             .filter(|cost| cost.action == ChosenCostAction::Tap);
         match (chosen, receipt.tapped_other) {
-            (None, None) => true,
+            (None, None) => receipt.tapped_other_before.is_none(),
             (Some(cost), Some(object)) if object == receipt.source.object => {
                 let facts = super::triggers::Frozen {
                     facts: &receipt.source,
@@ -367,24 +380,90 @@ impl RulesTxn {
                 };
                 !ability.taps_source()
                     && !cost.another
+                    && receipt.tapped_other_before.is_none()
                     && !receipt.source.tapped
                     && crate::query::is_controlled_permanent(&facts, receipt.player)
                     && crate::query::matches_battlefield_pred(&facts, receipt.player, &cost.filter)
                         .is_yes()
             }
-            (Some(_), Some(_)) => true,
+            // CR 602.2b: another permanent was untapped, controlled by the
+            // activating player and matched the cost's filter as the
+            // activation began.
+            (Some(cost), Some(object)) => {
+                receipt.tapped_other_before.as_deref().is_some_and(|before| {
+                    let facts = super::triggers::Frozen {
+                        facts: before,
+                        token: self.state.rules.tokens.contains_key(&object.card),
+                        commander: None,
+                        live: true,
+                    };
+                    before.object == object
+                        && before.zone == Zone::Battlefield
+                        && !before.tapped
+                        && crate::query::is_controlled_permanent(&facts, receipt.player)
+                        && crate::query::matches_battlefield_pred(
+                            &facts,
+                            receipt.player,
+                            &cost.filter,
+                        )
+                        .is_yes()
+                })
+            }
             _ => false,
         }
     }
 
-    fn mana_receipt_can_pay_with_written_tap(&self, receipt: &PermanentManaUndo) -> bool {
+    /// The printed ability the receipt names, read from the source's facts
+    /// as the activation began; none for a granted one, or a source whose
+    /// definition is gone.
+    fn mana_receipt_printed_ability(&self, receipt: &PermanentManaUndo) -> Option<ManaAbility> {
         let before = &receipt.source;
+        let index = receipt.slot.printed()?;
         self.fact_definition(before.object, before.transforms, before.face_down)
-            .is_ok_and(|definition| {
-                definition.mana_abilities.iter().any(|ability| {
-                    !ability.taps_source() && self.mana_receipt_tap_matches(ability, receipt)
-                })
+            .ok()?
+            .mana_abilities
+            .get(index as usize)
+            .cloned()
+    }
+
+    /// CR 605.3a: the receipt's own ability paid with a written tap of the
+    /// source itself, not merely some ability on the source.
+    fn mana_receipt_can_pay_with_written_tap(&self, receipt: &PermanentManaUndo) -> bool {
+        self.mana_receipt_printed_ability(receipt)
+            .is_some_and(|ability| {
+                !ability.taps_source() && self.mana_receipt_tap_matches(&ability, receipt)
             })
+    }
+
+    /// CR 605.3a, 733.1: the receipt names exactly the ability it used:
+    /// that ability's tap evidence and condition evidence hold. A granted
+    /// ability has no written tap (`granted_mana_supported`).
+    fn validate_mana_receipt_ability(&self, receipt: &PermanentManaUndo) -> Result<(), String> {
+        let named = match receipt.slot {
+            ManaSlot::Granted(_) => {
+                receipt.tapped_other.is_none() && receipt.tapped_other_before.is_none()
+            }
+            ManaSlot::Printed(index) => {
+                let before = &receipt.source;
+                match self.fact_definition(before.object, before.transforms, before.face_down) {
+                    Ok(definition) => definition
+                        .mana_abilities
+                        .get(index as usize)
+                        .is_some_and(|ability| self.mana_receipt_tap_matches(ability, receipt)),
+                    // A ceased token keeps no definition to compare with.
+                    Err(_) => self.current(before.object).is_err(),
+                }
+            }
+        };
+        if !named
+            || receipt
+                .condition
+                .as_ref()
+                .is_some_and(|e| Some(e.index) != receipt.slot.printed())
+        {
+            return Err("mana receipt ability evidence".into());
+        }
+        Ok(())
     }
 
     /// Snapshot validation of a permanent mana receipt's condition evidence
@@ -442,6 +521,7 @@ impl RulesTxn {
         {
             return Err("mana receipt source cannot be its written tap subject".into());
         }
+        self.validate_mana_receipt_ability(receipt)?;
         // Source costs can record a departure or death.
         // The facts still hold and the cost events name published batches.
         if receipt.ledger.records.iter().any(|record| {
@@ -883,10 +963,7 @@ impl RulesTxn {
     ) -> Result<(), String> {
         let o = self.current(source)?;
         let a = &self.mana_ability_at(source, slot)?;
-        let index = match slot {
-            ManaSlot::Printed(index) => Some(index),
-            ManaSlot::Granted(_) => None,
-        };
+        let index = slot.printed();
         if !o.present_on_battlefield()
             || o.controller != player
             || !self.is_live(player)
@@ -921,7 +998,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         source: ObjectId,
-    ) -> Result<Vec<ManaAbilityIdentity>, String> {
+    ) -> Result<Vec<ManaAbilityIdentity<ObjectId>>, String> {
         let mut choices: Vec<_> = self
             .intrinsic_choice_colors(player, source)
             .unwrap_or_default()
@@ -986,8 +1063,8 @@ impl RulesTxn {
                 ManaAbilityIdentity::Printed { index } => {
                     self.start_mana_ability(&input, source, ManaSlot::Printed(index), resume)
                 }
-                ManaAbilityIdentity::Granted { index } => {
-                    self.start_mana_ability(&input, source, ManaSlot::Granted(index), resume)
+                ManaAbilityIdentity::Granted { grant } => {
+                    self.start_mana_ability(&input, source, ManaSlot::Granted(grant), resume)
                 }
             };
         }
@@ -1052,15 +1129,10 @@ impl RulesTxn {
         resume: Frame,
     ) -> Result<(), String> {
         let ability = self.mana_ability_at(source, slot)?;
-        let (index, granted) = match slot {
-            ManaSlot::Printed(index) => (index, false),
-            ManaSlot::Granted(index) => (index, true),
-        };
         let activation = ManaActivation {
             player: input.player,
             source,
-            index,
-            granted,
+            slot,
             rider: 0,
             decision_id: input.decision_id,
             stage: if ability.costs.chosen().is_some() {
@@ -1350,15 +1422,23 @@ impl RulesTxn {
         let payment = self.bound_mana_payment(&a, &selection)?;
         // No costs are paid until the nested payment succeeds (601.2g-h).
         let pool = &self.state.rules.players[a.player.0 as usize].mana;
+        let tapped_other = selection.selected.filter(|_| {
+            a.ability
+                .costs
+                .chosen()
+                .is_some_and(|cost| cost.action == ChosenCostAction::Tap)
+        });
         let mut receipt = PermanentManaUndo {
             player: a.player,
             source: self.object_before(a.source)?,
             ability_use: a
                 .ability
                 .restriction
-                .filter(|_| !a.granted)
-                .map(|_| self.mana_use_key(a.source, a.index)),
-            previously_used: !a.granted && self.mana_ability_index_used(a.source, a.index),
+                .and(a.printed_index())
+                .map(|index| self.mana_use_key(a.source, index)),
+            previously_used: a
+                .printed_index()
+                .is_some_and(|index| self.mana_ability_index_used(a.source, index)),
             condition: a
                 .ability
                 .condition
@@ -1366,7 +1446,7 @@ impl RulesTxn {
                 .map(|c| {
                     self.activation_condition_check(a.player, a.source, c)
                         .map(|check| ManaConditionEvidence {
-                            index: a.index,
+                            index: a.printed_index().unwrap_or_default(),
                             check,
                         })
                 })
@@ -1383,12 +1463,12 @@ impl RulesTxn {
                 .ability
                 .costs
                 .has_source_object_cost(ChosenCostAction::Sacrifice),
-            tapped_other: selection.selected.filter(|_| {
-                a.ability
-                    .costs
-                    .chosen()
-                    .is_some_and(|cost| cost.action == ChosenCostAction::Tap)
-            }),
+            tapped_other,
+            tapped_other_before: tapped_other
+                .filter(|other| *other != a.source)
+                .map(|other| self.object_before(other).map(Box::new))
+                .transpose()?,
+            slot: a.slot,
             cost_events: vec![],
             kept: !a.reversible(),
             ledger: LedgerDelta::default(),
@@ -2182,7 +2262,10 @@ impl RulesTxn {
                     return Err("snapshot mana tap evidence invariant".into());
                 }
                 if a.ability.condition.is_some()
-                    != paid.condition.as_ref().is_some_and(|e| e.index == a.index)
+                    != paid
+                        .condition
+                        .as_ref()
+                        .is_some_and(|e| Some(e.index) == a.printed_index())
                 {
                     return Err("snapshot activation condition evidence invariant".into());
                 }

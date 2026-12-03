@@ -582,7 +582,7 @@ impl StaticEffect {
             Self::Continuous { changes, .. }
                 if changes
                     .iter()
-                    .any(|c| matches!(c, Change::AddManaAbilities { .. })) =>
+                    .any(|c| matches!(c, Change::GrantAbility { .. })) =>
             {
                 Capability::GrantedManaAbilitiesV1
             }
@@ -1310,7 +1310,7 @@ fn only_creatures(filter: &Pred) -> bool {
 pub fn granted_mana_supported(
     affects: &Scope,
     condition: Option<&Cond>,
-    abilities: &[crate::ManaAbility],
+    a: &crate::ManaAbility,
 ) -> bool {
     fn untap_status(filter: &Pred) -> bool {
         filter.0.iter().any(|atom| match atom {
@@ -1322,8 +1322,7 @@ pub fn granted_mana_supported(
     let stable = affects.filter().is_none_or(|filter| !untap_status(filter));
     stable
         && condition.is_none()
-        && !abilities.is_empty()
-        && abilities.iter().all(|a| {
+        && {
             a.costs.taps_source()
                 && a.costs.chosen().is_none()
                 && !a.costs.has_source_object_cost(crate::ChosenCostAction::Sacrifice)
@@ -1339,7 +1338,7 @@ pub fn granted_mana_supported(
                 && a.spend_restriction.is_none()
                 && !a.production.reads_source_chosen()
                 && super::tiers::mana_production_supported(&a.production)
-        })
+        }
 }
 
 impl crate::StaticAbility {
@@ -1613,9 +1612,9 @@ impl crate::StaticAbility {
                                     }
                                 })
                         }
-                        Change::AddManaAbilities { abilities } => {
-                            granted_mana_supported(affects, condition.as_ref(), abilities)
-                        }
+                        Change::GrantAbility {
+                            ability: GrantedAbility::Mana(ability),
+                        } => granted_mana_supported(affects, condition.as_ref(), ability),
                         Change::Controller { .. } => false,
                         Change::RemoveKeywords { keywords }
                         | Change::ForbidKeywords { keywords } => {
@@ -1625,7 +1624,7 @@ impl crate::StaticAbility {
                             let grants = changes.iter().any(|c| {
                                 matches!(
                                     c,
-                                    Change::AddKeywords { .. } | Change::AddManaAbilities { .. }
+                                    Change::AddKeywords { .. } | Change::GrantAbility { .. }
                                 )
                             });
                             *except_own_grants == grants

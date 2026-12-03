@@ -264,7 +264,11 @@ pub trait GameTestkit {
     fn creatures(&self, player: PlayerId, attacking: bool) -> Vec<ObjectId>;
     fn current(&self, id: ObjectId) -> Result<&Object, String>;
     fn current_keywords(&self, object: ObjectId) -> Vec<KeywordAbility>;
-    fn granted_mana_abilities(&self, object: ObjectId) -> Vec<ManaAbility>;
+    /// Each mana ability statics grant `object`, by its grant (CR 113.10a).
+    fn granted_mana_abilities(
+        &self,
+        object: ObjectId,
+    ) -> Vec<(crate::GrantedAbilityId<ObjectId>, ManaAbility)>;
 
     fn damage_limit(&self) -> usize;
     fn pending_damage(&self) -> Result<&DamageGroup, String>;
@@ -350,7 +354,7 @@ pub trait GameTestkit {
         &self,
         player: PlayerId,
         source: ObjectId,
-    ) -> Result<Vec<ManaAbilityIdentity>, String>;
+    ) -> Result<Vec<ManaAbilityIdentity<ObjectId>>, String>;
     fn move_object(&mut self, object: ObjectId, destination: Zone) -> Result<MoveOutcome, String>;
     fn move_object_for(
         &mut self,
@@ -795,11 +799,14 @@ impl GameTestkit for Game {
     fn current_keywords(&self, object: ObjectId) -> Vec<KeywordAbility> {
         RulesTxn::current_keywords(self, object).unwrap()
     }
-    fn granted_mana_abilities(&self, object: ObjectId) -> Vec<ManaAbility> {
+    fn granted_mana_abilities(
+        &self,
+        object: ObjectId,
+    ) -> Vec<(crate::GrantedAbilityId<ObjectId>, ManaAbility)> {
         RulesTxn::granted_mana_abilities(self, object)
             .unwrap()
             .into_iter()
-            .map(|(_, a)| a.clone())
+            .map(|(key, a)| (key, a.clone()))
             .collect()
     }
 
@@ -972,7 +979,7 @@ impl GameTestkit for Game {
         &self,
         player: PlayerId,
         source: ObjectId,
-    ) -> Result<Vec<ManaAbilityIdentity>, String> {
+    ) -> Result<Vec<ManaAbilityIdentity<ObjectId>>, String> {
         RulesTxn::mixed_mana_choices(self, player, source)
     }
     fn move_object(&mut self, object: ObjectId, destination: Zone) -> Result<MoveOutcome, String> {

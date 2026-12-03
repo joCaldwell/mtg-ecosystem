@@ -6,10 +6,11 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_contracts::kir::{
-    Atom, AttachmentKind, Change, ExecutionTier, Pred, Scope, StaticEffect, definition_tiers,
+    Atom, AttachmentKind, Change, ExecutionTier, GrantedAbility, Pred, Scope, StaticEffect,
+    definition_tiers,
 };
 use mtg_contracts::{ManaProduction, strict_read};
-use mtg_core::ManaAbilityIdentity;
+use mtg_core::{GrantedAbilityId, ManaAbilityIdentity};
 
 const LANTERN: &str =
     include_str!("../../../../../tests/fixtures/cards/539f5396-d99a-417d-a84c-dff7930b5900.json");
@@ -79,9 +80,34 @@ fn checked(g: &Game) {
     assert_recoverable(g.into());
 }
 
-fn granted(index: u32) -> Candidate<Rules> {
+/// The grant of card `grantor`'s printed mana-granting static (CR 113.10a,
+/// 613.1f): the grantor object, the static's index and the change's index.
+fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId> {
+    let d = g.definition(CardId(grantor)).unwrap();
+    let (static_ability, change) = d
+        .static_abilities
+        .iter()
+        .enumerate()
+        .find_map(|(s, a)| match &a.effect {
+            StaticEffect::Continuous { changes, .. } => changes
+                .iter()
+                .position(|c| matches!(c, Change::GrantAbility { .. }))
+                .map(|c| (s as u32, c as u32)),
+            _ => None,
+        })
+        .expect("a mana grant");
+    GrantedAbilityId {
+        grantor: Driver::object(g, grantor),
+        static_ability,
+        change,
+    }
+}
+
+fn granted(g: &Game, grantor: u32) -> Candidate<Rules> {
     Candidate::ManaAbility {
-        ability: ManaAbilityIdentity::Granted { index },
+        ability: ManaAbilityIdentity::Granted {
+            grant: grant_of(g, grantor),
+        },
     }
 }
 
@@ -118,7 +144,9 @@ fn grant(d: &Definition) -> (&Scope, &[mtg_contracts::ManaAbility]) {
                 changes,
                 condition: None,
             } => match changes.as_slice() {
-                [Change::AddManaAbilities { abilities }] => Some((affects, abilities.as_slice())),
+                [Change::GrantAbility {
+                    ability: GrantedAbility::Mana(ability),
+                }] => Some((affects, std::slice::from_ref(ability))),
                 _ => None,
             },
             _ => None,
@@ -190,7 +218,13 @@ fn lantern_land_taps_itself_for_granted_mana_and_spends_it() {
     ]);
     let forest = Driver::object(&g, 1);
     let island = Driver::object(&g, 2);
-    assert_eq!(g.granted_mana_abilities(forest).len(), 1);
+    assert_eq!(
+        g.granted_mana_abilities(forest)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect::<Vec<_>>(),
+        vec![grant_of(&g, 0)]
+    );
     assert!(g.granted_mana_abilities(island).is_empty());
     // The Lantern is not a land: it keeps only its printed ability.
     assert!(g.granted_mana_abilities(Driver::object(&g, 0)).is_empty());
@@ -217,15 +251,16 @@ fn lantern_land_taps_itself_for_granted_mana_and_spends_it() {
             },
         )
         .unwrap();
+        let lantern = granted(&g, 0);
         pick(
             &mut g,
             &[
                 Candidate::ManaAbility {
                     ability: ManaAbilityIdentity::Intrinsic { color: Color::G },
                 },
-                granted(0),
+                lantern.clone(),
             ],
-            granted(0),
+            lantern,
         );
         pick(&mut g, &any_color(), Candidate::Color { color });
         assert!(g.current(object).unwrap().tapped);
@@ -274,18 +309,30 @@ fn gemhide_slivers_grant_every_sliver_and_respect_summoning_sickness() {
     else {
         panic!("observation");
     };
+    // Each published grant names its grantor's handle and printed static.
+    let handles: Vec<_> = [mine, theirs]
+        .map(|o| {
+            g.visible_object(PlayerId(0), g.current(o).unwrap())
+                .unwrap()
+                .unwrap()
+                .handle
+        })
+        .to_vec();
     for o in view
         .view
         .objects
         .iter()
         .filter(|o| o.zone == Zone::Battlefield)
     {
-        assert_eq!(o.granted_mana.len(), 2);
-        assert!(
-            o.granted_mana
-                .iter()
-                .all(|a| a.production == ManaProduction::AnyColor)
-        );
+        let grantors: Vec<_> = o.granted_abilities.iter().map(|a| &a.id.grantor).collect();
+        assert_eq!(grantors, handles.iter().collect::<Vec<_>>());
+        for a in &o.granted_abilities {
+            assert_eq!(a.kind, mtg_core::GrantedAbilityKind::Mana);
+            assert_eq!(
+                (a.id.static_ability, a.id.change),
+                (grant_of(&g, 0).static_ability, grant_of(&g, 0).change)
+            );
+        }
     }
     let mut sick = g.fork();
     sick.state
@@ -304,7 +351,8 @@ fn gemhide_slivers_grant_every_sliver_and_respect_summoning_sickness() {
     );
     let answer = g.next_test_decision().activate_mana(mine);
     Driver::answer(&mut g, u64::MAX, answer);
-    pick(&mut g, &[granted(0), granted(1)], granted(1));
+    let (first, second) = (granted(&g, 0), granted(&g, 1));
+    pick(&mut g, &[first, second.clone()], second);
     pick(&mut g, &any_color(), Candidate::Color { color: Color::R });
     Driver::request(&mut g, u64::MAX);
     assert_eq!(pool(&g, 0), BTreeMap::from([(Color::R, 1.into())]));
@@ -352,15 +400,16 @@ fn abundant_growth_grants_only_its_enchanted_land() {
     assert!(g.granted_mana_abilities(mountain).is_empty());
     let answer = g.next_test_decision().activate_mana(plains);
     Driver::answer(&mut g, u64::MAX, answer);
+    let grant = granted(&g, 0);
     pick(
         &mut g,
         &[
             Candidate::ManaAbility {
                 ability: ManaAbilityIdentity::Intrinsic { color: Color::W },
             },
-            granted(0),
+            grant.clone(),
         ],
-        granted(0),
+        grant,
     );
     pick(&mut g, &any_color(), Candidate::Color { color: Color::G });
     Driver::request(&mut g, u64::MAX);
@@ -376,15 +425,16 @@ fn forged_granted_mana_activations_reject() {
     let forest = Driver::object(&g, 1);
     let answer = g.next_test_decision().activate_mana(forest);
     Driver::answer(&mut g, u64::MAX, answer);
+    let grant = granted(&g, 0);
     pick(
         &mut g,
         &[
             Candidate::ManaAbility {
                 ability: ManaAbilityIdentity::Intrinsic { color: Color::G },
             },
-            granted(0),
+            grant.clone(),
         ],
-        granted(0),
+        grant,
     );
     let d = Driver::request(&mut g, u64::MAX);
     assert_eq!(d.candidates, any_color());
@@ -392,7 +442,8 @@ fn forged_granted_mana_activations_reject() {
     let valid = g.snapshot().unwrap();
     let base: serde_json::Value = strict_read(&valid).unwrap();
     let activation = &base["state"]["frame"]["activation"];
-    assert_eq!(activation["granted"], true);
+    let grant = &activation["slot"]["granted"];
+    assert_eq!(grant["static_ability"], grant_of(&g, 0).static_ability);
     let forge = |edit: &dyn Fn(&mut serde_json::Value)| {
         let mut forged = base.clone();
         edit(&mut forged["state"]["frame"]["activation"]);
@@ -402,9 +453,15 @@ fn forged_granted_mana_activations_reject() {
         )
         .is_err()
     };
-    assert!(forge(&|a| a["index"] = 1.into()));
+    // Another change, another static, a grantor that grants nothing, or
+    // the first printed slot.
+    assert!(forge(&|a| a["slot"]["granted"]["change"] = 1.into()));
+    assert!(forge(
+        &|a| a["slot"]["granted"]["static_ability"] = 7.into()
+    ));
+    assert!(forge(&|a| a["slot"]["granted"]["grantor"] = a["source"].clone()));
     assert!(forge(&|a| {
-        a.as_object_mut().unwrap().remove("granted");
+        a.as_object_mut().unwrap().remove("slot");
     }));
     assert!(forge(
         &|a| a["ability"]["production"] = serde_json::json!({"mana": "fixed", "symbols": ["G"]})
@@ -432,10 +489,15 @@ fn unadmitted_mana_grant_shapes_reject() {
             let StaticEffect::Continuous { changes, .. } = effect else {
                 unreachable!()
             };
-            let [Change::AddManaAbilities { abilities }] = changes.as_mut_slice() else {
+            let [
+                Change::GrantAbility {
+                    ability: GrantedAbility::Mana(ability),
+                },
+            ] = changes.as_mut_slice()
+            else {
                 unreachable!()
             };
-            edit_ability(&mut abilities[0]);
+            edit_ability(ability);
         })
     };
     assert!(edit(&|_| {}).is_ok());
@@ -478,12 +540,6 @@ fn unadmitted_mana_grant_shapes_reject() {
     }));
     rejected(ability(&|a| {
         a.production = ManaProduction::Fixed { symbols: vec![] }
-    }));
-    rejected(edit(&|effect| {
-        let StaticEffect::Continuous { changes, .. } = effect else {
-            unreachable!()
-        };
-        changes[0] = Change::AddManaAbilities { abilities: vec![] };
     }));
     // A guarded grant is rejected before its changes are read.
     let guarded = edit(&|effect| {
@@ -530,7 +586,7 @@ fn published(g: &Game, object: ObjectId) -> usize {
         .objects
         .iter()
         .find(|o| o.handle == handle)
-        .map_or(0, |o| o.granted_mana.len())
+        .map_or(0, |o| o.granted_abilities.len())
 }
 
 /// CR 613.7, 611.2c: Merfolk Trickster's resolved "loses all abilities"
@@ -604,4 +660,73 @@ fn humility_takes_an_earlier_rite_grant_and_not_a_later_one() {
         assert_eq!(published(&g, bears), expected, "{later}");
         checked(&g);
     }
+}
+
+/// CR 113.10a, 613.1f, 400.7: a grant is named by its grantor and printed
+/// static, not by its position. When the first of two Cryptolith Rites
+/// leaves, the second Rite's grant keeps its id on the engine and on the
+/// wire, and a saved activation naming the departed Rite's grant does not
+/// restore.
+#[test]
+fn a_grant_keeps_its_id_when_an_earlier_grantor_leaves() {
+    let mut g = game(&[
+        ("Cryptolith Rite", 0, false),
+        ("Cryptolith Rite", 0, false),
+        ("Grizzly Bears", 0, false),
+    ]);
+    let (first, bears) = (Driver::object(&g, 0), Driver::object(&g, 2));
+    let (gone, kept) = (grant_of(&g, 0), grant_of(&g, 1));
+    let keys = |g: &Game| -> Vec<_> {
+        g.granted_mana_abilities(bears)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect()
+    };
+    let wire = |g: &Game| {
+        let result = g.observe(PlayerId(0), Budget::unlimited());
+        let QueryResult::Complete(QueryValue::Observation(view)) = result else {
+            panic!("observation");
+        };
+        let handle = g
+            .visible_object(PlayerId(0), g.current(bears).unwrap())
+            .unwrap()
+            .unwrap()
+            .handle;
+        view.view
+            .objects
+            .into_iter()
+            .find(|o| o.handle == handle)
+            .unwrap()
+            .granted_abilities
+    };
+    assert_eq!(keys(&g), vec![gone, kept]);
+    let before = wire(&g);
+    assert_eq!(before.len(), 2);
+
+    g.move_object(first, Zone::Graveyard { owner: PlayerId(0) })
+        .unwrap();
+    g.refresh_visibility().unwrap();
+    assert_eq!(keys(&g), vec![kept]);
+    // The second Rite's published id is unchanged; a position would have
+    // shifted from 1 to 0.
+    assert_eq!(wire(&g), before[1..]);
+    checked(&g);
+
+    let answer = g.next_test_decision().activate_mana(bears);
+    Driver::answer(&mut g, u64::MAX, answer);
+    let d = Driver::request(&mut g, u64::MAX);
+    assert_eq!(d.candidates, any_color());
+    let valid = g.snapshot().unwrap();
+    let mut forged: serde_json::Value = strict_read(&valid).unwrap();
+    let grantor = &mut forged["state"]["frame"]["activation"]["slot"]["granted"]["grantor"];
+    assert_eq!(*grantor, serde_json::to_value(kept.grantor).unwrap());
+    *grantor = serde_json::to_value(first).unwrap();
+    assert!(
+        Game::restore(
+            g.prepared.as_ref().clone(),
+            &serde_json::to_string(&forged).unwrap(),
+        )
+        .is_err()
+    );
+    checked(&g);
 }

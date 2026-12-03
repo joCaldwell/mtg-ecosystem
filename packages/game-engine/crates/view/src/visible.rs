@@ -248,10 +248,11 @@ pub struct VisibleObject<H = ObjectHandle> {
     pub attachments: Vec<H>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<KeywordAbility>,
-    /// CR 113.10a, 613.1f: mana abilities battlefield statics grant this
-    /// permanent now, in timestamp order; public like its keywords.
+    /// CR 113.10a, 613.1f: abilities battlefield statics grant this
+    /// permanent now, in timestamp order; public like its keywords. Each
+    /// names its grant; its text is the grantor's printed static.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub granted_mana: Vec<mtg_contracts::ManaAbility>,
+    pub granted_abilities: Vec<VisibleGrantedAbility<H>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restrictions: Vec<CreatureRestriction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -292,7 +293,11 @@ impl<H> VisibleObject<H> {
             attached_player: self.attached_player,
             attachments: self.attachments.into_iter().map(&mut convert).collect(),
             keywords: self.keywords,
-            granted_mana: self.granted_mana,
+            granted_abilities: self
+                .granted_abilities
+                .into_iter()
+                .map(|a| a.map_handles(&mut convert))
+                .collect(),
             restrictions: self.restrictions,
             token: self.token,
             plus_one_counters: self.plus_one_counters,
@@ -752,14 +757,79 @@ pub enum PlayerStatus {
     Left,
 }
 /// The intrinsic ability for a basic land type, an index into this source's
-/// printed mana abilities, or an index into the mana abilities battlefield
-/// statics grant it now (`VisibleObject::granted_mana`, CR 113.10a).
+/// printed mana abilities, or a mana ability a battlefield static grants it
+/// now, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "ability", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ManaAbilityIdentity {
+#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+#[schemars(rename = "ManaAbilityIdentity")]
+pub enum ManaAbilityIdentity<O = ObjectHandle> {
     Intrinsic { color: Color },
     Printed { index: u32 },
-    Granted { index: u32 },
+    Granted { grant: GrantedAbilityId<O> },
+}
+impl<O> ManaAbilityIdentity<O> {
+    pub fn map_handles<T>(self, convert: impl FnOnce(O) -> T) -> ManaAbilityIdentity<T> {
+        match self {
+            Self::Intrinsic { color } => ManaAbilityIdentity::Intrinsic { color },
+            Self::Printed { index } => ManaAbilityIdentity::Printed { index },
+            Self::Granted { grant } => ManaAbilityIdentity::Granted {
+                grant: grant.map_handles(convert),
+            },
+        }
+    }
+}
+
+/// CR 113.10a, 613.1f: a granted ability named by its grant: the granting
+/// object, the index of its printed static ability and that static's
+/// change. It is not a position in the recipient's current list, so
+/// another grant leaving never renames it; once the grantor leaves, its
+/// handle no longer resolves.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+#[schemars(rename = "GrantedAbilityId")]
+pub struct GrantedAbilityId<O = ObjectHandle> {
+    pub grantor: O,
+    pub static_ability: u32,
+    pub change: u32,
+}
+impl<O> GrantedAbilityId<O> {
+    pub fn map_handles<T>(self, convert: impl FnOnce(O) -> T) -> GrantedAbilityId<T> {
+        GrantedAbilityId {
+            grantor: convert(self.grantor),
+            static_ability: self.static_ability,
+            change: self.change,
+        }
+    }
+}
+
+/// The kind of a granted ability.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GrantedAbilityKind {
+    /// CR 113.10a, 605.1a.
+    Mana,
+}
+
+/// One ability a battlefield static grants an object (CR 113.10a, 613.1f).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+#[schemars(rename = "VisibleGrantedAbility")]
+pub struct VisibleGrantedAbility<O = ObjectHandle> {
+    pub id: GrantedAbilityId<O>,
+    pub kind: GrantedAbilityKind,
+}
+impl<O> VisibleGrantedAbility<O> {
+    pub fn map_handles<T>(self, convert: impl FnOnce(O) -> T) -> VisibleGrantedAbility<T> {
+        VisibleGrantedAbility {
+            id: self.id.map_handles(convert),
+            kind: self.kind,
+        }
+    }
 }
 
 #[derive(

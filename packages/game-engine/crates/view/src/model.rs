@@ -90,7 +90,7 @@ pub enum Candidate<S: Space> {
         symbols: Vec<Color>,
     },
     ManaAbility {
-        ability: ManaAbilityIdentity,
+        ability: ManaAbilityIdentity<S::Object>,
     },
     AdditionalCost {
         id: String,

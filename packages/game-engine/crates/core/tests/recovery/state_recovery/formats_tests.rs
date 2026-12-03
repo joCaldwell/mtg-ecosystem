@@ -30,11 +30,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "72419b5dd057af77a9769ca0cfa13104e905ac9d973dd7c36e6786b7d6f69613",
+    "cebcb30a6076a649e1215ab93fa10e0e366d883bb8dbdec4aef702973c0a1dae",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "30aa5a51b268bb4e403c141ee576155eeaa5345629771c75f11a42ffd04e9feb",
+    "ed7ef2419d100d586e32c91bc778cfc817b0dc9efc53871f94bae2704177fced",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -239,6 +239,7 @@ fn granted_mana() -> Game {
         .find(|d| d.name == "Darksteel Relic")
         .unwrap();
     relic.source_labels = None;
+    let static_ability = relic.static_abilities.len() as u32;
     relic.static_abilities.push(mtg_contracts::StaticAbility {
         functioning_zone: mtg_contracts::FunctioningZone::Battlefield,
         effect: StaticEffect::continuous(
@@ -250,8 +251,8 @@ fn granted_mana() -> Game {
                     player: mtg_contracts::kir::PlayerExpr::static_controller(),
                 },
             ])),
-            vec![Change::AddManaAbilities {
-                abilities: vec![mtg_contracts::ManaAbility {
+            vec![Change::GrantAbility {
+                ability: mtg_contracts::kir::GrantedAbility::Mana(mtg_contracts::ManaAbility {
                     spend_restriction: None,
                     restriction: None,
                     condition: None,
@@ -260,7 +261,7 @@ fn granted_mana() -> Game {
                     production: mtg_contracts::ManaProduction::AnyColor,
                     riders: vec![],
                     source_block: 0,
-                }],
+                }),
             }],
         ),
     });
@@ -280,7 +281,13 @@ fn granted_mana() -> Game {
     let d = Driver::request(&mut game, u64::MAX);
     let answer = d
         .pick_one(&Candidate::ManaAbility {
-            ability: ManaAbilityIdentity::Granted { index: 0 },
+            ability: ManaAbilityIdentity::Granted {
+                grant: mtg_core::GrantedAbilityId {
+                    grantor: Driver::object(&game, 0),
+                    static_ability,
+                    change: 0,
+                },
+            },
         })
         .unwrap();
     game.respond(d.player, d.id, answer).unwrap();

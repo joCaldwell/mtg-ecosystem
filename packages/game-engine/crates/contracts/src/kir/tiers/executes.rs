@@ -2855,12 +2855,12 @@ mod tests {
             assert!(!kir::granted_mana_supported(
                 &scope,
                 None,
-                &[ability(colors)]
+                &ability(colors)
             ));
         }
         let mut plain = ability([Mana(Color::G), Mana(Color::U)]);
         plain.hybrid_mana.clear();
-        assert!(kir::granted_mana_supported(&scope, None, &[plain]));
+        assert!(kir::granted_mana_supported(&scope, None, &plain));
     }
 
     /// CR 119.4, 601.2h: a Phyrexian symbol beside a printed "Pay N life"

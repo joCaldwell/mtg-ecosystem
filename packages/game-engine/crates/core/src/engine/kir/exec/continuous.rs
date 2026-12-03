@@ -77,7 +77,7 @@ impl RulesTxn {
             Change::Controller { .. } => return Ok(None),
             Change::RemoveKeywords { .. }
             | Change::ForbidKeywords { .. }
-            | Change::AddManaAbilities { .. }
+            | Change::GrantAbility { .. }
             | Change::SetCardTypes { .. }
             | Change::RemoveCardTypes { .. } => {
                 return Err("resolving continuous change has no audited executor".into());

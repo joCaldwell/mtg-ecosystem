@@ -100,15 +100,15 @@ impl RulesTxn {
             .filter(|o| o.present_on_battlefield())
         {
             let rows = self.static_changes_keyed(object.id, Layer::Ability, None)?;
-            for (time, removing, removal) in &rows {
+            for (time, removing, _, removal) in &rows {
                 let removed: Option<&[KeywordAbility]> = match removal {
                     Change::RemoveAllAbilities { .. } => None,
                     Change::RemoveKeywords { keywords } => Some(keywords),
                     _ => continue,
                 };
-                for (other, granting, grant) in &rows {
+                for (other, granting, _, grant) in &rows {
                     let overlaps = match (grant, removed) {
-                        (Change::AddKeywords { .. } | Change::AddManaAbilities { .. }, None) => {
+                        (Change::AddKeywords { .. } | Change::GrantAbility { .. }, None) => {
                             true
                         }
                         (Change::AddKeywords { keywords }, Some(removed)) => {

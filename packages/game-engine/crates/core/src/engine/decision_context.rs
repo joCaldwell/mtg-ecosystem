@@ -86,7 +86,7 @@ impl RulesTxn {
                 .filter(|text| !text.is_empty());
             let lines = granted
                 .iter()
-                .map(|(grantor, a)| self.granted_mana_line(*grantor, a))
+                .map(|(grant, _)| self.granted_mana_line(*grant))
                 .collect::<Option<Vec<_>>>()?;
             return Some(DecisionSource {
                 kind,
@@ -143,15 +143,10 @@ impl RulesTxn {
         })
     }
     /// The granting static's printed line, named by its source.
-    fn granted_mana_line(&self, grantor: ObjectId, ability: &ManaAbility) -> Option<String> {
-        let definition = self.copiable_definition(grantor).ok()?;
+    fn granted_mana_line(&self, grant: ability_layers::GrantKey) -> Option<String> {
+        let definition = self.copiable_definition(grant.grantor).ok()?;
         let labels = definition.source_labels.as_ref()?;
-        let index = definition.static_abilities.iter().position(|s| {
-            matches!(&s.effect, StaticEffect::Continuous { changes, .. }
-                if changes.iter().any(|c| matches!(c,
-                    mtg_contracts::kir::Change::AddManaAbilities { abilities }
-                        if abilities.iter().any(|a| std::ptr::eq(a, ability)))))
-        })?;
+        let index = grant.static_ability as usize;
         let line = labels.blocks.get(*labels.statics.get(index)? as usize)?;
         Some(format!("Granted by {}: {line}", definition.name))
     }
@@ -316,9 +311,14 @@ impl RulesTxn {
             Candidate::ManaAbility { ability } => match ability {
                 ManaAbilityIdentity::Intrinsic { color } => format!("Add {{{color:?}}}"),
                 ManaAbilityIdentity::Printed { index } => format!("Mana ability {}", index + 1),
-                ManaAbilityIdentity::Granted { index } => {
-                    format!("Granted mana ability {}", index + 1)
-                }
+                ManaAbilityIdentity::Granted { grant } => self
+                    .resolve_handle(viewer, &grant.grantor)
+                    .ok()
+                    .and_then(|grantor| self.copiable_definition(grantor).ok())
+                    .map_or_else(
+                        || "Granted mana ability".into(),
+                        |d| format!("Mana ability granted by {}", d.name),
+                    ),
             },
             Candidate::AdditionalCost { id, .. } => id.clone(),
             Candidate::Modes { labels, .. } => labels.join(" / "),

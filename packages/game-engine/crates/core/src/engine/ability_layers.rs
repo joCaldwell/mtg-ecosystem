@@ -27,7 +27,7 @@
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::{Change, Layer, Scope, SubtypeFamily, SubtypeOp};
+use mtg_contracts::kir::{Change, GrantedAbility, Layer, Scope, SubtypeFamily, SubtypeOp};
 
 /// One battlefield static ability of one incarnation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +35,21 @@ pub(in crate::engine) struct StaticKey {
     pub source: ObjectId,
     pub index: u32,
 }
+impl StaticKey {
+    /// The grant this static's `change`th change makes.
+    pub(in crate::engine) fn grant(self, change: u32) -> GrantKey {
+        GrantKey {
+            grantor: self.source,
+            static_ability: self.index,
+            change,
+        }
+    }
+}
+
+/// CR 113.10a, 613.1f: a granted ability, named by its granting
+/// incarnation, static ability and change, never by a position in the
+/// recipient's current list.
+pub(crate) type GrantKey = mtg_view::GrantedAbilityId<ObjectId>;
 
 /// A static all-ability removal that exists after layer-6 ordering.
 #[derive(Clone, Copy)]
@@ -52,8 +67,8 @@ pub(in crate::engine) enum AbilityRow<'a> {
     Grant(&'a [KeywordAbility]),
     Remove(&'a [KeywordAbility]),
     RemoveAll,
-    /// Quoted mana abilities and the object granting them (CR 113.10a).
-    GrantMana(ObjectId, &'a [ManaAbility]),
+    /// A quoted mana ability and its grant (CR 113.10a).
+    GrantMana(GrantKey, &'a ManaAbility),
 }
 
 pub(in crate::engine) fn first_layer(changes: &[Change]) -> Option<Layer> {
@@ -327,7 +342,7 @@ impl RulesTxn {
         // a static grant and resolved effects in creation order).
         let mut rows: Vec<((u64, u8, u64), AbilityRow<'a>)> = vec![];
         let mut forbidden: Vec<KeywordAbility> = vec![];
-        for (timestamp, key, change) in
+        for (timestamp, key, change_index, change) in
             self.static_changes_keyed(object, Layer::Ability, sources)?
         {
             // CR 613.7m: simultaneous sources go in APNAP order (one
@@ -337,9 +352,11 @@ impl RulesTxn {
                 Change::AddKeywords { keywords } => {
                     rows.push(((timestamp, 0, rank | 1), AbilityRow::Grant(keywords)))
                 }
-                Change::AddManaAbilities { abilities } => rows.push((
+                Change::GrantAbility {
+                    ability: GrantedAbility::Mana(ability),
+                } => rows.push((
                     (timestamp, 0, rank | 1),
-                    AbilityRow::GrantMana(key.source, abilities),
+                    AbilityRow::GrantMana(key.grant(change_index), ability),
                 )),
                 Change::RemoveKeywords { keywords } => {
                     rows.push(((timestamp, 0, rank), AbilityRow::Remove(keywords)))

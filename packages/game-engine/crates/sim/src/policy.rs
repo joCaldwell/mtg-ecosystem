@@ -970,7 +970,7 @@ impl Strategy<'_> {
             (Reason::ManaAbility { .. }, Shape::Pick { slots, .. }) => {
                 let preferred = self.memory.mana_ability.take();
                 let allowed = &slots[0].allowed;
-                let n=allowed.iter().find(|i|matches!(d.candidates[**i as usize],Candidate::ManaAbility{ability} if Some(ability)==preferred))
+                let n=allowed.iter().find(|i|matches!(&d.candidates[**i as usize],Candidate::ManaAbility{ability} if Some(ability)==preferred.as_ref()))
                     .or_else(||allowed.iter().find(|i|matches!(d.candidates[**i as usize],Candidate::ManaAbility{ability:mtg_core::ManaAbilityIdentity::Intrinsic{color}} if Some(color)==self.memory.mana_color))).or(allowed.first()).ok_or("empty mana ability slot")?;
                 if matches!(
                     d.candidates[*n as usize],
