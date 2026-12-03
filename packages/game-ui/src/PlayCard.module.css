@@ -8,6 +8,8 @@
   inline-size: var(--game-w);
   block-size: var(--game-h);
   margin-block-start: calc(var(--game-tucked, 0) * var(--game-peek, 1.5rem));
+  /* Attachments sit up and to the right, so the slot makes room after it. */
+  margin-inline-end: calc(var(--game-tucked, 0) * 1.375rem);
   transition: inline-size var(--game-fast) ease-out;
 }
 .slot[data-size='mini'] { --game-w: var(--game-mini-w, 4.25rem); flex: none; inline-size: var(--game-w); }
@@ -16,25 +18,26 @@
 .slot[data-size='tucked'] {
   position: absolute;
   inset-block-start: calc(var(--game-tuck, 1) * var(--game-peek, 1.5rem) * -1);
-  inset-inline-start: calc(var(--game-tuck, 1) * .375rem);
+  inset-inline-start: calc(var(--game-tuck, 1) * 1.375rem);
   inline-size: var(--game-w);
   margin: 0;
   z-index: 0;
 }
 .slot[data-tapped] { inline-size: var(--game-h); }
 /* Hand cards sit side by side up to seven, then overlap (PlayTable sets the
-   step). A pointed-at or focused card grows in place from its bottom edge,
-   kept on the table; a scrolling hand only nudges it and shows the preview. */
+   step). A pointed-at or focused card lifts with an outline; the docked
+   preview shows it full size. */
 .slot[data-size='hand'] { --game-w: var(--game-hand-w, var(--game-card-w, 8rem)); margin-inline-end: calc(var(--game-hand-step, calc(var(--game-w) + .375rem)) - var(--game-w)); }
 .slot[data-size='hand']:last-of-type { margin-inline-end: 0; }
 .slot[data-size='hand']:hover, .slot[data-size='hand']:focus-within { z-index: 5; }
-.slot[data-size='hand'] > .card { transform-origin: 50% 100%; }
 .slot[data-size='hand']:hover > .card, .slot[data-size='hand']:focus-within > .card {
-  transform: translateX(var(--game-lift-x, 0)) scale(var(--game-lift, 1.6));
-  box-shadow: 0 1rem 2.5rem rgb(0 0 0 / .7);
+  transform: translateY(-.75rem);
+  outline-color: var(--game-text);
+  box-shadow: 0 1rem 2rem rgb(0 0 0 / .65);
 }
-[data-scroll] > .slot[data-size='hand']:hover > .card, [data-scroll] > .slot[data-size='hand']:focus-within > .card { transform: translateY(-.375rem); }
-/* Nothing grows while cards are dragged. */
+/* A scrolling hand clips, so its cards do not lift. */
+[data-scroll] > .slot[data-size='hand']:hover > .card, [data-scroll] > .slot[data-size='hand']:focus-within > .card { transform: none; }
+/* Nothing lifts while cards are dragged. */
 [data-dragging] .slot[data-size='hand']:hover > .card, [data-dragging] .slot[data-size='hand']:focus-within > .card { transform: none; }
 .slot[data-tapped][data-size='tucked'] { inline-size: var(--game-h); }
 
@@ -149,13 +152,15 @@
 }
 .slot[data-tapped] > .badges { inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + .375rem); }
 .slot[data-size='hand'] > .badges, .slot[data-size='mini'] > .badges { inset-block-end: .25rem; }
-.slot[data-size='hand']:hover > .badges, .slot[data-size='hand']:focus-within > .badges { display: none; }
-/* Counters on a battlefield card in one click: a corner button on hover or focus. */
+.slot[data-size='hand']:hover > .badges, .slot[data-size='hand']:focus-within > .badges { translate: 0 -.75rem; }
+[data-scroll] > .slot[data-size='hand'] > .badges, [data-dragging] .slot[data-size='hand'] > .badges { translate: none; }
+/* Counters on a battlefield card in one click: a button just outside its
+   upper-right corner, clear of the mana cost, on hover or focus. */
 .corner {
   position: absolute;
-  inset-block-start: .375rem;
-  inset-inline-end: .375rem;
-  z-index: 4;
+  inset-block-start: -1.25rem;
+  inset-inline-end: -1.25rem;
+  z-index: 6;
   display: none;
   align-items: center;
   justify-content: center;
@@ -171,8 +176,30 @@
   cursor: pointer;
 }
 .corner:hover { background: var(--game-accent); color: var(--game-ink); border-color: transparent; }
-.slot[data-tapped] > .corner { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + .375rem); }
-.slot:hover > .corner, .slot:focus-within > .corner { display: inline-flex; }
+.slot[data-tapped] > .corner { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 - 1.25rem); }
+/* Only the innermost slot: a host's button stays hidden while its attachment is pointed at. */
+.slot:hover:not(:has(.slot:hover)) > .corner, .slot:focus-within:not(:has(.slot:focus-within)) > .corner { display: inline-flex; }
+/* The join between a host and what is attached to it. */
+.link {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 1.375rem;
+  translate: -50% -50%;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  border: 1px solid rgb(255 255 255 / .35);
+  border-radius: 999px;
+  background: rgb(10 10 10 / .92);
+  color: var(--game-soft);
+  font-size: .8125rem;
+  box-shadow: 0 2px 6px rgb(0 0 0 / .5);
+  pointer-events: none;
+}
+.slot[data-tapped] > .link { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2); }
 .badge {
   display: inline-flex;
   align-items: center;

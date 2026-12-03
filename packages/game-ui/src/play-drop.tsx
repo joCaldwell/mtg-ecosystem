@@ -5,30 +5,23 @@ import styles from './play-drop.module.css';
 
 /** A drop target. During a drag every target the host accepts shows an
  * outline and the one under the pointer fills; ordered targets (lanes, the
- * hand) show a card-sized marker where the cards will land. Ordered targets'
- * direct children are card slots. */
+ * hand) open a gap with a caret where the cards will land: render `gap`
+ * before the slot whose first handle is `before`, or last when it is null.
+ * Card slots are ordered targets' direct children. */
 export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean) {
   const { adapter, dragging, over, setOver } = usePlay();
   const key = `${place.zone}\u0000${place.lane ?? ''}`;
   const ref = useRef<HTMLDivElement>(null);
-  const [caret, setCaret] = useState<{ before: string | null; x: number } | null>(null);
+  const [caret, setCaret] = useState<{ before: string | null } | null>(null);
   useEffect(() => { if (!dragging) setCaret(null); }, [dragging]);
   const allowed = (ids: readonly string[]) => adapter.canDrop?.(ids, { ...place, before: null }) ?? true;
   const eligible = dragging !== null && allowed(dragging);
   function locate(e: DragEvent<HTMLElement>) {
-    const area = ref.current!, frame = area.getBoundingClientRect();
-    const slots = Array.from(area.querySelectorAll<HTMLElement>(':scope > [data-play-slot]'));
-    let previous: DOMRect | null = null;
-    for (const slot of slots) {
+    for (const slot of ref.current!.querySelectorAll<HTMLElement>(':scope > [data-play-slot]')) {
       const box = slot.getBoundingClientRect();
-      if (e.clientX < box.left + box.width / 2) {
-        // The middle of the gap before this slot.
-        const x = previous ? (previous.right + box.left) / 2 : box.left - 3;
-        return { before: slot.dataset.playFirst ?? null, x: x - frame.left };
-      }
-      previous = box;
+      if (e.clientX < box.left + box.width / 2) return { before: slot.dataset.playFirst ?? null };
     }
-    return { before: null, x: previous ? previous.right - frame.left + 3 : 12 };
+    return { before: null };
   }
   const handlers = {
     onDragOver(e: DragEvent<HTMLElement>) {
@@ -39,7 +32,7 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean) {
       if (over !== key) setOver(key);
       if (!ordered) return;
       const next = locate(e);
-      setCaret((prev) => prev && prev.before === next.before && Math.abs(prev.x - next.x) < 1 ? prev : next);
+      setCaret((prev) => prev && prev.before === next.before ? prev : next);
     },
     onDragLeave(e: DragEvent<HTMLElement>) {
       if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
@@ -58,10 +51,10 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean) {
     },
   };
   const target = eligible && over === key;
-  const marker = target && caret && ordered
-    ? <span className={styles.marker} style={{ insetInlineStart: caret.x }} aria-hidden="true" /> : null;
+  const before = target && caret && ordered ? caret.before : undefined;
   return {
-    ref, handlers, marker,
+    ref, handlers, before,
+    gap: <span className={styles.gap} aria-hidden="true" />,
     /** Spread on the target element. */
     state: { 'data-eligible': eligible || undefined, 'data-target': target || undefined },
   };

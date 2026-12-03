@@ -16,7 +16,7 @@
   --game-card-w: 9.375rem;
   --game-hand-w: 9.375rem;
   --game-hand-step: calc(var(--game-hand-w) + .375rem);
-  --game-peek: max(1.5rem, calc(var(--game-card-w) * 1.396 * .12));
+  --game-peek: max(1.5rem, calc(var(--game-card-w) * 1.396 * .13));
   --game-mini-w: 6.25rem;
   --game-pile-w: 5.625rem;
   position: absolute;
@@ -38,22 +38,23 @@
   flex-direction: column;
   gap: .5rem;
   min-block-size: 0;
+  padding-block-start: 1rem;
   overflow: hidden auto;
   border-radius: .75rem;
   outline: 1px dashed transparent;
   outline-offset: -1px;
 }
 /* Rows sit low, near the hand; auto margin rather than flex-end keeps overflow scrollable.
-   Lanes carry no visible title: the cards show which lane is which. */
-.row { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-end; gap: .5rem; }
+   Lanes pack from the left and carry no visible title: the cards show which lane is which. */
+.row { display: flex; flex-wrap: wrap; justify-content: flex-start; align-items: flex-end; gap: .5rem; }
 .row:first-child { margin-block-start: auto; }
 .lane {
   position: relative;
   display: flex;
   align-items: flex-end;
-  gap: .375rem;
+  gap: .5rem;
   flex: none;
-  padding: .375rem;
+  padding: .25rem;
   border: 1px dashed transparent;
   border-radius: .625rem;
   background: rgb(255 255 255 / .018);
@@ -75,13 +76,7 @@
 }
 
 /* The hand has its height first; cards sit whole above an 8px inset. */
-.handRow {
-  grid-area: hand;
-  display: flex;
-  align-items: flex-end;
-  gap: .75rem;
-  min-inline-size: 0;
-}
+.handRow { grid-area: hand; display: flex; min-inline-size: 0; }
 .hand {
   --game-marker-w: var(--game-hand-w);
   --game-marker-bottom: 0;
@@ -96,7 +91,6 @@
   border-radius: .625rem;
 }
 .hand[data-scroll] { overflow: auto hidden; scrollbar-width: thin; }
-.controls { flex: none; inline-size: 7.75rem; display: flex; flex-direction: column; gap: .375rem; }
 .prompt {
   grid-area: field;
   align-self: end;
@@ -214,7 +208,7 @@
   inline-size: var(--game-drawer-w);
   border: 1px solid rgb(255 255 255 / .1);
   border-radius: .75rem;
-  background: rgb(12 12 12 / .97);
+  background: #0c0c0c;
   box-shadow: -1rem 0 3rem rgb(0 0 0 / .55);
 }
 .drawerHead {

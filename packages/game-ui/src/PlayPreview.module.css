@@ -6,13 +6,12 @@
   border: 0;
   background: transparent;
   overflow: visible;
-  inline-size: var(--game-preview-w, 20rem);
   pointer-events: none;
   color: var(--game-text, #f5f5f5);
   font: .8125rem/1.4 var(--game-sans, system-ui, sans-serif);
 }
 .card {
-  --game-w: var(--game-preview-w, 20rem);
+  --game-w: 20rem;
   position: relative;
   inline-size: 100%;
   aspect-ratio: 488 / 680;
@@ -23,6 +22,9 @@
 .state {
   inline-size: fit-content;
   max-inline-size: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem;
   margin-block-start: .5rem;
   padding: .5rem .625rem;
   border: 1px solid rgb(255 255 255 / .1);
@@ -30,8 +32,6 @@
   background: rgb(14 14 14 / .96);
   box-shadow: 0 .75rem 2rem rgb(0 0 0 / .6);
 }
-.badges { display: flex; flex-wrap: wrap; gap: .25rem; }
-.badges + .facts { margin-block-start: .375rem; }
 .stats {
   padding: .1875rem .5rem;
   border-radius: .375rem;
@@ -39,6 +39,4 @@
   color: #111;
   font: 700 .8125rem/1 var(--game-mono, monospace);
 }
-.facts { margin: 0; padding: 0; list-style: none; color: var(--game-soft, #d4d4d4); }
-.facts li + li { margin-block-start: .125rem; }
-.hint { margin: .375rem 0 0; color: var(--game-muted, #b0b0b0); font-size: .75rem; }
+.hint { margin: .375rem 0 0; text-shadow: 0 1px 3px #000; color: var(--game-muted, #b0b0b0); font-size: .75rem; }

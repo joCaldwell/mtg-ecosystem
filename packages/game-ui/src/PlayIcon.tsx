@@ -14,6 +14,7 @@ const PATHS: Record<Name, string> = {
   close: 'm6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z',
   loyalty: 'M4 4h16v9.5c0 3.3-3.6 5.6-8 7.5-4.4-1.9-8-4.2-8-7.5z',
   shield: 'M12 2.5 4 5.5v6c0 4.6 3.4 8.3 8 10 4.6-1.7 8-5.4 8-10v-6z',
+  link: 'M11 17H7q-2.075 0-3.537-1.463T2 12t1.463-3.537T7 7h4v2H7q-1.25 0-2.125.875T4 12t.875 2.125T7 15h4zm-3-4v-2h8v2zm5 4v-2h4q1.25 0 2.125-.875T20 12t-.875-2.125T17 9h-4V7h4q2.075 0 3.538 1.463T22 12t-1.463 3.538T17 17z',
 };
 
 export function PlayIcon({ name, className }: { name: Name; className?: string | undefined }) {

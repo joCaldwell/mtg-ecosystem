@@ -35,12 +35,6 @@
   white-space: nowrap;
 }
 /* Draw, Next turn and Untap all sit beside the hand and the library. */
-.turnControls {
-  display: grid;
-  gap: var(--s-3);
-}
-.turnControls > button { justify-content: space-between; }
-
 /* The table takes every pixel under the header. */
 .area {
   flex: 1;

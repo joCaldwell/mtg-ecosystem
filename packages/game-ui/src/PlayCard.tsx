@@ -140,11 +140,11 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
   const counterButton = size === 'field' && play.adapter.counterKinds !== undefined;
   function enter(element: HTMLElement) {
     // One card looks active at a time: pointing at a card takes focus off
-    // another card, onto the table.
+    // another card or its controls, onto the table.
     const active = element.ownerDocument.activeElement;
-    if (active instanceof HTMLElement && active !== element && active.hasAttribute('data-play-card'))
+    const slot = active instanceof HTMLElement ? active.closest('[data-play-slot]') : null;
+    if (slot && slot !== element.parentElement)
       element.closest<HTMLElement>('[data-play-table]')?.focus({ preventScroll: true });
-    if (size === 'hand') lift(element);
     play.hover(card, element);
   }
   return <div className={styles.slot} data-size={size} data-tapped={card.tapped || undefined} data-stacked={ids.length > 1 || undefined}
@@ -153,6 +153,7 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
     {tucked.map((attached, index) => <PlayCardView key={attached.id} card={attached} zone={zone} size="tucked"
       style={{ '--game-tuck': tucked.length - index } as CSSProperties} />)}
     {children}
+    {tucked.length > 0 && <span className={styles.link} aria-hidden="true"><PlayIcon name="link" /></span>}
     <div className={styles.card} data-play-card="" data-play-id={card.id} data-selected={selected || undefined} data-text={showText || undefined}
       role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length)}
       draggable={draggable}
@@ -160,7 +161,7 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu(e.currentTarget, e.clientX, e.clientY); }}
       onPointerEnter={(e) => { if (e.pointerType !== 'touch') enter(e.currentTarget); }}
       onPointerLeave={() => play.hover(null, null)}
-      onFocus={(e) => { if (size === 'hand') lift(e.currentTarget); play.hover(card, e.currentTarget); }}
+      onFocus={(e) => play.hover(card, e.currentTarget)}
       onBlur={() => play.hover(null, null)}
       onPointerDown={pointerDown} onPointerUp={() => cancelPress()} onPointerCancel={() => cancelPress()} onPointerMove={cancelPress}
       onDragStart={(e) => {
@@ -189,18 +190,4 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
       {card.manualStats && <span className={styles.stats} title="Power/toughness set on the table">{card.manualStats}</span>}
     </div>}
   </div>;
-}
-
-const LIFT = 1.6;
-/** A pointed-at hand card grows in place from its bottom edge, kept inside
- * the table. */
-function lift(card: HTMLElement) {
-  const slot = card.parentElement, table = card.closest('[data-play-table]');
-  if (!slot || !table) return;
-  const s = slot.getBoundingClientRect(), t = table.getBoundingClientRect(), edge = 8;
-  const scale = Math.max(1, Math.min(LIFT, (s.bottom - t.top - edge) / s.height));
-  const width = s.width * scale, left = s.left + s.width / 2 - width / 2;
-  const x = Math.max(t.left + edge - left, 0) + Math.min(t.right - edge - (left + width), 0);
-  slot.style.setProperty('--game-lift', String(scale));
-  slot.style.setProperty('--game-lift-x', `${x}px`);
 }

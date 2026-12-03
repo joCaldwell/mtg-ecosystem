@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, PlayContext, usePlay, type PlayContextValue } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
 import { attachmentTree, decodeHandles, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayFace, type PlayLane, type PlayMenuTarget, type PlayPile, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
@@ -7,14 +7,12 @@ import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayerPanel } from './PlayerPanel.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
-import { PlayPreview } from './PlayPreview.tsx';
-import { fitCards, FIT, type FitLane } from './play-fit.ts';
+import { PlayPreview, PREVIEW_W, type PreviewDock } from './PlayPreview.tsx';
+import { fitCards, FIT, RATIO, type FitLane } from './play-fit.ts';
 import surface from './surface.module.css';
 import styles from './PlayTable.module.css';
 
 const HOVER_DELAY_MS = 150;
-/** Room for the host's controls beside the hand, in px (PlayTable.module.css). */
-const CONTROLS_W = 124;
 const HOVER_LINGER_MS = 80;
 
 export interface PlayTableProps {
@@ -35,8 +33,6 @@ export interface PlayTableProps {
   overlay?: ReactNode;
   /** The pile the overlay belongs to: it opens beside that pile. */
   overlayAnchor?: string | null | undefined;
-  /** Host controls beside the hand, such as the turn buttons. */
-  controls?: ReactNode;
   drawer?: PlayDrawer | null | undefined;
 }
 
@@ -47,15 +43,14 @@ interface MenuState { target: PlayMenuTarget; x: number; y: number; element: HTM
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model, adapter, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', prompt, overlay, overlayAnchor, controls, drawer }: PlayTableProps) {
+  label = 'Table', prompt, overlay, overlayAnchor, drawer }: PlayTableProps) {
   const [dragging, setDragging] = useState<readonly string[] | null>(null);
   const [over, setOver] = useState<string | null>(null);
   useEffect(() => { if (!dragging) setOver(null); }, [dragging]);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [counters, setCounters] = useState<{ id: string; element: HTMLElement } | null>(null);
   const [shown, setShown] = useState<Hovered | null>(null);
-  const [anchor, setAnchor] = useState<DOMRect | null>(null);
-  const [avoid, setAvoid] = useState<DOMRect | null>(null);
+  const [dock, setDock] = useState<PreviewDock | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showing = useRef(false);
   showing.current = shown !== null;
@@ -85,8 +80,6 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
       timer.current = setTimeout(() => setShown(null), HOVER_LINGER_MS);
       return;
     }
-    // Hand cards grow in place instead, unless the hand scrolls.
-    if (element.closest('[data-play-hand]:not([data-scroll])')) { timer.current = setTimeout(() => setShown(null), HOVER_LINGER_MS); return; }
     if (showing.current) setShown({ card, element });
     else timer.current = setTimeout(() => setShown({ card, element }), HOVER_DELAY_MS);
   }, []);
@@ -125,17 +118,15 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
     }
   }, [model]);
 
-  // Keep the preview on the live card: its state changes under hotkeys, and it
-  // disappears when the card leaves its element.
-  useLayoutEffect(() => {
-    if (!shown) { setAnchor(null); setAvoid(null); return; }
-    if (!shown.element.isConnected) { setShown(null); return; }
-    const box = shown.element.getBoundingClientRect();
-    setAnchor((prev) => sameRect(prev, box) ? prev : box);
-    // The preview keeps clear of the hovered card's whole lane.
-    const lane = shown.element.closest('[data-play-lane]')?.getBoundingClientRect() ?? box;
-    setAvoid((prev) => sameRect(prev, lane) ? prev : lane);
-  }, [shown, model]);
+  // One card looks active at a time: when the pointer moves to another card
+  // or zone, focus leaves the card it rested on.
+  const pointerOver = useCallback((e: PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== 'mouse') return;
+    const active = e.currentTarget.ownerDocument.activeElement;
+    const slot = active instanceof HTMLElement ? active.closest('[data-play-slot]') : null;
+    if (!slot || !e.currentTarget.contains(slot) || slot.contains(e.target as Node)) return;
+    e.currentTarget.focus({ preventScroll: true });
+  }, []);
 
   const openMenu = useCallback((target: PlayMenuTarget, x: number, y: number, element: HTMLElement) => {
     setMenu({ target, x, y, element });
@@ -170,15 +161,36 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
         slots: groups.length,
         tapped: groups.filter(({ card }) => card.tapped).length,
         tucked: Math.max(0, ...groups.map(({ card }) => attachmentTree(card).length)),
+        attached: groups.reduce((sum, { card }) => sum + attachmentTree(card).length, 0),
       };
     };
     const rows = model.battlefield.map((row) => row.map(lane));
     if (model.stack?.cards.length) rows[0] = [...(rows[0] ?? []), lane(model.stack)];
-    return fitCards({ ...box, rows, hand: model.hand.cards.length, opening, controls: controls ? CONTROLS_W : 0 });
-  }, [box, model, opening, controls]);
+    return fitCards({ ...box, rows, hand: model.hand.cards.length, opening });
+  }, [box, model, opening]);
   const sizing = (fit ? {
     '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px`,
   } : {}) as CSSProperties;
+
+  // The preview has one docked spot: the top right of the board, beside the
+  // rail, which the fit keeps clear when it can. A card under that spot sends
+  // the preview to the board's left instead. It follows the live card and
+  // goes when the card leaves its element.
+  useLayoutEffect(() => {
+    const table = root.current, frame = layout.current;
+    if (!shown || !table || !frame) { setDock(null); return; }
+    if (!shown.element.isConnected) { setShown(null); return; }
+    const outer = table.getBoundingClientRect(), inner = frame.getBoundingClientRect();
+    const rail = frame.querySelector('[data-play-rail]')?.getBoundingClientRect();
+    const width = Math.min(PREVIEW_W, (outer.height - 6 * 16) / RATIO);
+    const top = inner.top - outer.top + FIT.pad, end = (rail?.left ?? inner.right) - FIT.pad;
+    const card = shown.element.getBoundingClientRect();
+    const covers = card.right > end - width && card.left < end && card.top < outer.top + top + width * RATIO;
+    const next: PreviewDock = covers
+      ? { left: inner.left - outer.left + FIT.pad, top, width }
+      : { left: end - width - outer.left, top, width };
+    setDock((prev) => prev && prev.left === next.left && prev.top === next.top && prev.width === next.width ? prev : next);
+  }, [shown, model, box]);
 
   // A viewer opens beside its pile, growing up and to the left from it.
   const [overlayBox, setOverlayBox] = useState<CSSProperties | null>(null);
@@ -206,7 +218,7 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
   const hand = <HandView hand={model.hand} scroll={fit?.handScroll ?? false} />;
   return <PlayContext.Provider value={context}>
     <div ref={root} tabIndex={-1} className={`${surface.surface} ${styles.table}`} role="region" aria-label={label} data-play-table=""
-      data-dragging={dragging ? '' : undefined} data-drawer={drawer?.open || undefined}
+      data-dragging={dragging ? '' : undefined} data-drawer={drawer?.open || undefined} onPointerOver={pointerOver}
       onKeyDown={(e) => { if (e.key === 'Escape' && selected.size && !e.defaultPrevented) select([], 'replace'); }}>
       <div ref={layout} className={styles.layout} style={sizing} data-reveal={model.handReveal ?? 'peek'}>
         {opening ? <div className={styles.opening}>
@@ -220,10 +232,7 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
               .map((row, index) => <div key={index} className={styles.row} data-play-row="">{row}</div>)}
           </Battlefield>
           {prompt && <div className={styles.prompt}>{prompt}</div>}
-          <div className={styles.handRow}>
-            {hand}
-            {controls && <div className={styles.controls}>{controls}</div>}
-          </div>
+          <div className={styles.handRow}>{hand}</div>
         </>}
         <aside className={styles.rail} aria-label={`${model.player.name}: life, command zone and piles`} data-play-rail="">
           <PlayerPanel player={model.player} />
@@ -238,7 +247,7 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
         </header>
         <div className={styles.drawerBody}>{drawer.content}</div>
       </aside>}
-      {live && anchor && !dragging && !menu && !counters && <PlayPreview card={live} anchor={anchor} avoid={avoid} alternate={alternate}
+      {live && dock && !dragging && !menu && !counters && <PlayPreview card={live} dock={dock} alternate={alternate}
         textOnly={settings.textCards} />}
       {menu && <PlayMenu key={`${menu.target.id}:${menu.x}:${menu.y}`} label={menuLabel} items={adapter.menu(menu.target)}
         x={menu.x} y={menu.y} returnFocus={menu.element} onClose={(inside) => {
@@ -252,10 +261,6 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
         onClose={() => setCounters(null)} />}
     </div>
   </PlayContext.Provider>;
-}
-
-function sameRect(a: DOMRect | null, b: DOMRect): boolean {
-  return a !== null && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
 
 function menuTitle(target: PlayMenuTarget, cards: ReadonlyMap<string, PlayCard>): string {
@@ -342,8 +347,11 @@ function LaneView({ lane, zone = 'battlefield', stack = false }: { lane: PlayLan
   const groups = groupCards(lane.cards);
   return <div ref={drop.ref} className={styles.lane} role="group" aria-label={lane.label} data-play-lane=""
     data-stack={stack || undefined} {...drop.state} {...drop.handlers}>
-    {groups.map(({ card, ids }) => <PlayCardView key={ids[0]} card={card} zone={zone} group={ids} />)}
-    {drop.marker}
+    {groups.map(({ card, ids }) => <Fragment key={ids[0]}>
+      {drop.before === ids[0] && drop.gap}
+      <PlayCardView card={card} zone={zone} group={ids} />
+    </Fragment>)}
+    {drop.before === null && drop.gap}
   </div>;
 }
 
@@ -351,8 +359,11 @@ function HandView({ hand, scroll }: { hand: PlayZone; scroll: boolean }) {
   const drop = useDrop({ zone: hand.id }, true);
   return <div ref={drop.ref} className={styles.hand} role="group" data-play-hand="" aria-label={`${hand.label}, ${hand.cards.length} cards`}
     data-scroll={scroll || undefined} {...drop.state} {...drop.handlers}>
-    {hand.cards.map((card) => <PlayCardView key={card.id} card={card} zone={hand.id} size="hand" />)}
-    {drop.marker}
+    {hand.cards.map((card) => <Fragment key={card.id}>
+      {drop.before === card.id && drop.gap}
+      <PlayCardView card={card} zone={hand.id} size="hand" />
+    </Fragment>)}
+    {drop.before === null && drop.gap}
   </div>;
 }
 

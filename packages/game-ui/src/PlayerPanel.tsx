@@ -45,7 +45,7 @@ export function PlayerPanel({ player }: { player: PlayPlayer }) {
         </button>)}
         <button type="button" className={styles.more} aria-label="Player counters and designations" aria-haspopup="dialog"
           aria-expanded={panel !== null} onClick={(e) => setPanel(panel ? null : e.currentTarget)}>
-          <PlayIcon name="plus" />{counters.length || active.length ? null : <span>Counters</span>}
+          <PlayIcon name="plus" /><span>Counters</span>
         </button>
       </div>
     </div>
