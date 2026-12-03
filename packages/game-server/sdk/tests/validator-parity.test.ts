@@ -149,20 +149,17 @@ test('stream accepts shared replacement choices and rejects the retired tags', (
   }
 });
 
-test('stream validates consolidated event patterns in a granted mana rider', () => {
-  const schema = schemas.stream;
-  const observation = witness(schema.definitions.Observation, schema);
-  const object = witness(schema.definitions.VisibleObject, schema);
+// A granted ability reaches the stream by its grant id only; its text, and so
+// a rider's event pattern, is catalog data the manifest carries.
+test('manifest validates consolidated event patterns in a mana ability rider', () => {
+  const schema = schemas.manifest;
+  const sample = witness(schema, schema);
+  const definition = witness(schema.definitions.Definition, schema);
   const ability = witness(schema.definitions.ManaAbility, schema);
   const program = witness(schema.definitions.SpellProgram, schema);
-  object.granted_mana = [ability];
-  observation.view.objects = [object];
-  const sample = {
-    protocol_version: 2,
-    next: '1',
-    has_more: false,
-    entries: [{ cursor: '1', publication: { kind: 'view_replaced', observation } }],
-  };
+  definition.mana_abilities = [ability];
+  sample.catalog.definitions = [definition];
+  assert.equal('ManaAbility' in schemas.stream.definitions, false);
   const pair = { event: 'blocking_pair', attacker: [], blocker: [] };
   const damage = witness(schema.definitions.EventPattern.oneOf.find(row => row.properties.event.const === 'deals_damage'), schema);
   for (const [pattern, valid] of [
@@ -177,7 +174,7 @@ test('stream validates consolidated event patterns in a granted mana rider', () 
     ability.riders = [{
       delayed: { event: { at: 'event', event: { event: { pattern } }, until: 'end_of_turn' }, program },
     }];
-    assert.equal(emitted.streamValidator(sample), valid, JSON.stringify(emitted.streamValidator.errors));
-    parity('stream', [sample]);
+    assert.equal(emitted.manifestValidator(sample), valid, JSON.stringify(emitted.manifestValidator.errors));
+    parity('manifest', [sample]);
   }
 });
