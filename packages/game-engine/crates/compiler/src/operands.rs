@@ -504,7 +504,7 @@ pub(crate) fn bind_target(
     id: &str,
     domain: TargetDomain,
 ) -> Result<u32, Failure> {
-    let battlefield_creature_route = |domain: &TargetDomain| {
+    let battlefield_object_route = |domain: &TargetDomain| {
         matches!(
             domain,
             TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
@@ -516,8 +516,7 @@ pub(crate) fn bind_target(
     if id.is_empty()
         || program.targets.iter().any(|target| {
             target.domain != domain
-                && !(battlefield_creature_route(&domain)
-                    && battlefield_creature_route(&target.domain))
+                && !(battlefield_object_route(&domain) && battlefield_object_route(&target.domain))
         })
     {
         return Err(unsupported(

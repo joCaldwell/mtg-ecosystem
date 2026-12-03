@@ -1974,8 +1974,12 @@ fn library_checks_reject_other_libraries_destinations_and_filters() {
     let unaudited = |node: &Node, targets: &[TargetSpec]| {
         matches!(check(node, &spell(targets)), Err(KirError::Unaudited(_)))
     };
-    // An unfiltered target captures no controller facts.
-    let unfiltered = creature_target();
+    // A bare permanent domain supplies no checked target filter.
+    let unfiltered = vec![TargetSpec::new(
+        0,
+        "line:0:1",
+        TargetDomain::BattlefieldPermanent,
+    )];
     let theirs = PlayerExpr::ControllerOf {
         object: Ref::Target { slot: 0 },
     };

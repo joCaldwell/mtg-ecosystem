@@ -440,14 +440,15 @@ fn tinkerer_reading(stat: &str, edit: impl FnOnce(&mut Value)) -> mtg_contracts:
 /// Clause-only kernel, not a printed card: Goblin Tinkerer's lowered
 /// ability with its clauses swapped for "Return target creature to its
 /// owner's hand. That creature deals damage equal to its power to this
-/// creature." Only the target domain, the first step's verb and the read
+/// creature." Only the target filter, the first step's verb and the read
 /// stat change; the damage step's source is the printed one.
 fn bounced_source_kernel() -> mtg_contracts::Definition {
     tinkerer_reading("power", |program| {
-        program["targets"][0] = json!({
-            "chooser": "controller", "domain": "battlefield_creature",
-            "selection_id": "line:0:5", "slot": 0, "stage": "announcement"
-        });
+        program["targets"][0] = serde_json::to_value(
+            TargetSpec::new(0, "line:0:5", TargetDomain::BattlefieldPermanent)
+                .with_filter(PermanentFilter::any().with_types([CardKind::Creature])),
+        )
+        .unwrap();
         program["instructions"][0]["node"]["do"] = json!({
             "verb": "move", "what": {"object": target(0), "set": "one"},
             "to": {"to": "owner_hand"}
