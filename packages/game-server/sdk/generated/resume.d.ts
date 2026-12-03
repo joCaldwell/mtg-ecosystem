@@ -1904,8 +1904,9 @@ export type Node =
   | {
       delayed: {
         /**
-         * Index of a preceding instruction whose actual move supplies the
-         * captured incarnation (CR 400.7, 603.7c).
+         * Index of the preceding instruction whose actual result supplies
+         * the captured incarnations: the source its entry move returned, or
+         * each token its creation made (CR 111.1, 400.7, 603.7c).
          */
         capture_from?: number | null;
         event: DelayedEvent;
