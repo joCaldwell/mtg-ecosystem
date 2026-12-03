@@ -626,48 +626,48 @@ fn validate_trigger_branch(
                 return Err("snapshot invalid self-attack trigger controller".into());
             }
             txn.validate_fact_identity(attacker)?;
+            // CR 508.3a: an attacks trigger names a creature declared as an attacker.
             attacker.zone == Zone::Battlefield
-                    && !attacker.tapped
-                    && (attacker.attack_ready || attacker.keywords.contains(&KeywordAbility::Haste))
-                    && !attacker.keywords.contains(&KeywordAbility::Defender)
-                    && attacker.controller.0 < 4
-                    && attacker.default_controller.0 < 4
-                    && defender_player_id.0 < 4
-                    && *defender_player_id != attacker.controller
-                    && txn
-                        .state
-                        .rules
-                        .cards
-                        .get(&attacker.object.card)
-                        .is_some_and(|c| c.owner == attacker.owner)
-                    // CR 508.3a: an attacks trigger names a creature declared as an attacker.
-                    && attacker.characteristics.has_type(CardKind::Creature)
-                    && match pattern {
-                        EventPattern::Attacks { attacker: pred } => holds(
+                && !attacker.tapped
+                && (attacker.attack_ready || attacker.keywords.contains(&KeywordAbility::Haste))
+                && !attacker.keywords.contains(&KeywordAbility::Defender)
+                && attacker.controller.0 < 4
+                && attacker.default_controller.0 < 4
+                && defender_player_id.0 < 4
+                && *defender_player_id != attacker.controller
+                && txn
+                    .state
+                    .rules
+                    .cards
+                    .get(&attacker.object.card)
+                    .is_some_and(|c| c.owner == attacker.owner)
+                && attacker.characteristics.has_type(CardKind::Creature)
+                && match pattern {
+                    EventPattern::Attacks { attacker: pred } => holds(
+                        pred,
+                        Some(&frozen(attacker)),
+                        controller,
+                        attacker.object,
+                        &identity(attacker.object),
+                    ),
+                    EventPattern::AttacksAlone { attacker: pred }
+                    | EventPattern::AttacksWithGreaterPower { attacker: pred }
+                    | EventPattern::AttacksPlayerWithMostLife { attacker: pred } => {
+                        (match pattern {
+                            EventPattern::AttacksAlone { .. } => *alone,
+                            EventPattern::AttacksWithGreaterPower { .. } => *outpowered,
+                            _ => *most_life,
+                        }) && holds(
                             pred,
                             Some(&frozen(attacker)),
                             controller,
                             attacker.object,
                             &identity(attacker.object),
-                        ),
-                        EventPattern::AttacksAlone { attacker: pred }
-                        | EventPattern::AttacksWithGreaterPower { attacker: pred }
-                        | EventPattern::AttacksPlayerWithMostLife { attacker: pred } => {
-                            (match pattern {
-                                EventPattern::AttacksAlone { .. } => *alone,
-                                EventPattern::AttacksWithGreaterPower { .. } => *outpowered,
-                                _ => *most_life,
-                            }) && holds(
-                                pred,
-                                Some(&frozen(attacker)),
-                                controller,
-                                attacker.object,
-                                &identity(attacker.object),
-                            )
-                        }
-                        _ => false,
+                        )
                     }
-                    && death_controller.is_none()
+                    _ => false,
+                }
+                && death_controller.is_none()
             // Deliberately no current combat/player-liveness requirement:
             // CR 113.7a/800.4 preserve a surviving controller's invocation.
             // Accepted-input replay proves the actual declaration/facts.
@@ -698,30 +698,30 @@ fn validate_trigger_branch(
             controller_at_match,
         } => {
             txn.validate_fact_identity(attacker)?;
+            // CR 509.1h: an attacking creature with no blockers becomes unblocked.
             *controller_at_match == controller
-                    && attacker.zone == Zone::Battlefield
-                    // CR 509.1h: an attacking creature with no blockers becomes unblocked.
-                    && attacker.characteristics.has_type(CardKind::Creature)
-                    && txn.state.rules.original_seating.contains(defender)
-                    && txn
-                        .state
-                        .rules
-                        .original_seating
-                        .contains(&attacker.controller)
-                    && txn
-                        .state
-                        .rules
-                        .original_seating
-                        .contains(&attacker.default_controller)
-                    && *defender != attacker.controller
-                    && (attacker.object != source || attacker.controller == controller)
-                    && txn
-                        .state
-                        .rules
-                        .cards
-                        .get(&attacker.object.card)
-                        .is_some_and(|card| card.owner == attacker.owner)
-                    && matches!(pattern, EventPattern::AttacksUnblocked { attacker: pred }
+                && attacker.zone == Zone::Battlefield
+                && attacker.characteristics.has_type(CardKind::Creature)
+                && txn.state.rules.original_seating.contains(defender)
+                && txn
+                    .state
+                    .rules
+                    .original_seating
+                    .contains(&attacker.controller)
+                && txn
+                    .state
+                    .rules
+                    .original_seating
+                    .contains(&attacker.default_controller)
+                && *defender != attacker.controller
+                && (attacker.object != source || attacker.controller == controller)
+                && txn
+                    .state
+                    .rules
+                    .cards
+                    .get(&attacker.object.card)
+                    .is_some_and(|card| card.owner == attacker.owner)
+                && matches!(pattern, EventPattern::AttacksUnblocked { attacker: pred }
                         if holds(pred, Some(&frozen(attacker)), controller, attacker.object, &identity(attacker.object)))
         }
         TriggerEventWitness::CardDrawn {
