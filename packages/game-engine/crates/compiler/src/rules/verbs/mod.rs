@@ -178,11 +178,9 @@ fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr,
         }),
         ast::PlayerRef::EachPlayer(_) => Ok(PlayerExpr::EachPlayer),
         ast::PlayerRef::Filtered(filtered)
-            if matches!(&*filtered.base, ast::PlayerRef::EachPlayer(_))
-                && filtered.random.is_none()
-                && filtered.filter.event_results.is_some() =>
+            if let Some(read) = card_result::player_result_read(filtered) =>
         {
-            card_result::players_who_drew(cx, &filtered.filter, &PlayerExpr::EachPlayer)
+            card_result::reported_players(cx, who, filtered, read)
         }
         player if each_other_player(player) => {
             let member = cx.vars.bind();
@@ -593,21 +591,14 @@ fn pilot_amount_relative(
             }),
             _ => Err(operand("amount", "opponent_count:not_you")),
         },
-        // CR 608.2c: "for each opponent who drew a card this way" counts the
-        // linked draw's actual drawers.
+        // CR 608.2c: the counted group reads the same account row as
+        // a direct instruction addressed to those players.
         ast::Amount::PlayerCount(count) => match count.of.as_ref() {
             ast::PlayerRef::Filtered(filtered)
-                if filtered.random.is_none() && filtered.filter.event_results.is_some() =>
+                if card_result::player_result_read(filtered).is_some() =>
             {
-                let base = match filtered.base.as_ref() {
-                    ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
-                    ast::PlayerRef::EachOpponent(_) => PlayerExpr::opponents(cx.context),
-                    other => {
-                        return Err(operand("player_count", format!("base:{}", variant(other))));
-                    }
-                };
                 Ok(Amount::CountPlayers {
-                    players: card_result::players_who_drew(cx, &filtered.filter, &base)?,
+                    players: pilot_player(cx, &count.of)?,
                 })
             }
             _ => crate::operands::lower_player_count(count, cx.context, cx.vars),
