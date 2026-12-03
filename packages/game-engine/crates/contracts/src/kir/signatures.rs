@@ -397,7 +397,11 @@ const MOVE_SLOTS: &[OperandSlot] = &[
     },
     OperandSlot {
         field: "controller",
-        accepts: &[OperandClass::Controller, OperandClass::TargetRelation],
+        accepts: &[
+            OperandClass::Controller,
+            OperandClass::TargetRelation,
+            OperandClass::ObjectRelation,
+        ],
         quantity: None,
         absent: Absent::SkipVerb,
     },

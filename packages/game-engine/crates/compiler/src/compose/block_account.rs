@@ -2288,7 +2288,7 @@ impl<'a> Walker<'a> {
         }
         // CR 603.7: a delayed ability may name objects from the enclosing
         // ability, with independent targets and bindings still unproved.
-        if matches!(effect, Some(ast::Effect::CreateDelayedTrigger(_))) {
+        if let Some(ast::Effect::CreateDelayedTrigger(delayed)) = effect {
             let (before, slots) = (self.out.len(), self.slots.len());
             // CR 603.4, 603.7c: its intervening "if" as much as its
             // instructions may name its own event's object.
@@ -2303,7 +2303,9 @@ impl<'a> Walker<'a> {
                 || self.out[before..].iter().any(|entry| {
                     entry_path(entry).starts_with(&inner)
                         && match entry {
-                            RefEntry::Derived(_) => true,
+                            RefEntry::Derived(row) => {
+                                !self.delayed_result_owner(path, delayed, row, before)
+                            }
                             RefEntry::Ref(row) => {
                                 matches!(&*row.r#ref, ResolvedRef::BoundVar(_))
                             }
@@ -2316,6 +2318,32 @@ impl<'a> Walker<'a> {
             return Ok(());
         }
         self.object(index, you)
+    }
+
+    /// CR 110.2a, 400.7j, 603.7c: a return may read the owner of the
+    /// very object result it moves. Other derived reads stay unproved.
+    fn delayed_result_owner(
+        &self,
+        path: &str,
+        delayed: &ast::EffectCreateDelayedTrigger,
+        owner: &RefEntryDerived,
+        before: usize,
+    ) -> bool {
+        let [sentence] = delayed.effects.as_slice() else {
+            return false;
+        };
+        let [ast::Effect::MoveZone(movement)] = sentence.steps.as_slice() else {
+            return false;
+        };
+        let step = format!("{path}/effects/0/steps/0");
+        if movement.to.zone != ast::Zone::Battlefield || owner.path != format!("{step}/controller")
+        {
+            return false;
+        }
+        let what = format!("{step}/what");
+        self.out[before..]
+            .iter()
+            .any(|object| entry_path(object) == what && owner.owns_objects_result(object))
     }
 
     /// CR 608.2c: the order the walk reads an object's members in, so that

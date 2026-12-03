@@ -1217,6 +1217,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             | SetExpr::Pool {
                 pool: Ref::BoundVar { .. },
             } => Ok(()),
+            SetExpr::Captured {} if self.capture => Ok(()),
             SetExpr::Revealed { .. } => Ok(()),
             SetExpr::One {
                 object: Ref::Target { slot },
@@ -2276,6 +2277,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.delayed(event)?;
                 let child = resolution_trigger_body(program)?;
                 match (capture_from, child) {
+                    (Some(_), child) if child.returns_captured_members() => {
+                        self.resolution_trigger_child(program, child, true)?;
+                    }
                     // CR 603.7c: the enclosing program proves the capture's
                     // producer. The child checks its verb and capture read normally.
                     (

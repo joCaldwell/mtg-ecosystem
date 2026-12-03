@@ -78,11 +78,31 @@ pub(crate) fn delayed(
         return Err(reject("effects"));
     };
     let child = sole_step(sentence).ok_or_else(|| reject("effects"))?;
-    if matches!(child, ast::Effect::MoveZone(_)) {
-        // A return needs a proved link to the exiled incarnation (CR 400.7j).
-        return Err(reject("unproved_capture"));
-    }
-    let capture_from = created_result(child, enclosing, context)?;
+    let capture_from = if let ast::Effect::MoveZone(movement) = child {
+        // CR 400.7j, 603.7c: the owner return names the actual exile of
+        // the immediately preceding announced target.
+        let producer = crate::references::objects_result_instruction(&movement.what)
+            .filter(|index| index.checked_add(1) == Some(enclosing.instructions.len()))
+            .and_then(|index| {
+                let instruction = &enclosing.instructions[index];
+                (instruction.source_block() == source_block
+                    && instruction
+                        .battlefield_exile_target(&enclosing.targets)
+                        .is_some())
+                .then_some(index)
+            });
+        if event != DelayedEvent::step(BeginningStep::End, PlayerExpr::EachPlayer, false)
+            || !crate::references::moved_result_owner(&movement.what)
+        {
+            return Err(reject("unproved_capture"));
+        }
+        Some(
+            u32::try_from(producer.ok_or_else(|| reject("unproved_capture"))?)
+                .map_err(|_| reject("unproved_capture"))?,
+        )
+    } else {
+        created_result(child, enclosing, context)?
+    };
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     direct_sentence(sentence)?;
     let body = std::slice::from_ref(sentence);

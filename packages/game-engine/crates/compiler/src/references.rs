@@ -41,6 +41,8 @@ struct Held {
     answer: Option<Resolved>,
     /// The owner of a filter's printed zone, at `/zone/owner`.
     zone_owner: Option<Resolved>,
+    /// The enclosing move's printed controller names this result's owner.
+    moved_owner: bool,
     /// CR 115.3: the account slot an "another target" qualifier excludes.
     distinct_target: Option<i64>,
 }
@@ -186,6 +188,12 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
         } else {
             None
         };
+        let moved_owner = matches!(node, Node::Object(_))
+            && path.strip_suffix("/what").is_some_and(|step| {
+                matches!(by_path.get(format!("{step}/controller").as_str()),
+                    Some(RefEntry::Derived(owner)) if answer.as_ref().is_some_and(|object|
+                        owner.owns_objects_result(&object.entry)))
+            });
         let distinct_target = if let Node::Object(ast::ObjectRef::Target(target)) = node
             && target.selection_id.is_some()
             && target.filter.other == Some(true)
@@ -203,6 +211,7 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
                 path: path.to_owned(),
                 answer,
                 zone_owner,
+                moved_owner,
                 distinct_target,
             },
         );
@@ -226,6 +235,7 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
                 }),
                 path,
                 zone_owner: None,
+                moved_owner: false,
                 distinct_target: None,
             },
         );
@@ -443,6 +453,7 @@ impl<T> Copied<T> {
                     path: held.path.clone(),
                     answer: held.answer.clone().filter(|_| unchanged),
                     zone_owner: held.zone_owner.clone().filter(|_| unchanged),
+                    moved_owner: unchanged && held.moved_owner,
                     distinct_target: held.distinct_target.filter(|_| unchanged),
                 };
                 table.nodes.insert(at.address(), held);
@@ -685,6 +696,17 @@ pub(crate) fn objects_result_instruction(what: &ast::ObjectRef) -> Option<usize>
         return None;
     }
     instruction_of(&result.step)
+}
+
+/// CR 110.2a: the account ties the printed controller to this result's owner.
+pub(crate) fn moved_result_owner(what: &ast::ObjectRef) -> bool {
+    BLOCK.with(|block| {
+        block.borrow().as_ref().is_some_and(|table| {
+            table
+                .held(Node::Object(what))
+                .is_some_and(|held| held.moved_owner)
+        })
+    })
 }
 
 /// The program instruction the account's step `step` (an archive path)

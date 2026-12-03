@@ -51,6 +51,33 @@ pub(super) fn lower(
         if order.is_some() || who.is_some() || *tapped == Some(false) {
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
+        if let Some(producer) = cx.captured_result {
+            if *controller != Some(ast::EffectMoveZoneController::Owner)
+                || !references::moved_result_owner(what)
+                || references::objects_result_instruction(what) != Some(producer as usize)
+                || card_result::movement_mention(what, kir::ResultZone::Exile) != Some(false)
+            {
+                return Err(step("move-zone", "captured_entry_operand"));
+            }
+            let member = cx.vars.bind();
+            let object = Ref::BoundVar { id: member.id() };
+            return Ok(Instruction::Kernel {
+                node: kir::Node::ForEach {
+                    var: member.id(),
+                    over: kir::Domain::Objects {
+                        set: SetExpr::Captured {},
+                    },
+                    body: Box::new(kir::Node::Do(Verb::Move {
+                        what: SetExpr::One { object },
+                        to: Destination::Battlefield {
+                            controller: PlayerExpr::OwnerOf { object },
+                            tapped: *tapped == Some(true),
+                        },
+                    })),
+                },
+                source_block: cx.source_block,
+            });
+        }
         if let Some((what, slot)) = card_result::step_result(cx, what)? {
             let controller = match controller {
                 Some(ast::EffectMoveZoneController::Owner) => PlayerExpr::OwnerOf {
