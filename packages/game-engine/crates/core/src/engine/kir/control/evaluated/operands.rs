@@ -656,6 +656,10 @@ fn evaluated_object(
         },
         Ref::BoundVar { id } => match task.bindings.get(id) {
             Some(Binding::Objects(ids)) if ids.len() == 1 => ids[0],
+            // CR 608.2d: a choice from an empty domain named nothing.
+            Some(Binding::Objects(ids)) if ids.is_empty() => {
+                return Ok(Resolved::Absent(AbsentReason::NotChosen));
+            }
             _ => return Err("expected one bound object".into()),
         },
         _ => return Err("unsupported evaluated object".into()),

@@ -357,6 +357,9 @@ struct Walk<'a, 'e> {
     step_reads: BTreeSet<u32>,
     /// Variables bound by enclosing `ForEach`/`Choose` nodes, with their kind.
     bound: Vec<(u32, RefKind)>,
+    /// Variables of enclosing object `Choose` nodes whose domain is
+    /// battlefield tokens only (CR 111.1), so a copy reads a token.
+    token_choices: Vec<u32>,
     /// Completed steps of the innermost enclosing `Seq`.
     steps: Vec<Option<StepProducer>>,
     /// Whether each completed step of that `Seq` records a decision
@@ -434,6 +437,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             scan: false,
             event_subject: None,
             bound: vec![],
+            token_choices: vec![],
             steps: Vec::new(),
             decisions: Vec::new(),
             direct_sequence_member: false,
@@ -448,6 +452,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             scan: true,
             event_subject,
             bound: vec![],
+            token_choices: vec![],
             steps: Vec::new(),
             decisions: Vec::new(),
             direct_sequence_member: false,
@@ -1405,8 +1410,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                 token,
                 ..
             } => {
-                if let TokenSpec::Creature { spec } = token {
-                    spec.validate().map_err(KirError::Type)?;
+                match token {
+                    TokenSpec::Creature { spec } => spec.validate().map_err(KirError::Type)?,
+                    TokenSpec::Copy { original } => {
+                        self.expect(original, &[RefKind::Object, RefKind::Pool], "copy original")?;
+                    }
+                    TokenSpec::Predefined { .. } => {}
                 }
                 self.player(controller)?;
                 self.amount(count)
@@ -1907,7 +1916,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                         RefKind::Pool
                     },
                 )?;
+                let tokens = matches!(from, SetExpr::Matching { zone: ZoneExpr::Battlefield, filter }
+                    if filter.0.contains(&Atom::Token));
+                if tokens {
+                    self.token_choices.push(*var);
+                }
                 let result = self.nested(body, true);
+                if tokens {
+                    self.token_choices.pop();
+                }
                 self.bound.pop();
                 result
             }
@@ -2264,6 +2281,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                     SetExpr::Pool {
                         pool: Ref::BoundVar { .. },
                     },
+                ..
+            } => Ok(()),
+            // CR 111.1, 707.2: a copy of a chosen or announced token; its
+            // durable provenance is the `Copy` recipe in the source's program
+            // (core `validate_tokens_state`), wherever the step is nested.
+            Verb::CreateTokens {
+                token: TokenSpec::Copy { .. },
                 ..
             } => Ok(()),
             // This work needs a checked top-level owner for its durable result.

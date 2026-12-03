@@ -188,15 +188,16 @@ fn token_definition(source: &Definition, id: CardId, token: &CreatureToken) -> D
     d
 }
 impl RulesTxn {
-    /// CR 701.36a: populate copies a creature token its player controls,
-    /// the only token copy the engine creates.
+    /// CR 111.1, 707.2: a token copy's original is a token on the
+    /// battlefield its creator controls, the only originals the checker
+    /// admits.
     #[inline]
-    pub(in crate::engine) fn is_controlled_creature_token(
+    pub(in crate::engine) fn is_controlled_token(
         &self,
         player: PlayerId,
         object: ObjectId,
     ) -> Result<bool, String> {
-        is_controlled_creature_token(self, player, object)
+        is_controlled_token(self, player, object)
     }
 
     #[inline]
@@ -285,11 +286,11 @@ impl RulesTxn {
         &mut self,
         controller: PlayerId,
         count: &Quantity,
-        token: &TokenSpec,
+        spec: TokenCreationSpec,
         tapped: bool,
         cause: BatchCause,
     ) -> Result<Option<EventFacts>, String> {
-        create_evaluated_tokens(self, controller, count, token, tapped, cause)
+        create_evaluated_tokens(self, controller, count, spec, tapped, cause)
     }
 
     /// CR 111.1–3, 614.1, 614.16: replace the creation as a whole before
@@ -323,14 +324,18 @@ impl RulesTxn {
     }
 }
 
-fn is_controlled_creature_token(
+fn is_controlled_token(
     txn: &RulesTxn,
     player: PlayerId,
     object: ObjectId,
 ) -> Result<bool, String> {
-    Ok(txn.is_battlefield_creature(object)?
-        && txn.current(object).is_ok_and(|o| {
-            o.controller == player
+    // CR 707.8, 708.2: a face-down or transformed original would copy
+    // other values than its definition's front face; none is admitted.
+    Ok(txn.current(object).is_ok_and(|o| {
+            o.present_on_battlefield()
+                && !o.face_down
+                && o.face() == CardFace::Front
+                && o.controller == player
                 && txn
                     .state
                     .rules
@@ -496,7 +501,7 @@ fn create_evaluated_tokens(
     txn: &mut RulesTxn,
     controller: PlayerId,
     count: &Quantity,
-    token: &TokenSpec,
+    spec: TokenCreationSpec,
     tapped: bool,
     cause: BatchCause,
 ) -> Result<Option<EventFacts>, String> {
@@ -513,9 +518,7 @@ fn create_evaluated_tokens(
             controller,
             source,
             count,
-            spec: TokenCreationSpec::Recipe {
-                token: Box::new(token.clone()),
-            },
+            spec,
             tapped,
         },
         cause,
@@ -536,7 +539,7 @@ fn apply_token_creation(
     }
     let (original, token, predefined) = match spec {
         TokenCreationSpec::Copy { original } => {
-            if !txn.is_controlled_creature_token(controller, *original)? {
+            if !txn.is_controlled_token(controller, *original)? {
                 return Err("invalid token copy source".into());
             }
             (Some(*original), None, None)
@@ -547,6 +550,7 @@ fn apply_token_creation(
                 (None, Some(Box::new(spec.clone())), None)
             }
             TokenSpec::Predefined { kind } => (None, None, Some(*kind)),
+            TokenSpec::Copy { .. } => return Err("token copy recipe has no original".into()),
         },
     };
     let timestamp = txn.allocate_timestamp(common)?;
@@ -588,6 +592,7 @@ fn apply_token_creation(
                     TokenTemplate::Predefined { kind: *kind },
                     predefined_token_templates::definition(&base, card, *kind),
                 ),
+                TokenSpec::Copy { .. } => unreachable!("rejected above"),
             },
         };
         objects.push(txn.enter_token(
@@ -631,6 +636,16 @@ fn apply_token_cessation(
         object: Some(object),
         ..Default::default()
     })
+}
+/// CR 111.1, 707.2: a recipe that creates copies of a token.
+pub(super) fn copies_token(verb: &mtg_contracts::kir::Verb) -> bool {
+    matches!(
+        verb,
+        mtg_contracts::kir::Verb::CreateTokens {
+            token: TokenSpec::Copy { .. },
+            ..
+        }
+    )
 }
 fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
     if txn.allocated_capacity_count() > txn.token_capacity() as usize
@@ -694,11 +709,11 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                         .tokens
                         .get(&original.card)
                         .ok_or("snapshot copied token has no original")?;
-                    // CR 701.36a: the populated original was a creature.
+                    // CR 111.1, 707.2: the original was an earlier token,
+                    // copied by a `Copy` recipe of the source's own program.
                     if original.card.0 >= id.0
                             || original.face != CardFace::Front
                             || original.incarnation != u32::from(prior.is_copy())
-                            || !txn.historical_creature_possible(&prior.definition.characteristics)
                             || txn.state.rules.tokens.contains_key(&t.source.card)
                                 && t.source.card.0 >= id.0
                             || !source
@@ -716,18 +731,10 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                                         .flat_map(|ability| ability.programs()),
                                 )
                                 .any(|program| {
-                                    program.instructions.iter().any(|i| {
-                                        matches!(
-                                            i,
-                                            Instruction::Kernel {
-                                                node: mtg_contracts::kir::Node::ChooseSubjects {
-                                                    action: mtg_contracts::kir::SubjectChoiceAction::CopyToken,
-                                                    ..
-                                                },
-                                                ..
-                                            }
-                                        )
-                                    })
+                                    program
+                                        .instructions
+                                        .iter()
+                                        .any(|Instruction::Kernel { node, .. }| node.any_verb(&mut copies_token))
                                 })
                         {
                             return Err("snapshot token copy provenance invariant".into());

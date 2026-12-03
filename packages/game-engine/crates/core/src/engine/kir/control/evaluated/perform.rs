@@ -342,8 +342,23 @@ fn perform_step(
             let [controller] = players.as_slice() else {
                 return Err("token creation names one player".into());
             };
+            // CR 111.1, 608.2b, 707.2: a copy reads its original as the
+            // step is performed; an original that left is not copied.
+            let spec = match token {
+                mtg_contracts::kir::TokenSpec::Copy { original } => match txn.evaluated_object(&task, original)? {
+                    Resolved::Present(original)
+                        if txn.is_controlled_token(*controller, original)? =>
+                    {
+                        TokenCreationSpec::Copy { original }
+                    }
+                    _ => return txn.complete_evaluated(&task, None, [empty]),
+                },
+                token => TokenCreationSpec::Recipe {
+                    token: Box::new(token.clone()),
+                },
+            };
             let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-            let actual = txn.create_evaluated_tokens(*controller, &amount, token, tapped, cause)?;
+            let actual = txn.create_evaluated_tokens(*controller, &amount, spec, tapped, cause)?;
             // CR 111.1, 614.1: the step's objects are the tokens it
             // created, however many a replacement made.
             let mut result = performed;

@@ -456,6 +456,33 @@ impl Node {
         }
     }
 
+    /// Whether any verb of this tree, including the programs of its
+    /// delayed and reflexive triggers, satisfies `wanted`.
+    pub fn any_verb(&self, wanted: &mut impl FnMut(&Verb) -> bool) -> bool {
+        match self {
+            Self::Do(verb) => wanted(verb),
+            Self::Seq(nodes) => nodes.iter().any(|node| node.any_verb(wanted)),
+            Self::If {
+                then, otherwise, ..
+            } => then.any_verb(wanted) || otherwise.as_ref().is_some_and(|n| n.any_verb(wanted)),
+            Self::Choose { domain, body, .. } => {
+                matches!(domain, ChoiceDomain::Instructions { options }
+                    if options.iter().any(|node| node.any_verb(wanted)))
+                    || body.any_verb(wanted)
+            }
+            Self::Optional { node, .. }
+            | Self::UnlessPays { node, .. }
+            | Self::IfPays { node, .. }
+            | Self::ForEach { body: node, .. }
+            | Self::RevealTop { body: node, .. } => node.any_verb(wanted),
+            Self::Delayed { program, .. } | Self::Reflexive { program, .. } => program
+                .instructions
+                .iter()
+                .any(|crate::Instruction::Kernel { node, .. }| node.any_verb(wanted)),
+            Self::ChooseSubjects { .. } => false,
+        }
+    }
+
     /// The verb of a single-action node.
     pub fn verb(&self) -> Option<&Verb> {
         match self {

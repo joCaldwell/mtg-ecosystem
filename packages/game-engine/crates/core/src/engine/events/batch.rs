@@ -872,28 +872,24 @@ fn commit_batch_inner(
             }
         )
     }) {
-        let (
-            Frame::ResolutionChoice {
-                frame,
-                choice: ResolutionChoice::Subjects {},
+        // CR 111.1, 707.2: a copy is created only by a resolving
+        // instruction whose node holds a `Copy` recipe, for its controller.
+        let [
+            ProposedEvent::CreateTokens {
+                controller,
+                source,
+                spec: TokenCreationSpec::Copy { .. },
+                ..
             },
-            [
-                ProposedEvent::CreateTokens {
-                    controller,
-                    source,
-                    count: 1,
-                    spec: TokenCreationSpec::Copy { .. },
-                    tapped: false,
-                },
-            ],
-        ) = (&txn.state.rules.frame, events.as_slice())
+        ] = events.as_slice()
         else {
-            return Err("copy creation requires a resolving subject choice".into());
+            return Err("copy creation is one creation event".into());
         };
+        let frame = txn.kernel_root()?;
         let entry = txn.entry(frame.stack_id)?;
-        let (_, action, block) = txn.subject_choice_spec(frame)?;
-        if action != mtg_contracts::kir::SubjectChoiceAction::CopyToken {
-            return Err("copy creation requires a token copy action".into());
+        let (node, block) = txn.resolving_node(frame)?;
+        if !node.any_verb(&mut super::tokens::copies_token) {
+            return Err("copy creation requires a token copy recipe".into());
         }
         if *controller != entry.controller
             || *source != entry.source_id()?

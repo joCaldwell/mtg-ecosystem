@@ -33,6 +33,12 @@ impl Walk<'_, '_> {
             } => {}
             _ => return unaudited("token controller"),
         }
+        if let TokenSpec::Copy { original } = token {
+            self.copied_token(original)?;
+            if !you {
+                return unaudited("token copy controller");
+            }
+        }
         if count.as_fixed().is_some() {
             Self::fixed_at_least(count, 1, "token count")?;
             if count.as_fixed().and_then(Quantity::to_u32).is_none() {
@@ -46,6 +52,36 @@ impl Walk<'_, '_> {
         }
         Ok(Tiers::EXECUTES)
     }
+
+    /// CR 111.1, 707.2: the original is proved a token on the battlefield:
+    /// the object an enclosing choice of tokens named, or an announced
+    /// token target. A token's definition is its whole set of copiable
+    /// values; a nontoken original (double-faced, face-down or itself
+    /// copying) is not admitted.
+    fn copied_token(&self, original: &Ref) -> Result<(), KirError> {
+        let proved = match original {
+            Ref::BoundVar { id } => self.token_choices.contains(id),
+            Ref::Target { slot } => {
+                matches!(
+                    self.domain(*slot)?,
+                    TargetDomain::ControlledBattlefieldPermanent
+                        | TargetDomain::ControlledBattlefieldCreature
+                ) && self
+                    .env
+                    .targets
+                    .get(*slot as usize)
+                    .and_then(|target| target.filter.as_ref())
+                    .and_then(|filter| filter.predicate.as_ref())
+                    .is_some_and(|predicate| predicate.0.contains(&Atom::Token))
+            }
+            _ => false,
+        };
+        if proved {
+            Ok(())
+        } else {
+            unaudited("token copy of an object not proved a token")
+        }
+    }
 }
 
 /// CR 111.10: predefined artifact tokens; CR 111.3-111.4: creature tokens,
@@ -54,6 +90,10 @@ pub(super) fn capabilities(token: &TokenSpec, out: &mut BTreeSet<Capability>) {
     match token {
         TokenSpec::Predefined { .. } => {
             out.insert(Capability::PredefinedArtifactTokensV1);
+        }
+        // CR 701.36a, 707.2: populate's capability names every token copy.
+        TokenSpec::Copy { .. } => {
+            out.insert(Capability::PopulateV1);
         }
         TokenSpec::Creature { spec } => {
             out.insert(Capability::CreatureTokensV1);

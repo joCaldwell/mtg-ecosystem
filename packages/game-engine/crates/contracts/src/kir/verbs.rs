@@ -240,6 +240,12 @@ pub enum TokenSpec {
     Creature { spec: CreatureToken },
     /// CR 111.10: a predefined token.
     Predefined { kind: PredefinedToken },
+    /// CR 111.1, 707.2: a token that's a copy of one token on the
+    /// battlefield, read as the step is performed. Its copiable values
+    /// are the original's definition; counters, status and other
+    /// effects are not copied. An original that has left is not copied
+    /// (CR 608.2b).
+    Copy { original: Ref },
 }
 
 /// A bounded selection from a privately inspected library prefix (CR 608.2d,

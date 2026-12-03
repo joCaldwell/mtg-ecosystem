@@ -234,7 +234,12 @@ fn move_members(
     let graveyard = txn.moves_graveyard_cards(what)?;
     let frame = txn.kernel_root()?;
     let objects = match what {
-        SetExpr::Targets { .. } => match txn.evaluated_objects(task, what)? {
+        // CR 608.2c-d: the objects an enclosing choice named; one that
+        // changed zones since is a new object and is not moved (CR 400.7).
+        SetExpr::Targets { .. }
+        | SetExpr::Pool {
+            pool: Ref::BoundVar { .. },
+        } => match txn.evaluated_objects(task, what)? {
             Resolved::Present(objects) => objects,
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         },

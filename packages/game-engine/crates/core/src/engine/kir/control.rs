@@ -179,6 +179,11 @@ impl Task {
             _ => None,
         }
     }
+    /// CR 608.2d: a required choice of exactly one object, whose whole
+    /// public offer is the remaining candidates still present.
+    pub(in crate::engine) fn has_single_object_choice(&self) -> bool {
+        self.single_pick().is_some()
+    }
     pub(in crate::engine) fn has_library_choice(&self) -> bool {
         self.private_library_prefix().is_some() || self.search_progress().is_some()
     }

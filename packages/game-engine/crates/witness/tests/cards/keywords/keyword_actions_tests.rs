@@ -24,6 +24,9 @@ const TITANIAS_BOON: &str = record!("0bf4c01d-3cb0-47be-b84a-6a399bc2d3fc");
 const KARN_S_BASTION: &str = record!("9fb8cd81-403a-4988-8f1c-b8eccf8abd9c");
 const PIT_FIGHT: &str = record!("ef4b0ced-70a1-41d8-9aed-34e75f979c5f");
 const CONSULATE_SURVEILLANCE: &str = record!("06d62e22-df9c-488e-8d2d-793eaf4cd75c");
+const OLTEC_MATTERWEAVER: &str = record!("3cb91696-242f-4e91-806b-61b1bb45a20c");
+const ELECTRODUPLICATE: &str = record!("112f2b3f-32e7-40b1-b80e-0b99184a840c");
+const DOUBLING_SEASON: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
 
 fn compile(raw: &str) -> mtg_compiler::CompileResult {
     mtg_witness::compile_pinned(raw)
@@ -803,4 +806,177 @@ fn populate_copies_an_animated_clues_artifact_values() {
         Some(4.into())
     );
     checked(&game);
+}
+
+/// The tokens on the battlefield, in creation order.
+fn tokens(game: &Game) -> Vec<ObjectId> {
+    game.state
+        .rules
+        .tokens
+        .keys()
+        .filter_map(|card| game.object_id(*card))
+        .filter(|id| game.state.rules.objects[&id.card].zone == Zone::Battlefield)
+        .collect()
+}
+
+/// Cast `creature`, then put Oltec Matterweaver's cast trigger on the
+/// stack with `mask`, targeting `target` for the copy mode.
+fn cast_with_oltec(
+    game: &mut Game,
+    creature: &str,
+    lands: &[&str],
+    mask: u8,
+    target: Option<ObjectId>,
+) -> Decision<Rules> {
+    cast(game, creature, 0);
+    pay(game, 0, lands);
+    let modes = choice(game, Reason::ChooseModes);
+    let mode = modes
+        .candidates
+        .iter()
+        .find(|c| matches!(c, Candidate::Modes { mask: offered, .. } if *offered == mask))
+        .unwrap_or_else(|| panic!("mode {mask} not offered: {modes:?}"))
+        .clone();
+    game.respond(modes.player, modes.id, modes.pick_one(&mode).unwrap())
+        .unwrap();
+    if let Some(target) = target {
+        let targets = Driver::request(game, 1);
+        assert!(matches!(targets.reason, Reason::Targets { .. }), "{targets:?}");
+        game.respond(
+            targets.player,
+            targets.id,
+            targets.pick_one(&Candidate::Object { object: target }).unwrap(),
+        )
+        .unwrap();
+    }
+    modes
+}
+
+#[test]
+fn copy_of_target_artifact_token_copies_a_clue_and_a_copy_of_it() {
+    let mut scenario = board(&[OLTEC_MATTERWEAVER, THRABEN_INSPECTOR]);
+    scenario = add(scenario, "Oltec Matterweaver", 0, false);
+    scenario = add(scenario, "Thraben Inspector", 0, true);
+    for _ in 0..3 {
+        scenario = add(scenario, "Grizzly Bears", 0, true);
+    }
+    scenario = add(scenario, "Plains", 0, false);
+    for _ in 0..8 {
+        scenario = add(scenario, "Forest", 0, false);
+    }
+    let mut game = Game::with_trace(scenario.prepare(), TraceMode::Detailed);
+
+    // CR 115.1, 700.2a: with no artifact token, the copy mode has no legal
+    // target and is not offered.
+    let modes = cast_with_oltec(&mut game, "Thraben Inspector", &["Plains"], 1, None);
+    assert!(
+        !modes
+            .candidates
+            .iter()
+            .any(|c| matches!(c, Candidate::Modes { mask: 2, .. })),
+        "{modes:?}"
+    );
+    empty_stack(&mut game);
+    let [gnome, clue] = tokens(&game)[..] else {
+        panic!("expected a Gnome and a Clue: {:?}", tokens(&game));
+    };
+    let clue_types = game.characteristics(clue).unwrap();
+    assert_eq!(clue_types.kind, CardKind::Artifact);
+    assert!(!clue_types.additional_types.contains(&CardKind::Creature));
+
+    // CR 608.2b: an original that left before resolution is not copied.
+    let mut departed = game.fork();
+    cast_with_oltec(&mut departed, "Grizzly Bears", &["Forest", "Forest"], 2, Some(clue));
+    Driver::action(
+        &mut departed,
+        Action::ActivateAbility {
+            object: clue,
+            ability: 0,
+        },
+    );
+    pay(&mut departed, 0, &["Forest", "Forest"]);
+    empty_stack(&mut departed);
+    assert_eq!(tokens(&departed), vec![gnome]);
+    checked(&departed);
+    assert_recoverable((&departed).into());
+
+    // CR 111.1, 707.2: the copy is a Clue with the original's copiable
+    // values, created by Oltec Matterweaver's controller.
+    cast_with_oltec(&mut game, "Grizzly Bears", &["Forest", "Forest"], 2, Some(clue));
+    assert_recoverable((&game).into());
+    empty_stack(&mut game);
+    let [_, _, copy] = tokens(&game)[..] else {
+        panic!("expected one copied Clue: {:?}", tokens(&game));
+    };
+    let original = game.copiable_definition(clue).unwrap().clone();
+    let copied = game.copiable_definition(copy).unwrap().clone();
+    assert_eq!(copied.name, original.name);
+    assert_eq!(copied.characteristics, original.characteristics);
+    assert_eq!(copied.activated, original.activated);
+    assert_eq!(game.state.rules.objects[&copy.card].controller, PlayerId(0));
+    checked(&game);
+
+    // CR 707.2-3: a copy of the copy has the same copiable values.
+    cast_with_oltec(&mut game, "Grizzly Bears", &["Forest", "Forest"], 2, Some(copy));
+    empty_stack(&mut game);
+    let [_, _, _, second] = tokens(&game)[..] else {
+        panic!("expected a copy of the copy: {:?}", tokens(&game));
+    };
+    let twice = game.copiable_definition(second).unwrap().clone();
+    assert_eq!(twice.name, original.name);
+    assert_eq!(twice.characteristics, original.characteristics);
+    assert_eq!(twice.activated, original.activated);
+    checked(&game);
+    assert_recoverable((&game).into());
+
+    // A copy recorded for a source with no copy recipe is refused.
+    reject(
+        &game,
+        |state| {
+            state["tokens"][clue.card.0.to_string()]["spec"] =
+                serde_json::json!({ "original": gnome });
+        },
+        "token copy provenance",
+    );
+}
+
+#[test]
+fn populate_with_doubling_season_creates_two_copies() {
+    let mut scenario = board(&[EYES_IN_THE_SKIES, WAKE_THE_REFLECTIONS, DOUBLING_SEASON]);
+    scenario = add(scenario, "Doubling Season", 0, false);
+    scenario = add(scenario, "Eyes in the Skies", 0, true);
+    scenario = add(scenario, "Wake the Reflections", 0, true);
+    for _ in 0..5 {
+        scenario = add(scenario, "Plains", 0, false);
+    }
+    let mut game = Game::new(scenario.prepare());
+    cast(&mut game, "Eyes in the Skies", 0);
+    pay(&mut game, 0, &["Plains", "Plains", "Plains", "Plains"]);
+    let decision = choice(&mut game, Reason::ResolveObjectChoice);
+    assert_eq!(decision.candidates.len(), 2);
+    let bird = decision.candidates[0].clone();
+    pick(&mut game, &decision, &[bird]);
+    empty_stack(&mut game);
+    // CR 614.1a: the replacement doubles each creation, the copy included.
+    assert_eq!(tokens(&game).len(), 4);
+
+    cast(&mut game, "Wake the Reflections", 0);
+    pay(&mut game, 0, &["Plains"]);
+    let decision = choice(&mut game, Reason::ResolveObjectChoice);
+    assert_eq!(decision.candidates.len(), 4);
+    let first = decision.candidates[0].clone();
+    pick(&mut game, &decision, &[first]);
+    empty_stack(&mut game);
+    assert_eq!(tokens(&game).len(), 6);
+    checked(&game);
+    assert_recoverable((&game).into());
+}
+
+#[test]
+fn copies_of_nontoken_or_modified_originals_reject_by_name() {
+    let result = compile(ELECTRODUPLICATE);
+    let mtg_compiler::CompileResult::Unsupported { reason, .. } = &result else {
+        panic!("expected a located rejection: {result:?}");
+    };
+    assert_eq!(reason, "operand:token:copy_of:except");
 }
