@@ -33,7 +33,7 @@ pub(super) fn lower_until(
         return Err(step("exile-until", "single_battlefield_target"));
     };
     uncounted(cx)?;
-    let slot = bind_permanent_target(cx.program, cx.slots, target)?;
+    let slot = bind_printed_target(cx.program, cx.slots, target, TargetRequirement::Permanent)?;
     Ok(Instruction::move_target(
         slot,
         Destination::ExileUntilSourceLeaves,
@@ -151,7 +151,7 @@ fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instructio
             to: Destination::Exile,
         }));
     }
-    if let Some(object) = attached_host(cx, what, false)? {
+    if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::One { object },
             to: Destination::Exile,
@@ -166,7 +166,7 @@ fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instructio
     let slot = if matches!(what, ast::ObjectRef::Target(t) if t.filter.zone.is_some()) {
         bind_graveyard_target(cx.program, cx.slots, what, false)?
     } else {
-        bind_permanent_target(cx.program, cx.slots, what)?
+        bind_printed_target(cx.program, cx.slots, what, TargetRequirement::Permanent)?
     };
     Ok(Instruction::move_target(
         slot,

@@ -78,7 +78,12 @@ pub(super) fn lower(
                         TargetDomain::AnyDamageTarget,
                     )?
                 }
-                ast::ObjectRef::Target(_) => bind_creature_target(cx.program, cx.slots, what)?,
+                ast::ObjectRef::Target(_) => bind_printed_target(
+                    cx.program,
+                    cx.slots,
+                    what,
+                    TargetRequirement::AdmittedCreature,
+                )?,
                 _ => return Err(reject("to")),
             };
             Some(kir::Ref::Target { slot })
@@ -90,7 +95,12 @@ pub(super) fn lower(
         Some(ast::DamagePreventionBy::ObjectRef(what)) => Some(match &**what {
             ast::ObjectRef::Target(_) => PreventionSources::One {
                 object: kir::Ref::Target {
-                    slot: bind_creature_target(cx.program, cx.slots, what)?,
+                    slot: bind_printed_target(
+                        cx.program,
+                        cx.slots,
+                        what,
+                        TargetRequirement::AdmittedCreature,
+                    )?,
                 },
             },
             ast::ObjectRef::Each(each) => PreventionSources::Matching {

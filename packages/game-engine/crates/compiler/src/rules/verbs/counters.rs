@@ -52,7 +52,7 @@ pub(super) fn lower(
         && cx.context != Context::Spell
     {
         kir::SetExpr::source()
-    } else if let Some(object) = attached_host(cx, on, false)? {
+    } else if let Some(object) = attached_host(cx, on, TargetRequirement::Permanent)? {
         SetExpr::One { object }
     } else if let Some((set, _)) = card_result::step_result(cx, on)? {
         set
@@ -66,10 +66,12 @@ pub(super) fn lower(
         }
     } else {
         // CR 122.1: every kind goes on any permanent the target admits.
-        kir::SetExpr::target(
-            bind_creature_target(cx.program, cx.slots, on)
-                .or_else(|_| bind_permanent_target(cx.program, cx.slots, on))?,
-        )
+        kir::SetExpr::target(bind_printed_target(
+            cx.program,
+            cx.slots,
+            on,
+            TargetRequirement::Permanent,
+        )?)
     };
     Ok(cx.act(Verb::PutCounters {
         on,
@@ -126,7 +128,7 @@ pub(super) fn remove(
     if amount != Quantity::from(1) {
         return Err(reject());
     }
-    let from = bind_permanent_target(cx.program, cx.slots, from)?;
+    let from = bind_printed_target(cx.program, cx.slots, from, TargetRequirement::Permanent)?;
     Ok(cx.act(Verb::RemoveCounters {
         from: kir::Ref::Target { slot: from },
         counter: kir::CounterKind::Lore,
