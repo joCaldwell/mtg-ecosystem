@@ -4689,7 +4689,16 @@ mod tests {
         let draw = json!({"effect":"draw","who":{"player":"you"},
             "amount":{"amount":"fixed","value":1}});
         assert_eq!(
-            test_refs(activated(vec![draw, tap_all]), true)
+            test_refs(activated(vec![draw.clone(), tap_all]), true)
+                .unwrap_err()
+                .0,
+            "other:later-instruction"
+        );
+        let new_occurrence = json!({"effect":"tap","what":{"ref":"target",
+            "filter":{"cls":"permanent","other":true},"selectionId":"permanent",
+            "count":{"amount":"fixed","value":1}}});
+        assert_eq!(
+            test_refs(activated(vec![draw, new_occurrence]), true)
                 .unwrap_err()
                 .0,
             "other:later-instruction"
