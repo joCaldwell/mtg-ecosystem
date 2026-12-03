@@ -32,6 +32,7 @@ mod intervening_reads;
 mod keyword_triggers;
 mod object_events;
 mod observed_events;
+mod pending_step_watches;
 mod resolution_triggers;
 mod turn_history;
 mod upkeep_keywords;

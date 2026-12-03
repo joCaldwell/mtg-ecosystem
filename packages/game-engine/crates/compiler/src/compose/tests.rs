@@ -3292,7 +3292,14 @@ fn delayed_registration_and_tokens_share_the_typed_effect_path() {
             3,
         )
     );
-    assert_eq!(*event, kir::DelayedEvent::NextTurnUpkeep);
+    assert_eq!(
+        *event,
+        kir::DelayedEvent::step(
+            mtg_contracts::BeginningStep::Upkeep,
+            kir::PlayerExpr::EachPlayer,
+            true
+        )
+    );
     assert_eq!(*capture_from, None);
     assert_eq!(*source_block, 3);
     assert!(
@@ -3353,6 +3360,26 @@ fn delayed_owner_return_requires_the_exile_and_its_bound_member() {
             .to_string()
             .contains("delayed_capture_requires_preceding_move"),
         "{error}"
+    );
+
+    let mut later_return = definition.clone();
+    let Instruction::Kernel {
+        node: kir::Node::Delayed { event, .. },
+        ..
+    } = &mut later_return.triggered[0].program.instructions[1]
+    else {
+        panic!("missing delayed owner return");
+    };
+    *event = kir::DelayedEvent::step(
+        mtg_contracts::BeginningStep::Upkeep,
+        kir::PlayerExpr::you(Context::Triggered),
+        false,
+    );
+    assert_eq!(
+        kir::definition_tiers(&later_return),
+        Err(kir::KirError::Unaudited(
+            "exiled capture needs the next end step".into()
+        ))
     );
 
     let mut wrong_owner = definition;
@@ -3432,7 +3459,14 @@ fn delayed_move_of_a_created_token_captures_its_creation() {
             panic!("expected creation then capture: {program:?}");
         };
         assert!(create.token_recipe().is_some());
-        assert_eq!(*event, kir::DelayedEvent::NextEndStep);
+        assert_eq!(
+            *event,
+            kir::DelayedEvent::step(
+                mtg_contracts::BeginningStep::End,
+                kir::PlayerExpr::EachPlayer,
+                false
+            )
+        );
         assert_eq!(*capture_from, Some(0));
         let [
             Instruction::Kernel {
@@ -3556,7 +3590,13 @@ fn delayed_registration_on_self_death_uses_source_identity() {
         ability.program.instructions.as_slice(),
         [Instruction::Kernel {
             node: kir::Node::Delayed {
-                event: kir::DelayedEvent::NextEndStep,
+                event: kir::DelayedEvent {
+                    pattern: EventPattern::StepBegins {
+                        step: mtg_contracts::BeginningStep::End,
+                        active: kir::PlayerExpr::EachPlayer,
+                    },
+                    next_turn_only: false,
+                },
                 ..
             },
             source_block: 0,
@@ -3789,6 +3829,28 @@ fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
             if path == "operand" && reason == "operand:ast:null:times"),
         "{result:?}"
     );
+}
+
+#[test]
+fn a_step_watch_cannot_read_an_unbound_enclosing_event_object() {
+    let wall =
+        include_str!("../../../../tests/fixtures/cards/16128b90-9b81-476e-8999-3ef498728c39.json");
+    let edited = edit_source(wall, |row| {
+        let oracle =
+            "Defender\nWhenever a creature you control blocks, destroy it at end of combat.";
+        row["source"]["oracle_text"] = json!(oracle);
+        let face = &mut row["faces"][0]["result"];
+        face["abilities"][1]["trigger"]["what"] = json!({
+            "ref": "filter",
+            "filter": {"types": ["creature"], "control": "you"},
+            "count": {"amount": "fixed", "value": 1}
+        });
+        face["lines"][1]["text"] = json!(oracle.lines().nth(1).unwrap());
+        face["lines"][1]["ability"] = face["abilities"][1].clone();
+    });
+    let failure = lower_current(&edited).unwrap_err();
+    assert_eq!(failure.path, "operand");
+    assert_eq!(failure.reason, "operand:object:event_object:unbound");
 }
 
 #[test]

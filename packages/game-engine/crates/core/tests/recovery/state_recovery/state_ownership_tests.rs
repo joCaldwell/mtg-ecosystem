@@ -25,7 +25,6 @@ struct FlatStateReference {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pending_triggers: Vec<PendingTrigger>,
     resolution_triggers: BTreeMap<StackId, serde_json::Value>,
-    resolution_trigger_clock: FlatResolutionTriggerClock,
     #[serde(default, skip_serializing_if = "triggers::is_zero")]
     next_trigger_id: u64,
     libraries: BTreeMap<PlayerId, Vec<CardId>>,
@@ -84,20 +83,6 @@ fn initial_timestamp() -> u64 {
 
 fn is_initial_timestamp(timestamp: &u64) -> bool {
     *timestamp == initial_timestamp()
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FlatResolutionTriggerClock {
-    end: Option<FlatStepStamp>,
-    upkeep: [Option<FlatStepStamp>; 4],
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FlatStepStamp {
-    batch: u64,
-    turn: u64,
 }
 
 fn game() -> Game {
@@ -182,7 +167,6 @@ fn flat_state_decoder_rejects_unknown_duplicate_and_missing_group_fields() {
         "journal",
         "external_inputs",
         "resolution_triggers",
-        "resolution_trigger_clock",
     ] {
         let mut value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
         value.as_object_mut().unwrap().remove(required);

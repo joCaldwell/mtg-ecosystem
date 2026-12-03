@@ -140,7 +140,6 @@ impl Published {
             pending_triggers,
             mana_origin_facts,
             resolution_triggers: _,
-            resolution_trigger_clock: _,
             next_trigger_id,
             libraries,
             combat,

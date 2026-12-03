@@ -200,7 +200,7 @@ fn antecedent_movement_scan_checks_explicit_references_in_nested_verbs() {
     program.instructions.push(Instruction::act(moves, 0));
     let nested = Instruction::Kernel {
         node: Node::Delayed {
-            event: DelayedEvent::NextEndStep,
+            event: DelayedEvent::step(BeginningStep::End, PlayerExpr::EachPlayer, false),
             capture_from: None,
             program: Box::new(program),
         },
@@ -785,7 +785,7 @@ fn control_rejects_unsupported_operands_and_children() {
     ));
     for node in [
         Node::Delayed {
-            event: DelayedEvent::NextEndStep,
+            event: DelayedEvent::step(BeginningStep::End, PlayerExpr::EachPlayer, false),
             capture_from: None,
             program: Box::new(crate::SpellProgram::instructions(
                 crate::SpellTiming::Instant,

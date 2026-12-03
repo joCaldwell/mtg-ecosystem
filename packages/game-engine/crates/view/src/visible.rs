@@ -584,7 +584,10 @@ pub enum Phase {
     PostcombatMain,
     Ending,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+// Steps in their chronological order within one supported turn.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum TurnStep {
     Untap,

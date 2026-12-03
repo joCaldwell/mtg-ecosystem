@@ -280,7 +280,11 @@ impl ActivatedAbility {
     pub fn unearth(block: u32, cost: ManaCost) -> Self {
         let mut delayed = kir::Node::delayed_permanent_move(
             block,
-            kir::DelayedEvent::NextEndStep,
+            kir::DelayedEvent::step(
+                crate::BeginningStep::End,
+                kir::PlayerExpr::EachPlayer,
+                false,
+            ),
             kir::Destination::Exile,
         );
         let kir::Node::Delayed { capture_from, .. } = &mut delayed else {

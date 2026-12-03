@@ -419,7 +419,18 @@ impl Walker<'_> {
         }
         agreement.filter(&mut candidates);
         let pick = self.salient(anaphor, candidates, &agreement)?;
-        let entry = pick.named.map_err(no)?;
+        let mut entry = pick.named.map_err(no)?;
+        // CR 400.7, 603.7e: when the enclosing event explicitly names
+        // the source, its object is the creating ability's source
+        // incarnation. A delayed ability has no enclosing event binding.
+        if self.source_event
+            && !self.left
+            && pick.at == "/trigger/what"
+            && matches!(entry, ResolvedRef::EventObject(_))
+            && self.delayed.iter().any(|scope| path.starts_with(scope))
+        {
+            entry = source();
+        }
         self.live(path, &entry)?;
         Ok(entry)
     }

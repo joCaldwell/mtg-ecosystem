@@ -190,7 +190,6 @@ state_layout! {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         mana_origin_facts: Vec<ObjectBefore>,
         resolution_triggers: Shared<BTreeMap<StackId, resolution_triggers::ResolutionTrigger>>,
-        resolution_trigger_clock: resolution_triggers::ResolutionTriggerClock,
         #[serde(default, skip_serializing_if = "triggers::is_zero")]
         next_trigger_id: u64,
         libraries: Shared<BTreeMap<PlayerId, Vec<CardId>>>,
