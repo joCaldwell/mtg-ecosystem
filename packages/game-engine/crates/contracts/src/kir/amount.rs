@@ -28,12 +28,6 @@ pub enum Amount {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         such_that: Option<PlayerTest>,
     },
-    /// CR 608.2h: the members of a public set with a type chosen in
-    /// the enclosing resolution.
-    CountChosenCreatureType {
-        set: SetExpr,
-        var: u32,
-    },
     /// A characteristic of one object, using last known information if it
     /// has left (CR 608.2h).
     StatOf {
@@ -182,7 +176,6 @@ impl Amount {
     pub fn is_resolution_count(&self) -> bool {
         match self {
             Self::Count { .. }
-            | Self::CountChosenCreatureType { .. }
             | Self::Greatest { .. }
             | Self::Devotion { .. }
             | Self::CountersOn { .. }

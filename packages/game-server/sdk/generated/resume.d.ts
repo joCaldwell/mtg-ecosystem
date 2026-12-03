@@ -99,6 +99,10 @@ export type Candidate =
       kind: CreatureType;
     }
   | {
+      candidate: "card_type";
+      kind: CardTypeName;
+    }
+  | {
       candidate: "mana_bundle";
       symbols: Color[];
     }
@@ -163,6 +167,16 @@ export type Color = "W" | "U" | "B" | "R" | "G" | "C";
  * via the `definition` "CreatureType".
  */
 export type CreatureType = string;
+/**
+ * CR 205.2a: the card types a Commander object can have, including those
+ * no admitted object has (battle and kindred cards are rejected at
+ * admission, so naming one matches nothing).
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "CardTypeName".
+ */
+export type CardTypeName =
+  "artifact" | "battle" | "creature" | "enchantment" | "instant" | "kindred" | "land" | "planeswalker" | "sorcery";
 /**
  * The intrinsic ability for a basic land type, an index into this source's
  * printed mana abilities, or an index into the mana abilities battlefield
@@ -392,7 +406,8 @@ export type Reason =
       reason: "resolve_entity_choice";
     }
   | {
-      reason: "choose_creature_type";
+      kind: ValueKind;
+      reason: "choose_value";
     }
   | {
       reason: "search_split_battlefield";
@@ -521,6 +536,10 @@ export type Atom =
     }
   | {
       atom: "source_chosen_creature_type";
+    }
+  | {
+      atom: "chosen_value";
+      var: number;
     }
   | {
       atom: "controlled_by";
@@ -995,11 +1014,6 @@ export type Amount =
       such_that?: PlayerTest | null;
     }
   | {
-      amount: "count_chosen_creature_type";
-      set: SetExpr;
-      var: number;
-    }
-  | {
       amount: "stat_of";
       object: Ref;
       stat: Stat;
@@ -1189,6 +1203,13 @@ export type ChosenCostAction = "discard" | "exile_from_graveyard" | "sacrifice" 
  * via the `definition` "LibraryPartitionDestination".
  */
 export type LibraryPartitionDestination = "bottom" | "graveyard";
+/**
+ * The kind of a chosen value, without its domain.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "ValueKind".
+ */
+export type ValueKind = "creature_type" | "card_type";
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "PlayerTargetEntity".
@@ -1829,16 +1850,7 @@ export type Node =
       choose: {
         body: Node;
         chooser: PlayerExpr;
-        from: SetExpr;
-        maximum: Amount;
-        minimum: Amount;
-        var: number;
-      };
-    }
-  | {
-      choose_creature_type: {
-        body: Node;
-        chooser: PlayerExpr;
+        domain: ChoiceDomain;
         var: number;
       };
     }
@@ -2430,6 +2442,37 @@ export type Domain =
   | {
       over: "objects";
       set: SetExpr;
+    };
+/**
+ * CR 608.2d: what a resolving [`Node::Choose`] chooses from.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "ChoiceDomain".
+ */
+export type ChoiceDomain =
+  | {
+      domain: "objects";
+      maximum: Amount;
+      minimum: Amount;
+      set: SetExpr;
+    }
+  | {
+      domain: "value";
+      kind: ValueDomain;
+    };
+/**
+ * The kinds of value a resolution choice names.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "ValueDomain".
+ */
+export type ValueDomain =
+  | {
+      value: "creature_type";
+    }
+  | {
+      among: CardTypeName[];
+      value: "card_type";
     };
 /**
  * The instruction performed on the selected subjects.

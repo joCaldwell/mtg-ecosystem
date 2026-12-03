@@ -358,8 +358,21 @@ impl RulesTxn {
             Atom::NotColor { color } => !characteristics.colors.contains(color),
             Atom::SourceChosenColor {} => matches!(source.entry_selection,
                 Some(EntrySelection::Color { color }) if characteristics.colors.contains(&color)),
-            Atom::SourceChosenCreatureType {} => matches!(source.entry_selection,
-                Some(EntrySelection::CreatureType { kind }) if characteristics.has_subtype(kind.name())),
+            // CR 205.3: a source-linked type choice is read through the one
+            // membership mapping a resolution choice uses.
+            Atom::SourceChosenCreatureType {} => match source.entry_selection {
+                Some(EntrySelection::CreatureType { kind }) => self.static_atom(
+                    &mtg_contracts::kir::ChosenValue::CreatureType { kind }.atom(),
+                    source,
+                    target,
+                    characteristics,
+                    controller,
+                ),
+                _ => false,
+            },
+            // A resolution choice is bound before any filter is read; a
+            // static reading never sees one.
+            Atom::ChosenValue { .. } => false,
             Atom::ControlledBy { player } => {
                 self.static_player(player, source.controller, controller)
             }
@@ -4062,7 +4075,6 @@ fn local_node(node: &Node, found: &impl Fn(&Node) -> bool) -> bool {
             }
             Node::ForEach { body, .. }
             | Node::Choose { body, .. }
-            | Node::ChooseCreatureType { body, .. }
             | Node::RevealTop { body, .. }
             | Node::Optional { node: body, .. }
             | Node::UnlessPays { node: body, .. }

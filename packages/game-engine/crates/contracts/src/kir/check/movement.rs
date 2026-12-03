@@ -96,6 +96,7 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::NotColor { .. }
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
+        | Atom::ChosenValue { .. }
         | Atom::History { .. }
         | Atom::Tapped
         | Atom::Untapped
@@ -116,7 +117,6 @@ fn amount_names(amount: &Amount, named: Ref) -> bool {
         | Amount::CountersOn { object: of, .. }
         | Amount::BlockersOf { object: of, .. } => *of == named,
         Amount::Count { set }
-        | Amount::CountChosenCreatureType { set, .. }
         | Amount::Greatest { set, .. }
         | Amount::Distinct { set, .. }
         | Amount::Total { set, .. } => set_names(set, named),

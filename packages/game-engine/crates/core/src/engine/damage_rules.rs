@@ -211,6 +211,7 @@ impl RulesTxn {
             | Atom::Counters { .. }
             | Atom::SourceChosenColor {}
             | Atom::SourceChosenCreatureType {}
+            | Atom::ChosenValue { .. }
             | Atom::CommanderOf { .. }
             | Atom::SharesCreatureTypeWith { .. }
             | Atom::History { .. } => false,

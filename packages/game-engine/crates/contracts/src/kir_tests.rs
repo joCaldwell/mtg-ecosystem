@@ -631,9 +631,11 @@ fn control_checks_branches_bindings_payments_and_capabilities() {
     let choose = Node::Choose {
         var: 1,
         chooser: you.clone(),
-        from: set.clone(),
-        minimum: size.clone(),
-        maximum: size,
+        domain: ChoiceDomain::Objects {
+            set: set.clone(),
+            minimum: size.clone(),
+            maximum: size,
+        },
         body: Box::new(body),
     };
     let pay = |payment| Node::UnlessPays {
@@ -716,9 +718,11 @@ fn control_rejects_unsupported_operands_and_children() {
     let choice = |minimum, maximum| Node::Choose {
         var: 0,
         chooser: you.clone(),
-        from: SetExpr::battlefield(Pred::creatures()),
-        minimum: Amount::fixed(minimum),
-        maximum: Amount::fixed(maximum),
+        domain: ChoiceDomain::Objects {
+            set: SetExpr::battlefield(Pred::creatures()),
+            minimum: Amount::fixed(minimum),
+            maximum: Amount::fixed(maximum),
+        },
         body: child(),
     };
     assert!(check(&choice(0, 0), &spell(&[])).is_ok());
@@ -1016,9 +1020,11 @@ fn graveyard_control_sets_reject_battlefield_predicates() {
             Node::Choose {
                 var: 0,
                 chooser: you.clone(),
-                from: set,
-                minimum: amount.clone(),
-                maximum: amount,
+                domain: ChoiceDomain::Objects {
+                    set,
+                    minimum: amount.clone(),
+                    maximum: amount,
+                },
                 body: child(),
             },
         ] {

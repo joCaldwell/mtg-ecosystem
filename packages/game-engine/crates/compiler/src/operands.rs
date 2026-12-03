@@ -756,18 +756,70 @@ pub(crate) fn lower_object_filter(
     lower_filter_for(filter, you, false)
 }
 
+thread_local! {
+    /// CR 608.2c-d: the variable a resolution choice of a value binds while
+    /// the steps after it lower, and whether one of them read it.
+    static CHOSEN_VALUE: std::cell::Cell<Option<(u32, bool)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Restores the enclosing chosen value when the choice's steps end.
+pub(crate) struct ChosenValueScope {
+    previous: Option<(u32, bool)>,
+}
+
+impl ChosenValueScope {
+    /// One of the choice's steps read the chosen value.
+    pub(crate) fn read(&self) -> bool {
+        CHOSEN_VALUE.get().is_some_and(|(_, read)| read)
+    }
+}
+
+impl Drop for ChosenValueScope {
+    fn drop(&mut self) {
+        CHOSEN_VALUE.set(self.previous);
+    }
+}
+
+/// Offer `var`, the value a resolution choice binds, to "the chosen type"
+/// while the returned scope lives.
+pub(crate) fn bind_chosen_value(var: u32) -> ChosenValueScope {
+    ChosenValueScope {
+        previous: CHOSEN_VALUE.replace(Some((var, false))),
+    }
+}
+
+/// CR 608.2c-d: "the chosen type" names the value an enclosing resolution
+/// choice binds; reading it marks it read.
+pub(crate) fn read_chosen_value(chosen: &ast::ObjectFilterChosenType) -> Result<Atom, Failure> {
+    if chosen.kind.is_some() {
+        return Err(operand("filter", "chosen-type:kind"));
+    }
+    let Some((var, _)) = CHOSEN_VALUE.get() else {
+        return Err(operand("filter", "chosen_type"));
+    };
+    CHOSEN_VALUE.set(Some((var, true)));
+    Ok(Atom::ChosenValue { var })
+}
+
+/// A resolution choice's value is in scope.
+pub(crate) fn chosen_value_bound() -> bool {
+    CHOSEN_VALUE.get().is_some()
+}
+
 fn lower_filter_for(
     filter: &ast::ObjectFilter,
     you: PlayerExpr,
     announced_bound: bool,
 ) -> Result<Pred, Failure> {
-    if let Some(field) = present_fields(filter)
-        .into_iter()
-        .find(|field| !BOARD_FILTER_TERMS.contains(field))
-    {
+    if let Some(field) = present_fields(filter).into_iter().find(|field| {
+        !BOARD_FILTER_TERMS.contains(field) && !(*field == "chosen_type" && chosen_value_bound())
+    }) {
         return Err(operand("filter", field));
     }
     let mut atoms = vec![];
+    if let Some(chosen) = &filter.chosen_type {
+        atoms.push(read_chosen_value(chosen)?);
+    }
     // CR 110.1: "permanent" names the zone, which the set already fixes.
     match &filter.cls {
         None | Some(ast::ObjectFilterCls::Permanent) => {}
@@ -1282,6 +1334,11 @@ pub(crate) fn lower_static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fa
     }
     let mut pred = lower_filter_for(&plain, PlayerExpr::static_controller(), false)?;
     if let Some(chosen) = chosen_type {
+        // A static's own "chosen type" is its source's linked choice; one a
+        // resolution choice binds is gone once that resolution ends.
+        if chosen_value_bound() {
+            return Err(operand("filter", "chosen-type:resolution"));
+        }
         if chosen.kind.is_some() {
             return Err(operand("filter", "chosen-type:kind"));
         }

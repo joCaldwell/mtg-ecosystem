@@ -199,14 +199,6 @@ impl Walk<'_, '_> {
             } => Ok(()),
             Amount::Count { set } if self.audit_control_set(set).is_ok() => Ok(()),
             Amount::Count { set } => self.audit_counted_set(set),
-            Amount::CountChosenCreatureType {
-                set:
-                    SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        filter,
-                    },
-                ..
-            } => self.audited_relative_filter(filter),
             Amount::Greatest {
                 set:
                     SetExpr::Matching {
@@ -703,6 +695,11 @@ impl Walk<'_, '_> {
             return Ok(Tiers::EXECUTES);
         }
         for atom in &filter.0 {
+            // CR 608.2c-d: a resolution choice's value is read as the one
+            // type atom it names before the candidates are evaluated.
+            if matches!(atom, Atom::ChosenValue { .. }) {
+                continue;
+            }
             // Top-level source exclusion is evaluated by exact object ID.
             battlefield_target_atom(atom, true)?;
         }
