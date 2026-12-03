@@ -767,8 +767,8 @@ fn visible_to(txn: &RulesTxn, viewer: PlayerId, object: &Object) -> bool {
         entry.source == Some(object.id)
             && entry.cast_from == object.zone
             && matches!(entry.cast_from, Zone::Hand { owner } if owner == entry.controller)
-            && matches!(&entry.kind, StackKind::Activated { ability, .. }
-                    if txn.object_activated(object.id, *ability).is_ok_and(hand_discard_activation))
+            && matches!(&entry.kind, StackKind::Activated { ability: ActivatedAbilityIdentity::Printed { index }, .. }
+                    if txn.definition(object.id.card).is_ok_and(|d| d.activated.get(*index as usize).is_some_and(hand_discard_activation)))
     }) {
         return true;
     }
