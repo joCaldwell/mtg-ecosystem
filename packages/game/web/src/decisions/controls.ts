@@ -112,6 +112,7 @@ function candidateFallback(c: Candidate): string {
     case 'color':
       return c.color;
     case 'creature_type':
+    case 'card_type':
       return c.kind;
     case 'mana_bundle':
       return c.symbols.join(' ');

@@ -45,6 +45,23 @@ pub(super) fn resolution_count_bound(amount: &Amount) -> Option<Quantity> {
     }
 }
 
+/// CR 608.2c: a filter reading "the chosen" value is evaluated only after
+/// its enclosing choice's binding is substituted. A reader without that
+/// binding is an error, never a set that silently matches nothing.
+pub(super) fn unbound_values(filter: &Pred) -> Result<(), String> {
+    fn reads(pred: &Pred) -> bool {
+        pred.0.iter().any(|atom| match atom {
+            Atom::ChosenValue { .. } => true,
+            Atom::AnyOf { alternatives } => alternatives.iter().any(reads),
+            _ => false,
+        })
+    }
+    if reads(filter) {
+        return Err("chosen value read without its binding".into());
+    }
+    Ok(())
+}
+
 /// The players a player expression denotes for one resolving invocation.
 pub(super) enum Players {
     One(PlayerId),
@@ -267,6 +284,7 @@ impl RulesTxn {
             ZoneExpr::Graveyards => true,
             _ => return Err("kernel set zone has no audited evaluation".into()),
         };
+        unbound_values(filter)?;
         let entry = self.entry(frame.stack_id)?;
         let you = entry.controller;
         fn bind_bounds(pred: &mut Pred, x: Option<&Quantity>) -> Result<(), String> {
@@ -553,6 +571,7 @@ impl RulesTxn {
                         self.kernel_set(frame, zone, filter)?.0.len()
                     }
                     ZoneExpr::Graveyard { of } if of.is_you() => {
+                        unbound_values(filter)?;
                         let owner = self.entry(frame.stack_id)?.controller;
                         self.count_graveyard(owner, owner, filter)
                     }

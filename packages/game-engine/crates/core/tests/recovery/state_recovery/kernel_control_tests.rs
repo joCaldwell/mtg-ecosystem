@@ -1,8 +1,8 @@
 //! Exercise audited continuations and the interpreter's interactive choice path.
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Cond, Context, Domain, Node, PlayerExpr, Pred, Ref, ResolutionCost, SetExpr, Verb,
-    ZoneExpr,
+    Amount, ChoiceDomain, Cond, Context, Domain, Node, PlayerExpr, Pred, Ref, ResolutionCost,
+    SetExpr, Verb, ZoneExpr,
 };
 
 fn controller() -> PlayerExpr {
@@ -30,9 +30,11 @@ fn scenario() -> Prepared {
     let choose = Node::Choose {
         var: 3,
         chooser: controller(),
-        from: candidates.clone(),
-        minimum: Amount::fixed(1),
-        maximum: Amount::fixed(1),
+        domain: ChoiceDomain::Objects {
+            set: candidates.clone(),
+            minimum: Amount::fixed(1),
+            maximum: Amount::fixed(1),
+        },
         body: Box::new(gain(controller(), Amount::Count { set: chosen })),
     };
     let unless = |payment| Node::UnlessPays {
@@ -235,9 +237,11 @@ fn a_nested_verb_keeps_its_own_player_choice_and_returns_to_the_sequence() {
         Node::Choose {
             var: 3,
             chooser: controller(),
-            from: candidates,
-            minimum: size.clone(),
-            maximum: size,
+            domain: ChoiceDomain::Objects {
+                set: candidates,
+                minimum: size.clone(),
+                maximum: size,
+            },
             body: Box::new(gain(
                 controller(),
                 Amount::Count {
@@ -683,9 +687,11 @@ fn a_forced_graveyard_choice_iterates_only_matching_cards() {
     let node = Node::Choose {
         var: 0,
         chooser: controller(),
-        from,
-        minimum: size.clone(),
-        maximum: size,
+        domain: ChoiceDomain::Objects {
+            set: from,
+            minimum: size.clone(),
+            maximum: size,
+        },
         body: Box::new(Node::ForEach {
             var: 1,
             over: Domain::Objects {
@@ -1654,5 +1660,85 @@ fn an_exile_result_read_after_a_move_elsewhere_is_unaudited() {
     assert!(
         format!("{error:?}").contains("result destination"),
         "{error:?}"
+    );
+}
+
+/// Cruel Edict's spell replaced by "choose a card type, then gain 1 life for
+/// each player who controls a permanent of the chosen type"; `bound` false
+/// drops the `Choose`, leaving the chosen-type read without its binding.
+fn chosen_type_player_count(bound: bool) -> Prepared {
+    use mtg_contracts::kir::{Atom, CardTypeName, Cmp, PlayerMeasure, PlayerTest, ValueDomain};
+    let mut prepared = super::formats_tests::actions_scenario();
+    let catalog = Arc::make_mut(&mut prepared.catalog);
+    let def = catalog
+        .definitions
+        .iter_mut()
+        .find(|def| def.name == "Cruel Edict")
+        .unwrap();
+    let count = Amount::CountPlayers {
+        players: PlayerExpr::EachPlayer,
+        such_that: Some(PlayerTest {
+            measure: PlayerMeasure::Controls {
+                filter: Pred(vec![Atom::ChosenValue { var: 4 }]),
+            },
+            cmp: Cmp::AtLeast,
+            value: Box::new(Amount::fixed(1)),
+        }),
+    };
+    let gain = gain(controller(), count);
+    let node = if bound {
+        Node::Choose {
+            var: 4,
+            chooser: controller(),
+            domain: ChoiceDomain::Value {
+                kind: ValueDomain::CardType {
+                    among: CardTypeName::ALL.to_vec(),
+                },
+            },
+            body: Box::new(gain),
+        }
+    } else {
+        gain
+    };
+    def.spell.as_mut().unwrap().instructions = vec![Instruction::Kernel {
+        node,
+        source_block: 0,
+    }];
+    prepared.catalog_digest = mtg_contracts::digest(catalog).unwrap();
+    prepared
+}
+
+#[test]
+fn a_player_measure_reads_the_chosen_type_and_never_an_unbound_one() {
+    use mtg_contracts::kir::{CardTypeName, ValueKind};
+    // CR 608.2c: the measure's filter reads the value its `Choose` bound.
+    // The actions scenario: all four seats control a land, only seat 1 a
+    // creature, no one a battle.
+    for (kind, players) in [
+        (CardTypeName::Land, 4),
+        (CardTypeName::Creature, 1),
+        (CardTypeName::Battle, 0),
+    ] {
+        let mut g = super::formats_tests::cast_edict(chosen_type_player_count(true));
+        let mut expected = g.state.rules.players[0].life.clone();
+        let choice = g.next_test_decision();
+        assert_eq!(
+            choice.reason,
+            Reason::ChooseValue {
+                kind: ValueKind::CardType
+            }
+        );
+        answer(&mut g, choice.select(Candidate::CardType { kind }));
+        g.advance(Budget::unlimited());
+        g.validate_state().unwrap();
+        expected.add(&Quantity::from(players));
+        assert_eq!(g.state.rules.players[0].life, expected, "{kind:?}");
+    }
+    // An unbound read is an error, never a set that matches nothing.
+    let mut g = super::formats_tests::cast_edict(chosen_type_player_count(false));
+    let advance = g.advance(Budget::unlimited());
+    assert!(
+        matches!(&advance, Advance::Fault(fault) if fault.contains("chosen value")),
+        "{advance:?}"
     );
 }

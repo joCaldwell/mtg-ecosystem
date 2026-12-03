@@ -302,8 +302,6 @@ mod tests {
                 source_block: 0,
                 x: None,
                 x_consumed: false,
-                chosen_creature_type: None,
-                chosen_creature_type_read: false,
                 result_from: None,
                 vars: &crate::compose::vars::VarIds::default(),
             };

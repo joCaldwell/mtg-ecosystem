@@ -163,6 +163,10 @@ export type Atom =
       atom: "source_chosen_creature_type";
     }
   | {
+      atom: "chosen_value";
+      var: number;
+    }
+  | {
       atom: "controlled_by";
       player: PlayerExpr;
     }
@@ -633,11 +637,6 @@ export type Amount =
       amount: "count_players";
       players: PlayerExpr;
       such_that?: PlayerTest | null;
-    }
-  | {
-      amount: "count_chosen_creature_type";
-      set: SetExpr;
-      var: number;
     }
   | {
       amount: "stat_of";

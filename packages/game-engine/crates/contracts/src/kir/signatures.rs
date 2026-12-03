@@ -1024,6 +1024,12 @@ pub fn optional_feasible(node: &Node) -> bool {
         }),
         // CR 707.10: the copier is live and the copied object is present.
         Node::Do(Verb::CopySpell { .. }) => true,
+        // CR 608.2d: a value is chosen from a domain the checker keeps
+        // nonempty, so the choice is always possible.
+        Node::Choose {
+            domain: ChoiceDomain::Value { .. },
+            ..
+        } => true,
         Node::Do(verb) => verb.evaluated().is_some_and(|(signature, operands)| {
             use EvaluatedVerb as V;
             match (signature.verb, operands) {

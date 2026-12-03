@@ -225,6 +225,9 @@ impl Walk<'_, '_> {
             | Atom::NotBasic
             | Atom::Color { .. }
             | Atom::NotColor { .. } => {}
+            // CR 205.2a, 205.3, 608.2c-d: the bound value reads as the one
+            // type atom it names before the core reads the filter.
+            Atom::ChosenValue { .. } => {}
             Atom::Power { value, .. }
             | Atom::Toughness { value, .. }
             | Atom::ManaValue { value, .. } => {

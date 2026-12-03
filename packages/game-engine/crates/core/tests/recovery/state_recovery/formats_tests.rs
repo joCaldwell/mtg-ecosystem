@@ -30,11 +30,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "72419b5dd057af77a9769ca0cfa13104e905ac9d973dd7c36e6786b7d6f69613",
+    "a1f36bc7d4304774f27f55b4aa9ad5705ce375f87198cbda2fe63152817030de",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "d2e7dfb4f0629efaa6858f6725cb3cc15f34e57613baa6a8a934a4133c79ad84",
+    "6041373c7ae7aee035e081753c7f760892fcdc84bd7bc68232bf09ce2e57bcde",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1717,10 +1717,9 @@ fn loyalty_activation() -> String {
 }
 
 /// The kernel can suspend during APNAP choice collection, while asking for a
-/// creature type, or with a chosen type or revealed objects bound in the
-/// child. Check these private frame shapes through the real decoder.
+/// value, or with a chosen value or revealed objects bound in the child. Check these private frame shapes through the real decoder.
 fn kernel_choice_shapes() -> impl Iterator<Item = String> {
-    use mtg_contracts::kir::CreatureType;
+    use mtg_contracts::kir::{CardTypeName, ChosenValue, CreatureType};
     use serde_json::json;
 
     let game = super::kernel_control_tests::suspended_control();
@@ -1731,10 +1730,18 @@ fn kernel_choice_shapes() -> impl Iterator<Item = String> {
             json!({"stage": "optional_draws", "remaining": [PlayerId(1)], "choices": [(PlayerId(0), true)]}),
             json!({}),
         ),
-        (json!({"stage": "creature_type", "chooser": PlayerId(0)}), json!({})),
+        (json!({"stage": "value", "chooser": PlayerId(0)}), json!({})),
         (
             json!({"stage": "run"}),
-            json!({"0": {"creature_type": CreatureType::from_name("Bear").unwrap()}}),
+            json!({"0": {"value": ChosenValue::CreatureType {
+                kind: CreatureType::from_name("Bear").unwrap(),
+            }}}),
+        ),
+        (
+            json!({"stage": "run"}),
+            json!({"0": {"value": ChosenValue::CardType {
+                kind: CardTypeName::Artifact,
+            }}}),
         ),
         (
             json!({"stage": "run"}),

@@ -86,6 +86,10 @@ pub enum Candidate<S: Space> {
     CreatureType {
         kind: mtg_contracts::kir::CreatureType,
     },
+    /// CR 205.2a: one card type a value choice names.
+    CardType {
+        kind: mtg_contracts::kir::CardTypeName,
+    },
     ManaBundle {
         symbols: Vec<Color>,
     },
@@ -284,8 +288,11 @@ pub enum Reason<S: Space> {
     ResolveObjectChoice,
     /// CR 608.2d: choose public players or objects while applying an instruction.
     ResolveEntityChoice,
-    /// CR 608.2d, 205.3m: choose a creature type while applying an instruction.
-    ChooseCreatureType,
+    /// CR 608.2d: name a value of `kind` (CR 205.3m creature type, CR 205.2a
+    /// card type) while applying an instruction.
+    ChooseValue {
+        kind: mtg_contracts::kir::ValueKind,
+    },
     /// CR 608.2d: the found land to put onto the battlefield tapped.
     SearchSplitBattlefield,
     /// CR 701.20e: choose a looked-at card to put into hand.
@@ -346,7 +353,7 @@ impl<S: Space> Reason<S> {
             Self::LookChooseHand => 37,
             Self::ResolveCardChoice => 38,
             Self::AttackDestination => 39,
-            Self::ChooseCreatureType => 41,
+            Self::ChooseValue { .. } => 41,
             Self::OptionalResolution { .. } => 42,
             Self::ResolveEntityChoice => 43,
             Self::Replacement { .. } => 44,

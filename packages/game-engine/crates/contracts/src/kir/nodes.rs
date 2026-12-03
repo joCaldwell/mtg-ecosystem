@@ -1,8 +1,8 @@
 //! Control nodes: sequencing, guards, choices and repetition.
 use super::*;
 use crate::{
-    ChosenCostAction, ChosenObjectCost, ColorHybridSymbol, CostTerm, HybridPayment, ManaCost,
-    ObjectCost, SpellProgram,
+    CardKind, ChosenCostAction, ChosenObjectCost, ColorHybridSymbol, CostTerm, HybridPayment,
+    ManaCost, ObjectCost, SpellProgram,
 };
 
 // ---------------------------------------------------------------------------
@@ -158,6 +158,169 @@ impl ResolutionCost {
     }
 }
 
+/// CR 608.2d: what a resolving [`Node::Choose`] chooses from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "domain", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ChoiceDomain {
+    /// Between `minimum` and `maximum` members of `set`.
+    Objects {
+        set: SetExpr,
+        minimum: Amount,
+        maximum: Amount,
+    },
+    /// One public value of a kind (CR 608.2d), not an object.
+    Value { kind: ValueDomain },
+}
+
+/// The kinds of value a resolution choice names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ValueDomain {
+    /// CR 205.3m: one creature type.
+    CreatureType,
+    /// CR 205.2a: one card type among `among`; "a permanent type" is the
+    /// CR 110.4 list.
+    CardType { among: Vec<CardTypeName> },
+}
+
+impl ValueDomain {
+    pub fn kind(&self) -> ValueKind {
+        match self {
+            Self::CreatureType => ValueKind::CreatureType,
+            Self::CardType { .. } => ValueKind::CardType,
+        }
+    }
+}
+
+/// The kind of a chosen value, without its domain.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ValueKind {
+    CreatureType,
+    CardType,
+}
+
+/// CR 205.2a: the card types a Commander object can have, including those
+/// no admitted object has (battle and kindred cards are rejected at
+/// admission, so naming one matches nothing).
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CardTypeName {
+    Artifact,
+    Battle,
+    Creature,
+    Enchantment,
+    Instant,
+    Kindred,
+    Land,
+    Planeswalker,
+    Sorcery,
+}
+
+impl CardTypeName {
+    /// CR 205.2a: the card types a Commander object can have, in that
+    /// rule's alphabetical order.
+    pub const ALL: [Self; 9] = [
+        Self::Artifact,
+        Self::Battle,
+        Self::Creature,
+        Self::Enchantment,
+        Self::Instant,
+        Self::Kindred,
+        Self::Land,
+        Self::Planeswalker,
+        Self::Sorcery,
+    ];
+    /// CR 110.4: the permanent types.
+    pub const PERMANENT: [Self; 6] = [
+        Self::Artifact,
+        Self::Battle,
+        Self::Creature,
+        Self::Enchantment,
+        Self::Land,
+        Self::Planeswalker,
+    ];
+
+    /// The represented card type, if any admitted object can have it.
+    pub fn card_kind(self) -> Option<CardKind> {
+        Some(match self {
+            Self::Artifact => CardKind::Artifact,
+            Self::Creature => CardKind::Creature,
+            Self::Enchantment => CardKind::Enchantment,
+            Self::Instant => CardKind::Instant,
+            Self::Land => CardKind::Land,
+            Self::Planeswalker => CardKind::Planeswalker,
+            Self::Sorcery => CardKind::Sorcery,
+            Self::Battle | Self::Kindred => return None,
+        })
+    }
+
+    pub fn index(self) -> u8 {
+        self as u8
+    }
+
+    /// The printed name (CR 205.2a).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Artifact => "Artifact",
+            Self::Battle => "Battle",
+            Self::Creature => "Creature",
+            Self::Enchantment => "Enchantment",
+            Self::Instant => "Instant",
+            Self::Kindred => "Kindred",
+            Self::Land => "Land",
+            Self::Planeswalker => "Planeswalker",
+            Self::Sorcery => "Sorcery",
+        }
+    }
+}
+
+/// A value a player chose (CR 608.2d, 614.12): what an object must have
+/// to be "of the chosen type".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ChosenValue {
+    CreatureType { kind: CreatureType },
+    CardType { kind: CardTypeName },
+}
+
+impl ChosenValue {
+    /// CR 205.2a, 205.3: the one predicate an object "of the chosen type"
+    /// satisfies, whichever carrier holds the answer. A type no admitted
+    /// object has matches nothing.
+    pub fn atom(self) -> Atom {
+        match self {
+            Self::CreatureType { kind } => Atom::Subtype {
+                subtype: kind.name().to_owned(),
+            },
+            Self::CardType { kind } => match kind.card_kind() {
+                Some(kind) => Atom::Type { kind },
+                None => Atom::AnyType { kinds: vec![] },
+            },
+        }
+    }
+
+    pub fn kind(self) -> ValueKind {
+        match self {
+            Self::CreatureType { .. } => ValueKind::CreatureType,
+            Self::CardType { .. } => ValueKind::CardType,
+        }
+    }
+
+    /// Whether the answer is in `domain`.
+    pub fn within(self, domain: &ValueDomain) -> bool {
+        match (self, domain) {
+            (Self::CreatureType { .. }, ValueDomain::CreatureType) => true,
+            (Self::CardType { kind }, ValueDomain::CardType { among }) => among.contains(&kind),
+            _ => false,
+        }
+    }
+}
+
 /// A public domain for a resolution choice.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "domain", rename_all = "snake_case", deny_unknown_fields)]
@@ -208,20 +371,14 @@ pub enum Node {
         over: Domain,
         body: Box<Node>,
     },
-    /// `chooser` picks between `minimum` and `maximum` members of `from`,
-    /// bound as `BoundVar { id: var }` while `body` is performed.
+    /// CR 608.2d: `chooser` chooses from `domain` while resolving; the
+    /// answer is bound as `var` while `body` is performed (objects as
+    /// `BoundVar { id: var }`, a value through [`Atom::ChosenValue`]).
+    /// Targets never come from a choice (CR 601.2c, 115).
     Choose {
         var: u32,
         chooser: PlayerExpr,
-        from: SetExpr,
-        minimum: Amount,
-        maximum: Amount,
-        body: Box<Node>,
-    },
-    /// CR 608.2d, 205.3m: choose a creature type while resolving.
-    ChooseCreatureType {
-        var: u32,
-        chooser: PlayerExpr,
+        domain: ChoiceDomain,
         body: Box<Node>,
     },
     /// CR 701.20a, 701.20b: publicly reveal a library prefix in place and
@@ -342,7 +499,6 @@ impl Node {
             | Self::If { .. }
             | Self::ForEach { .. }
             | Self::Choose { .. }
-            | Self::ChooseCreatureType { .. }
             | Self::RevealTop { .. }
             | Self::UnlessPays { .. }
             | Self::IfPays { .. } => true,
