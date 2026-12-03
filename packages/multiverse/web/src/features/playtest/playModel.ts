@@ -50,7 +50,7 @@ function playFace(card: TableCard, face: number): PlayFace {
   return { name: f.name, image: faceImage(card, face), manaCost: f.mana_cost ?? null, typeLine: f.type_line ?? null, text: f.oracle_text ?? null, stats };
 }
 
-function counterBadge(key: string, value: number, adjustable: boolean): PlayBadge {
+export function counterBadge(key: string, value: number, adjustable: boolean): PlayBadge {
   const label = counterLabel(key);
   const base = { key, value, adjustable, label: `${label} counters` };
   if (key === "p1p1") return { ...base, short: label, tone: "good" };
@@ -178,9 +178,10 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     battlefield,
     hand: { id: "hand", label: "Hand", cards: f.zones.hand.map(card) },
     piles: [
-      { id: "library", label: "Library", count: f.zones.library.length, top: null, dragId: options.playing ? f.zones.library[0] ?? null : null },
+      // Graveyard and exile above the library, which sits nearest the hand.
       { id: "graveyard", label: "Graveyard", count: f.zones.graveyard.length, top: top("graveyard") },
       { id: "exile", label: "Exile", count: f.zones.exile.length, top: top("exile") },
+      { id: "library", label: "Library", count: f.zones.library.length, top: null, dragId: options.playing ? f.zones.library[0] ?? null : null },
     ],
     stack: options.playing ? { id: "stack", label: "Stack", cards: f.zones.stack.map(card) } : null,
     handReveal: options.playing ? "peek" : "full",

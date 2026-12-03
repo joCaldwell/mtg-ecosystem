@@ -14,6 +14,11 @@ export interface PlayContextValue {
   /** The handles being dragged, or null. Drop targets ask the adapter about them. */
   readonly dragging: readonly string[] | null;
   readonly setDragging: (dragging: readonly string[] | null) => void;
+  /** The drop target under the pointer during a drag, so only it highlights. */
+  readonly over: string | null;
+  readonly setOver: (key: string | null) => void;
+  /** Opens the counter panel for a battlefield card. */
+  readonly openCounters: (id: string, element: HTMLElement) => void;
   readonly renderText?: ((face: PlayFace) => ReactNode) | undefined;
 }
 

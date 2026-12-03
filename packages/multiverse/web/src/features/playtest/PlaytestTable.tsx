@@ -232,6 +232,16 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onHoverChange={(id) => { hovered.current = id; }}
           alternate={alternate}
           prompt={prompt}
+          controls={playing && (
+            <div className={styles.turnControls} role="group" aria-label="Turn">
+              <Button variant="primary" kbd="D" disabled={busy || !v.computed.counts.library}
+                onClick={() => act({ type: "draw", count: 1 })}>Draw</Button>
+              <Button kbd="N" disabled={busy} title="Untap and advance the turn; draw separately"
+                onClick={() => act({ type: "next-turn" })}>Next turn</Button>
+              <Button kbd="U" disabled={busy} onClick={() => act({ type: "untap-all" })}>Untap all</Button>
+            </div>
+          )}
+          overlayAnchor={viewer}
           overlay={viewer && (
             <ZoneViewer key={viewer} zone={viewer} order={f.zones[viewer]} card={card} selected={selectedIds} playing={playing}
               onSelect={setSelection} onMove={(ids, to, index) => play.moveTo(ids, to, undefined, index)}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import { PlayCardView, type PlayCard } from "@multiverse/game-ui";
 import type { Zone } from "../../api/client.ts";
 import { ZONE_LABELS } from "../../domain/table.ts";
@@ -15,8 +15,9 @@ const TARGETS: { to: Destination; label: string }[] = [
   { to: "library-bottom", label: "Library bottom" },
 ];
 
-/** A zone's cards over the battlefield. Cards select, drag and open their
- * menu like any table card; the library also shows its top cards in order. */
+/** A zone's cards in a panel beside its pile, sized to them up to a cap.
+ * Cards select, drag and open their menu like any table card; the library
+ * also shows its top cards in order. */
 export function ZoneViewer({ zone, order, card, selected, playing, onSelect, onMove, onClose }: {
   zone: Zone;
   order: readonly string[];
@@ -41,6 +42,7 @@ export function ZoneViewer({ zone, order, card, selected, playing, onSelect, onM
   const chosen = order.filter((id) => selected.includes(id));
   return (
     <section className={styles.viewer} aria-label={`${ZONE_LABELS[zone]} viewer`}
+      style={{ "--cols": Math.min(Math.max(shown.length, 1), 5) } as CSSProperties}
       onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); onClose(); } }}>
       <header className={styles.header}>
         <h2>{ZONE_LABELS[zone]} <span className={styles.count}>{order.length}</span></h2>
@@ -61,15 +63,15 @@ export function ZoneViewer({ zone, order, card, selected, playing, onSelect, onM
           const position = order.indexOf(id);
           return <li key={id} className={styles.cell}>
             <PlayCardView card={card(id)} zone={zone} size="grid" />
-            <span className={styles.caption}>
-              <span className={styles.position}>{library ? position + 1 : ""}</span>
-              {library && playing && <>
+            {library && <span className={styles.caption}>
+              <span className={styles.position}>{position + 1}</span>
+              {playing && <>
                 <button type="button" className={styles.reorder} aria-label={`Move ${card(id).face.name} up`}
                   disabled={position === 0} onClick={() => onMove([id], "library", position - 1)}>↑</button>
                 <button type="button" className={styles.reorder} aria-label={`Move ${card(id).face.name} down`}
                   disabled={position === order.length - 1} onClick={() => onMove([id], "library", position + 1)}>↓</button>
               </>}
-            </span>
+            </span>}
           </li>;
         })}
         {!shown.length && <li className={styles.empty}>{order.length ? "No cards match." : `${ZONE_LABELS[zone]} is empty.`}</li>}

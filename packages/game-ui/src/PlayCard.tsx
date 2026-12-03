@@ -137,6 +137,16 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
   // Attachments tuck under their host on the battlefield, peeking out above
   // it; a chain (A on B on C) tucks every link so each keeps its handle.
   const tucked = size === 'field' ? attachmentTree(card) : [];
+  const counterButton = size === 'field' && play.adapter.counterKinds !== undefined;
+  function enter(element: HTMLElement) {
+    // One card looks active at a time: pointing at a card takes focus off
+    // another card, onto the table.
+    const active = element.ownerDocument.activeElement;
+    if (active instanceof HTMLElement && active !== element && active.hasAttribute('data-play-card'))
+      element.closest<HTMLElement>('[data-play-table]')?.focus({ preventScroll: true });
+    if (size === 'hand') lift(element);
+    play.hover(card, element);
+  }
   return <div className={styles.slot} data-size={size} data-tapped={card.tapped || undefined} data-stacked={ids.length > 1 || undefined}
     data-play-slot="" data-play-ids={encodeHandles(ids)} data-play-first={ids[0]}
     style={tucked.length ? { ...style, '--game-tucked': tucked.length } as CSSProperties : style}>
@@ -148,9 +158,9 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
       draggable={draggable}
       onClick={click} onDoubleClick={doubleClick} onKeyDown={keyDown}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu(e.currentTarget, e.clientX, e.clientY); }}
-      onPointerEnter={(e) => { if (e.pointerType !== 'touch') play.hover(card, e.currentTarget); }}
+      onPointerEnter={(e) => { if (e.pointerType !== 'touch') enter(e.currentTarget); }}
       onPointerLeave={() => play.hover(null, null)}
-      onFocus={(e) => play.hover(card, e.currentTarget)}
+      onFocus={(e) => { if (size === 'hand') lift(e.currentTarget); play.hover(card, e.currentTarget); }}
       onBlur={() => play.hover(null, null)}
       onPointerDown={pointerDown} onPointerUp={() => cancelPress()} onPointerCancel={() => cancelPress()} onPointerMove={cancelPress}
       onDragStart={(e) => {
@@ -165,15 +175,32 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
       <PlayFaceView face={card.face} textOnly={showText} />
       {card.faceDown && <span className={styles.back} aria-hidden="true" />}
     </div>
-    {(counters.length > 0 || card.manualStats) && <div className={styles.badges}>
+    {counterButton && <button type="button" className={styles.corner} aria-label={`Counters on ${card.face.name}`} aria-haspopup="dialog"
+      onClick={(e) => { e.stopPropagation(); play.hover(null, null); play.openCounters(card.id, e.currentTarget); }}>
+      <PlayIcon name="plus" />
+    </button>}
+    {/* Stack count, token, marks and counters sit together inside the card. */}
+    {(ids.length > 1 || card.token || marks.length > 0 || counters.length > 0 || card.manualStats) && <div className={styles.badges}>
+      {ids.length > 1 && <span className={`${styles.mark} ${styles.count}`} aria-hidden="true">×{ids.length}</span>}
+      {card.token && <span className={styles.mark}>Token</span>}
+      {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.mark} />)}
       {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge}
         onAdjust={play.adapter.adjustCounter && ((delta) => play.adapter.adjustCounter!(card.id, badge.key, delta))} />)}
       {card.manualStats && <span className={styles.stats} title="Power/toughness set on the table">{card.manualStats}</span>}
     </div>}
-    {(marks.length > 0 || card.token) && <div className={styles.marks}>
-      {card.token && <span className={styles.mark}>Token</span>}
-      {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.mark} />)}
-    </div>}
-    {ids.length > 1 && <span className={styles.count} aria-hidden="true">×{ids.length}</span>}
   </div>;
+}
+
+const LIFT = 1.6;
+/** A pointed-at hand card grows in place from its bottom edge, kept inside
+ * the table. */
+function lift(card: HTMLElement) {
+  const slot = card.parentElement, table = card.closest('[data-play-table]');
+  if (!slot || !table) return;
+  const s = slot.getBoundingClientRect(), t = table.getBoundingClientRect(), edge = 8;
+  const scale = Math.max(1, Math.min(LIFT, (s.bottom - t.top - edge) / s.height));
+  const width = s.width * scale, left = s.left + s.width / 2 - width / 2;
+  const x = Math.max(t.left + edge - left, 0) + Math.min(t.right - edge - (left + width), 0);
+  slot.style.setProperty('--game-lift', String(scale));
+  slot.style.setProperty('--game-lift-x', `${x}px`);
 }

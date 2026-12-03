@@ -1,4 +1,5 @@
-/* The table is a size container: cards scale with the space the host gives it. */
+/* The table is a size container. PlayTable measures it and sets card sizes
+   inline (play-fit.ts mirrors the lengths here). */
 .table:focus { outline: none; }
 .table {
   position: relative;
@@ -11,21 +12,22 @@
     var(--game-mat-base);
 }
 .layout {
-  --game-card-w: clamp(4.5rem, min(calc((100cqh - 4.5rem) / 2.9 * .716), calc(100cqw / 11)), 8.75rem);
-  --game-mini-w: calc(var(--game-card-w) * .64);
-  --game-pile-w: calc(var(--game-card-w) * .78);
-  /* PlayTable sets measured sizes inline (play-fit.ts); these are first-paint fallbacks. */
-  --game-hand-w: var(--game-card-w);
-  --game-hand-show: .72;
-  --game-hand-h: calc(var(--game-hand-w) * 1.396 * var(--game-hand-show) + .625rem);
+  /* First-paint fallbacks. */
+  --game-card-w: 9.375rem;
+  --game-hand-w: 9.375rem;
+  --game-hand-step: calc(var(--game-hand-w) + .375rem);
+  --game-peek: max(1.5rem, calc(var(--game-card-w) * 1.396 * .12));
+  --game-mini-w: 6.25rem;
+  --game-pile-w: 5.625rem;
   position: absolute;
   inset: 0;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) 9.375rem;
   grid-template-rows: minmax(0, 1fr) auto;
-  grid-template-areas: 'seat field piles' 'seat hand piles';
+  grid-template-areas: 'field rail' 'hand rail';
   column-gap: .75rem;
-  padding: .75rem .75rem 0;
+  row-gap: .5rem;
+  padding: .75rem .75rem .5rem;
   transition: inset var(--game-fast) ease-out;
 }
 
@@ -37,48 +39,32 @@
   gap: .5rem;
   min-block-size: 0;
   overflow: hidden auto;
-  padding-block: .25rem .5rem;
+  border-radius: .75rem;
+  outline: 1px dashed transparent;
+  outline-offset: -1px;
 }
-.row { display: flex; gap: .5rem; }
 /* Rows sit low, near the hand; auto margin rather than flex-end keeps overflow scrollable.
    Lanes carry no visible title: the cards show which lane is which. */
+.row { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-end; gap: .5rem; }
 .row:first-child { margin-block-start: auto; }
 .lane {
-  --game-peek: 1.375rem;
   position: relative;
   display: flex;
   align-items: flex-end;
   gap: .375rem;
-  flex: var(--game-grow, 1) 1 0;
-  min-inline-size: calc(var(--game-card-w) + 1.5rem);
-  min-block-size: calc(var(--game-card-w) * 1.396 + .75rem);
-  padding: .375rem .625rem;
+  flex: none;
+  padding: .375rem;
   border: 1px dashed transparent;
   border-radius: .625rem;
   background: rgb(255 255 255 / .018);
   transition: background var(--game-fast), border-color var(--game-fast);
 }
-.lane[data-stack] { flex-grow: 0; background: rgb(106 163 255 / .04); }
-/* An empty lane takes no room until a drag needs it as a target. */
-.lane[data-empty] { display: none; }
-.table[data-dragging] .lane[data-empty] {
-  display: flex;
-  flex-grow: 1;
-  min-inline-size: 6rem;
-  min-block-size: 3.5rem;
-}
-.table[data-dragging] .lane { border-color: rgb(255 255 255 / .12); }
-.lane[data-target], .hand[data-target] { border-color: var(--game-selection-line); background: var(--game-selection); }
-.caret {
-  position: absolute;
-  inset-block: 1.25rem .375rem;
-  inline-size: 3px;
-  border-radius: 2px;
-  background: var(--game-accent);
-  box-shadow: 0 0 .5rem var(--game-accent);
-  pointer-events: none;
-  z-index: 6;
-}
+.lane[data-stack] { background: rgb(106 163 255 / .05); }
+/* During a drag every eligible target shows an outline; the one under the pointer fills. */
+.lane[data-eligible], .hand[data-eligible] { border-color: rgb(255 255 255 / .3); }
+.field[data-eligible] { outline-color: rgb(255 255 255 / .16); }
+.lane[data-target], .hand[data-target] { border-color: var(--game-accent); background: var(--game-selection); }
+.field[data-target] { outline-color: var(--game-accent); background: rgb(106 163 255 / .05); }
 .box {
   position: absolute;
   border: 1px solid var(--game-accent);
@@ -88,24 +74,29 @@
   z-index: 8;
 }
 
-/* The hand sits low: the bottom of each card runs off the table edge. */
-.hand {
+/* The hand has its height first; cards sit whole above an 8px inset. */
+.handRow {
   grid-area: hand;
+  display: flex;
+  align-items: flex-end;
+  gap: .75rem;
+  min-inline-size: 0;
+}
+.hand {
+  --game-marker-w: var(--game-hand-w);
+  --game-marker-bottom: 0;
   position: relative;
   display: flex;
-  justify-content: center;
-  align-items: flex-start;
-  block-size: var(--game-hand-h);
+  justify-content: safe center;
+  align-items: flex-end;
+  flex: 1;
   min-inline-size: 0;
-  padding: .625rem calc(1rem + var(--game-hand-w) * .12) 0 1rem;
+  block-size: calc(var(--game-hand-w) * 1.396);
   border: 1px dashed transparent;
-  border-block-end: 0;
-  border-radius: .625rem .625rem 0 0;
-  background: linear-gradient(180deg, rgb(0 0 0 / .18), rgb(0 0 0 / .4));
+  border-radius: .625rem;
 }
-.hand > .caret { inset-block: .5rem 0; }
-
-.seat { grid-area: seat; align-self: end; padding-block-end: .75rem; }
+.hand[data-scroll] { overflow: auto hidden; scrollbar-width: thin; }
+.controls { flex: none; inline-size: 7.75rem; display: flex; flex-direction: column; gap: .375rem; }
 .prompt {
   grid-area: field;
   align-self: end;
@@ -115,16 +106,40 @@
   max-inline-size: 100%;
 }
 
-.piles {
-  grid-area: piles;
-  align-self: end;
+/* Choosing an opening hand: the seven cards in the middle, the choice under them. */
+.opening {
+  grid-column: 1;
+  grid-row: 1 / -1;
   display: flex;
   flex-direction: column;
-  gap: .5rem;
-  padding-block-end: .75rem;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  min-block-size: 0;
 }
-.pile { position: relative; display: grid; gap: .25rem; justify-items: center; border-radius: .5rem; padding: .125rem; }
-.pile[data-target] { background: var(--game-selection); box-shadow: 0 0 0 1px var(--game-selection-line); }
+.opening > .hand { flex: none; inline-size: 100%; }
+.openingPrompt { max-inline-size: 100%; }
+
+/* One compact rail: life and counters, the command zone, then the piles at the bottom. */
+.rail {
+  grid-area: rail;
+  display: flex;
+  flex-direction: column;
+  gap: .75rem;
+  min-block-size: 0;
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+.piles {
+  margin-block-start: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .5rem;
+}
+.pile { position: relative; display: grid; gap: .25rem; justify-items: center; border: 1px dashed transparent; border-radius: .5rem; padding: .1875rem; }
+.pile[data-eligible] { border-color: rgb(255 255 255 / .3); }
+.pile[data-target] { border-color: var(--game-accent); background: var(--game-selection); }
 .pileCard {
   --game-w: var(--game-pile-w);
   position: relative;
@@ -139,7 +154,7 @@
   box-shadow: 1px 1px 0 #1b1b1b, 2px 2px 0 #151515, 3px 3px 0 #101010, 0 .5rem 1rem rgb(0 0 0 / .4);
   transition: transform var(--game-fast), box-shadow var(--game-fast);
 }
-.pileCard[data-empty] { aspect-ratio: auto; block-size: 2rem; box-shadow: none; border-style: dashed; background: transparent; }
+.pile[data-empty] .pileCard { aspect-ratio: auto; inline-size: auto; min-inline-size: var(--game-pile-w); block-size: 2rem; box-shadow: none; border-style: dashed; background: transparent; }
 .pileCard:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 0 0 1px rgb(255 255 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .pileCard:disabled { cursor: default; }
 .back {
@@ -151,17 +166,43 @@
     repeating-linear-gradient(45deg, #2a2016 0 6px, #241b12 6px 12px);
   border: 3px solid #120d08;
 }
-.pileLabel {
-  display: flex;
-  gap: .375rem;
-  align-items: baseline;
-  color: var(--game-muted);
-  font: 600 .6875rem/1 var(--game-sans);
+.pileBadge {
+  position: absolute;
+  inset-block-end: .375rem;
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  z-index: 2;
+  min-inline-size: 1.75rem;
+  padding: .25rem .5rem;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / .22);
+  background: rgb(10 10 10 / .9);
+  color: var(--game-text);
+  font: 700 .8125rem/1 var(--game-sans);
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 6px rgb(0 0 0 / .5);
 }
-.pileCount { color: var(--game-text); font-family: var(--game-mono); font-variant-numeric: tabular-nums; }
+.pileChip {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: .375rem;
+  padding-inline: .625rem;
+  color: var(--game-muted);
+  font: 600 .75rem/1 var(--game-sans);
+}
+.pileLabel { color: var(--game-muted); font: 600 .75rem/1 var(--game-sans); }
+.pileCount { color: var(--game-text); font-variant-numeric: tabular-nums; }
 
-.overlay { position: absolute; inset: 0; z-index: 15; pointer-events: none; }
-.overlay > * { pointer-events: auto; }
+.overlay {
+  position: absolute;
+  z-index: 15;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+.overlay > * { pointer-events: auto; max-inline-size: 100%; max-block-size: 100%; }
 .drawer {
   --game-drawer-w: min(24rem, calc(100% - 2rem));
   position: absolute;
@@ -202,13 +243,10 @@
 .close:hover { background: rgb(255 255 255 / .08); color: var(--game-text); }
 .drawerBody { flex: 1; min-block-size: 0; overflow: auto; padding: .875rem; }
 
-/* Wide tables make room for the drawer; narrow ones let it overlay. */
-@container (min-width: 70rem) {
+/* Only very wide tables make room for the drawer; others let it overlay. */
+@container (min-width: 105rem) {
   .table[data-drawer] > .layout { inset-inline-end: calc(24rem + .5rem); }
   .table[data-drawer] > .drawer { box-shadow: none; }
-}
-@container (max-width: 52rem) {
-  .layout { column-gap: .5rem; padding-inline: .5rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   .lane, .pileCard, .layout { transition: none; }

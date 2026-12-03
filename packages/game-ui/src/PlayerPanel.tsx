@@ -1,58 +1,70 @@
 import { useState } from 'react';
-import { carriesPlay, readDrag, usePlay } from './play-context.ts';
-import type { PlayPlayer } from './play-model.ts';
+import { usePlay } from './play-context.ts';
+import { useDrop } from './play-drop.tsx';
+import type { PlayPlayer, PlayZone } from './play-model.ts';
 import { PlayBadgeView, PlayCardView } from './PlayCard.tsx';
+import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import styles from './PlayerPanel.module.css';
 
-/** Life, always-visible player counters and designations, and the compact
- * command zone. */
+/** Life, the player counters that are not zero, active designations, a "+"
+ * that opens every counter and designation, and small zones such as the
+ * command zone. Controls the host does not offer stay visible, disabled. */
 export function PlayerPanel({ player }: { player: PlayPlayer }) {
-  const { adapter, dragging } = usePlay();
-  const accepts = (zone: string, ids: readonly string[]) => adapter.canDrop?.(ids, { zone }) ?? true;
+  const { adapter } = usePlay();
   const [editing, setEditing] = useState(false);
-  const [target, setTarget] = useState<string | null>(null);
+  const [panel, setPanel] = useState<HTMLElement | null>(null);
   const setLife = adapter.setLife;
+  const counters = player.counters.filter((badge) => (badge.value ?? 0) !== 0);
+  const active = player.designations.filter((d) => d.active);
   return <section className={styles.panel} aria-label={`${player.name}: player`} data-play-keep="">
     <div className={styles.vitals}>
-      <div className={styles.life}>
-        <span className={styles.name}>{player.name}</span>
-        <div className={styles.lifeRow}>
-          {setLife && <button type="button" className={styles.lifeStep} aria-label="Lose one life" onClick={() => setLife(player.life - 1)}><PlayIcon name="minus" /></button>}
-          {editing && setLife ? <input className={styles.lifeInput} aria-label="Life total" type="number" defaultValue={player.life}
-            ref={(el) => { el?.focus(); el?.select(); }}
-            onBlur={(e) => { const n = Number(e.currentTarget.value); if (Number.isInteger(n) && n !== player.life) setLife(n); setEditing(false); }}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === 'Enter') e.currentTarget.blur();
-              if (e.key === 'Escape') { e.preventDefault(); e.currentTarget.value = String(player.life); e.currentTarget.blur(); }
-            }} />
-            : <button type="button" className={styles.lifeValue} aria-label={`Life ${player.life}. Set life`} disabled={!setLife}
-              onClick={() => setEditing(true)}>{player.life}</button>}
-          {setLife && <button type="button" className={styles.lifeStep} aria-label="Gain one life" onClick={() => setLife(player.life + 1)}><PlayIcon name="plus" /></button>}
-        </div>
+      <span className={styles.name}>{player.name}</span>
+      <div className={styles.lifeRow}>
+        <button type="button" className={styles.lifeStep} aria-label="Lose one life" disabled={!setLife}
+          onClick={() => setLife?.(player.life - 1)}><PlayIcon name="minus" /></button>
+        {editing && setLife ? <input className={styles.lifeInput} aria-label="Life total" type="number" defaultValue={player.life}
+          ref={(el) => { el?.focus(); el?.select(); }}
+          onBlur={(e) => { const n = Number(e.currentTarget.value); if (Number.isInteger(n) && n !== player.life) setLife(n); setEditing(false); }}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === 'Enter') e.currentTarget.blur();
+            if (e.key === 'Escape') { e.preventDefault(); e.currentTarget.value = String(player.life); e.currentTarget.blur(); }
+          }} />
+          : <button type="button" className={styles.lifeValue} aria-label={`Life ${player.life}. Set life`} disabled={!setLife}
+            onClick={() => setEditing(true)}>{player.life}</button>}
+        <button type="button" className={styles.lifeStep} aria-label="Gain one life" disabled={!setLife}
+          onClick={() => setLife?.(player.life + 1)}><PlayIcon name="plus" /></button>
       </div>
-      <div className={styles.counters} role="group" aria-label="Player counters">
-        {player.counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} focusable className={styles.counter}
+      <div className={styles.chips} role="group" aria-label="Player counters">
+        {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} focusable className={styles.counter}
           onAdjust={adapter.adjustPlayer && ((delta) => adapter.adjustPlayer!(badge.key, delta))} />)}
-      </div>
-      <div className={styles.designations}>
-        {player.designations.map((d) => <button key={d.key} type="button" className={styles.designation} aria-pressed={d.active}
-          disabled={!adapter.toggleDesignation} onClick={() => adapter.toggleDesignation?.(d.key)} title={d.label}>
+        {active.map((d) => <button key={d.key} type="button" className={styles.designation} aria-pressed="true" title={d.label}
+          disabled={!adapter.toggleDesignation} onClick={() => adapter.toggleDesignation?.(d.key)}>
           {d.icon && <PlayIcon name={d.icon} />}<span>{d.short}</span>
         </button>)}
+        <button type="button" className={styles.more} aria-label="Player counters and designations" aria-haspopup="dialog"
+          aria-expanded={panel !== null} onClick={(e) => setPanel(panel ? null : e.currentTarget)}>
+          <PlayIcon name="plus" />{counters.length || active.length ? null : <span>Counters</span>}
+        </button>
       </div>
     </div>
-    {player.zones.map((zone) => <div key={zone.id} className={styles.zone} role="group" aria-label={zone.label}
-      data-target={target === zone.id || undefined}
-      onDragOver={(e) => { if (carriesPlay(e.dataTransfer) && (!dragging || accepts(zone.id, dragging))) { e.preventDefault(); setTarget(zone.id); } }}
-      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setTarget(null); }}
-      onDrop={(e) => { setTarget(null); const ids = readDrag(e.dataTransfer); if (ids.length && accepts(zone.id, ids)) { e.preventDefault(); adapter.move(ids, { zone: zone.id }); } }}>
-      <span className={styles.zoneLabel}>{zone.label}</span>
-      <div className={styles.zoneCards}>
-        {zone.cards.length ? zone.cards.map((card) => <PlayCardView key={card.id} card={card} zone={zone.id} size="mini" />)
-          : <span className={styles.zoneEmpty} aria-hidden="true" />}
-      </div>
-    </div>)}
+    {player.zones.map((zone) => <ZoneView key={zone.id} zone={zone} />)}
+    {panel && <PlayCounterPanel title={`${player.name}: counters`} anchor={panel} rows={player.counters}
+      onStep={adapter.adjustPlayer && ((key, delta) => adapter.adjustPlayer!(key, delta))}
+      toggles={player.designations.map((d) => ({ key: d.key, label: d.short, icon: d.icon, active: d.active }))}
+      onToggle={adapter.toggleDesignation && ((key) => adapter.toggleDesignation!(key))}
+      onClose={() => setPanel(null)} />}
   </section>;
+}
+
+function ZoneView({ zone }: { zone: PlayZone }) {
+  const drop = useDrop({ zone: zone.id }, false);
+  return <div ref={drop.ref} className={styles.zone} role="group" aria-label={zone.label} {...drop.state} {...drop.handlers}>
+    <div className={styles.zoneCards}>
+      {zone.cards.length ? zone.cards.map((card) => <PlayCardView key={card.id} card={card} zone={zone.id} size="mini" />)
+        : <span className={styles.zoneEmpty} aria-hidden="true" />}
+    </div>
+    <span className={styles.zoneLabel} aria-hidden="true">{zone.label}</span>
+  </div>;
 }

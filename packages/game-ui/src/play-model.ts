@@ -143,6 +143,8 @@ export interface PlayAdapter {
   move(ids: readonly string[], place: PlayPlace): void;
   /** Whether a drop here would be carried out; targets highlight only then. */
   canDrop?(ids: readonly string[], place: PlayPlace): boolean;
+  /** The counter rows the panel offers for a card, with current values. */
+  counterKinds?(id: string): readonly PlayBadge[];
   adjustCounter?(id: string, key: string, delta: number): void;
   adjustPlayer?(key: string, delta: number): void;
   toggleDesignation?(key: string): void;

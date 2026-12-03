@@ -1,7 +1,7 @@
 import type { PlayAdapter, PlayMenuItem, PlayPlace } from "@multiverse/game-ui";
 import type { PlaytestAction, PlaytestView, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
-import { COUNTER_LABELS, counterLabel, hasCompanion, isPlaneswalker, type CounterKind, type PlayerCounterKey } from "./playModel.ts";
+import { COUNTER_LABELS, counterBadge, counterLabel, hasCompanion, isPlaneswalker, type CounterKind, type PlayerCounterKey } from "./playModel.ts";
 
 export type Destination = Zone | "library-bottom";
 
@@ -282,6 +282,12 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     // Before keep the server accepts only opening choices, so the counter,
     // life and designation controls are offered only while playing.
     ...(playing ? {
+      // The common kinds, then any other kind the card already has.
+      counterKinds(id: string) {
+        const counters = f.objects[id]?.counters ?? {};
+        const keys = [...Object.keys(COUNTER_LABELS), ...Object.keys(counters).filter((key) => !Object.hasOwn(COUNTER_LABELS, key))];
+        return keys.map((key) => ({ ...counterBadge(key, counters[key] ?? 0, true), short: counterLabel(key) }));
+      },
       adjustCounter(id: string, key: string, delta: number) {
         if (exists(id)) act({ type: "counter", ids: [id], name: key, delta });
       },

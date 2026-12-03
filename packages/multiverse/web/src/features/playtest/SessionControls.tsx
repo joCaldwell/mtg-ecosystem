@@ -30,17 +30,6 @@ export function SessionControls({
   const saving = busy || status === "saving";
   return (
     <section className={styles.controls} aria-label="Session controls">
-      {/* Turn actions appear once a hand is kept; until then the opening prompt leads. */}
-      {playing && (
-        <div className={styles.group}>
-          <Button variant="primary" kbd="D" disabled={busy || !view.computed.counts.library}
-            onClick={() => onAction({ type: "draw", count: 1 })}>Draw</Button>
-          <Button kbd="N" disabled={busy} title="Untap and advance the turn; draw separately"
-            onClick={() => onAction({ type: "next-turn" })}>Next turn</Button>
-          <Button kbd="U" disabled={busy}
-            onClick={() => onAction({ type: "untap-all" })}>Untap all</Button>
-        </div>
-      )}
       <div className={styles.group}>
         <IconButton label="Undo (Z)" disabled={busy || !view.computed.can_undo}
           onClick={() => onAction({ type: "undo" })}><Icon name="undo" /></IconButton>

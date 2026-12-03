@@ -6,13 +6,13 @@
   border: 0;
   background: transparent;
   overflow: visible;
-  inline-size: var(--game-preview-w, 18.5rem);
+  inline-size: var(--game-preview-w, 20rem);
   pointer-events: none;
   color: var(--game-text, #f5f5f5);
   font: .8125rem/1.4 var(--game-sans, system-ui, sans-serif);
 }
 .card {
-  --game-w: var(--game-preview-w, 18.5rem);
+  --game-w: var(--game-preview-w, 20rem);
   position: relative;
   inline-size: 100%;
   aspect-ratio: 488 / 680;
@@ -21,6 +21,8 @@
 }
 .face { font-size: .875rem; }
 .state {
+  inline-size: fit-content;
+  max-inline-size: 100%;
   margin-block-start: .5rem;
   padding: .5rem .625rem;
   border: 1px solid rgb(255 255 255 / .1);
@@ -40,4 +42,3 @@
 .facts { margin: 0; padding: 0; list-style: none; color: var(--game-soft, #d4d4d4); }
 .facts li + li { margin-block-start: .125rem; }
 .hint { margin: .375rem 0 0; color: var(--game-muted, #b0b0b0); font-size: .75rem; }
-@container (max-height: 40rem) { .preview { --game-preview-w: 15rem; } }

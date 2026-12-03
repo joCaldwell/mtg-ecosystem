@@ -1,0 +1,14 @@
+/* Where dragged cards will land: a card-sized outline centred on the gap. */
+.marker {
+  position: absolute;
+  inset-block-end: var(--game-marker-bottom, .4375rem);
+  inline-size: var(--game-marker-w, var(--game-card-w, 8rem));
+  aspect-ratio: 488 / 680;
+  translate: -50% 0;
+  border: 2px dashed var(--game-accent);
+  border-radius: calc(var(--game-marker-w, var(--game-card-w, 8rem)) * .048);
+  background: rgb(106 163 255 / .16);
+  box-shadow: 0 0 1rem rgb(106 163 255 / .35);
+  pointer-events: none;
+  z-index: 6;
+}

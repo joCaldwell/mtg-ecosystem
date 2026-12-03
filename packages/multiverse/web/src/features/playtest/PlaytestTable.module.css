@@ -30,9 +30,16 @@
 }
 .turn {
   color: var(--muted);
-  font: var(--text-sm) var(--font-mono);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* Draw, Next turn and Untap all sit beside the hand and the library. */
+.turnControls {
+  display: grid;
+  gap: var(--s-3);
+}
+.turnControls > button { justify-content: space-between; }
 
 /* The table takes every pixel under the header. */
 .area {

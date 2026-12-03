@@ -1,7 +1,9 @@
 .viewer {
-  position: absolute;
-  /* Over the battlefield only: the hand, piles and command zone stay drop targets. */
-  inset: var(--s-4) calc(var(--game-pile-w) + var(--s-7)) calc(var(--game-hand-h) + var(--s-4)) calc(10.5rem + var(--s-7));
+  /* PlayTable places it beside the pile and caps its size; it fits its cards. */
+  --viewer-card-w: 11.25rem;
+  inline-size: calc(var(--cols, 4) * var(--viewer-card-w) + (var(--cols, 4) - 1) * var(--s-5) + 2 * var(--s-6) + 1rem);
+  min-inline-size: min(100%, 28rem);
+  max-block-size: 100%;
   display: flex;
   flex-direction: column;
   background: var(--overlay);
@@ -26,16 +28,17 @@
 .count {
   margin-left: var(--s-3);
   color: var(--muted);
-  font: var(--text-sm) var(--font-mono);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
 }
 .number { width: var(--playtest-number-w); }
 .search { flex: 0 1 var(--text-card-w); min-width: 0; }
 .grid {
-  flex: 1;
+  flex: 0 1 auto;
   min-height: 0;
   overflow: auto;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--playtest-grid-card-w), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(var(--viewer-card-w), 1fr));
   align-content: start;
   gap: var(--s-6) var(--s-5);
   margin: 0;
@@ -89,6 +92,12 @@
 }
 .moveLabel {
   margin-left: var(--s-5);
-  color: var(--faint);
+  color: var(--text-soft);
   font-size: var(--text-xs);
+}
+/* Move targets stay legible while nothing is selected. */
+.footer button:disabled {
+  color: var(--text-soft);
+  border-color: var(--line-strong);
+  opacity: .7;
 }
