@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { PlayCardView, type PlayCard } from "@multiverse/game-ui";
 import type { PlaytestAction, Zone } from "../../api/client.ts";
 import { ZONE_LABELS } from "../../domain/table.ts";
-import { Button, Icon, IconButton, Segmented, TextField } from "../../ui/index.ts";
+import { Button, Icon, IconButton, Segmented, TextField, useLocalStorage } from "../../ui/index.ts";
 import { LibraryLook } from "./LibraryLook.tsx";
 import type { Destination } from "./playAdapter.ts";
 import styles from "./ZoneViewer.module.css";
@@ -31,8 +31,9 @@ export function ZoneViewer({ zone, order, card, selected, playing, initialKind =
   onArrange: (action: Extract<PlaytestAction, { type: "arrange-top" }>) => void;
   onClose: () => void;
 }) {
+  // How many top cards to show is remembered between looks.
+  const [top, setTop] = useLocalStorage("playtest.top", (raw) => raw ?? "7", (value) => value);
   const [query, setQuery] = useState(""),
-    [top, setTop] = useState("7"),
     [kind, setKind] = useState<"top" | "all">(initialKind);
   const library = zone === "library";
   // The look owns the keyboard (aria-modal stops the table's hotkeys), so

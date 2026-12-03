@@ -8,9 +8,13 @@ import styles from "./PlaytestLog.module.css";
 export function PlaytestLog({ view }: { view: PlaytestView }) {
   const s = view.session;
   const turns = logTurns(s), stats = turnStats(s);
-  const end = useRef<HTMLDivElement>(null);
+  const log = useRef<HTMLDivElement>(null);
   const size = turns.reduce((n, t) => n + t.lines.length, 0);
-  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [size]);
+  // Newest last: keep the end in view as entries arrive.
+  useEffect(() => {
+    const el = log.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [size]);
   const rows = [["Drawn", "drawn"], ["Lands", "lands"], ["Spells", "spells"]] as const;
   return (
     <div className={styles.panel}>
@@ -22,14 +26,13 @@ export function PlaytestLog({ view }: { view: PlaytestView }) {
           ))}
         </tbody>
       </table>
-      <div className={styles.log} aria-label="Action log">
+      <div ref={log} className={styles.log} aria-label="Action log">
         {turns.map((turn) => (
           <section key={`${turn.turn}-${turn.lines[0]!.key}`} className={styles.turn}>
             <h3>{turn.label}</h3>
             <ol>{turn.lines.map((line) => <li key={line.key}>{line.text}</li>)}</ol>
           </section>
         ))}
-        <div ref={end} />
       </div>
     </div>
   );

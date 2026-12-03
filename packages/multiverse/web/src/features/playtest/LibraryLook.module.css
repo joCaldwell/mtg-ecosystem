@@ -1,11 +1,14 @@
 .body {
+  --viewer-card-w: 8rem;
   flex: 0 1 auto;
   min-height: 0;
   overflow: auto;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: var(--s-4);
   padding: var(--s-6);
 }
+.body > * { flex-shrink: 0; }
 .row {
   display: flex;
   flex-wrap: wrap;
@@ -32,11 +35,11 @@
 .cell[data-over] { box-shadow: -.5rem 0 0 -.25rem var(--text-soft); }
 .card {
   --game-w: var(--viewer-card-w);
-  --game-text-w: 9rem;
+  --game-text-w: 8rem;
   position: relative;
   display: block;
-  inline-size: 100%;
-  aspect-ratio: 5 / 7;
+  inline-size: var(--viewer-card-w);
+  block-size: calc(var(--viewer-card-w) * 1.396);
   border-radius: calc(var(--viewer-card-w) * .048);
 }
 .position {
@@ -85,7 +88,7 @@
 }
 .awayGroup { display: grid; gap: var(--s-2); align-content: start; }
 .awayLabel { color: var(--muted); font-size: var(--text-xs); }
-.row[data-compact] { --viewer-card-w: 6rem; }
+.row[data-compact] { --viewer-card-w: 5rem; }
 .row[data-compact] .places { display: none; }
 .footer {
   display: flex;

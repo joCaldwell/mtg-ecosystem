@@ -33,7 +33,7 @@ export function LibraryLook({ looked, card, playing, onDone }: {
   const [over, setOver] = useState<{ place: Place; before: string | null } | null>(null);
   const first = useRef<HTMLLIElement>(null);
   // Keys belong to the look while it is open: focus starts on the top card.
-  useEffect(() => first.current?.focus({ preventScroll: true }), []);
+  useEffect(() => { first.current?.focus({ preventScroll: true }); }, []);
   // Looking at a different set of cards starts the placement over.
   const lookedKey = looked.join(" ");
   const shownKey = useRef(lookedKey);

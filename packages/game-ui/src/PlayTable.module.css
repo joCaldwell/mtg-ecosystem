@@ -241,7 +241,9 @@
   justify-content: flex-end;
   pointer-events: none;
 }
-.overlay > * { pointer-events: auto; max-inline-size: 100%; max-block-size: 100%; }
+/* The overlay caps its height with max-height only, so a percentage would not
+   resolve: children inherit the cap. */
+.overlay > * { pointer-events: auto; max-inline-size: 100%; max-block-size: inherit; }
 .drawer {
   --game-drawer-w: min(18.75rem, calc(100% - 2rem));
   position: absolute;
