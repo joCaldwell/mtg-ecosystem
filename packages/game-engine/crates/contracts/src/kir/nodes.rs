@@ -424,8 +424,9 @@ pub enum Node {
     /// CR 603.7: perform `node` when the delayed event next occurs.
     Delayed {
         event: DelayedEvent,
-        /// Index of a preceding instruction whose actual move supplies the
-        /// captured incarnation (CR 400.7, 603.7c).
+        /// Index of the preceding instruction whose actual result supplies
+        /// the captured incarnations: the source its entry move returned, or
+        /// each token its creation made (CR 111.1, 400.7, 603.7c).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         capture_from: Option<u32>,
         program: Box<SpellProgram>,

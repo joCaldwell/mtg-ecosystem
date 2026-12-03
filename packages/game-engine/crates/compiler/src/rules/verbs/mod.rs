@@ -1151,7 +1151,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
                 s,
                 &["trigger", "effects", "occurrence", "nextOnly", "targets"],
             )?;
-            compose::resolution_triggers::delayed(e, cx.context, cx.source_block)
+            compose::resolution_triggers::delayed(e, cx.context, cx.source_block, cx.program)
         }
         E::GainControl(e) => {
             reads_only(s, &["who", "what", "duration"])?;

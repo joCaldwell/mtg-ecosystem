@@ -329,8 +329,11 @@ fn validate_board_return(
             } @ source_block),
         ) => {
             *source_block == block
-                && matches!(objects, [object]
-                        if Some(*object) == txn.captured_battlefield_object(frame)?)
+                && {
+                    let captured = txn.captured_battlefield_objects(frame)?;
+                    objects.len() == captured.len()
+                        && objects.iter().all(|object| captured.contains(object))
+                }
         }
         _ => false,
     };

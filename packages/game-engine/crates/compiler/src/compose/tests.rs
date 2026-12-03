@@ -3127,6 +3127,110 @@ fn delayed_registration_and_tokens_share_the_typed_effect_path() {
     }
 }
 
+/// S3-D D4: "Exile it at the beginning of the next end step" after a
+/// creation names the created set through the account's step result (CR
+/// 111.1, 603.7c, 608.2c). Rakdos Guildmage (activated) and Daring Piracy
+/// (triggered) lower to a capture of the creation. Edited Daring Piracy rows:
+/// "return it to its owner's hand" still stops at the account's derived
+/// owner; "sacrifice it" names the missing operation; and a creation that is
+/// not the immediately preceding instruction is not captured.
+#[test]
+fn delayed_move_of_a_created_token_captures_its_creation() {
+    const RAKDOS_GUILDMAGE: &str =
+        include_str!("../../../../tests/fixtures/cards/650949ca-609b-46c5-bc6b-6f782cdcb6d2.json");
+    const DARING_PIRACY: &str =
+        include_str!("../../../../tests/fixtures/cards/ae74efc6-4649-4783-a3a5-7a34d4667f64.json");
+    #[track_caller]
+    fn captured<'a>(raw: impl Into<Fixture<'a>>) -> kir::CapturedPermanentDestination {
+        let result = compile(CURRENT, raw);
+        let CompileResult::Lowered { definition } = result else {
+            panic!("{result:?}");
+        };
+        kir::definition_tiers(&definition).unwrap();
+        let program = definition
+            .activated
+            .iter()
+            .map(|ability| &ability.program)
+            .chain(definition.triggered.iter().map(|ability| &ability.program))
+            .find(|program| program.instructions.len() == 2)
+            .unwrap();
+        let [
+            create,
+            Instruction::Kernel {
+                node:
+                    kir::Node::Delayed {
+                        event,
+                        capture_from,
+                        program: body,
+                    },
+                ..
+            },
+        ] = program.instructions.as_slice()
+        else {
+            panic!("expected creation then capture: {program:?}");
+        };
+        assert!(create.token_recipe().is_some());
+        assert_eq!(*event, kir::DelayedEvent::NextEndStep);
+        assert_eq!(*capture_from, Some(0));
+        let [
+            Instruction::Kernel {
+                node: kir::Node::Do(kir::Verb::MoveCapturedPermanent { to }),
+                ..
+            },
+        ] = body.instructions.as_slice()
+        else {
+            panic!("expected a captured move: {body:?}");
+        };
+        *to
+    }
+    fn step(row: &mut serde_json::Value) -> &mut serde_json::Value {
+        &mut row["faces"][0]["result"]["abilities"][0]["effects"][1]["steps"][0]["effects"][0]
+            ["steps"][0]
+    }
+    assert_eq!(
+        captured(RAKDOS_GUILDMAGE),
+        kir::CapturedPermanentDestination::Exile
+    );
+    assert_eq!(
+        captured(DARING_PIRACY),
+        kir::CapturedPermanentDestination::Exile
+    );
+    let hand = changed(DARING_PIRACY, |row| {
+        *step(row) = json!({"effect": "return-to-hand", "what": {"ref": "it"}, "to": "owner"});
+    });
+    // The lowering maps "its owner's hand" to the captured hand move, but the
+    // account still treats the owner it derives inside a delayed body as
+    // unproved (CR 603.7c), so this row stops there, as before.
+    let result = compile(CURRENT, &hand);
+    assert!(
+        matches!(&result, CompileResult::Unsupported { path, reason }
+            if path == "account" && reason == "account:scope:nested-ability"),
+        "{result:?}"
+    );
+    let sacrifice = changed(DARING_PIRACY, |row| {
+        *step(row) = json!({"effect": "sacrifice", "who": {"player": "you"}, "what": {"ref": "it"}});
+    });
+    let result = compile(CURRENT, &sacrifice);
+    assert!(
+        matches!(&result, CompileResult::Unsupported { path, reason }
+            if path == "effects.steps" && reason == "verb:create-delayed-trigger:captured_sacrifice"),
+        "{result:?}"
+    );
+    // A step between the creation and the registration leaves "it" an
+    // ordinary step result, which no delayed body reads.
+    let separated = changed(DARING_PIRACY, |row| {
+        let steps = &mut row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"];
+        steps.as_array_mut().unwrap().push(json!({
+            "effect": "draw", "who": {"player": "you"}, "amount": {"amount": "fixed", "value": 1}
+        }));
+    });
+    let result = compile(CURRENT, &separated);
+    assert!(
+        !matches!(result, CompileResult::Lowered { .. }),
+        "{result:?}"
+    );
+}
+
 /// Rukh Egg names itself by identity even when it is no longer a creature
 /// (CR 700.4, 700.7), and its delayed registration triggers on the same self
 /// death as every "when this creature dies": the event never depends on the
@@ -3414,7 +3518,12 @@ fn typed_delayed_departure_requires_an_event_and_capture() {
         panic!("frozen departure trigger");
     };
     assert!(matches!(
-        resolution_triggers::delayed(&delayed, Context::Triggered, 1),
+        resolution_triggers::delayed(
+            &delayed,
+            Context::Triggered,
+            1,
+            &SpellProgram::instructions(SpellTiming::Instant)
+        ),
         Err(failure) if failure.unsupported && failure.path == "effects.steps" && failure.reason == "verb:create-delayed-trigger:departure_capture"
     ));
     for name in [

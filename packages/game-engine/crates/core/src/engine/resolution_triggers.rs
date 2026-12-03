@@ -29,10 +29,13 @@ enum CreatorProgram {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Capture {
-    target: ObjectId,
-    actual: MoveOutcome,
+#[serde(untagged, deny_unknown_fields)]
+enum Capture {
+    /// CR 400.7: the battlefield incarnation one move of `target` produced.
+    Moved { target: ObjectId, actual: MoveOutcome },
+    /// CR 111.1, 603.7c, 607.3: every token one creation made, each as the
+    /// incarnation that entered, in creation order.
+    Created { created: Vec<ObjectId> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,6 +154,15 @@ impl RulesTxn {
         row: &'a ResolutionTrigger,
     ) -> Result<&'a Node, String> {
         resolution_trigger_node(self, row)
+    }
+
+    #[inline]
+    fn resolution_trigger_producer<'a>(
+        &'a self,
+        row: &'a ResolutionTrigger,
+        index: u32,
+    ) -> Result<&'a Instruction, String> {
+        resolution_trigger_producer(self, row, index)
     }
 
     /// CR 113.7a: the face whose program created this trigger.
@@ -279,13 +291,13 @@ impl RulesTxn {
         resolution_trigger_created_token(self, source, needle)
     }
 
-    /// CR 603.7c, 702.26b: only the captured incarnation, while present.
+    /// CR 603.7c, 702.26b: only the captured incarnations, while present.
     #[inline]
-    pub(super) fn captured_battlefield_object(
+    pub(super) fn captured_battlefield_objects(
         &self,
         frame: &Resolving,
-    ) -> Result<Option<ObjectId>, String> {
-        captured_battlefield_object(self, frame)
+    ) -> Result<Vec<ObjectId>, String> {
+        captured_battlefield_objects(self, frame)
     }
 
     #[inline]
@@ -319,6 +331,19 @@ fn resolution_trigger_root<'a>(
         return Err("resolution trigger creator must finish its program".into());
     };
     Ok(node)
+}
+/// The creator program's instruction at `index`, whose result a capture holds.
+fn resolution_trigger_producer<'a>(
+    txn: &'a RulesTxn,
+    row: &'a ResolutionTrigger,
+    index: u32,
+) -> Result<&'a Instruction, String> {
+    let definition = txn.face_definition(row.source.card, row.source_face)?;
+    row.creator_program
+        .program(definition)
+        .and_then(|program| program.instructions.get(index as usize))
+        .filter(|_| index < row.cursor)
+        .ok_or_else(|| "missing resolution trigger capture producer".into())
 }
 fn resolution_trigger_node<'a>(
     txn: &'a RulesTxn,
@@ -427,7 +452,7 @@ fn register_permanent_completion(
         first_batch: txn.state.rules.next_batch_id,
         turn: txn.state.rules.turn.number,
         step: txn.state.rules.turn.step,
-        capture: Some(Capture {
+        capture: Some(Capture::Moved {
             target: source_facts.object,
             actual: movement,
         }),
@@ -514,14 +539,44 @@ fn execute_delayed_trigger(
             .get(producer as usize)
             .ok_or("missing delayed capture outcome")?;
         let entry = txn.entry(frame.stack_id)?;
-        if let Some(actual) = RulesTxn::entry_move_outcome(entry, outcome)? {
-            txn.register_resolution_trigger(
-                &frame,
-                Some(Capture {
-                    target: actual.previous,
-                    actual: actual.clone(),
+        let capture = if let InstructionOutcome::Effect {
+            actual:
+                Some(EventFacts {
+                    creation: Some(creation),
+                    ..
                 }),
-            )?;
+        } = outcome
+        {
+            // CR 111.1, 614.16: every token the creation made, however
+            // many a replacement made. Creating none captures nothing.
+            let recipe = txn
+                .program_for(entry)?
+                .instructions
+                .get(producer as usize)
+                .and_then(Instruction::token_recipe)
+                .ok_or("delayed capture without its creation")?;
+            if creation.controller != entry.controller
+                || !created_capture_holds(
+                    txn,
+                    entry.source_id()?,
+                    entry.controller,
+                    recipe,
+                    &creation.objects,
+                )
+            {
+                return Err("invalid delayed capture creation".into());
+            }
+            (!creation.objects.is_empty()).then(|| Capture::Created {
+                created: creation.objects.clone(),
+            })
+        } else {
+            RulesTxn::entry_move_outcome(entry, outcome)?.map(|actual| Capture::Moved {
+                target: actual.previous,
+                actual: actual.clone(),
+            })
+        };
+        if capture.is_some() {
+            txn.register_resolution_trigger(&frame, capture)?;
         }
     } else {
         txn.register_resolution_trigger(&frame, None)?;
@@ -689,10 +744,10 @@ fn resolution_trigger_created_token(
     }
     Ok(false)
 }
-fn captured_battlefield_object(
+fn captured_battlefield_objects(
     txn: &RulesTxn,
     frame: &Resolving,
-) -> Result<Option<ObjectId>, String> {
+) -> Result<Vec<ObjectId>, String> {
     let StackKind::Triggered {
         ability: EffectiveTriggerAbility::Followup { creator },
         ..
@@ -706,14 +761,89 @@ fn captured_battlefield_object(
         .resolution_triggers
         .get(&creator)
         .ok_or("missing captured permanent move origin")?;
-    Ok(row
-        .capture
-        .as_ref()
-        .map(|capture| capture.actual.successor)
+    let captured = match &row.capture {
+        None => &[][..],
+        Some(Capture::Moved { actual, .. }) => std::slice::from_ref(&actual.successor),
+        Some(Capture::Created { created }) => created.as_slice(),
+    };
+    Ok(captured
+        .iter()
+        .copied()
         .filter(|target| {
             txn.current(*target)
                 .is_ok_and(Object::present_on_battlefield)
-        }))
+        })
+        .collect())
+}
+/// CR 111.1–2, 603.7c, 607.3: `created` is one creation's whole result:
+/// distinct tokens with consecutive identities (allocated in creation
+/// order, `tokens.rs`), each made by `source` with `recipe` and owned by
+/// its creator `controller`, each still the incarnation that entered or
+/// gone from the battlefield. Those still there entered together, and no
+/// adjacent token of the same source entered with them. An earlier whole
+/// creation of the same source and recipe is not told apart.
+fn created_capture_holds(
+    txn: &RulesTxn,
+    source: ObjectId,
+    controller: PlayerId,
+    recipe: &mtg_contracts::kir::TokenSpec,
+    created: &[ObjectId],
+) -> bool {
+    use mtg_contracts::kir::TokenSpec;
+    let rules = &txn.state.rules;
+    let made_here = |card: CardId| {
+        rules.tokens.get(&card).is_some_and(|identity| {
+            identity.source == source
+                && match (&identity.spec, recipe) {
+                    (TokenTemplate::Created(made), TokenSpec::Creature { spec }) => made == spec,
+                    (TokenTemplate::Predefined { kind: made }, TokenSpec::Predefined { kind }) => {
+                        made == kind
+                    }
+                    _ => false,
+                }
+        }) && rules
+            .cards
+            .get(&card)
+            .is_some_and(|card| card.owner == controller)
+    };
+    let entered = |card: CardId| {
+        rules
+            .objects
+            .get(&card)
+            .filter(|object| object.id.incarnation == 0)
+            .map(|object| object.battlefield_entry_timestamp)
+    };
+    let mut timestamp = None;
+    for (index, member) in created.iter().enumerate() {
+        let consecutive = index == 0
+            || created[index - 1].card.0.checked_add(1) == Some(member.card.0);
+        if !consecutive || member.incarnation != 0 || !member.face.is_front() || !made_here(member.card) {
+            return false;
+        }
+        match rules.objects.get(&member.card) {
+            Some(object) if object.id.incarnation == 0 => {
+                if object.id != *member
+                    || object.zone != Zone::Battlefield
+                    || object.battlefield_entry_timestamp.is_none()
+                    || timestamp.is_some_and(|t| Some(t) != object.battlefield_entry_timestamp)
+                {
+                    return false;
+                }
+                timestamp = object.battlefield_entry_timestamp;
+            }
+            _ => {}
+        }
+    }
+    let (Some(first), Some(last)) = (created.first(), created.last()) else {
+        return false;
+    };
+    timestamp.is_none_or(|t| {
+        [first.card.0.checked_sub(1), last.card.0.checked_add(1)]
+            .into_iter()
+            .flatten()
+            .map(CardId)
+            .all(|card| !(made_here(card) && entered(card) == Some(Some(t))))
+    })
 }
 fn execute_captured_permanent_move(
     txn: &mut RulesTxn,
@@ -721,10 +851,7 @@ fn execute_captured_permanent_move(
     to: CapturedPermanentDestination,
     block: u32,
 ) -> Result<(), String> {
-    let objects = txn
-        .captured_battlefield_object(&frame)?
-        .into_iter()
-        .collect();
+    let objects = txn.captured_battlefield_objects(&frame)?;
     let action = match to {
         CapturedPermanentDestination::Exile => wipes::SetMove::Exile,
         CapturedPermanentDestination::OwnersHand => wipes::SetMove::Hand,
@@ -922,35 +1049,65 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 capture_from,
                 ..
             } => {
-                if let Some(capture) = &row.capture {
-                    let movement = &capture.actual;
+                // CR 111.1, 603.7c: the instruction whose result was captured.
+                let producer = capture_from
+                    .map(|index| txn.resolution_trigger_producer(row, index))
+                    .transpose()?;
+                if let Some(Capture::Created { created }) = &row.capture {
+                    let holds = !from_completion
+                        && *event == DelayedEvent::NextEndStep
+                        && matches!(
+                            row.creator_program,
+                            CreatorProgram::Activated { .. } | CreatorProgram::Triggered { .. }
+                        )
+                        && producer
+                            .and_then(Instruction::token_recipe)
+                            .is_some_and(|recipe| {
+                                created_capture_holds(
+                                    txn,
+                                    row.source,
+                                    row.controller,
+                                    recipe,
+                                    created,
+                                )
+                            });
+                    if !holds {
+                        return Err("resolution trigger created capture invariant".into());
+                    }
+                } else if let Some(Capture::Moved {
+                    target,
+                    actual: movement,
+                }) = &row.capture
+                {
+                    let capture_target = *target;
                     let landed = Zone::Battlefield;
                     let bound = match event {
                         DelayedEvent::NextEndStep if from_completion => {
-                            movement.from == Zone::Stack && capture.target == row.source
+                            movement.from == Zone::Stack && capture_target == row.source
                         }
                         DelayedEvent::NextEndStep if capture_from.is_some() => {
                             movement.from
                                 == (Zone::Graveyard {
                                     owner: row.controller,
                                 })
-                                && capture.target == row.source
+                                && capture_target == row.source
                                 && row.source_facts.owner == row.controller
+                                && producer.is_some_and(|i| i.token_recipe().is_none())
                         }
                         _ => false,
                     };
                     if !bound
-                        || movement.previous != capture.target
+                        || movement.previous != capture_target
                         || movement.destination != landed
-                        || movement.successor.card != capture.target.card
+                        || movement.successor.card != capture_target.card
                         || !movement.successor.face.is_front()
-                        || capture.target.incarnation.checked_add(1)
+                        || capture_target.incarnation.checked_add(1)
                             != Some(movement.successor.incarnation)
-                        || txn.copiable_definition(capture.target).is_err()
+                        || txn.copiable_definition(capture_target).is_err()
                         || txn.current(movement.previous).is_ok()
                         || rules
                             .objects
-                            .get(&capture.target.card)
+                            .get(&capture_target.card)
                             .is_some_and(|object| {
                                 object.id.incarnation < movement.successor.incarnation
                                     || (object.id.incarnation == movement.successor.incarnation
