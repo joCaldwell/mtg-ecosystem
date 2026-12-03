@@ -12,37 +12,24 @@ pub(super) enum XBound<'a> {
 }
 
 impl RulesTxn {
+    #[inline]
     pub(crate) fn player_graveyard_card(&self, object: &Object, player: PlayerId) -> bool {
-        object.zone == (Zone::Graveyard { owner: player })
-            && !self.state.rules.tokens.contains_key(&object.id.card)
-            && self
-                .state
-                .rules
-                .cards
-                .get(&object.id.card)
-                .is_some_and(|c| c.owner == player)
+        player_graveyard_card(self, object, player)
     }
+
+    #[inline]
     pub(crate) fn graveyard_target_legal(
         &self,
         object: &Object,
         player: PlayerId,
         domain: &TargetDomain,
     ) -> bool {
-        if let TargetDomain::GraveyardCard { opponents_only } = domain {
-            return matches!(object.zone, Zone::Graveyard { owner } if (!opponents_only || owner != player) && self.player_graveyard_card(object, owner));
-        }
-        self.player_graveyard_card(object, player)
-            && match domain {
-                TargetDomain::OwnGraveyardCard => true,
-                // CR 109.2a: a creature card in that graveyard.
-                TargetDomain::OwnGraveyardCreatureCard => self
-                    .definition(object.id.card)
-                    .is_ok_and(|d| d.characteristics.has_type(CardKind::Creature)),
-                _ => false,
-            }
+        graveyard_target_legal(self, object, player, domain)
     }
+
     /// CR 205.2b, 601.2c, 608.2b: any printed type alternative may
     /// satisfy a card target, including a card's secondary type.
+    #[inline]
     pub(super) fn graveyard_target_legal_for(
         &self,
         object: &Object,
@@ -50,34 +37,77 @@ impl RulesTxn {
         spec: &mtg_contracts::TargetSpec,
         x: XBound<'_>,
     ) -> bool {
-        self.graveyard_target_legal(object, player, &spec.domain)
-            && spec.filter.as_ref().is_none_or(|filter| {
-                (filter.types.is_empty()
-                    || self.copiable_characteristics(object).is_ok_and(|printed| {
-                        filter.types.iter().any(|kind| printed.has_type(*kind))
-                    }))
-                    && filter.predicate.as_ref().is_none_or(|predicate| {
-                        let facts = self.object_facts(object);
-                        predicate.0.iter().all(|atom| {
-                            if mtg_contracts::kir::mana_value_at_most_announced_x(atom) {
-                                match x {
-                                    XBound::Unannounced => true,
-                                    XBound::Entry(chosen) => chosen.is_some_and(|chosen| {
-                                        self.graveyard_mana_value(object.id)
-                                            .is_some_and(|value| value <= *chosen)
-                                    }),
-                                }
-                            } else {
-                                crate::query::matches_atom(&facts, player, atom).is_yes()
-                            }
-                        })
-                    })
-            })
+        graveyard_target_legal_for(self, object, player, spec, x)
     }
 
+    #[inline]
     pub(super) fn graveyard_mana_value(&self, object: ObjectId) -> Option<Quantity> {
-        self.definition(object.card)
-            .ok()
-            .map(|d| d.card_characteristics().printed_mana_value())
+        graveyard_mana_value(self, object)
     }
+}
+
+fn player_graveyard_card(txn: &RulesTxn, object: &Object, player: PlayerId) -> bool {
+    object.zone == (Zone::Graveyard { owner: player })
+        && !txn.state.rules.tokens.contains_key(&object.id.card)
+        && txn
+            .state
+            .rules
+            .cards
+            .get(&object.id.card)
+            .is_some_and(|c| c.owner == player)
+}
+fn graveyard_target_legal(
+    txn: &RulesTxn,
+    object: &Object,
+    player: PlayerId,
+    domain: &TargetDomain,
+) -> bool {
+    if let TargetDomain::GraveyardCard { opponents_only } = domain {
+        return matches!(object.zone, Zone::Graveyard { owner } if (!opponents_only || owner != player) && txn.player_graveyard_card(object, owner));
+    }
+    txn.player_graveyard_card(object, player)
+        && match domain {
+            TargetDomain::OwnGraveyardCard => true,
+            // CR 109.2a: a creature card in that graveyard.
+            TargetDomain::OwnGraveyardCreatureCard => txn
+                .definition(object.id.card)
+                .is_ok_and(|d| d.characteristics.has_type(CardKind::Creature)),
+            _ => false,
+        }
+}
+fn graveyard_target_legal_for(
+    txn: &RulesTxn,
+    object: &Object,
+    player: PlayerId,
+    spec: &mtg_contracts::TargetSpec,
+    x: XBound<'_>,
+) -> bool {
+    txn.graveyard_target_legal(object, player, &spec.domain)
+        && spec.filter.as_ref().is_none_or(|filter| {
+            (filter.types.is_empty()
+                || txn
+                    .copiable_characteristics(object)
+                    .is_ok_and(|printed| filter.types.iter().any(|kind| printed.has_type(*kind))))
+                && filter.predicate.as_ref().is_none_or(|predicate| {
+                    let facts = txn.object_facts(object);
+                    predicate.0.iter().all(|atom| {
+                        if mtg_contracts::kir::mana_value_at_most_announced_x(atom) {
+                            match x {
+                                XBound::Unannounced => true,
+                                XBound::Entry(chosen) => chosen.is_some_and(|chosen| {
+                                    txn.graveyard_mana_value(object.id)
+                                        .is_some_and(|value| value <= *chosen)
+                                }),
+                            }
+                        } else {
+                            crate::query::matches_atom(&facts, player, atom).is_yes()
+                        }
+                    })
+                })
+        })
+}
+fn graveyard_mana_value(txn: &RulesTxn, object: ObjectId) -> Option<Quantity> {
+    txn.definition(object.card)
+        .ok()
+        .map(|d| d.card_characteristics().printed_mana_value())
 }

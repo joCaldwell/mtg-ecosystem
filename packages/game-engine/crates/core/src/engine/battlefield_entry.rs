@@ -71,6 +71,7 @@ pub(super) struct ProspectiveEntry {
 }
 
 impl RulesTxn {
+    #[inline]
     pub(super) fn new_zone_object(
         &self,
         id: ObjectId,
@@ -80,66 +81,23 @@ impl RulesTxn {
         timestamp: Option<u64>,
         modifiers: &EntryModifiers,
     ) -> Object {
-        Object {
-            entry_selection: None,
-            id,
-            controller,
-            default_controller: controller,
-            zone,
-            face_down,
-            tapped: modifiers.tapped,
-            attached_to: modifiers.attached_to,
-            attachment_timestamp: timestamp.filter(|_| modifiers.attached_to.is_some()),
-            battlefield_entry_turn: timestamp.map(|_| self.state.rules.turn.number),
-            battlefield_entry_timestamp: timestamp,
-            control_upkeeps: timestamp
-                .map(|_| self.state.rules.players[controller.0 as usize].upkeeps),
-            keyword_timestamp: timestamp,
-            keyword_rank: self.apnap_rank(controller),
-            hideaway: None,
-            phased_out: None,
-            plus_one_counters: Quantity::zero(),
-            loyalty_counters: Quantity::zero(),
-            loyalty_used_turn: None,
-            counters: vec![],
-            transforms: 0,
-            adventure_player: None,
-            marked_damage: Quantity::zero(),
-            attack_ready: false,
-            deathtouch_damage: false,
-            exile_on_leave: modifiers.effects.exile_on_leave,
-            entry_haste: modifiers.effects.haste,
-        }
+        new_zone_object(self, id, controller, zone, face_down, timestamp, modifiers)
     }
 
     /// CR 614.12: evaluate just this entrant on the common prior battlefield.
     /// The fork contains the intended incarnation, face, controller, status
     /// and modifications so far. No ID, history or knowledge is committed.
     /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    #[inline]
     pub(super) fn prospective_entry(
         &self,
         entrant: &Object,
         token: Option<&tokens::TokenIdentity>,
     ) -> Result<ProspectiveEntry, String> {
-        let mut preview = self.fork();
-        preview.prospective_entry = Some(ProspectiveEntryState {
-            entrant: entrant.id,
-            previous: self.state.rules.objects.get(&entrant.id.card).cloned(),
-        });
-        if let Some(token) = token {
-            preview.insert_token_definition(entrant.id.card, entrant.controller, token.clone());
-        }
-        preview
-            .rules_mut()
-            .objects
-            .insert(entrant.id.card, entrant.clone());
-        preview.reject_simultaneous_timestamp_order()?;
-        Ok(ProspectiveEntry {
-            characteristics: preview.derived_characteristics_with_sources(entrant.id, None)?,
-            printed_abilities_lost: preview.printed_abilities_lost(entrant.id)?,
-        })
+        prospective_entry(self, entrant, token)
     }
 
+    #[inline]
     pub(super) fn apply_entry_replacements(
         &self,
         previous: ObjectId,
@@ -147,163 +105,7 @@ impl RulesTxn {
         modifiers: &EntryModifiers,
         token: Option<&tokens::TokenIdentity>,
     ) -> Result<Vec<replacement::QuantityApplication>, RuleError> {
-        let definition = if entrant.face_down {
-            face_down::face_down_definition()
-        } else if let Some(token) = token {
-            &token.definition
-        } else {
-            self.face_definition(entrant.id.card, entrant.id.face)?
-        };
-        let mut applied = vec![];
-        // CR 306.5b: existing intrinsic loyalty placement uses the face's
-        // printed starting loyalty.
-        if let Some(loyalty) = &definition.characteristics.loyalty {
-            let placed = self.entry_counters(
-                previous,
-                entrant,
-                token,
-                &mtg_contracts::kir::CounterKind::Loyalty,
-                loyalty,
-            )?;
-            entrant.loyalty_counters = placed.amount.clone();
-            applied.push(placed);
-        }
-        if !definition.characteristics.has_subtype("Saga")
-            && !definition.static_abilities.iter().any(|ability| {
-                matches!(
-                    ability.effect,
-                    StaticEffect::EntersTapped
-                        | StaticEffect::EntersTappedIf { .. }
-                        | StaticEffect::PayLifeOrEnterTapped { .. }
-                        | StaticEffect::RevealOrEnterTapped { .. }
-                        | StaticEffect::EntersWithCounters { .. }
-                        | StaticEffect::EntersWithAnnouncedXCounters { .. }
-                        | StaticEffect::EntersWithCostCounters { .. }
-                        | StaticEffect::ChooseOnEntry { .. }
-                )
-            })
-        {
-            return Ok(applied);
-        }
-        let prospective = self.prospective_entry(entrant, token)?;
-        if prospective.printed_abilities_lost {
-            return Ok(applied);
-        }
-        if !entrant.tapped {
-            if let Some(choice) = Self::printed_entry_choice(definition) {
-                entrant.tapped = match modifiers.accepted {
-                    Some(accepted) => !accepted,
-                    None if !self.entry_choice_open(entrant.controller, previous, &choice) => true,
-                    None => {
-                        return Err(
-                            "payable entry requires a battlefield entry continuation".into()
-                        );
-                    }
-                };
-            }
-            for ability in &definition.static_abilities {
-                entrant.tapped |= match &ability.effect {
-                    StaticEffect::EntersTapped => true,
-                    StaticEffect::EntersTappedIf { condition } => {
-                        self.entry_condition(entrant, condition)?
-                    }
-                    _ => false,
-                };
-            }
-        }
-        // CR 614.12: the choice belongs to this incoming incarnation. Any
-        // unanswered request suspends the entire entry transaction.
-        if let Some(choice) = definition.static_abilities.iter().find_map(|ability| {
-            if let StaticEffect::ChooseOnEntry { choice } = &ability.effect {
-                Some(choice.clone())
-            } else {
-                None
-            }
-        }) {
-            let shown = self.current(previous).ok().filter(|object| {
-                !object.face_down
-                    && (!matches!(object.zone, Zone::Library { .. } | Zone::Hand { .. })
-                        || matches!(object.zone, Zone::Hand { owner } if owner == entrant.controller))
-            }).map(|object| object.id);
-            entrant.entry_selection =
-                Some(self.entry_value(previous, entrant.controller, shown, choice)?);
-        }
-        // CR 122.6, 614.1c, 714.3a: these counters are part of the entry,
-        // one contained placement per kind.
-        let mut counters = BTreeMap::<mtg_contracts::kir::CounterKind, Quantity>::new();
-        for ability in &definition.static_abilities {
-            let (kind, count) = match &ability.effect {
-                StaticEffect::EntersWithCounters { kind, count, per } => {
-                    let mut count = count.clone();
-                    if let Some(set) = per {
-                        // CR 614.12: use the common prior occupancy, relative
-                        // to the incoming permanent's controller.
-                        let matches = self.static_count(entrant, set, None)?;
-                        count.multiply(&Quantity::from(
-                            i64::try_from(matches)
-                                .map_err(|_| "entry count exceeds object limit")?,
-                        ));
-                    }
-                    (kind, count)
-                }
-                StaticEffect::EntersWithAnnouncedXCounters { kind } => {
-                    // CR 107.3m: only the spell whose resolution causes this
-                    // entry supplies X. All other entries use zero.
-                    let count = modifiers
-                        .resolving_spell
-                        .map(|id| self.entry(id))
-                        .transpose()?
-                        .and_then(|spell| spell.x.clone())
-                        .unwrap_or_default();
-                    (kind, count)
-                }
-                StaticEffect::EntersWithCostCounters {
-                    kind,
-                    count,
-                    identity,
-                    per_payment,
-                } => {
-                    let selected = modifiers
-                        .resolving_spell
-                        .map(|id| self.entry(id))
-                        .transpose()?
-                        .filter(|spell| self.stack_entry_complete(spell))
-                        .and_then(|spell| spell.selected_additional_costs.as_ref());
-                    let times = selected
-                        .into_iter()
-                        .flatten()
-                        .filter(|cost| *cost == identity)
-                        .count();
-                    let times = if *per_payment { times } else { times.min(1) };
-                    let mut count = count.clone();
-                    count.multiply(&Quantity::from(
-                        i64::try_from(times)
-                            .map_err(|_| "entry cost count exceeds selection limit")?,
-                    ));
-                    (kind, count)
-                }
-                _ => continue,
-            };
-            if count > Quantity::zero() {
-                counters.entry(kind.clone()).or_default().add(&count);
-            }
-        }
-        if prospective.characteristics.has_subtype("Saga") {
-            counters
-                .entry(mtg_contracts::kir::CounterKind::Lore)
-                .or_default()
-                .add(&1.into());
-        }
-        for (kind, count) in counters {
-            let placed = self.entry_counters(previous, entrant, token, &kind, &count)?;
-            entrant.add_counters(
-                &kind,
-                &placed.amount,
-                entrant.keyword_timestamp.ok_or("missing entry timestamp")?,
-            );
-            applied.push(placed);
-        }
-        Ok(applied)
+        apply_entry_replacements(self, previous, entrant, modifiers, token)
     }
 
     /// CR 122.6, 614.12, 614.16: an entrant's own entry counters of one kind
@@ -314,6 +116,7 @@ impl RulesTxn {
     /// that permanent (CR 614.12); quantity statics affect a general set, so
     /// its own never see its entry. Its controller sees the entering card
     /// unless it comes from a hidden zone or is a token.
+    #[inline]
     fn entry_counters(
         &self,
         previous: ObjectId,
@@ -322,62 +125,18 @@ impl RulesTxn {
         counter: &mtg_contracts::kir::CounterKind,
         amount: &Quantity,
     ) -> Result<replacement::QuantityApplication, RuleError> {
-        // `creature` answers the printed recipient noun (replacement::applies).
-        let creature = self.has_quantity_rules()?
-            && self
-                .prospective_entry(entrant, token)?
-                .characteristics
-                .has_type(CardKind::Creature);
-        let shown = self.current(previous).ok().filter(|o| {
-            !o.face_down
-                && !matches!(o.zone, Zone::Hand { .. } | Zone::Library { .. })
-                && !self.state.rules.tokens.contains_key(&o.id.card)
-        });
-        self.replace_quantity(
-            replacement::QuantityMember::Counters {
-                holder: entrant.id,
-                controller: entrant.controller,
-                creature,
-                counter,
-                shown: shown.map(|o| o.id),
-            },
-            amount,
-            true,
-        )
+        entry_counters(self, previous, entrant, token, counter, amount)
     }
 
+    #[inline]
     pub(in crate::engine) fn entry_choice(
         &self,
         object: ObjectId,
     ) -> Result<Option<EntryChoice>, String> {
-        let current = self
-            .state
-            .rules
-            .objects
-            .get(&object.card)
-            .filter(|current| current.id.incarnation == object.incarnation)
-            .ok_or("missing prospective entry object")?;
-        let face_down = current.zone == Zone::Stack && current.face_down;
-        let definition = if face_down {
-            face_down::face_down_definition()
-        } else {
-            self.face_definition(object.card, object.face)?
-        };
-        let Some(choice) = Self::printed_entry_choice(definition) else {
-            return Ok(None);
-        };
-        let entrant = self.entry_draft(
-            object,
-            current.controller,
-            face_down,
-            &EntryModifiers::default(),
-        )?;
-        Ok((!self
-            .prospective_entry(&entrant, None)?
-            .printed_abilities_lost)
-            .then_some(choice))
+        entry_choice(self, object)
     }
 
+    #[inline]
     fn entry_draft(
         &self,
         object: ObjectId,
@@ -385,109 +144,59 @@ impl RulesTxn {
         face_down: bool,
         modifiers: &EntryModifiers,
     ) -> Result<Object, String> {
-        let id = ObjectId {
-            incarnation: object
-                .incarnation
-                .checked_add(1)
-                .ok_or("incarnation resource limit")?,
-            ..object
-        };
-        Ok(self.new_zone_object(
-            id,
-            controller,
-            Zone::Battlefield,
-            face_down,
-            Some(self.state.rules.timestamps.next()),
-            modifiers,
-        ))
+        entry_draft(self, object, controller, face_down, modifiers)
     }
 
     #[cfg(feature = "testkit")]
+    #[inline]
     pub(crate) fn prospective_characteristics(
         &self,
         object: ObjectId,
         controller: PlayerId,
     ) -> Result<Characteristics, String> {
-        let current = self.current(object)?;
-        let entrant = self.entry_draft(
-            object,
-            controller,
-            current.zone == Zone::Stack && current.face_down,
-            &EntryModifiers::default(),
-        )?;
-        Ok(self.prospective_entry(&entrant, None)?.characteristics)
+        prospective_characteristics(self, object, controller)
     }
 
+    #[inline]
     fn printed_entry_choice(definition: &Definition) -> Option<EntryChoice> {
-        definition
-            .static_abilities
-            .iter()
-            .find_map(|ability| match &ability.effect {
-                StaticEffect::PayLifeOrEnterTapped { amount } => {
-                    Some(EntryChoice::Life(amount.clone()))
-                }
-                StaticEffect::RevealOrEnterTapped { filter } => {
-                    Some(EntryChoice::Reveal(filter.clone()))
-                }
-                _ => None,
-            })
+        printed_entry_choice(definition)
     }
 
+    #[inline]
     pub(super) fn entry_life_cost(&self, object: ObjectId) -> Result<Option<Quantity>, String> {
-        Ok(match self.entry_choice(object)? {
-            Some(EntryChoice::Life(amount)) => Some(amount),
-            _ => None,
-        })
+        entry_life_cost(self, object)
     }
 
+    #[inline]
     pub(super) fn can_pay_entry_life(&self, controller: PlayerId, amount: &Quantity) -> bool {
-        self.is_live(controller)
-            && self.state.rules.players[usize::from(controller.0)].can_pay_life(amount)
+        can_pay_entry_life(self, controller, amount)
     }
 
     /// CR 701.20a, 614.12: the cards of the incoming controller's hand that
     /// `entrant`'s reveal could show, in object order. The entrant itself
     /// is entering, so it is never one of them.
+    #[inline]
     pub(in crate::engine) fn entry_reveal_candidates(
         &self,
         controller: PlayerId,
         entrant: ObjectId,
         filter: &mtg_contracts::kir::Pred,
     ) -> Vec<ObjectId> {
-        if !self.is_live(controller) {
-            return vec![];
-        }
-        let mut cards: Vec<_> = self
-            .state
-            .rules
-            .objects
-            .values()
-            .filter(|o| {
-                o.zone == (Zone::Hand { owner: controller })
-                    && o.id.card != entrant.card
-                    && crate::query::matches_pred(&self.object_facts(o), controller, filter)
-                        .is_yes()
-            })
-            .map(|o| o.id)
-            .collect();
-        cards.sort();
-        cards
+        entry_reveal_candidates(self, controller, entrant, filter)
     }
 
     /// Whether `entrant`'s entry choice is offered now. A live controller is
     /// always asked about a reveal, even with no matching card (Decline is
     /// then the only option), so whether the entry waits never discloses
     /// the hidden hand (CR 400.2, 701.20a).
+    #[inline]
     pub(in crate::engine) fn entry_choice_open(
         &self,
         controller: PlayerId,
         _entrant: ObjectId,
         choice: &EntryChoice,
     ) -> bool {
-        match choice {
-            EntryChoice::Life(amount) => self.can_pay_entry_life(controller, amount),
-            EntryChoice::Reveal(_) => self.is_live(controller),
-        }
+        entry_choice_open(self, controller, _entrant, choice)
     }
 
     /// CR 119.4 and 614.1c: the decision paying `entrant`'s entry life
@@ -496,113 +205,54 @@ impl RulesTxn {
     /// "If an effect puts this land onto the battlefield tapped, you may pay
     /// 2 life, but it still enters tapped." (Lorwyn Eclipsed release notes,
     /// https://magic.wizards.com/en/news/feature/lorwyn-eclipsed-release-notes)
+    #[inline]
     pub(in crate::engine) fn entry_payment_decision(
         &self,
         controller: PlayerId,
         entrant: ObjectId,
     ) -> Decision<Rules> {
-        self.decision(
-            controller,
-            Reason::OptionalEffect,
-            vec![
-                Candidate::Flag { flag: Flag::Accept },
-                Candidate::Flag {
-                    flag: Flag::Decline,
-                },
-                Candidate::Object { object: entrant },
-            ],
-            Shape::Pick {
-                slots: vec![Slot {
-                    role: SlotRole::Choice,
-                    subject: Some(2),
-                    allowed: vec![0, 1],
-                    min: 1,
-                    max: 1,
-                    repeat: false,
-                }],
-                rules: vec![],
-            },
-        )
+        entry_payment_decision(self, controller, entrant)
     }
 
     /// CR 701.20a, 614.12: decline, or pick the one hand card to reveal as
     /// `entrant` enters. The entrant is the slot's subject; only the
     /// controller sees the offered hand cards, possibly none.
+    #[inline]
     pub(in crate::engine) fn entry_reveal_decision(
         &self,
         controller: PlayerId,
         entrant: ObjectId,
         cards: &[ObjectId],
     ) -> Decision<Rules> {
-        let mut candidates = vec![
-            Candidate::Flag {
-                flag: Flag::Decline,
-            },
-            Candidate::Object { object: entrant },
-        ];
-        candidates.extend(
-            cards
-                .iter()
-                .map(|object| Candidate::Object { object: *object }),
-        );
-        let mut allowed = vec![0];
-        allowed.extend(2..candidates.len() as u32);
-        self.decision(
-            controller,
-            Reason::OptionalEffect,
-            candidates,
-            Shape::Pick {
-                slots: vec![Slot {
-                    role: SlotRole::Choice,
-                    subject: Some(1),
-                    allowed,
-                    min: 1,
-                    max: 1,
-                    repeat: false,
-                }],
-                rules: vec![],
-            },
-        )
+        entry_reveal_decision(self, controller, entrant, cards)
     }
 
     /// The open entry decision for `entrant`, when its controller can make it.
+    #[inline]
     pub(in crate::engine) fn entry_choice_decision(
         &self,
         controller: PlayerId,
         entrant: ObjectId,
         choice: &EntryChoice,
     ) -> Option<Decision<Rules>> {
-        match choice {
-            EntryChoice::Life(amount) => self
-                .can_pay_entry_life(controller, amount)
-                .then(|| self.entry_payment_decision(controller, entrant)),
-            EntryChoice::Reveal(filter) => {
-                let cards = self.entry_reveal_candidates(controller, entrant, filter);
-                self.is_live(controller)
-                    .then(|| self.entry_reveal_decision(controller, entrant, &cards))
-            }
-        }
+        entry_choice_decision(self, controller, entrant, choice)
     }
 
     /// The reveal an answered entry reveal decision chose: `None` when
     /// declined, otherwise one of the offered hand cards.
+    #[inline]
     pub(in crate::engine) fn entry_reveal_answer(
         input: &PendingInput,
         cards: &[ObjectId],
     ) -> Result<Option<ObjectId>, String> {
-        match input.one()? {
-            Candidate::Flag {
-                flag: Flag::Decline,
-            } => Ok(None),
-            Candidate::Object { object } if cards.contains(object) => Ok(Some(*object)),
-            _ => Err("invalid entry reveal answer".into()),
-        }
+        entry_reveal_answer(input, cards)
     }
 
     /// Own a battlefield move until the entry decision and the move are complete.
     /// The calling rule resumes only after the entire entry batch commits.
     /// A forced tapped entry still offers an open entry choice and enters
     /// tapped either way (CR 614.1c, 614.12).
+    #[inline]
     pub(in crate::engine) fn begin_battlefield_entry(
         &mut self,
         object: ObjectId,
@@ -610,140 +260,43 @@ impl RulesTxn {
         resume: Frame,
         force_tapped: bool,
     ) -> Result<(), String> {
-        let controller = self.current(object)?.controller;
-        if self
-            .entry_choice(entry_face(object, &cause))?
-            .is_some_and(|choice| self.entry_choice_open(controller, object, &choice))
-        {
-            let resume = self.save_frame(resume);
-            self.rules_mut().frame = Frame::BattlefieldEntry {
-                entry: Box::new(PendingEntry {
-                    object,
-                    controller,
-                    cause,
-                    resume,
-                    force_tapped,
-                }),
-            };
-            return Ok(());
-        }
-        let payment = if force_tapped {
-            EntryPayment::ForceTapped
-        } else {
-            EntryPayment::NoneRequired
-        };
-        self.finish_battlefield_entry(object, cause, resume, payment, force_tapped)
+        begin_battlefield_entry(self, object, cause, resume, force_tapped)
     }
 
     /// The entering card its controller decides about while the entry
     /// waits, even from a hidden zone; nobody else sees it.
+    #[inline]
     pub(in crate::engine) fn battlefield_entry_visible(
         &self,
         viewer: PlayerId,
         object: ObjectId,
     ) -> bool {
-        matches!(&self.state.rules.frame, Frame::BattlefieldEntry { entry }
-            if entry.controller == viewer && entry.object == object)
+        battlefield_entry_visible(self, viewer, object)
     }
 
+    #[inline]
     pub(super) fn battlefield_entry_payment_source(
         &self,
         viewer: PlayerId,
         entry: &PendingEntry,
     ) -> Option<DecisionSource> {
-        if viewer != entry.controller {
-            return None;
-        }
-        // Bind the explanation to the card's current handle and use the
-        // prospective face only for its printed name and entry cost.
-        let face = entry_face(entry.object, &entry.cause);
-        let definition = self.copiable_definition(face).ok()?;
-        let consequence = if entry.force_tapped {
-            "It enters tapped either way."
-        } else {
-            "It enters tapped if you decline."
-        };
-        let question = match self.entry_choice(face).ok()?? {
-            EntryChoice::Life(amount) => {
-                format!("Pay {amount} life as {} enters?", definition.name)
-            }
-            EntryChoice::Reveal(_) => format!(
-                "Reveal a qualifying card from your hand as {} enters?",
-                definition.name
-            ),
-        };
-        Some(DecisionSource {
-            kind: DecisionSourceKind::Effect,
-            oracle_id: definition.oracle_id.clone(),
-            object: Some(self.handle_for(viewer, entry.object).ok()?),
-            ability: None,
-            text: format!("{question} {consequence}"),
-        })
+        battlefield_entry_payment_source(self, viewer, entry)
     }
 
+    #[inline]
     pub(super) fn battlefield_entry_request(
         &self,
         entry: &PendingEntry,
     ) -> Result<Option<Decision<Rules>>, String> {
-        if self.current(entry.object).is_err() || !self.is_live(entry.controller) {
-            return Ok(None);
-        }
-        let choice = self
-            .entry_choice(entry_face(entry.object, &entry.cause))?
-            .ok_or("missing entry choice")?;
-        Ok(self.entry_choice_decision(entry.controller, entry.object, &choice))
+        battlefield_entry_request(self, entry)
     }
 
+    #[inline]
     pub(super) fn battlefield_entry_step(&mut self, entry: PendingEntry) -> Result<(), String> {
-        let resume = self.saved_frame(entry.resume)?.clone();
-        let input = self.rules_mut().pending.take();
-        if self.current(entry.object).is_err() || !self.is_live(entry.controller) {
-            self.rules_mut().frame = resume;
-            return Ok(());
-        }
-        let choice = self
-            .entry_choice(entry_face(entry.object, &entry.cause))?
-            .ok_or("missing entry choice")?;
-        let payment = if self.entry_choice_open(entry.controller, entry.object, &choice) {
-            let input = input.ok_or("missing entry decision")?;
-            if input.player != entry.controller {
-                return Err("wrong entering controller".into());
-            }
-            match choice {
-                EntryChoice::Life(amount) => {
-                    if input.flag(Flag::Accept)? {
-                        EntryPayment::Paid {
-                            player: entry.controller,
-                            amount,
-                        }
-                    } else {
-                        EntryPayment::Declined
-                    }
-                }
-                EntryChoice::Reveal(filter) => {
-                    let cards =
-                        self.entry_reveal_candidates(entry.controller, entry.object, &filter);
-                    match Self::entry_reveal_answer(&input, &cards)? {
-                        Some(card) => EntryPayment::Revealed {
-                            player: entry.controller,
-                            card,
-                        },
-                        None => EntryPayment::Declined,
-                    }
-                }
-            }
-        } else {
-            EntryPayment::Declined
-        };
-        self.finish_battlefield_entry(
-            entry.object,
-            entry.cause,
-            resume,
-            payment,
-            entry.force_tapped,
-        )
+        battlefield_entry_step(self, entry)
     }
 
+    #[inline]
     fn finish_battlefield_entry(
         &mut self,
         object: ObjectId,
@@ -752,121 +305,733 @@ impl RulesTxn {
         payment: EntryPayment,
         force_tapped: bool,
     ) -> Result<(), String> {
-        let mut children = vec![];
-        if let EntryPayment::Paid { player, amount } = &payment {
-            children.push(EventGroup::Occurrence {
-                proposed: ProposedEvent::LoseLife {
-                    player: *player,
-                    amount: amount.clone(),
-                },
-            });
-        }
-        // CR 701.20a: the revealed card stays in its owner's hand, publicly
-        // known there by identity.
-        if let EntryPayment::Revealed { player, card } = &payment {
-            self.remember_revealed_hand_cards(*player, &[*card])?;
-        }
-        children.push(EventGroup::Occurrence {
-            proposed: ProposedEvent::Move {
-                object,
-                destination: Zone::Battlefield,
-            },
-        });
-        let land_play = matches!(cause, BatchCause::LandPlay { .. });
-        if let BatchCause::LandPlay { player, .. } = &cause {
-            children.push(EventGroup::Occurrence {
-                proposed: ProposedEvent::LandPlayed { player: *player },
-            });
-        }
-        self.rules_mut().frame = resume;
-        match payment {
-            EntryPayment::NoneRequired if !land_play => {
-                self.commit_batch(cause, children.pop().ok_or("missing entry move")?)?;
-            }
-            EntryPayment::NoneRequired => {
-                self.commit_batch(cause, EventGroup::Ordered { children })?;
-            }
-            EntryPayment::ForceTapped
-            | EntryPayment::Declined
-            | EntryPayment::Paid { .. }
-            | EntryPayment::Revealed { .. } => {
-                let entry = EntryOverride {
-                    tapped: force_tapped,
-                    accepted: (!force_tapped).then_some(matches!(
-                        payment,
-                        EntryPayment::Paid { .. } | EntryPayment::Revealed { .. }
-                    )),
-                    ..EntryOverride::default()
-                };
-                self.commit_entry_batch(
-                    cause,
-                    EventGroup::Ordered { children },
-                    &[(object, entry)],
-                )?;
-            }
-        }
-        if land_play {
-            self.rules_mut().passes.clear();
-            self.stabilize()?;
-        }
-        Ok(())
+        finish_battlefield_entry(self, object, cause, resume, payment, force_tapped)
     }
 
+    #[inline]
     pub(super) fn validate_battlefield_entry(&self) -> Result<(), String> {
-        let Frame::BattlefieldEntry { entry } = &self.state.rules.frame else {
-            return Ok(());
-        };
-        let resume = self.saved_frame(entry.resume)?;
-        match entry.cause {
-            BatchCause::LandPlay {
-                player,
-                source,
-                decision_id,
-                face,
-            } => {
-                let live = self.is_live(player);
-                // The only intervening decision can be the optional entry choice.
-                // Departure clears that pending input but retains the journal.
-                let accepted = self
-                    .state
-                    .audit
-                    .journal
-                    .iter()
-                    .rev()
-                    .skip(usize::from(self.state.rules.pending.is_some()))
-                    .take(if live { 1 } else { 2 })
-                    .any(|input| input.player == player && input.decision_id == decision_id);
-                if player != entry.controller
-                    || entry.force_tapped
-                    || source != entry.object
-                    || !matches!(resume, Frame::Priority)
-                    || !accepted
-                {
-                    return Err("invalid suspended land play origin".into());
-                }
-                if live {
-                    self.validate_land_play_in_frame(player, source.card, face, resume)
-                        .map_err(|error| format!("invalid suspended land play: {error}"))?;
-                }
-            }
-            // A future resolving caller must validate its own saved continuation.
-            BatchCause::Fixture if cfg!(test) => {}
-            _ => return Err("invalid suspended battlefield entry cause".into()),
-        }
-        if let Ok(object) = self.current(entry.object) {
-            if object.zone == Zone::Battlefield
-                || object.controller != entry.controller
-                || self
-                    .entry_choice(entry_face(entry.object, &entry.cause))?
-                    .is_none()
-            {
-                return Err("invalid suspended battlefield entry".into());
-            }
-        } else if self.is_live(entry.controller) {
-            return Err("missing suspended battlefield entrant".into());
-        }
-        Ok(())
+        validate_battlefield_entry(self)
     }
+}
+
+fn new_zone_object(
+    txn: &RulesTxn,
+    id: ObjectId,
+    controller: PlayerId,
+    zone: Zone,
+    face_down: bool,
+    timestamp: Option<u64>,
+    modifiers: &EntryModifiers,
+) -> Object {
+    Object {
+        entry_selection: None,
+        id,
+        controller,
+        default_controller: controller,
+        zone,
+        face_down,
+        tapped: modifiers.tapped,
+        attached_to: modifiers.attached_to,
+        attachment_timestamp: timestamp.filter(|_| modifiers.attached_to.is_some()),
+        battlefield_entry_turn: timestamp.map(|_| txn.state.rules.turn.number),
+        battlefield_entry_timestamp: timestamp,
+        control_upkeeps: timestamp.map(|_| txn.state.rules.players[controller.0 as usize].upkeeps),
+        keyword_timestamp: timestamp,
+        keyword_rank: txn.apnap_rank(controller),
+        hideaway: None,
+        phased_out: None,
+        plus_one_counters: Quantity::zero(),
+        loyalty_counters: Quantity::zero(),
+        loyalty_used_turn: None,
+        counters: vec![],
+        transforms: 0,
+        adventure_player: None,
+        marked_damage: Quantity::zero(),
+        attack_ready: false,
+        deathtouch_damage: false,
+        exile_on_leave: modifiers.effects.exile_on_leave,
+        entry_haste: modifiers.effects.haste,
+    }
+}
+fn prospective_entry(
+    txn: &RulesTxn,
+    entrant: &Object,
+    token: Option<&tokens::TokenIdentity>,
+) -> Result<ProspectiveEntry, String> {
+    let mut preview = txn.fork();
+    preview.prospective_entry = Some(ProspectiveEntryState {
+        entrant: entrant.id,
+        previous: txn.state.rules.objects.get(&entrant.id.card).cloned(),
+    });
+    if let Some(token) = token {
+        preview.insert_token_definition(entrant.id.card, entrant.controller, token.clone());
+    }
+    preview
+        .rules_mut()
+        .objects
+        .insert(entrant.id.card, entrant.clone());
+    preview.reject_simultaneous_timestamp_order()?;
+    Ok(ProspectiveEntry {
+        characteristics: preview.derived_characteristics_with_sources(entrant.id, None)?,
+        printed_abilities_lost: preview.printed_abilities_lost(entrant.id)?,
+    })
+}
+fn apply_entry_replacements(
+    txn: &RulesTxn,
+    previous: ObjectId,
+    entrant: &mut Object,
+    modifiers: &EntryModifiers,
+    token: Option<&tokens::TokenIdentity>,
+) -> Result<Vec<replacement::QuantityApplication>, RuleError> {
+    let definition = if entrant.face_down {
+        face_down::face_down_definition()
+    } else if let Some(token) = token {
+        &token.definition
+    } else {
+        txn.face_definition(entrant.id.card, entrant.id.face)?
+    };
+    let mut applied = vec![];
+    // CR 306.5b: existing intrinsic loyalty placement uses the face's
+    // printed starting loyalty.
+    if let Some(loyalty) = &definition.characteristics.loyalty {
+        let placed = txn.entry_counters(
+            previous,
+            entrant,
+            token,
+            &mtg_contracts::kir::CounterKind::Loyalty,
+            loyalty,
+        )?;
+        entrant.loyalty_counters = placed.amount.clone();
+        applied.push(placed);
+    }
+    if !definition.characteristics.has_subtype("Saga")
+        && !definition.static_abilities.iter().any(|ability| {
+            matches!(
+                ability.effect,
+                StaticEffect::EntersTapped
+                    | StaticEffect::EntersTappedIf { .. }
+                    | StaticEffect::PayLifeOrEnterTapped { .. }
+                    | StaticEffect::RevealOrEnterTapped { .. }
+                    | StaticEffect::EntersWithCounters { .. }
+                    | StaticEffect::EntersWithAnnouncedXCounters { .. }
+                    | StaticEffect::EntersWithCostCounters { .. }
+                    | StaticEffect::ChooseOnEntry { .. }
+            )
+        })
+    {
+        return Ok(applied);
+    }
+    let prospective = txn.prospective_entry(entrant, token)?;
+    if prospective.printed_abilities_lost {
+        return Ok(applied);
+    }
+    if !entrant.tapped {
+        if let Some(choice) = RulesTxn::printed_entry_choice(definition) {
+            entrant.tapped = match modifiers.accepted {
+                Some(accepted) => !accepted,
+                None if !txn.entry_choice_open(entrant.controller, previous, &choice) => true,
+                None => {
+                    return Err("payable entry requires a battlefield entry continuation".into());
+                }
+            };
+        }
+        for ability in &definition.static_abilities {
+            entrant.tapped |= match &ability.effect {
+                StaticEffect::EntersTapped => true,
+                StaticEffect::EntersTappedIf { condition } => {
+                    txn.entry_condition(entrant, condition)?
+                }
+                _ => false,
+            };
+        }
+    }
+    // CR 614.12: the choice belongs to this incoming incarnation. Any
+    // unanswered request suspends the entire entry transaction.
+    if let Some(choice) = definition.static_abilities.iter().find_map(|ability| {
+        if let StaticEffect::ChooseOnEntry { choice } = &ability.effect {
+            Some(choice.clone())
+        } else {
+            None
+        }
+    }) {
+        let shown = txn.current(previous).ok().filter(|object| {
+                !object.face_down
+                    && (!matches!(object.zone, Zone::Library { .. } | Zone::Hand { .. })
+                        || matches!(object.zone, Zone::Hand { owner } if owner == entrant.controller))
+            }).map(|object| object.id);
+        entrant.entry_selection =
+            Some(txn.entry_value(previous, entrant.controller, shown, choice)?);
+    }
+    // CR 122.6, 614.1c, 714.3a: these counters are part of the entry,
+    // one contained placement per kind.
+    let mut counters = BTreeMap::<mtg_contracts::kir::CounterKind, Quantity>::new();
+    for ability in &definition.static_abilities {
+        let (kind, count) = match &ability.effect {
+            StaticEffect::EntersWithCounters { kind, count, per } => {
+                let mut count = count.clone();
+                if let Some(set) = per {
+                    // CR 614.12: use the common prior occupancy, relative
+                    // to the incoming permanent's controller.
+                    let matches = txn.static_count(entrant, set, None)?;
+                    count.multiply(&Quantity::from(
+                        i64::try_from(matches).map_err(|_| "entry count exceeds object limit")?,
+                    ));
+                }
+                (kind, count)
+            }
+            StaticEffect::EntersWithAnnouncedXCounters { kind } => {
+                // CR 107.3m: only the spell whose resolution causes this
+                // entry supplies X. All other entries use zero.
+                let count = modifiers
+                    .resolving_spell
+                    .map(|id| txn.entry(id))
+                    .transpose()?
+                    .and_then(|spell| spell.x.clone())
+                    .unwrap_or_default();
+                (kind, count)
+            }
+            StaticEffect::EntersWithCostCounters {
+                kind,
+                count,
+                identity,
+                per_payment,
+            } => {
+                let selected = modifiers
+                    .resolving_spell
+                    .map(|id| txn.entry(id))
+                    .transpose()?
+                    .filter(|spell| txn.stack_entry_complete(spell))
+                    .and_then(|spell| spell.selected_additional_costs.as_ref());
+                let times = selected
+                    .into_iter()
+                    .flatten()
+                    .filter(|cost| *cost == identity)
+                    .count();
+                let times = if *per_payment { times } else { times.min(1) };
+                let mut count = count.clone();
+                count.multiply(&Quantity::from(
+                    i64::try_from(times).map_err(|_| "entry cost count exceeds selection limit")?,
+                ));
+                (kind, count)
+            }
+            _ => continue,
+        };
+        if count > Quantity::zero() {
+            counters.entry(kind.clone()).or_default().add(&count);
+        }
+    }
+    if prospective.characteristics.has_subtype("Saga") {
+        counters
+            .entry(mtg_contracts::kir::CounterKind::Lore)
+            .or_default()
+            .add(&1.into());
+    }
+    for (kind, count) in counters {
+        let placed = txn.entry_counters(previous, entrant, token, &kind, &count)?;
+        entrant.add_counters(
+            &kind,
+            &placed.amount,
+            entrant.keyword_timestamp.ok_or("missing entry timestamp")?,
+        );
+        applied.push(placed);
+    }
+    Ok(applied)
+}
+fn entry_counters(
+    txn: &RulesTxn,
+    previous: ObjectId,
+    entrant: &Object,
+    token: Option<&tokens::TokenIdentity>,
+    counter: &mtg_contracts::kir::CounterKind,
+    amount: &Quantity,
+) -> Result<replacement::QuantityApplication, RuleError> {
+    // `creature` answers the printed recipient noun (replacement::applies).
+    let creature = txn.has_quantity_rules()?
+        && txn
+            .prospective_entry(entrant, token)?
+            .characteristics
+            .has_type(CardKind::Creature);
+    let shown = txn.current(previous).ok().filter(|o| {
+        !o.face_down
+            && !matches!(o.zone, Zone::Hand { .. } | Zone::Library { .. })
+            && !txn.state.rules.tokens.contains_key(&o.id.card)
+    });
+    txn.replace_quantity(
+        replacement::QuantityMember::Counters {
+            holder: entrant.id,
+            controller: entrant.controller,
+            creature,
+            counter,
+            shown: shown.map(|o| o.id),
+        },
+        amount,
+        true,
+    )
+}
+fn entry_choice(txn: &RulesTxn, object: ObjectId) -> Result<Option<EntryChoice>, String> {
+    let current = txn
+        .state
+        .rules
+        .objects
+        .get(&object.card)
+        .filter(|current| current.id.incarnation == object.incarnation)
+        .ok_or("missing prospective entry object")?;
+    let face_down = current.zone == Zone::Stack && current.face_down;
+    let definition = if face_down {
+        face_down::face_down_definition()
+    } else {
+        txn.face_definition(object.card, object.face)?
+    };
+    let Some(choice) = RulesTxn::printed_entry_choice(definition) else {
+        return Ok(None);
+    };
+    let entrant = txn.entry_draft(
+        object,
+        current.controller,
+        face_down,
+        &EntryModifiers::default(),
+    )?;
+    Ok((!txn
+        .prospective_entry(&entrant, None)?
+        .printed_abilities_lost)
+        .then_some(choice))
+}
+fn entry_draft(
+    txn: &RulesTxn,
+    object: ObjectId,
+    controller: PlayerId,
+    face_down: bool,
+    modifiers: &EntryModifiers,
+) -> Result<Object, String> {
+    let id = ObjectId {
+        incarnation: object
+            .incarnation
+            .checked_add(1)
+            .ok_or("incarnation resource limit")?,
+        ..object
+    };
+    Ok(txn.new_zone_object(
+        id,
+        controller,
+        Zone::Battlefield,
+        face_down,
+        Some(txn.state.rules.timestamps.next()),
+        modifiers,
+    ))
+}
+#[cfg(feature = "testkit")]
+fn prospective_characteristics(
+    txn: &RulesTxn,
+    object: ObjectId,
+    controller: PlayerId,
+) -> Result<Characteristics, String> {
+    let current = txn.current(object)?;
+    let entrant = txn.entry_draft(
+        object,
+        controller,
+        current.zone == Zone::Stack && current.face_down,
+        &EntryModifiers::default(),
+    )?;
+    Ok(txn.prospective_entry(&entrant, None)?.characteristics)
+}
+fn printed_entry_choice(definition: &Definition) -> Option<EntryChoice> {
+    definition
+        .static_abilities
+        .iter()
+        .find_map(|ability| match &ability.effect {
+            StaticEffect::PayLifeOrEnterTapped { amount } => {
+                Some(EntryChoice::Life(amount.clone()))
+            }
+            StaticEffect::RevealOrEnterTapped { filter } => {
+                Some(EntryChoice::Reveal(filter.clone()))
+            }
+            _ => None,
+        })
+}
+fn entry_life_cost(txn: &RulesTxn, object: ObjectId) -> Result<Option<Quantity>, String> {
+    Ok(match txn.entry_choice(object)? {
+        Some(EntryChoice::Life(amount)) => Some(amount),
+        _ => None,
+    })
+}
+fn can_pay_entry_life(txn: &RulesTxn, controller: PlayerId, amount: &Quantity) -> bool {
+    txn.is_live(controller)
+        && txn.state.rules.players[usize::from(controller.0)].can_pay_life(amount)
+}
+fn entry_reveal_candidates(
+    txn: &RulesTxn,
+    controller: PlayerId,
+    entrant: ObjectId,
+    filter: &mtg_contracts::kir::Pred,
+) -> Vec<ObjectId> {
+    if !txn.is_live(controller) {
+        return vec![];
+    }
+    let mut cards: Vec<_> = txn
+        .state
+        .rules
+        .objects
+        .values()
+        .filter(|o| {
+            o.zone == (Zone::Hand { owner: controller })
+                && o.id.card != entrant.card
+                && crate::query::matches_pred(&txn.object_facts(o), controller, filter).is_yes()
+        })
+        .map(|o| o.id)
+        .collect();
+    cards.sort();
+    cards
+}
+fn entry_choice_open(
+    txn: &RulesTxn,
+    controller: PlayerId,
+    _entrant: ObjectId,
+    choice: &EntryChoice,
+) -> bool {
+    match choice {
+        EntryChoice::Life(amount) => txn.can_pay_entry_life(controller, amount),
+        EntryChoice::Reveal(_) => txn.is_live(controller),
+    }
+}
+fn entry_payment_decision(
+    txn: &RulesTxn,
+    controller: PlayerId,
+    entrant: ObjectId,
+) -> Decision<Rules> {
+    txn.decision(
+        controller,
+        Reason::OptionalEffect,
+        vec![
+            Candidate::Flag { flag: Flag::Accept },
+            Candidate::Flag {
+                flag: Flag::Decline,
+            },
+            Candidate::Object { object: entrant },
+        ],
+        Shape::Pick {
+            slots: vec![Slot {
+                role: SlotRole::Choice,
+                subject: Some(2),
+                allowed: vec![0, 1],
+                min: 1,
+                max: 1,
+                repeat: false,
+            }],
+            rules: vec![],
+        },
+    )
+}
+fn entry_reveal_decision(
+    txn: &RulesTxn,
+    controller: PlayerId,
+    entrant: ObjectId,
+    cards: &[ObjectId],
+) -> Decision<Rules> {
+    let mut candidates = vec![
+        Candidate::Flag {
+            flag: Flag::Decline,
+        },
+        Candidate::Object { object: entrant },
+    ];
+    candidates.extend(
+        cards
+            .iter()
+            .map(|object| Candidate::Object { object: *object }),
+    );
+    let mut allowed = vec![0];
+    allowed.extend(2..candidates.len() as u32);
+    txn.decision(
+        controller,
+        Reason::OptionalEffect,
+        candidates,
+        Shape::Pick {
+            slots: vec![Slot {
+                role: SlotRole::Choice,
+                subject: Some(1),
+                allowed,
+                min: 1,
+                max: 1,
+                repeat: false,
+            }],
+            rules: vec![],
+        },
+    )
+}
+fn entry_choice_decision(
+    txn: &RulesTxn,
+    controller: PlayerId,
+    entrant: ObjectId,
+    choice: &EntryChoice,
+) -> Option<Decision<Rules>> {
+    match choice {
+        EntryChoice::Life(amount) => txn
+            .can_pay_entry_life(controller, amount)
+            .then(|| txn.entry_payment_decision(controller, entrant)),
+        EntryChoice::Reveal(filter) => {
+            let cards = txn.entry_reveal_candidates(controller, entrant, filter);
+            txn.is_live(controller)
+                .then(|| txn.entry_reveal_decision(controller, entrant, &cards))
+        }
+    }
+}
+fn entry_reveal_answer(
+    input: &PendingInput,
+    cards: &[ObjectId],
+) -> Result<Option<ObjectId>, String> {
+    match input.one()? {
+        Candidate::Flag {
+            flag: Flag::Decline,
+        } => Ok(None),
+        Candidate::Object { object } if cards.contains(object) => Ok(Some(*object)),
+        _ => Err("invalid entry reveal answer".into()),
+    }
+}
+fn begin_battlefield_entry(
+    txn: &mut RulesTxn,
+    object: ObjectId,
+    cause: BatchCause,
+    resume: Frame,
+    force_tapped: bool,
+) -> Result<(), String> {
+    let controller = txn.current(object)?.controller;
+    if txn
+        .entry_choice(entry_face(object, &cause))?
+        .is_some_and(|choice| txn.entry_choice_open(controller, object, &choice))
+    {
+        let resume = txn.save_frame(resume);
+        txn.rules_mut().frame = Frame::BattlefieldEntry {
+            entry: Box::new(PendingEntry {
+                object,
+                controller,
+                cause,
+                resume,
+                force_tapped,
+            }),
+        };
+        return Ok(());
+    }
+    let payment = if force_tapped {
+        EntryPayment::ForceTapped
+    } else {
+        EntryPayment::NoneRequired
+    };
+    txn.finish_battlefield_entry(object, cause, resume, payment, force_tapped)
+}
+fn battlefield_entry_visible(txn: &RulesTxn, viewer: PlayerId, object: ObjectId) -> bool {
+    matches!(&txn.state.rules.frame, Frame::BattlefieldEntry { entry }
+            if entry.controller == viewer && entry.object == object)
+}
+fn battlefield_entry_payment_source(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    entry: &PendingEntry,
+) -> Option<DecisionSource> {
+    if viewer != entry.controller {
+        return None;
+    }
+    // Bind the explanation to the card's current handle and use the
+    // prospective face only for its printed name and entry cost.
+    let face = entry_face(entry.object, &entry.cause);
+    let definition = txn.copiable_definition(face).ok()?;
+    let consequence = if entry.force_tapped {
+        "It enters tapped either way."
+    } else {
+        "It enters tapped if you decline."
+    };
+    let question = match txn.entry_choice(face).ok()?? {
+        EntryChoice::Life(amount) => {
+            format!("Pay {amount} life as {} enters?", definition.name)
+        }
+        EntryChoice::Reveal(_) => format!(
+            "Reveal a qualifying card from your hand as {} enters?",
+            definition.name
+        ),
+    };
+    Some(DecisionSource {
+        kind: DecisionSourceKind::Effect,
+        oracle_id: definition.oracle_id.clone(),
+        object: Some(txn.handle_for(viewer, entry.object).ok()?),
+        ability: None,
+        text: format!("{question} {consequence}"),
+    })
+}
+fn battlefield_entry_request(
+    txn: &RulesTxn,
+    entry: &PendingEntry,
+) -> Result<Option<Decision<Rules>>, String> {
+    if txn.current(entry.object).is_err() || !txn.is_live(entry.controller) {
+        return Ok(None);
+    }
+    let choice = txn
+        .entry_choice(entry_face(entry.object, &entry.cause))?
+        .ok_or("missing entry choice")?;
+    Ok(txn.entry_choice_decision(entry.controller, entry.object, &choice))
+}
+fn battlefield_entry_step(txn: &mut RulesTxn, entry: PendingEntry) -> Result<(), String> {
+    let resume = txn.saved_frame(entry.resume)?.clone();
+    let input = txn.rules_mut().pending.take();
+    if txn.current(entry.object).is_err() || !txn.is_live(entry.controller) {
+        txn.rules_mut().frame = resume;
+        return Ok(());
+    }
+    let choice = txn
+        .entry_choice(entry_face(entry.object, &entry.cause))?
+        .ok_or("missing entry choice")?;
+    let payment = if txn.entry_choice_open(entry.controller, entry.object, &choice) {
+        let input = input.ok_or("missing entry decision")?;
+        if input.player != entry.controller {
+            return Err("wrong entering controller".into());
+        }
+        match choice {
+            EntryChoice::Life(amount) => {
+                if input.flag(Flag::Accept)? {
+                    EntryPayment::Paid {
+                        player: entry.controller,
+                        amount,
+                    }
+                } else {
+                    EntryPayment::Declined
+                }
+            }
+            EntryChoice::Reveal(filter) => {
+                let cards = txn.entry_reveal_candidates(entry.controller, entry.object, &filter);
+                match RulesTxn::entry_reveal_answer(&input, &cards)? {
+                    Some(card) => EntryPayment::Revealed {
+                        player: entry.controller,
+                        card,
+                    },
+                    None => EntryPayment::Declined,
+                }
+            }
+        }
+    } else {
+        EntryPayment::Declined
+    };
+    txn.finish_battlefield_entry(
+        entry.object,
+        entry.cause,
+        resume,
+        payment,
+        entry.force_tapped,
+    )
+}
+fn finish_battlefield_entry(
+    txn: &mut RulesTxn,
+    object: ObjectId,
+    cause: BatchCause,
+    resume: Frame,
+    payment: EntryPayment,
+    force_tapped: bool,
+) -> Result<(), String> {
+    let mut children = vec![];
+    if let EntryPayment::Paid { player, amount } = &payment {
+        children.push(EventGroup::Occurrence {
+            proposed: ProposedEvent::LoseLife {
+                player: *player,
+                amount: amount.clone(),
+            },
+        });
+    }
+    // CR 701.20a: the revealed card stays in its owner's hand, publicly
+    // known there by identity.
+    if let EntryPayment::Revealed { player, card } = &payment {
+        txn.remember_revealed_hand_cards(*player, &[*card])?;
+    }
+    children.push(EventGroup::Occurrence {
+        proposed: ProposedEvent::Move {
+            object,
+            destination: Zone::Battlefield,
+        },
+    });
+    let land_play = matches!(cause, BatchCause::LandPlay { .. });
+    if let BatchCause::LandPlay { player, .. } = &cause {
+        children.push(EventGroup::Occurrence {
+            proposed: ProposedEvent::LandPlayed { player: *player },
+        });
+    }
+    txn.rules_mut().frame = resume;
+    match payment {
+        EntryPayment::NoneRequired if !land_play => {
+            txn.commit_batch(cause, children.pop().ok_or("missing entry move")?)?;
+        }
+        EntryPayment::NoneRequired => {
+            txn.commit_batch(cause, EventGroup::Ordered { children })?;
+        }
+        EntryPayment::ForceTapped
+        | EntryPayment::Declined
+        | EntryPayment::Paid { .. }
+        | EntryPayment::Revealed { .. } => {
+            let entry = EntryOverride {
+                tapped: force_tapped,
+                accepted: (!force_tapped).then_some(matches!(
+                    payment,
+                    EntryPayment::Paid { .. } | EntryPayment::Revealed { .. }
+                )),
+                ..EntryOverride::default()
+            };
+            txn.commit_entry_batch(cause, EventGroup::Ordered { children }, &[(object, entry)])?;
+        }
+    }
+    if land_play {
+        txn.rules_mut().passes.clear();
+        txn.stabilize()?;
+    }
+    Ok(())
+}
+fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
+    let Frame::BattlefieldEntry { entry } = &txn.state.rules.frame else {
+        return Ok(());
+    };
+    let resume = txn.saved_frame(entry.resume)?;
+    match entry.cause {
+        BatchCause::LandPlay {
+            player,
+            source,
+            decision_id,
+            face,
+        } => {
+            let live = txn.is_live(player);
+            // The only intervening decision can be the optional entry choice.
+            // Departure clears that pending input but retains the journal.
+            let accepted = txn
+                .state
+                .audit
+                .journal
+                .iter()
+                .rev()
+                .skip(usize::from(txn.state.rules.pending.is_some()))
+                .take(if live { 1 } else { 2 })
+                .any(|input| input.player == player && input.decision_id == decision_id);
+            if player != entry.controller
+                || entry.force_tapped
+                || source != entry.object
+                || !matches!(resume, Frame::Priority)
+                || !accepted
+            {
+                return Err("invalid suspended land play origin".into());
+            }
+            if live {
+                txn.validate_land_play_in_frame(player, source.card, face, resume)
+                    .map_err(|error| format!("invalid suspended land play: {error}"))?;
+            }
+        }
+        // A future resolving caller must validate its own saved continuation.
+        BatchCause::Fixture if cfg!(test) => {}
+        _ => return Err("invalid suspended battlefield entry cause".into()),
+    }
+    if let Ok(object) = txn.current(entry.object) {
+        if object.zone == Zone::Battlefield
+            || object.controller != entry.controller
+            || txn
+                .entry_choice(entry_face(entry.object, &entry.cause))?
+                .is_none()
+        {
+            return Err("invalid suspended battlefield entry".into());
+        }
+    } else if txn.is_live(entry.controller) {
+        return Err("missing suspended battlefield entrant".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

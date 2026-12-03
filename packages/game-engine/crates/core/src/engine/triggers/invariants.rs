@@ -1,0 +1,1667 @@
+use super::*;
+
+impl RulesTxn {
+    #[inline]
+    pub(in crate::engine) fn revalidate_trigger_departure(&mut self) -> Result<(), String> {
+        revalidate_trigger_departure(self)
+    }
+
+    #[inline]
+    pub(super) fn validate_trigger_source(
+        &self,
+        source: ObjectId,
+        face: CardFace,
+        ability: EffectiveTriggerAbility,
+        controller: PlayerId,
+        fact: &ObjectBefore,
+        handles: &[publish::StoredObjectHandle],
+    ) -> Result<(), String> {
+        validate_trigger_source(self, source, face, ability, controller, fact, handles)
+    }
+
+    #[inline]
+    pub(super) fn valid_entry_subject(
+        &self,
+        entrant: &ObjectBefore,
+        movement: Option<&MoveOutcome>,
+    ) -> Result<bool, String> {
+        valid_entry_subject(self, entrant, movement)
+    }
+
+    #[inline]
+    pub(super) fn valid_cast_facts(&self, cast: &CastOccurrence) -> Result<bool, String> {
+        valid_cast_facts(self, cast)
+    }
+
+    #[inline]
+    pub(super) fn validate_trigger_witness(
+        &self,
+        source: ObjectId,
+        face: CardFace,
+        ability: EffectiveTriggerAbility,
+        controller: PlayerId,
+        death_controller: Option<PlayerId>,
+        evidence: (&TriggerEventWitness, bool),
+    ) -> Result<(), String> {
+        validate_trigger_witness(
+            self,
+            source,
+            face,
+            ability,
+            controller,
+            death_controller,
+            evidence,
+        )
+    }
+
+    #[inline]
+    pub(super) fn validate_trigger_branch(
+        &self,
+        source: ObjectId,
+        controller: PlayerId,
+        death_controller: Option<PlayerId>,
+        arg3: (
+            &TriggeredAbility,
+            &EventPattern,
+            (&TriggerEventWitness, bool),
+        ),
+    ) -> Result<(), String> {
+        validate_trigger_branch(self, source, controller, death_controller, arg3)
+    }
+
+    #[inline]
+    pub(super) fn valid_trigger_occurrence(
+        &self,
+        event: &TriggerOccurrenceId,
+        witness: &TriggerEventWitness,
+        source: Option<ObjectId>,
+        ability: EffectiveTriggerAbility,
+    ) -> bool {
+        valid_trigger_occurrence(self, event, witness, source, ability)
+    }
+
+    #[inline]
+    pub(super) fn history_member_matches(
+        &self,
+        id: &EventId,
+        player: PlayerId,
+        predicate: impl Fn(&history_query::HistoryFact) -> bool,
+    ) -> bool {
+        history_member_matches(self, id, player, predicate)
+    }
+
+    #[inline]
+    pub(super) fn validate_trigger_occurrence<'a>(
+        &self,
+        source: Option<ObjectId>,
+        face: CardFace,
+        ability: EffectiveTriggerAbility,
+        event: &'a TriggerOccurrenceId,
+        witness: &TriggerEventWitness,
+        seen: &mut TriggerOccurrences<'a>,
+    ) -> Result<(), String> {
+        validate_trigger_occurrence(self, source, face, ability, event, witness, seen)
+    }
+
+    #[inline]
+    pub(crate) fn validate_trigger_entry(
+        &self,
+        entry: &StackInstance,
+    ) -> Result<Option<TriggerId>, String> {
+        validate_trigger_entry(self, entry)
+    }
+
+    #[inline]
+    pub(crate) fn validate_trigger_state(&self) -> Result<(), String> {
+        validate_trigger_state(self)
+    }
+    #[inline]
+    pub(super) fn bind_trigger_entity_targets(
+        &mut self,
+        placement: TriggerPlacement,
+        stack_id: StackId,
+    ) -> Result<(), String> {
+        bind_trigger_entity_targets(self, placement, stack_id)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn reject_trigger_placement(
+        &mut self,
+        placement: TriggerPlacement,
+        stack_id: StackId,
+        reason: TriggerPlacementFailure,
+    ) -> Result<(), String> {
+        reject_trigger_placement(self, placement, stack_id, reason)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn bind_trigger_object_targets(
+        &mut self,
+        placement: TriggerPlacement,
+        stack_id: StackId,
+    ) -> Result<(), String> {
+        bind_trigger_object_targets(self, placement, stack_id)
+    }
+    #[inline]
+    pub(in crate::engine) fn effective_trigger(
+        &self,
+        source: ObjectId,
+        face: CardFace,
+        ability: EffectiveTriggerAbility,
+    ) -> Result<std::borrow::Cow<'_, mtg_contracts::TriggeredAbility>, String> {
+        effective_trigger(self, source, face, ability)
+    }
+    #[inline]
+    pub(crate) fn trigger_payload_charge(&self) -> usize {
+        trigger_payload_charge(self)
+    }
+}
+
+fn revalidate_trigger_departure(txn: &mut RulesTxn) -> Result<(), String> {
+    txn.remove_departed_pending_triggers();
+    let revalidate = |mut placement: TriggerPlacement, game: &RulesTxn| {
+        placement.remaining.retain(|p| game.is_live(*p));
+        placement.order.retain(|id| {
+            game.state
+                .rules
+                .pending_triggers
+                .iter()
+                .any(|t| t.id == *id)
+        });
+        placement
+    };
+    match &txn.state.rules.frame {
+        Frame::TriggerOrder { placement } => {
+            txn.rules_mut().frame = Frame::TriggerOrder {
+                placement: revalidate(placement.clone(), txn),
+            };
+            if txn
+                .state
+                .rules
+                .pending
+                .as_ref()
+                .is_some_and(|p| txn.validate_pending(p).is_err())
+            {
+                txn.rules_mut().pending = None;
+            }
+        }
+        Frame::TriggerTargets {
+            placement,
+            stack_id,
+        } => {
+            let stack_id = *stack_id;
+            let placement = revalidate(placement.clone(), txn);
+            if !txn.state.rules.stack.iter().any(|s| s.id == stack_id) {
+                txn.rules_mut().pending = None;
+                txn.rules_mut().frame = Frame::TriggerOrder { placement };
+            } else {
+                txn.rules_mut().frame = Frame::TriggerTargets {
+                    placement,
+                    stack_id,
+                };
+                if txn
+                    .state
+                    .rules
+                    .pending
+                    .as_ref()
+                    .is_some_and(|p| txn.validate_pending(p).is_err())
+                {
+                    txn.rules_mut().pending = None;
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn validate_trigger_source(
+    txn: &RulesTxn,
+    source: ObjectId,
+    face: CardFace,
+    ability: EffectiveTriggerAbility,
+    controller: PlayerId,
+    fact: &ObjectBefore,
+    handles: &[publish::StoredObjectHandle],
+) -> Result<(), String> {
+    let intrinsic = match ability {
+        EffectiveTriggerAbility::Intrinsic { .. } => {
+            Some(txn.effective_trigger(source, face, ability)?)
+        }
+        EffectiveTriggerAbility::Followup { .. } => None,
+        EffectiveTriggerAbility::Rule { .. } => {
+            return Err("object source on a rule trigger".into());
+        }
+    };
+    // CR 712.18: only a transforming card's ability can come from a
+    // face other than the one its incarnation entered with. A bound
+    // entrant's witness preserves its controller at entry even if a
+    // later departure refreshes the source facts under different control.
+    if controller.0 >= 4
+        || (face != source.face && !txn.definition(source.card)?.transforms())
+        || fact.object != source
+        || fact.owner
+            != txn
+                .state
+                .rules
+                .cards
+                .get(&source.card)
+                .ok_or("snapshot unknown trigger source")?
+                .owner
+        || fact.controller.0 >= 4
+        || fact.default_controller.0 >= 4
+        || intrinsic.is_some_and(|definition| {
+            // CR 702.29c: a discard of this card triggers from the
+            // graveyard it was put into, under its owner's control.
+            let graveyard = definition.condition.pattern().discards_source();
+            let (expected, actual) = if graveyard {
+                (
+                    FunctioningZone::Graveyard,
+                    Zone::Graveyard { owner: fact.owner },
+                )
+            } else if definition.condition.pattern().casts_source() {
+                (FunctioningZone::Stack, Zone::Stack)
+            } else {
+                (FunctioningZone::Battlefield, Zone::Battlefield)
+            };
+            definition.functioning_zone != expected
+                    || fact.zone != actual
+                    || (graveyard
+                        && (fact.controller != fact.owner || controller != fact.owner))
+                    // CR 603.3a: a spell's ability is controlled by the
+                    // spell's controller, who may have cast another
+                    // player's card (CR 608.2g).
+                    || (expected == FunctioningZone::Stack && controller != fact.controller)
+                    || (*definition.condition.pattern() == EventPattern::self_enters()
+                        && !captures_event_object_handles(&definition)
+                        && fact.controller != controller)
+        })
+        || handles.len() != 4
+    {
+        return Err("snapshot trigger source invariant".into());
+    }
+    txn.validate_fact_identity(fact)
+}
+
+fn valid_entry_subject(
+    txn: &RulesTxn,
+    entrant: &ObjectBefore,
+    movement: Option<&MoveOutcome>,
+) -> Result<bool, String> {
+    txn.validate_fact_identity(entrant)?;
+    let token = txn.state.rules.tokens.get(&entrant.object.card);
+    let actual_entry = match movement {
+        Some(m) => {
+            token
+                .is_none_or(|t| t.is_copy() && m.from == Zone::Stack && m.previous.incarnation == 0)
+                && m.destination == Zone::Battlefield
+                && match m.from {
+                    Zone::Battlefield => false,
+                    Zone::Stack | Zone::Exile => true,
+                    Zone::Hand { owner }
+                    | Zone::Library { owner }
+                    | Zone::Command { owner }
+                    | Zone::Graveyard { owner } => owner == entrant.owner,
+                }
+                && m.successor == entrant.object
+                && m.previous.card == m.successor.card
+                && m.previous.incarnation.checked_add(1) == Some(m.successor.incarnation)
+        }
+        None => {
+            token.is_some_and(|t| !t.is_copy())
+                && entrant.object.incarnation == 0
+                && entrant.default_controller == entrant.owner
+        }
+    };
+    // The historical controller is a seat of this game, though that
+    // player may since have left it (CR 800.4a).
+    let seated = |p: PlayerId| txn.state.rules.original_seating.contains(&p);
+    Ok(actual_entry
+        && seated(entrant.controller)
+        && seated(entrant.default_controller)
+        && entrant.marked_damage == Quantity::zero()
+        && !entrant.deathtouch_damage
+        && !entrant.attack_ready
+        && txn
+            .state
+            .rules
+            .cards
+            .get(&entrant.object.card)
+            .is_some_and(|c| c.owner == entrant.owner))
+}
+
+fn valid_cast_facts(txn: &RulesTxn, cast: &CastOccurrence) -> Result<bool, String> {
+    txn.validate_fact_identity(&cast.spell)?;
+    Ok(txn
+        .state
+        .rules
+        .history
+        .cast(cast.stack_id)
+        .is_some_and(|row| {
+            *row.spell == history_query::HistoryAppearance::from(&cast.spell)
+                && row.from == cast.cast_from
+        })
+        && cast.stack_id.0 < txn.state.rules.next_stack_id
+        && cast.caster.0 < 4
+        && cast.spell.controller == cast.caster
+        && cast.spell.default_controller.0 < 4
+        && cast.spell.zone == Zone::Stack
+        && !txn.state.rules.tokens.contains_key(&cast.spell.object.card)
+        && !cast.spell.characteristics.has_type(CardKind::Land)
+        && txn
+            .state
+            .rules
+            .cards
+            .get(&cast.spell.object.card)
+            .is_some_and(|c| c.owner == cast.spell.owner)
+        && (matches!(cast.cast_from, Zone::Hand { owner } | Zone::Command { owner } | Zone::Graveyard { owner } if owner == cast.spell.owner)
+            || cast.cast_from == Zone::Exile)
+        && (!cast.priority_paid_exile || cast.cast_from == Zone::Exile)
+        && cast.x.as_ref().is_none_or(|x| !x.is_negative())
+        && cast
+            .targets
+            .iter()
+            .all(|t| txn.state.rules.cards.contains_key(&t.card)))
+}
+
+fn validate_trigger_witness(
+    txn: &RulesTxn,
+    source: ObjectId,
+    face: CardFace,
+    ability: EffectiveTriggerAbility,
+    controller: PlayerId,
+    death_controller: Option<PlayerId>,
+    evidence: (&TriggerEventWitness, bool),
+) -> Result<(), String> {
+    let definition = txn.effective_trigger(source, face, ability)?;
+    // CR 107.3m: a suspended entry trigger that may read the spell's X
+    // keeps the exact entry row it reads; a token's entry has none.
+    if txn
+        .face_definition(source.card, face)?
+        .entry_trigger_reads_x(&definition)
+    {
+        match evidence.0 {
+            TriggerEventWitness::ZoneChange { member, change } if change.successor == source => {
+                txn.state.rules.history.entry_x(member, change)?;
+            }
+            TriggerEventWitness::TokenEntered { object } if *object == source => {}
+            _ => return Err("snapshot entry X trigger without its entry".into()),
+        }
+    }
+    let pattern = definition.condition.pattern();
+    let mut alternatives = pattern.alternatives();
+    let first = alternatives.next().ok_or("missing trigger event")?;
+    let check = |pattern| {
+        txn.validate_trigger_branch(
+            source,
+            controller,
+            death_controller,
+            (&definition, pattern, evidence),
+        )
+    };
+    let result = check(first);
+    if result.is_ok() || alternatives.any(|branch| check(branch).is_ok()) {
+        Ok(())
+    } else {
+        result
+    }
+}
+
+fn validate_trigger_branch(
+    txn: &RulesTxn,
+    source: ObjectId,
+    controller: PlayerId,
+    death_controller: Option<PlayerId>,
+    (definition, pattern, (witness, has_object_handles)): (
+        &TriggeredAbility,
+        &EventPattern,
+        (&TriggerEventWitness, bool),
+    ),
+) -> Result<(), String> {
+    // CR 500.1: no turn ends while the ability waits or is on the stack,
+    // so "during your turn" still names the current active player.
+    if definition.condition.your_turn() && txn.state.rules.active != Some(controller) {
+        return Err("snapshot your-turn trigger outside its controller's turn".into());
+    }
+    // The accepted-input journal authenticates the historical attachment;
+    // an observer can move to another creature before its ability resolves,
+    // so a host is any object other than the source itself.
+    let identity = |subject: ObjectId| {
+        move |r: &Ref| match r {
+            Ref::Source => Some(source),
+            Ref::AttachedTo => (subject != source).then_some(subject),
+            _ => None,
+        }
+    };
+    // CR 800.4a: the frozen facts are the object's at the event, when its
+    // controller was in the game; a later departure does not undo them.
+    let frozen = |facts| Frozen {
+        live: true,
+        ..txn.frozen_event_fact(facts)
+    };
+    // CR 700.4: a pattern that names a creature reviewed the dying or
+    // entering card as a creature card.
+    let creature_card = |pred: &Pred, object: ObjectId| -> Result<bool, String> {
+        Ok(!pred.0.contains(&Atom::Type {
+            kind: CardKind::Creature,
+        }) || txn.object_creature_possible(object)?)
+    };
+    // CR 603.10a: exactly the reviewed opponent-death row freezes the
+    // dying creature's controller, pending or on the stack alike.
+    let binds_object = captures_event_object_handles(definition);
+    if binds_object != has_object_handles
+        || (binds_object
+            && !matches!(
+                witness,
+                TriggerEventWitness::Entered { .. }
+                    | TriggerEventWitness::CreatureAttacked { .. }
+                    | TriggerEventWitness::BlockedByCreature { .. }
+            ))
+    {
+        return Err("snapshot event object handles invariant".into());
+    }
+    let binds = binds_death_controller(definition);
+    if death_controller.is_some() != binds
+        || death_controller.is_some_and(|p| p.0 >= 4 || p == controller)
+    {
+        return Err("snapshot X/death LKI binding invariant".into());
+    }
+    let valid = match witness {
+        TriggerEventWitness::Grouped { player, members } => {
+            txn.valid_grouped_match(source, controller, definition, pattern, *player, members)?
+        }
+        TriggerEventWitness::CounterChanged {
+            member,
+            change,
+            holder,
+        } => {
+            txn.validate_fact_identity(holder)?;
+            holder.zone == Zone::Battlefield
+                && matches!(change.holder, CounterHolder::Permanent { object, controller }
+                        if object == holder.object && controller == holder.controller)
+                && !change.previous.is_negative()
+                && !change.current.is_negative()
+                && change.placed_by.is_none_or(|player| player.0 < 4)
+                && change
+                    .timestamp
+                    .is_none_or(|timestamp| timestamp < txn.state.rules.next_batch_id)
+                && change.with_entry.as_ref().is_none_or(|entry| {
+                    change.previous == Quantity::zero()
+                        && entry.occurrence == member.occurrence
+                        && entry.member < member.member
+                })
+                && matches!(pattern, EventPattern::CounterThreshold { object: pred, counter, threshold, increasing }
+                        if change.counter == *counter
+                            && change.crosses(*threshold, *increasing)
+                            && holds(pred, Some(&frozen(holder)), controller, holder.object,
+                                &identity(holder.object)))
+        }
+        TriggerEventWitness::ResolutionPaid { .. }
+        | TriggerEventWitness::ResolutionMoved { .. } => false,
+        TriggerEventWitness::PermanentLeftGame { object, owner } => {
+            txn.state
+                .rules
+                .cards
+                .get(&object.card)
+                .is_some_and(|card| card.owner == *owner)
+                && !txn.is_live(*owner)
+                && matches!(pattern, EventPattern::LeavesBattlefield { object: pred, .. }
+                        if identity_holds(pred, *object, &identity(*object)))
+        }
+        TriggerEventWitness::DamageDealt {
+            kind,
+            transaction,
+            damage,
+            match_source,
+        } => {
+            let fact = &damage.source;
+            txn.validate_fact_identity(fact)?;
+            if let Some(appearance) = match_source {
+                txn.validate_fact_identity(appearance)?;
+                if appearance.object != fact.object
+                    || appearance.owner != fact.owner
+                    || appearance.default_controller != fact.default_controller
+                    || appearance.controller.0 >= 4
+                    || appearance.default_controller.0 >= 4
+                    || appearance.marked_damage.is_negative()
+                {
+                    return Err("snapshot damage match appearance invariant".into());
+                }
+            }
+            transaction.0 < txn.state.rules.next_damage_transaction_id
+                    && (damage.id.0 as usize) < txn.damage_limit()
+                    && damage.amount > Quantity::zero()
+                    // CR 120.2, 510.1: combat damage comes from battlefield
+                    // creatures; noncombat damage may also come from a
+                    // resolving instant or sorcery on the stack. A permanent
+                    // spell deals no damage there (CR 608.3).
+                    && (fact.zone == Zone::Battlefield
+                        || (*kind != DamageKind::Combat
+                            && fact.zone == Zone::Stack
+                            && (fact.characteristics.has_type(CardKind::Instant)
+                                || fact.characteristics.has_type(CardKind::Sorcery))))
+                    // CR 510.1: only creatures deal combat damage.
+                    && (*kind != DamageKind::Combat
+                        || fact.characteristics.has_type(CardKind::Creature))
+                    && (*kind != DamageKind::Combat || fact.controller == damage.controller)
+                    && fact.controller.0 < 4
+                    && damage.controller.0 < 4
+                    && controller.0 < 4
+                    && fact.default_controller.0 < 4
+                    && txn
+                        .state
+                        .rules
+                        .cards
+                        .get(&fact.object.card)
+                        .is_some_and(|c| c.owner == fact.owner)
+                    && match damage.recipient {
+                        DamageRecipient::Player { player } => txn.state.rules.original_seating.contains(&player),
+                        DamageRecipient::Permanent { object } => {
+                            txn.state.rules.cards.contains_key(&object.card)
+                                && txn.state.rules.objects.get(&object.card)
+                                    .is_none_or(|current| object.incarnation <= current.id.incarnation)
+                        }
+                    }
+                    && pattern.object().is_some_and(Pred::reads_characteristics) == match_source.is_some()
+                    && grouping::damage_holds(
+                        pattern,
+                        *kind,
+                        damage,
+                        match_source.as_deref().map(frozen),
+                        controller,
+                        &identity(fact.object),
+                    )
+                    && death_controller.is_none()
+            // No live source/recipient or current combat requirement. CR
+            // 113.7a/800.4 preserve a surviving controller's invocation.
+            // Accepted-input replay proves actual member/kind/final amount
+            // and the separately frozen match appearance, including coherent
+            // rehashed lies that satisfy these guards.
+        }
+        TriggerEventWitness::PlayerAttacked { attacker, defender } => {
+            matches!(pattern, EventPattern::AttachedPlayerAttacked)
+                && attacker != defender
+                && txn.state.rules.original_seating.contains(attacker)
+                && txn.state.rules.original_seating.contains(defender)
+                && txn.state.rules.turn_owner == *attacker
+                && death_controller.is_none()
+        }
+        TriggerEventWitness::AttackDeclared { player, attackers } => {
+            let mut distinct = BTreeSet::new();
+            for attacker in attackers {
+                txn.validate_fact_identity(attacker)?;
+                // CR 508.1a: each declared attacker is a creature its player controls.
+                if attacker.zone != Zone::Battlefield
+                    || attacker.controller != *player
+                    || !attacker.characteristics.has_type(CardKind::Creature)
+                    || !distinct.insert(attacker.object)
+                {
+                    return Err("snapshot attack declaration member invariant".into());
+                }
+            }
+            !attackers.is_empty()
+                && txn.state.rules.original_seating.contains(player)
+                && death_controller.is_none()
+                && attack_declaration_holds(pattern, witness, controller, |attacker, pred| {
+                    holds(
+                        pred,
+                        Some(&frozen(attacker)),
+                        controller,
+                        attacker.object,
+                        &identity(attacker.object),
+                    )
+                })
+        }
+        TriggerEventWitness::CreatureAttacked {
+            attacker,
+            defender_player_id,
+            alone,
+            outpowered,
+            most_life,
+            ..
+        } => {
+            // CR 603.3a: the controller of the attacking source at the
+            // event controls its own attack trigger.
+            if attacker.object == source && attacker.controller != controller {
+                return Err("snapshot invalid self-attack trigger controller".into());
+            }
+            txn.validate_fact_identity(attacker)?;
+            attacker.zone == Zone::Battlefield
+                    && !attacker.tapped
+                    && (attacker.attack_ready || attacker.keywords.contains(&KeywordAbility::Haste))
+                    && !attacker.keywords.contains(&KeywordAbility::Defender)
+                    && attacker.controller.0 < 4
+                    && attacker.default_controller.0 < 4
+                    && defender_player_id.0 < 4
+                    && *defender_player_id != attacker.controller
+                    && txn
+                        .state
+                        .rules
+                        .cards
+                        .get(&attacker.object.card)
+                        .is_some_and(|c| c.owner == attacker.owner)
+                    // CR 508.3a: an attacks trigger names a creature declared as an attacker.
+                    && attacker.characteristics.has_type(CardKind::Creature)
+                    && match pattern {
+                        EventPattern::Attacks { attacker: pred } => holds(
+                            pred,
+                            Some(&frozen(attacker)),
+                            controller,
+                            attacker.object,
+                            &identity(attacker.object),
+                        ),
+                        EventPattern::AttacksAlone { attacker: pred }
+                        | EventPattern::AttacksWithGreaterPower { attacker: pred }
+                        | EventPattern::AttacksPlayerWithMostLife { attacker: pred } => {
+                            (match pattern {
+                                EventPattern::AttacksAlone { .. } => *alone,
+                                EventPattern::AttacksWithGreaterPower { .. } => *outpowered,
+                                _ => *most_life,
+                            }) && holds(
+                                pred,
+                                Some(&frozen(attacker)),
+                                controller,
+                                attacker.object,
+                                &identity(attacker.object),
+                            )
+                        }
+                        _ => false,
+                    }
+                    && death_controller.is_none()
+            // Deliberately no current combat/player-liveness requirement:
+            // CR 113.7a/800.4 preserve a surviving controller's invocation.
+            // Accepted-input replay proves the actual declaration/facts.
+        }
+        TriggerEventWitness::BecameTarget {
+            target,
+            target_controller_live,
+            actor,
+            is_spell,
+            controller_at_match,
+        } => {
+            *controller_at_match == controller
+                && txn.valid_target_match(
+                    source,
+                    controller,
+                    pattern,
+                    Frozen {
+                        live: *target_controller_live,
+                        ..frozen(target)
+                    },
+                    *actor,
+                    *is_spell,
+                )?
+        }
+        TriggerEventWitness::AttackerUnblocked {
+            attacker,
+            defender,
+            controller_at_match,
+        } => {
+            txn.validate_fact_identity(attacker)?;
+            *controller_at_match == controller
+                    && attacker.zone == Zone::Battlefield
+                    // CR 509.1h: an attacking creature with no blockers becomes unblocked.
+                    && attacker.characteristics.has_type(CardKind::Creature)
+                    && txn.state.rules.original_seating.contains(defender)
+                    && txn
+                        .state
+                        .rules
+                        .original_seating
+                        .contains(&attacker.controller)
+                    && txn
+                        .state
+                        .rules
+                        .original_seating
+                        .contains(&attacker.default_controller)
+                    && *defender != attacker.controller
+                    && (attacker.object != source || attacker.controller == controller)
+                    && txn
+                        .state
+                        .rules
+                        .cards
+                        .get(&attacker.object.card)
+                        .is_some_and(|card| card.owner == attacker.owner)
+                    && matches!(pattern, EventPattern::AttacksUnblocked { attacker: pred }
+                        if holds(pred, Some(&frozen(attacker)), controller, attacker.object, &identity(attacker.object)))
+        }
+        TriggerEventWitness::CardDrawn {
+            player,
+            controller_at_match,
+            ..
+        } => {
+            *controller_at_match == controller
+                && txn.state.rules.original_seating.contains(player)
+                && matches!(pattern, EventPattern::Draws { player: expected, .. }
+                        if player_in(expected, Some(*player), controller))
+        }
+        // CR 119.9: replay proves the actual gain and its turn count.
+        TriggerEventWitness::LifeGained {
+            player,
+            amount,
+            controller_at_match,
+            ..
+        } => {
+            *controller_at_match == controller
+                && *amount > Quantity::zero()
+                && txn.state.rules.original_seating.contains(player)
+                && matches!(pattern, EventPattern::GainsLife { player: expected, .. }
+                        if player_in(expected, Some(*player), controller))
+                && death_controller.is_none()
+        }
+        TriggerEventWitness::Discarded {
+            player,
+            movement,
+            controller_at_match,
+            cycled,
+            card,
+            ..
+        } => {
+            if let Some(facts) = card {
+                txn.validate_fact_identity(facts)?;
+            }
+            *controller_at_match == controller
+                && txn.state.rules.original_seating.contains(player)
+                && movement.from == (Zone::Hand { owner: *player })
+                && matches!(movement.destination, Zone::Graveyard { .. })
+                && matches!(pattern, EventPattern::Discards { player: expected, card: pred, cycled: cycle, .. }
+                if player_in(expected, Some(*player), controller)
+                    && (!*cycle || *cycled)
+                    // Accepted-input replay proves the cost that
+                    // discarded it and the frozen card facts.
+                    && match card {
+                        Some(facts) => pred.reads_characteristics()
+                            && facts.object == movement.successor
+                            && facts.owner == *player
+                            && holds(pred, Some(&frozen(facts)), controller,
+                                facts.object, &identity(facts.object)),
+                        None => !pred.reads_characteristics()
+                            && identity_holds(pred, movement.successor,
+                                &identity(movement.successor)),
+                    })
+                && death_controller.is_none()
+        }
+        TriggerEventWitness::BlockedCreature {
+            blocker,
+            attacker,
+            controller_at_match,
+        }
+        | TriggerEventWitness::BlockedByCreature {
+            blocker,
+            attacker,
+            controller_at_match,
+            ..
+        } => {
+            txn.validate_fact_identity(blocker)?;
+            txn.validate_fact_identity(attacker)?;
+            let blocker_side = matches!(witness, TriggerEventWitness::BlockedCreature { .. });
+            let (source_facts, other_facts, pred, other) = match pattern {
+                EventPattern::BlockingPair {
+                    subject: kir::BlockingSubject::Blocker,
+                    blocker: pred,
+                    attacker: other,
+                } if blocker_side => (blocker, attacker, pred, other),
+                EventPattern::BlockingPair {
+                    subject: kir::BlockingSubject::Attacker,
+                    attacker: pred,
+                    blocker: other,
+                } if !blocker_side => (attacker, blocker, pred, other),
+                _ => return Err("snapshot blocking pair witness mismatch".into()),
+            };
+            // CR 509.1g-h: a blocker and the attacker it blocks are creatures.
+            let seated = |facts: &ObjectBefore| {
+                facts.zone == Zone::Battlefield
+                    && facts.characteristics.has_type(CardKind::Creature)
+                    && txn.state.rules.original_seating.contains(&facts.controller)
+                    && txn
+                        .state
+                        .rules
+                        .original_seating
+                        .contains(&facts.default_controller)
+                    && txn
+                        .state
+                        .rules
+                        .cards
+                        .get(&facts.object.card)
+                        .is_some_and(|card| card.owner == facts.owner)
+            };
+            // Accepted-input replay proves the declaration itself.
+            *controller_at_match == controller
+                && seated(blocker)
+                && seated(attacker)
+                && blocker.object != attacker.object
+                && blocker.controller != attacker.controller
+                && holds(
+                    pred,
+                    Some(&frozen(source_facts)),
+                    controller,
+                    source_facts.object,
+                    &identity(source_facts.object),
+                )
+                && holds(
+                    other,
+                    Some(&frozen(other_facts)),
+                    controller,
+                    other_facts.object,
+                    &identity(other_facts.object),
+                )
+                && death_controller.is_none()
+        }
+        TriggerEventWitness::Blocked {
+            blocker: facts,
+            controller_at_match,
+        }
+        | TriggerEventWitness::BecameBlocked {
+            attacker: facts,
+            controller_at_match,
+            ..
+        }
+        | TriggerEventWitness::PermanentDamaged {
+            recipient: facts,
+            controller_at_match,
+            ..
+        } => {
+            txn.validate_fact_identity(facts)?;
+            if let TriggerEventWitness::PermanentDamaged { amount, .. } = witness
+                && *amount <= Quantity::zero()
+            {
+                return Err("snapshot damaged permanent amount invariant".into());
+            }
+            if let TriggerEventWitness::BecameBlocked { defender, .. } = witness
+                && (!txn.state.rules.original_seating.contains(defender)
+                    || *defender == facts.controller)
+            {
+                return Err("snapshot blocked attacker defender invariant".into());
+            }
+            let matched = match (witness, pattern) {
+                (TriggerEventWitness::Blocked { .. }, EventPattern::Blocks { blocker: pred })
+                | (
+                    TriggerEventWitness::BecameBlocked { .. },
+                    EventPattern::BecomesBlocked { attacker: pred },
+                ) => {
+                    // CR 509.3a, 509.3c: block triggers name creatures.
+                    facts.characteristics.has_type(CardKind::Creature)
+                        && holds(
+                            pred,
+                            Some(&frozen(facts)),
+                            controller,
+                            facts.object,
+                            &identity(facts.object),
+                        )
+                }
+                (
+                    TriggerEventWitness::PermanentDamaged { kind, .. },
+                    EventPattern::IsDealtDamage {
+                        object: pred,
+                        combat,
+                    },
+                ) => {
+                    (!*combat || *kind == DamageKind::Combat)
+                        && holds(
+                            pred,
+                            Some(&frozen(facts)),
+                            controller,
+                            facts.object,
+                            &identity(facts.object),
+                        )
+                }
+                _ => false,
+            };
+            matched
+                && *controller_at_match == controller
+                && facts.zone == Zone::Battlefield
+                && txn.state.rules.original_seating.contains(&facts.controller)
+                && txn
+                    .state
+                    .rules
+                    .cards
+                    .get(&facts.object.card)
+                    .is_some_and(|c| c.owner == facts.owner)
+                && death_controller.is_none()
+        }
+        TriggerEventWitness::Sacrificed {
+            player,
+            object,
+            controller_at_match,
+        } => {
+            txn.validate_fact_identity(object)?;
+            *controller_at_match == controller
+                && object.zone == Zone::Battlefield
+                && object.controller == *player
+                && txn.state.rules.original_seating.contains(player)
+                && txn
+                    .state
+                    .rules
+                    .cards
+                    .get(&object.object.card)
+                    .is_some_and(|c| c.owner == object.owner)
+                && matches!(pattern, EventPattern::Sacrifices { player: expected, object: pred }
+                        if player_in(expected, Some(*player), controller)
+                            && holds(pred, Some(&frozen(object)), controller, object.object,
+                                &identity(object.object)))
+                && death_controller.is_none()
+        }
+        TriggerEventWitness::SpellCast { cast } => {
+            for facts in &cast.target_facts {
+                txn.validate_fact_identity(facts)?;
+            }
+            // The recorded facts are the announced targets still on the
+            // battlefield as the spell became cast, in order (CR 115.9b),
+            // and only for an observer that read them.
+            let reads_targets =
+                matches!(pattern, EventPattern::Cast { target, .. } if !target.is_empty());
+            let mut announced = cast.targets.iter();
+            txn.valid_cast_facts(cast)?
+                && txn.validate_frozen_announcement(
+                    cast,
+                    definition.programs().any(spell_copy::copies_event_spell),
+                )?
+                && (reads_targets || cast.target_facts.is_empty())
+                && cast
+                    .target_facts
+                    .iter()
+                    .all(|f| f.zone == Zone::Battlefield && announced.any(|t| *t == f.object))
+                && cast.comparison_types.iter().all(CreatureTypeSet::valid)
+                && match pattern {
+                    // CR 106.6, 603.7e: the unit's own caster controls the
+                    // trigger; replay proves the unit was spent.
+                    EventPattern::ManaSpent { spell } => {
+                        controller == cast.caster
+                            && cast.comparison_types.len() == type_comparison_sets(spell).count()
+                            && spent_on(spell, cast, controller)
+                    }
+                    _ => {
+                        cast.comparison_types.is_empty()
+                            && matches!(pattern, EventPattern::Cast { caster, spell, targets_source, target, .. }
+                        if player_in(caster, Some(cast.caster), controller)
+                            && (!*targets_source || cast.targets.contains(&source))
+                            && (target.is_empty() || cast.target_facts.iter().any(|f| {
+                                f.zone == Zone::Battlefield
+                                    && holds(target, Some(&frozen(f)), controller, f.object,
+                                        &identity(f.object))
+                            }))
+                            && holds(spell, Some(&Frozen { facts: &cast.spell, token: false,
+                                commander: None, live: true }), controller,
+                                cast.spell.object, &identity(cast.spell.object)))
+                    }
+                }
+                && death_controller.is_none()
+        }
+
+        TriggerEventWitness::StepBegan {
+            turn,
+            owner,
+            active,
+        } => {
+            turn.number > 0
+                && turn.number <= txn.state.rules.turn.number
+                && owner.0 < 4
+                && active.is_none_or(|p| p == *owner)
+                && matches!(pattern, EventPattern::StepBegins { step, active: player }
+                        if step_matches(*step, turn) && player_in(player, *active, controller))
+                && death_controller.is_none()
+        }
+        TriggerEventWitness::TokenEntered { object } => {
+            txn.state
+                .rules
+                .tokens
+                .get(&object.card)
+                .is_some_and(|t| !t.is_copy())
+                && object.incarnation == 0
+                && matches!(pattern, EventPattern::Enters { object: pred }
+                        if !pred.reads_characteristics() && !binds_object
+                            && identity_holds(pred, *object, &identity(*object)))
+                && death_controller.is_none()
+        }
+        TriggerEventWitness::Tapped {
+            object,
+            controller: at_tap,
+        } => {
+            matches!(pattern, EventPattern::BecomesTapped { object: pred }
+                    if pred.is_ref(Ref::Source) && identity_holds(pred, *object, &identity(*object)))
+                && *object == source
+                && *at_tap == controller
+                && death_controller.is_none()
+        }
+        TriggerEventWitness::TurnedFaceUp {
+            object,
+            controller: at_turn,
+        } => {
+            matches!(pattern, EventPattern::TurnedFaceUp { object: pred }
+                    if pred.is_ref(Ref::Source) && identity_holds(pred, *object, &identity(*object)))
+                && *object == source
+                && *at_turn == controller
+                && death_controller.is_none()
+        }
+        TriggerEventWitness::Entered {
+            entrant, movement, ..
+        } => {
+            death_controller.is_none()
+                && txn.valid_entry_subject(entrant, movement.as_ref())?
+                && entrant.zone == Zone::Battlefield
+                && matches!(pattern, EventPattern::Enters { object: pred }
+                        if (pred.reads_characteristics() || binds_object)
+                            && (entrant.object != source || entrant.controller == controller)
+                            && holds(pred, Some(&frozen(entrant)), controller, entrant.object,
+                                &identity(entrant.object)))
+        }
+        TriggerEventWitness::ZoneChange { change: m, .. } => {
+            let subject = if witness.enters() {
+                m.successor
+            } else {
+                m.previous
+            };
+            txn.state.rules.cards.contains_key(&m.previous.card)
+                && m.successor.card == m.previous.card
+                && m.previous.incarnation.checked_add(1) == Some(m.successor.incarnation)
+                && (match pattern {
+                    EventPattern::Dies { object: pred } => {
+                        witness.dies()
+                            && txn
+                                .state
+                                .rules
+                                .cards
+                                .get(&subject.card)
+                                .is_some_and(|card| {
+                                    m.destination == (Zone::Graveyard { owner: card.owner })
+                                })
+                            && identity_holds(pred, subject, &identity(subject))
+                            && creature_card(pred, subject)?
+                    }
+                    // CR 603.6c: replay proves the departed facts.
+                    EventPattern::LeavesBattlefield {
+                        object: pred,
+                        without_dying,
+                    } => {
+                        witness.leaves()
+                            && !(*without_dying && witness.dies())
+                            && identity_holds(pred, subject, &identity(subject))
+                    }
+                    // An entry whose pattern read characteristics
+                    // retains them as `Entered`.
+                    EventPattern::Enters { object: pred } => {
+                        witness.enters()
+                            && !pred.reads_characteristics()
+                            && !binds_object
+                            && identity_holds(pred, subject, &identity(subject))
+                    }
+                    _ => false,
+                })
+        }
+    };
+    if !valid || !txn.trigger_history_matches(&definition.condition, witness, controller, source)? {
+        return Err("snapshot trigger event witness invariant".into());
+    }
+    Ok(())
+}
+
+fn valid_trigger_occurrence(
+    txn: &RulesTxn,
+    event: &TriggerOccurrenceId,
+    witness: &TriggerEventWitness,
+    source: Option<ObjectId>,
+    ability: EffectiveTriggerAbility,
+) -> bool {
+    match (event, witness) {
+            (TriggerOccurrenceId::Cast(id), TriggerEventWitness::SpellCast { cast }) => {
+                id.cast == cast.stack_id && id.cast.0 < txn.state.rules.next_stack_id
+            }
+            (TriggerOccurrenceId::ManaSpent(id), TriggerEventWitness::SpellCast { cast }) => {
+                id.cast == cast.stack_id
+                    && txn
+                        .state
+                        .rules
+                        .history
+                        .cast(id.cast)
+                        .and_then(|row| row.spend_trigger(id.unit))
+                        .is_some_and(|unit| {
+                            Some(unit.source) == source
+                                && ability
+                                    == (EffectiveTriggerAbility::Intrinsic {
+                                        index: unit.ability,
+                                    })
+                        })
+            }
+            (
+                TriggerOccurrenceId::Target(id),
+                TriggerEventWitness::BecameTarget {
+                    target,
+                    actor,
+                    is_spell,
+                    ..
+                },
+            ) => {
+                id.targeting.0 < txn.state.rules.next_stack_id
+                    && txn.entry(id.targeting).map_or(true, |entry| {
+                        entry.controller == *actor
+                            && entry.kind.is_spell() == *is_spell
+                            && RulesTxn::targeted_permanents(entry).contains(&target.object)
+                            && txn.stack_entry_complete(entry)
+                    })
+            }
+            (TriggerOccurrenceId::Batch(id), TriggerEventWitness::CardDrawn { player, member, .. }) =>
+                member.occurrence == *id && txn.history_member_matches(member, *player,
+                    |fact| matches!(fact, history_query::HistoryFact::Drew {})),
+            (TriggerOccurrenceId::Batch(id), TriggerEventWitness::LifeGained { player, member, amount, .. }) =>
+                member.occurrence == *id && txn.history_member_matches(member, *player,
+                    |fact| matches!(fact, history_query::HistoryFact::Life { gain: true, amount: recorded } if recorded == amount)),
+            (TriggerOccurrenceId::Batch(id), TriggerEventWitness::Discarded { player, member, cycled, .. }) =>
+                member.occurrence == *id && txn.history_member_matches(member, *player,
+                    |fact| matches!(fact, history_query::HistoryFact::Discarded { cycled: recorded } if recorded == cycled)),
+            (
+                TriggerOccurrenceId::Batch(id),
+                TriggerEventWitness::CounterChanged { member, .. }
+                | TriggerEventWitness::ZoneChange { member, .. },
+            ) => member.occurrence == *id && id.batch < txn.state.rules.next_batch_id,
+            (TriggerOccurrenceId::Batch(id), TriggerEventWitness::Grouped { members, .. }) => {
+                members
+                    .first()
+                    .is_some_and(|member| member.id.occurrence == *id)
+                    && id.batch < txn.state.rules.next_batch_id
+            }
+            (TriggerOccurrenceId::Batch(id), w) => {
+                !matches!(
+                    w,
+                    TriggerEventWitness::SpellCast { .. }
+                        | TriggerEventWitness::BecameTarget { .. }
+                ) && id.batch < txn.state.rules.next_batch_id
+            }
+            _ => false,
+        }
+}
+
+fn history_member_matches(
+    txn: &RulesTxn,
+    id: &EventId,
+    player: PlayerId,
+    predicate: impl Fn(&history_query::HistoryFact) -> bool,
+) -> bool {
+    id.occurrence.batch < txn.state.rules.next_batch_id
+        && txn.state.rules.history.records.iter().any(|row| {
+            matches!(&row.id, HistoryId::Actual(member) if member == id)
+                && row.player == player
+                && predicate(&row.fact)
+        })
+}
+
+fn validate_trigger_occurrence<'a>(
+    txn: &RulesTxn,
+    source: Option<ObjectId>,
+    face: CardFace,
+    ability: EffectiveTriggerAbility,
+    event: &'a TriggerOccurrenceId,
+    witness: &TriggerEventWitness,
+    seen: &mut TriggerOccurrences<'a>,
+) -> Result<(), String> {
+    if matches!(ability, EffectiveTriggerAbility::Followup { .. }) {
+        return Ok(());
+    }
+    let subject = witness.subject();
+    let damage_member = match witness {
+        TriggerEventWitness::DamageDealt { damage, .. } => Some(damage.id),
+        _ => None,
+    };
+    let group_player = match witness {
+        TriggerEventWitness::Grouped { player, .. } => *player,
+        _ => None,
+    };
+    let group_source = match (source, witness) {
+        (Some(source), TriggerEventWitness::Grouped { members, .. })
+            if matches!(ability, EffectiveTriggerAbility::Intrinsic { .. })
+                && matches!(
+                    txn.effective_trigger(source, face, ability)?
+                        .condition
+                        .pattern(),
+                    EventPattern::Grouped {
+                        by: kir::EventGroupBy::Source,
+                        ..
+                    }
+                ) =>
+        {
+            members
+                .first()
+                .and_then(|member| grouping::witnessed_damage_source(&member.witness))
+        }
+        _ => None,
+    };
+    if !seen.members.insert(TriggerMember {
+        source,
+        face,
+        ability,
+        event,
+        subject,
+        damage: damage_member,
+        group_player,
+        group_source,
+    }) {
+        return Err("snapshot duplicate trigger occurrence".into());
+    }
+    // CR 400.7, 603.2c: a particular incarnation enters once and dies
+    // once, even if a saved trigger gives it a second occurrence ID.
+    let movement = if witness.enters() {
+        Some(TriggerMovement::Entry)
+    } else if witness.dies() {
+        Some(TriggerMovement::Death)
+    } else {
+        None
+    };
+    if let Some(movement) = movement
+        && let Some(subject) = subject
+        && let Some(source) = source
+        && !seen
+            .movements
+            .insert((source, face, ability, subject, movement))
+    {
+        return Err("snapshot duplicate trigger movement".into());
+    }
+    Ok(())
+}
+
+fn validate_trigger_entry(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Option<TriggerId>, String> {
+    let StackKind::Triggered {
+        ability,
+
+        source_handles,
+        trigger_id,
+        event,
+        witness,
+        match_condition,
+        binding,
+    } = &entry.kind
+    else {
+        return Ok(None);
+    };
+    binding.validate(txn, witness)?;
+    if let EffectiveTriggerAbility::Rule { ability } = *ability {
+        txn.validate_rule_trigger(ability, entry.controller, witness)?;
+        if entry.source.is_some()
+            || entry.source_facts.is_some()
+            || !source_handles.is_empty()
+            || match_condition.is_some()
+            || entry.death_controller.is_some()
+            || entry.cast_from != Zone::Stack
+            || entry.source_transforms != 0
+            || entry.source_face != CardFace::Front
+            || txn.bound_target_count(entry) != 0
+            || entry.total_cost.generic != Quantity::zero()
+            || !entry.total_cost.colored.is_empty()
+            || entry.paid.as_ref() != Some(&entry.total_cost)
+            || trigger_id.0 >= txn.state.rules.next_trigger_id
+            || !txn.valid_trigger_occurrence(
+                event,
+                witness,
+                entry.source,
+                EffectiveTriggerAbility::Rule { ability },
+            )
+        {
+            return Err("snapshot source-independent trigger invariant".into());
+        }
+        return Ok(Some(*trigger_id));
+    }
+    txn.validate_trigger_source(
+        entry.source_id()?,
+        entry.program_face(),
+        *ability,
+        entry.controller,
+        entry
+            .source_facts
+            .as_ref()
+            .ok_or("snapshot missing triggered source facts")?,
+        source_handles,
+    )?;
+    if let EffectiveTriggerAbility::Followup { creator } = *ability {
+        txn.validate_resolution_trigger_invocation(
+            creator,
+            entry.source_id()?,
+            entry.controller,
+            *trigger_id,
+            event,
+            witness,
+        )?;
+        if entry.death_controller.is_some() || !binding.object_handles.is_empty() {
+            return Err("resolution trigger has intrinsic event facts".into());
+        }
+    } else {
+        txn.validate_trigger_witness(
+            entry.source_id()?,
+            entry.program_face(),
+            *ability,
+            entry.controller,
+            entry.death_controller,
+            (witness, !binding.object_handles.is_empty()),
+        )?;
+    }
+    if trigger_id.0 >= txn.state.rules.next_trigger_id
+        || !txn.valid_trigger_occurrence(event, witness, entry.source, *ability)
+        || entry.cast_from
+            != entry
+                .source_facts
+                .as_ref()
+                .ok_or("missing trigger facts")?
+                .zone
+        || (!entry.targets.is_empty()
+            && txn.program_for(entry)?.targets.first().is_none_or(|t| {
+                !matches!(
+                    t.domain,
+                    TargetDomain::BattlefieldPermanent
+                        | TargetDomain::BattlefieldCreature
+                        | TargetDomain::ControlledBattlefieldPermanent
+                        | TargetDomain::ControlledBattlefieldCreature
+                        | TargetDomain::OwnGraveyardCreatureCard
+                        | TargetDomain::GraveyardCard { .. }
+                        | TargetDomain::OwnGraveyardCard
+                )
+            }))
+        || entry.total_cost
+            != (ManaCost {
+                generic: Quantity::zero(),
+                colored: vec![],
+            })
+    {
+        return Err("snapshot triggered invocation invariant".into());
+    }
+    txn.validate_match_condition(
+        &entry.trigger_instance().ok_or("missing trigger instance")?,
+        match_condition.as_ref(),
+    )?;
+    Ok(Some(*trigger_id))
+}
+
+fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
+    if txn.state.rules.pending_triggers.len() + txn.state.rules.stack.len() > txn.stack_limit() {
+        return Err("snapshot trigger/stack resource bound".into());
+    }
+    let mut ids = BTreeSet::new();
+    let mut occurrences = TriggerOccurrences::default();
+    for trigger in &txn.state.rules.pending_triggers {
+        trigger.binding.validate(txn, &trigger.witness)?;
+        if !txn.is_live(trigger.controller)
+            || trigger.id.0 >= txn.state.rules.next_trigger_id
+            || !ids.insert(trigger.id)
+            || !txn.valid_trigger_occurrence(
+                &trigger.event,
+                &trigger.witness,
+                trigger.source,
+                trigger.ability,
+            )
+        {
+            return Err("snapshot pending trigger identity invariant".into());
+        }
+        if let EffectiveTriggerAbility::Rule { ability } = trigger.ability {
+            txn.validate_rule_trigger(ability, trigger.controller, &trigger.witness)?;
+            if trigger.source.is_some()
+                || trigger.source_facts.is_some()
+                || !trigger.source_handles.is_empty()
+                || trigger.source_face != CardFace::Front
+                || trigger.death_controller.is_some()
+                || trigger.match_condition.is_some()
+            {
+                return Err("snapshot source-independent pending trigger invariant".into());
+            }
+        } else {
+            txn.validate_trigger_source(
+                trigger.source_id()?,
+                trigger.source_face,
+                trigger.ability,
+                trigger.controller,
+                trigger
+                    .source_facts
+                    .as_ref()
+                    .ok_or("missing pending trigger source facts")?,
+                &trigger.source_handles,
+            )?;
+            if let EffectiveTriggerAbility::Followup { creator } = trigger.ability {
+                txn.validate_resolution_trigger_invocation(
+                    creator,
+                    trigger.source_id()?,
+                    trigger.controller,
+                    trigger.id,
+                    &trigger.event,
+                    &trigger.witness,
+                )?;
+                if trigger.death_controller.is_some() || !trigger.binding.object_handles.is_empty()
+                {
+                    return Err("resolution trigger has intrinsic event facts".into());
+                }
+            } else {
+                txn.validate_trigger_witness(
+                    trigger.source_id()?,
+                    trigger.source_face,
+                    trigger.ability,
+                    trigger.controller,
+                    trigger.death_controller,
+                    (&trigger.witness, !trigger.binding.object_handles.is_empty()),
+                )?;
+            }
+            txn.validate_match_condition(&trigger.instance(), trigger.match_condition.as_ref())?;
+        }
+        txn.validate_trigger_occurrence(
+            trigger.source,
+            trigger.source_face,
+            trigger.ability,
+            &trigger.event,
+            &trigger.witness,
+            &mut occurrences,
+        )?;
+    }
+    for entry in txn
+        .state
+        .rules
+        .stack
+        .iter()
+        .chain(txn.state.rules.detached.values())
+    {
+        if let Some(id) = txn.validate_trigger_entry(entry)?
+            && !ids.insert(id)
+        {
+            return Err("snapshot duplicate trigger identity".into());
+        }
+        if let StackKind::Triggered {
+            ability,
+            event,
+            witness,
+            ..
+        } = &entry.kind
+        {
+            txn.validate_trigger_occurrence(
+                entry.source,
+                entry.program_face(),
+                *ability,
+                event,
+                witness,
+                &mut occurrences,
+            )?;
+        }
+    }
+    if let Frame::TriggerOrder { placement } | Frame::TriggerTargets { placement, .. } =
+        &txn.state.rules.frame
+    {
+        if placement.before > txn.state.rules.next_trigger_id
+            || placement.remaining.iter().any(|p| !txn.is_live(*p))
+            || placement.remaining.iter().collect::<BTreeSet<_>>().len()
+                != placement.remaining.len()
+            || placement.order.iter().collect::<BTreeSet<_>>().len() != placement.order.len()
+            || placement.order.iter().any(|id| {
+                !txn.state.rules.pending_triggers.iter().any(|t| {
+                    t.id == *id
+                        && t.id.0 < placement.before
+                        && Some(&t.controller) == placement.remaining.first()
+                })
+            })
+        {
+            return Err("snapshot APNAP placement invariant".into());
+        }
+        if let Frame::TriggerTargets { stack_id, .. } = &txn.state.rules.frame {
+            let top = txn.top()?;
+            if top.id != *stack_id
+                || !matches!(top.kind, StackKind::Triggered { .. })
+                || top.paid.is_some()
+                || txn.bound_target_count(top) != 0
+                || Some(&top.controller) != placement.remaining.first()
+            {
+                return Err("snapshot triggered target frame invariant".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn bind_trigger_entity_targets(
+    txn: &mut RulesTxn,
+    placement: TriggerPlacement,
+    stack_id: StackId,
+) -> Result<(), String> {
+    let input = txn
+        .rules_mut()
+        .pending
+        .take()
+        .ok_or("missing trigger entity targets")?;
+    let entities = input.entities()?;
+    txn.validate_entity_targets(input.player, &entities)?;
+    let announced = (0..4)
+        .map(|v| {
+            entities
+                .iter()
+                .map(|t| match t {
+                    TargetEntity::Player { .. } => Ok(None),
+                    TargetEntity::Object { object } => txn
+                        .object_handle_id(PlayerId(v), *object)
+                        .cloned()
+                        .map(Some),
+                })
+                .collect::<Result<Vec<_>, String>>()
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let top = txn
+        .rules_mut()
+        .stack
+        .last_mut()
+        .ok_or("missing triggered invocation")?;
+    if top.id != stack_id {
+        return Err("trigger identity".into());
+    }
+    let StackKind::Triggered { trigger_id, .. } = top.kind else {
+        return Err("trigger kind".into());
+    };
+    top.entity_targets = entities;
+    top.announced_entity_targets = announced;
+    top.paid = Some(top.total_cost.clone());
+    let player = top.controller;
+    txn.record_event(Event::TriggerPlaced {
+        trigger_id,
+        stack_id,
+        player,
+    })?;
+    txn.stage_target_triggers()?;
+    txn.finish_target_triggers(stack_id)?;
+    txn.rules_mut().frame = Frame::TriggerOrder { placement };
+    Ok(())
+}
+
+fn reject_trigger_placement(
+    txn: &mut RulesTxn,
+    placement: TriggerPlacement,
+    stack_id: StackId,
+    reason: TriggerPlacementFailure,
+) -> Result<(), String> {
+    let top = txn.top()?;
+    let StackKind::Triggered { trigger_id, .. } = top.kind else {
+        return Err("rejected placement is not a trigger".into());
+    };
+    if top.id != stack_id {
+        return Err("rejected placement is not the top trigger".into());
+    }
+    let frozen_cast = top.kind.frozen_cast();
+    txn.rules_mut().stack.pop();
+    if let Some(cast) = frozen_cast {
+        txn.retire_frozen_cast(cast);
+    }
+    txn.record_event(Event::TriggeredAbilityNotPlaced {
+        trigger_id,
+        stack_id,
+        reason,
+    })?;
+    txn.rules_mut().frame = Frame::TriggerOrder { placement };
+    Ok(())
+}
+
+fn bind_trigger_object_targets(
+    txn: &mut RulesTxn,
+    placement: TriggerPlacement,
+    stack_id: StackId,
+) -> Result<(), String> {
+    let input = txn
+        .rules_mut()
+        .pending
+        .take()
+        .ok_or("missing creature-trigger targets")?;
+
+    let objects = input.objects()?;
+    let announced = (0..4)
+        .map(|v| {
+            objects
+                .iter()
+                .map(|o| txn.object_handle_id(PlayerId(v), *o).cloned())
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let top = txn
+        .rules_mut()
+        .stack
+        .last_mut()
+        .ok_or("missing targeted creature trigger")?;
+    if top.id != stack_id {
+        return Err("wrong targeted creature trigger".into());
+    }
+    let StackKind::Triggered { trigger_id, .. } = top.kind else {
+        return Err("wrong creature trigger kind".into());
+    };
+    top.targets = objects;
+    top.announced_targets = announced;
+    top.paid = Some(top.total_cost.clone());
+    let player = top.controller;
+    txn.record_event(Event::TriggerPlaced {
+        trigger_id,
+        stack_id,
+        player,
+    })?;
+    txn.stage_target_triggers()?;
+    txn.finish_target_triggers(stack_id)?;
+    txn.rules_mut().frame = Frame::TriggerOrder { placement };
+    Ok(())
+}
+
+fn effective_trigger(
+    txn: &RulesTxn,
+    source: ObjectId,
+    face: CardFace,
+    ability: EffectiveTriggerAbility,
+) -> Result<std::borrow::Cow<'_, mtg_contracts::TriggeredAbility>, String> {
+    match ability {
+        EffectiveTriggerAbility::Intrinsic { index } => txn
+            .face_definition(source.card, face)?
+            .triggered
+            .get(index as usize)
+            .map(std::borrow::Cow::Borrowed)
+            .ok_or_else(|| "missing intrinsic triggered definition".into()),
+        EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. } => {
+            Err("trigger has no intrinsic definition".into())
+        }
+    }
+}
+
+fn trigger_payload_charge(txn: &RulesTxn) -> usize {
+    let mut charge = txn.resolution_trigger_history_charge();
+    // Cascade/owned-child frames already charge their complete payload.
+    for t in &txn.state.rules.pending_triggers {
+        charge = charge.saturating_add(stored_history::payload_charge(&t.binding));
+    }
+    let rules = &txn.state.rules;
+    for s in rules.stack.iter().chain(rules.detached.values()) {
+        charge = charge.saturating_add(entry_history_charge(s));
+    }
+
+    charge
+}

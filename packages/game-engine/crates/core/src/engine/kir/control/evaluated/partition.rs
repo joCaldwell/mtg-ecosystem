@@ -27,6 +27,7 @@ enum PartitionPhase {
 }
 
 impl RulesTxn {
+    #[inline]
     pub(super) fn begin_partition(
         &mut self,
         task: Task,
@@ -34,172 +35,47 @@ impl RulesTxn {
         amount: &Amount,
         destination: LibraryPartitionDestination,
     ) -> Result<(), String> {
-        let outcome = match self.captured_chooser(&task, player)? {
-            Some(chooser) if self.is_live(chooser) => {
-                let pool = self.read_captured_prefix(&task, chooser, amount, None)?;
-                // CR 701.22b,d, 701.25c,d: looking at an empty library
-                // completes the action and still emits its event.
-                if pool.is_empty() {
-                    return self.settle_partition(
-                        &task,
-                        chooser,
-                        pool,
-                        vec![],
-                        vec![],
-                        destination,
-                    );
-                }
-                return self.suspend_partition(task, chooser, pool, PartitionPhase::Pick);
-            }
-            Some(player) => InstructionOutcome::PlayerActionSkipped { player },
-            None => InstructionOutcome::Effect { actual: None },
-        };
-        self.complete_evaluated(&task, None, [outcome])
+        begin_partition(self, task, player, amount, destination)
     }
 
+    #[inline]
     fn partition_operands(
         &self,
         task: &Task,
     ) -> Result<(&PlayerExpr, &Amount, LibraryPartitionDestination), String> {
-        if let Node::Do(verb) = self.node_at(task)?.0
-            && let Some((
-                _,
-                Evaluated::PartitionLibrary {
-                    player,
-                    amount,
-                    destination,
-                },
-            )) = verb.evaluated()
-        {
-            return Ok((player, amount, destination));
-        }
-        Err("missing library partition operands".into())
+        partition_operands(self, task)
     }
 
+    #[inline]
     fn suspend_partition(
         &mut self,
-        mut task: Task,
+        task: Task,
         chooser: PlayerId,
         pool: Vec<ObjectId>,
         phase: PartitionPhase,
     ) -> Result<(), String> {
-        task.stage = Stage::Step(StepProgress::PartitionCaptured {
-            captured: CapturedPartition {
-                chooser,
-                pool,
-                phase,
-            },
-        });
-        self.install_kernel(task);
-        Ok(())
+        suspend_partition(self, task, chooser, pool, phase)
     }
 
+    #[inline]
     pub(in crate::engine::kir::control) fn partition_request(
         &self,
         task: &Task,
         captured: &CapturedPartition,
     ) -> Result<Decision<Rules>, String> {
-        let candidates = |objects: &[ObjectId]| {
-            objects
-                .iter()
-                .map(|&object| Candidate::Object { object })
-                .collect()
-        };
-        let chooser = captured.chooser;
-        Ok(match &captured.phase {
-            PartitionPhase::Pick => {
-                let (_, _, destination) = self.partition_operands(task)?;
-                self.pick(
-                    chooser,
-                    Reason::LibraryPartition { destination },
-                    candidates(&captured.pool),
-                    0,
-                    captured.pool.len() as u32,
-                )
-            }
-            PartitionPhase::OrderTop { selected } => {
-                let top = Self::rest(&captured.pool, selected);
-                self.order(
-                    chooser,
-                    Reason::OrderLibraryTop,
-                    candidates(&top),
-                    top.len() as u32,
-                )
-            }
-            PartitionPhase::OrderBottom { selected, .. } => self.order(
-                chooser,
-                Reason::OrderLibraryBottom,
-                candidates(selected),
-                selected.len() as u32,
-            ),
-        })
+        partition_request(self, task, captured)
     }
 
+    #[inline]
     pub(in crate::engine::kir::control) fn step_partition(
         &mut self,
         task: Task,
         captured: CapturedPartition,
     ) -> Result<(), String> {
-        let CapturedPartition {
-            chooser,
-            pool,
-            phase,
-        } = captured;
-        let input = self.rules_mut().pending.take();
-        if !self.is_live(chooser) {
-            return self.complete_evaluated(
-                &task,
-                None,
-                [InstructionOutcome::PlayerActionSkipped { player: chooser }],
-            );
-        }
-        let input = input.ok_or("missing library partition answer")?;
-        if input.player != chooser {
-            return Err("library partition chooser invariant".into());
-        }
-        let chosen = input.objects()?;
-        let (_, _, destination) = self.partition_operands(&task)?;
-        let (selected, top) = match phase {
-            PartitionPhase::Pick => {
-                if !Self::subset(&pool, &chosen) {
-                    return Err("invalid library partition subset".into());
-                }
-                let top = Self::rest(&pool, &chosen);
-                if top.len() > 1 {
-                    return self.suspend_partition(
-                        task,
-                        chooser,
-                        pool,
-                        PartitionPhase::OrderTop { selected: chosen },
-                    );
-                }
-                (chosen, top)
-            }
-            PartitionPhase::OrderTop { selected } => {
-                if !Self::same_cards(&Self::rest(&pool, &selected), &chosen) {
-                    return Err("invalid library top order".into());
-                }
-                (selected, chosen)
-            }
-            PartitionPhase::OrderBottom { selected, top } => {
-                if !Self::same_cards(&selected, &chosen) {
-                    return Err("invalid library bottom order".into());
-                }
-                return self.settle_partition(&task, chooser, pool, top, chosen, destination);
-            }
-        };
-        // CR 701.22a, 701.25a: zero or one cards need no ordering choice.
-        if destination == LibraryPartitionDestination::Bottom && selected.len() > 1 {
-            return self.suspend_partition(
-                task,
-                chooser,
-                pool,
-                PartitionPhase::OrderBottom { selected, top },
-            );
-        }
-        self.settle_partition(&task, chooser, pool, top, selected, destination)
+        step_partition(self, task, captured)
     }
 
+    #[inline]
     fn settle_partition(
         &mut self,
         task: &Task,
@@ -209,57 +85,237 @@ impl RulesTxn {
         selected: Vec<ObjectId>,
         destination: LibraryPartitionDestination,
     ) -> Result<(), String> {
-        let (_, block) = self.node_at(task)?;
-        let actual = self.commit(
-            ProposedEvent::PartitionLibraryTop {
-                player,
-                looked,
-                top,
-                selected,
-                destination,
-            },
-            self.instruction_cause(self.kernel_root()?, block)?,
-        )?;
-        self.complete_evaluated(
-            task,
-            None,
-            [InstructionOutcome::Effect {
-                actual: Some(actual),
-            }],
-        )
+        settle_partition(self, task, player, looked, top, selected, destination)
     }
 
+    #[inline]
     pub(in crate::engine::kir::control) fn validate_partition(
         &self,
         task: &Task,
         captured: &CapturedPartition,
     ) -> Result<(), String> {
-        let (player, amount, destination) = self.partition_operands(task)?;
-        let chooser = captured.chooser;
-        let pool = &captured.pool;
-        let invalid = || "snapshot library partition invariant".to_owned();
-        if self.captured_chooser(task, player)? != Some(chooser)
-            || !self.valid_looked(self.kernel_root()?, chooser, pool, amount)?
-            || (self.is_live(chooser)
-                && self.read_captured_prefix(task, chooser, amount, None)? != *pool)
-        {
-            return Err(invalid());
-        }
-        let valid = match &captured.phase {
-            PartitionPhase::Pick => true,
-            PartitionPhase::OrderTop { selected } => {
-                Self::subset(pool, selected) && pool.len() - selected.len() > 1
-            }
-            PartitionPhase::OrderBottom { selected, top } => {
-                destination == LibraryPartitionDestination::Bottom
-                    && selected.len() > 1
-                    && Self::subset(pool, selected)
-                    && Self::same_cards(&Self::rest(pool, selected), top)
-            }
-        };
-        if !valid {
-            return Err(invalid());
-        }
-        Ok(())
+        validate_partition(self, task, captured)
     }
+}
+
+fn begin_partition(
+    txn: &mut RulesTxn,
+    task: Task,
+    player: &PlayerExpr,
+    amount: &Amount,
+    destination: LibraryPartitionDestination,
+) -> Result<(), String> {
+    let outcome = match txn.captured_chooser(&task, player)? {
+        Some(chooser) if txn.is_live(chooser) => {
+            let pool = txn.read_captured_prefix(&task, chooser, amount, None)?;
+            // CR 701.22b,d, 701.25c,d: looking at an empty library
+            // completes the action and still emits its event.
+            if pool.is_empty() {
+                return txn.settle_partition(&task, chooser, pool, vec![], vec![], destination);
+            }
+            return txn.suspend_partition(task, chooser, pool, PartitionPhase::Pick);
+        }
+        Some(player) => InstructionOutcome::PlayerActionSkipped { player },
+        None => InstructionOutcome::Effect { actual: None },
+    };
+    txn.complete_evaluated(&task, None, [outcome])
+}
+fn partition_operands<'txn>(
+    txn: &'txn RulesTxn,
+    task: &Task,
+) -> Result<(&'txn PlayerExpr, &'txn Amount, LibraryPartitionDestination), String> {
+    if let Node::Do(verb) = txn.node_at(task)?.0
+        && let Some((
+            _,
+            Evaluated::PartitionLibrary {
+                player,
+                amount,
+                destination,
+            },
+        )) = verb.evaluated()
+    {
+        return Ok((player, amount, destination));
+    }
+    Err("missing library partition operands".into())
+}
+fn suspend_partition(
+    txn: &mut RulesTxn,
+    mut task: Task,
+    chooser: PlayerId,
+    pool: Vec<ObjectId>,
+    phase: PartitionPhase,
+) -> Result<(), String> {
+    task.stage = Stage::Step(StepProgress::PartitionCaptured {
+        captured: CapturedPartition {
+            chooser,
+            pool,
+            phase,
+        },
+    });
+    txn.install_kernel(task);
+    Ok(())
+}
+fn partition_request(
+    txn: &RulesTxn,
+    task: &Task,
+    captured: &CapturedPartition,
+) -> Result<Decision<Rules>, String> {
+    let candidates = |objects: &[ObjectId]| {
+        objects
+            .iter()
+            .map(|&object| Candidate::Object { object })
+            .collect()
+    };
+    let chooser = captured.chooser;
+    Ok(match &captured.phase {
+        PartitionPhase::Pick => {
+            let (_, _, destination) = txn.partition_operands(task)?;
+            txn.pick(
+                chooser,
+                Reason::LibraryPartition { destination },
+                candidates(&captured.pool),
+                0,
+                captured.pool.len() as u32,
+            )
+        }
+        PartitionPhase::OrderTop { selected } => {
+            let top = RulesTxn::rest(&captured.pool, selected);
+            txn.order(
+                chooser,
+                Reason::OrderLibraryTop,
+                candidates(&top),
+                top.len() as u32,
+            )
+        }
+        PartitionPhase::OrderBottom { selected, .. } => txn.order(
+            chooser,
+            Reason::OrderLibraryBottom,
+            candidates(selected),
+            selected.len() as u32,
+        ),
+    })
+}
+fn step_partition(
+    txn: &mut RulesTxn,
+    task: Task,
+    captured: CapturedPartition,
+) -> Result<(), String> {
+    let CapturedPartition {
+        chooser,
+        pool,
+        phase,
+    } = captured;
+    let input = txn.rules_mut().pending.take();
+    if !txn.is_live(chooser) {
+        return txn.complete_evaluated(
+            &task,
+            None,
+            [InstructionOutcome::PlayerActionSkipped { player: chooser }],
+        );
+    }
+    let input = input.ok_or("missing library partition answer")?;
+    if input.player != chooser {
+        return Err("library partition chooser invariant".into());
+    }
+    let chosen = input.objects()?;
+    let (_, _, destination) = txn.partition_operands(&task)?;
+    let (selected, top) = match phase {
+        PartitionPhase::Pick => {
+            if !RulesTxn::subset(&pool, &chosen) {
+                return Err("invalid library partition subset".into());
+            }
+            let top = RulesTxn::rest(&pool, &chosen);
+            if top.len() > 1 {
+                return txn.suspend_partition(
+                    task,
+                    chooser,
+                    pool,
+                    PartitionPhase::OrderTop { selected: chosen },
+                );
+            }
+            (chosen, top)
+        }
+        PartitionPhase::OrderTop { selected } => {
+            if !RulesTxn::same_cards(&RulesTxn::rest(&pool, &selected), &chosen) {
+                return Err("invalid library top order".into());
+            }
+            (selected, chosen)
+        }
+        PartitionPhase::OrderBottom { selected, top } => {
+            if !RulesTxn::same_cards(&selected, &chosen) {
+                return Err("invalid library bottom order".into());
+            }
+            return txn.settle_partition(&task, chooser, pool, top, chosen, destination);
+        }
+    };
+    // CR 701.22a, 701.25a: zero or one cards need no ordering choice.
+    if destination == LibraryPartitionDestination::Bottom && selected.len() > 1 {
+        return txn.suspend_partition(
+            task,
+            chooser,
+            pool,
+            PartitionPhase::OrderBottom { selected, top },
+        );
+    }
+    txn.settle_partition(&task, chooser, pool, top, selected, destination)
+}
+fn settle_partition(
+    txn: &mut RulesTxn,
+    task: &Task,
+    player: PlayerId,
+    looked: Vec<ObjectId>,
+    top: Vec<ObjectId>,
+    selected: Vec<ObjectId>,
+    destination: LibraryPartitionDestination,
+) -> Result<(), String> {
+    let (_, block) = txn.node_at(task)?;
+    let actual = txn.commit(
+        ProposedEvent::PartitionLibraryTop {
+            player,
+            looked,
+            top,
+            selected,
+            destination,
+        },
+        txn.instruction_cause(txn.kernel_root()?, block)?,
+    )?;
+    txn.complete_evaluated(
+        task,
+        None,
+        [InstructionOutcome::Effect {
+            actual: Some(actual),
+        }],
+    )
+}
+fn validate_partition(
+    txn: &RulesTxn,
+    task: &Task,
+    captured: &CapturedPartition,
+) -> Result<(), String> {
+    let (player, amount, destination) = txn.partition_operands(task)?;
+    let chooser = captured.chooser;
+    let pool = &captured.pool;
+    let invalid = || "snapshot library partition invariant".to_owned();
+    if txn.captured_chooser(task, player)? != Some(chooser)
+        || !txn.valid_looked(txn.kernel_root()?, chooser, pool, amount)?
+        || (txn.is_live(chooser) && txn.read_captured_prefix(task, chooser, amount, None)? != *pool)
+    {
+        return Err(invalid());
+    }
+    let valid = match &captured.phase {
+        PartitionPhase::Pick => true,
+        PartitionPhase::OrderTop { selected } => {
+            RulesTxn::subset(pool, selected) && pool.len() - selected.len() > 1
+        }
+        PartitionPhase::OrderBottom { selected, top } => {
+            destination == LibraryPartitionDestination::Bottom
+                && selected.len() > 1
+                && RulesTxn::subset(pool, selected)
+                && RulesTxn::same_cards(&RulesTxn::rest(pool, selected), top)
+        }
+    };
+    if !valid {
+        return Err(invalid());
+    }
+    Ok(())
 }

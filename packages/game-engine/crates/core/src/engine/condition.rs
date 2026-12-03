@@ -149,54 +149,81 @@ struct Walk<'t, 'c, 'r> {
 
 impl RulesTxn {
     /// Whether `cond` holds at `ctx`. An absent read never holds.
+    #[inline]
     pub(super) fn evaluate_condition(
         &self,
         ctx: &CondCtx<'_>,
         cond: &Cond,
     ) -> Result<bool, String> {
-        Ok(self.walk(ctx, Mode::Live(None)).holds(cond)? == Some(true))
+        evaluate_condition(self, ctx, cond)
     }
 
     /// Read `cond` at `ctx` and record what it read.
+    #[inline]
     pub(super) fn condition_evidence(
         &self,
         ctx: &CondCtx<'_>,
         cond: &Cond,
     ) -> Result<ConditionEvidence, String> {
-        let mut observed = Vec::new();
-        let passed = self
-            .walk(ctx, Mode::Live(Some(&mut observed)))
-            .holds(cond)?
-            == Some(true);
-        Ok(ConditionEvidence { passed, observed })
+        condition_evidence(self, ctx, cond)
     }
 
     /// Snapshot validation: `evidence` is what `cond` could have read at
     /// `ctx` within bounds that only grow, and it reproduces `passed`.
+    #[inline]
     pub(super) fn validate_condition_evidence(
         &self,
         ctx: &CondCtx<'_>,
         cond: &Cond,
         evidence: &ConditionEvidence,
     ) -> Result<(), String> {
-        let mut walk = self.walk(ctx, Mode::Replay(evidence.observed.iter()));
-        let passed = walk.holds(cond)? == Some(true);
-        let Mode::Replay(rest) = &walk.mode else {
-            unreachable!("replay mode")
-        };
-        if rest.len() != 0 || passed != evidence.passed {
-            return Err("condition evidence does not reproduce its result".into());
-        }
-        Ok(())
+        validate_condition_evidence(self, ctx, cond, evidence)
     }
 
+    #[inline]
     fn walk<'t, 'c, 'r>(&'t self, ctx: &'c CondCtx<'c>, mode: Mode<'r>) -> Walk<'t, 'c, 'r> {
-        Walk {
-            txn: self,
-            ctx,
-            mode,
-            vars: Vec::new(),
-        }
+        walk(self, ctx, mode)
+    }
+}
+
+fn evaluate_condition(txn: &RulesTxn, ctx: &CondCtx<'_>, cond: &Cond) -> Result<bool, String> {
+    Ok(txn.walk(ctx, Mode::Live(None)).holds(cond)? == Some(true))
+}
+fn condition_evidence(
+    txn: &RulesTxn,
+    ctx: &CondCtx<'_>,
+    cond: &Cond,
+) -> Result<ConditionEvidence, String> {
+    let mut observed = Vec::new();
+    let passed = txn.walk(ctx, Mode::Live(Some(&mut observed))).holds(cond)? == Some(true);
+    Ok(ConditionEvidence { passed, observed })
+}
+fn validate_condition_evidence(
+    txn: &RulesTxn,
+    ctx: &CondCtx<'_>,
+    cond: &Cond,
+    evidence: &ConditionEvidence,
+) -> Result<(), String> {
+    let mut walk = txn.walk(ctx, Mode::Replay(evidence.observed.iter()));
+    let passed = walk.holds(cond)? == Some(true);
+    let Mode::Replay(rest) = &walk.mode else {
+        unreachable!("replay mode")
+    };
+    if rest.len() != 0 || passed != evidence.passed {
+        return Err("condition evidence does not reproduce its result".into());
+    }
+    Ok(())
+}
+fn walk<'t, 'c, 'r>(
+    rules_txn: &'t RulesTxn,
+    ctx: &'c CondCtx<'c>,
+    mode: Mode<'r>,
+) -> Walk<'t, 'c, 'r> {
+    Walk {
+        txn: rules_txn,
+        ctx,
+        mode,
+        vars: Vec::new(),
     }
 }
 

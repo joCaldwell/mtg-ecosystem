@@ -1,0 +1,862 @@
+use super::*;
+
+impl RulesTxn {
+    /// CR 113.10a, 613.1f: the mana abilities battlefield statics grant
+    /// `object` now that no later removal took, with each granting object,
+    /// in timestamp order.
+    #[inline]
+    pub(crate) fn granted_mana_abilities(
+        &self,
+        object: ObjectId,
+    ) -> Result<Vec<(ObjectId, &ManaAbility)>, String> {
+        granted_mana_abilities(self, object)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn granted_mana_with_sources<'a>(
+        &'a self,
+        object: ObjectId,
+        sources: Option<&'a [CardId]>,
+    ) -> Result<Vec<(ObjectId, &'a ManaAbility)>, String> {
+        granted_mana_with_sources(self, object, sources)
+    }
+
+    /// The printed mana abilities that still function (CR 113.10, 305.7).
+    #[inline]
+    pub(super) fn printed_mana_abilities(
+        &self,
+        object: ObjectId,
+    ) -> Result<&[ManaAbility], String> {
+        printed_mana_abilities(self, object)
+    }
+
+    /// The object's current mana abilities: printed, then granted.
+    #[inline]
+    pub(crate) fn current_mana_abilities(
+        &self,
+        object: ObjectId,
+    ) -> Result<Vec<(ManaSlot, ManaAbility)>, String> {
+        current_mana_abilities(self, object)
+    }
+
+    #[inline]
+    pub(super) fn mana_ability_at(
+        &self,
+        source: ObjectId,
+        slot: ManaSlot,
+    ) -> Result<ManaAbility, String> {
+        mana_ability_at(self, source, slot)
+    }
+
+    #[inline]
+    pub(super) fn bind_mana_production(
+        &self,
+        source: ObjectId,
+        ability: ManaAbility,
+    ) -> Result<ManaAbility, String> {
+        bind_mana_production(self, source, ability)
+    }
+
+    /// The activation is still the source's current ability at its slot;
+    /// admitted grants cannot change while their activation is open.
+    #[inline]
+    pub(super) fn activation_matches(&self, a: &ManaActivation) -> Result<bool, String> {
+        activation_matches(self, a)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn mana_use_key(&self, source: ObjectId, index: u32) -> ManaAbilityUse {
+        mana_use_key(self, source, index)
+    }
+
+    /// Whether the source's first printed mana ability was used this turn.
+    #[inline]
+    pub(crate) fn mana_ability_used(&self, source: ObjectId) -> bool {
+        mana_ability_used(self, source)
+    }
+
+    #[inline]
+    pub(super) fn mana_ability_index_used(&self, source: ObjectId, index: u32) -> bool {
+        mana_ability_index_used(self, source, index)
+    }
+
+    #[inline]
+    pub(super) fn mana_receipt_tap_matches(
+        &self,
+        ability: &ManaAbility,
+        receipt: &PermanentManaUndo,
+    ) -> bool {
+        mana_receipt_tap_matches(self, ability, receipt)
+    }
+
+    #[inline]
+    pub(super) fn mana_receipt_can_pay_with_written_tap(
+        &self,
+        receipt: &PermanentManaUndo,
+    ) -> bool {
+        mana_receipt_can_pay_with_written_tap(self, receipt)
+    }
+
+    /// Snapshot validation of a permanent mana receipt's condition evidence
+    /// against the printed ability it names.
+    #[inline]
+    pub(in crate::engine) fn validate_mana_condition_receipt(
+        &self,
+        player: PlayerId,
+        source: ObjectId,
+        receipt: &PermanentManaUndo,
+    ) -> Result<(), String> {
+        validate_mana_condition_receipt(self, player, source, receipt)
+    }
+
+    /// Every permanent receipt's condition evidence in one held list: a
+    /// spell's mana window, a resolution payment or a nested mana ability.
+    #[inline]
+    pub(in crate::engine) fn validate_mana_receipt_conditions(
+        &self,
+        receipts: &[ManaActivationUndo],
+    ) -> Result<(), String> {
+        validate_mana_receipt_conditions(self, receipts)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn validate_mana_uses(&self) -> Result<(), String> {
+        validate_mana_uses(self)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn is_permanent_mana(&self, object: ObjectId) -> Result<bool, String> {
+        is_permanent_mana(self, object)
+    }
+
+    /// CR 614.15, 605.3b: read the current state after paying costs. CR 106.7
+    /// also uses this selection when asking what a land could produce now.
+    #[inline]
+    pub(in crate::engine) fn active_mana_production<'a>(
+        &self,
+        player: PlayerId,
+        production: &'a ManaProduction,
+    ) -> Result<&'a ManaProduction, String> {
+        active_mana_production(self, player, production)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn mana_colors(
+        &self,
+        player: PlayerId,
+        production: &ManaProduction,
+        source: Option<ObjectId>,
+    ) -> Result<Vec<Color>, String> {
+        mana_colors(self, player, production, source)
+    }
+
+    /// CR 106.7: the types of mana the lands `controller` names, relative
+    /// to `player`, could produce: every type an ability of theirs would
+    /// produce if it resolved now, ignoring costs.
+    #[inline]
+    pub(super) fn lands_could_produce(
+        &self,
+        player: PlayerId,
+        controller: ManaLandController,
+        colors_only: bool,
+    ) -> Result<BTreeSet<Color>, String> {
+        lands_could_produce(self, player, controller, colors_only)
+    }
+
+    /// Whether a land controlled by `land_controller` is one of the lands
+    /// `controller` names relative to `player` (CR 109.5, 102.3).
+    #[inline]
+    pub(super) fn names_land(
+        &self,
+        player: PlayerId,
+        controller: ManaLandController,
+        land_controller: PlayerId,
+    ) -> bool {
+        names_land(self, player, controller, land_controller)
+    }
+
+    /// CR 106.7: the types each battlefield land could produce, keyed by
+    /// (land, controller). Abilities with a defined production seed the
+    /// table; a "could produce" ability then adds the types of the lands it
+    /// names, relative to its own land's controller, until nothing changes.
+    /// This least fixed point is independent of object order, and a cycle
+    /// of "could produce" lands adds no type that none of them defines.
+    #[inline]
+    pub(super) fn could_produce_table(
+        &self,
+    ) -> Result<BTreeMap<(ObjectId, PlayerId), BTreeSet<Color>>, String> {
+        could_produce_table(self)
+    }
+
+    #[inline]
+    pub(crate) fn mana_continuation_charge(&self) -> Result<usize, String> {
+        mana_continuation_charge(self)
+    }
+
+    #[inline]
+    pub(super) fn activation_settlement_frame<'a>(
+        &'a self,
+        frame: &'a Frame,
+    ) -> Result<&'a Frame, String> {
+        activation_settlement_frame(self, frame)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn underlying_mana_frame<'a>(
+        &'a self,
+        frame: &'a Frame,
+    ) -> Result<&'a Frame, String> {
+        underlying_mana_frame(self, frame)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn reserved_mana_source(&self, source: ObjectId) -> Result<bool, String> {
+        reserved_mana_source(self, source)
+    }
+
+    #[inline]
+    pub(crate) fn validate_permanent_mana_activation(
+        &self,
+        player: PlayerId,
+        source: ObjectId,
+    ) -> Result<(), String> {
+        validate_permanent_mana_activation(self, player, source)
+    }
+
+    /// The single mana ability of a source that offers no selection.
+    #[inline]
+    pub(super) fn only_mana_slot(&self, source: ObjectId) -> Result<ManaSlot, String> {
+        only_mana_slot(self, source)
+    }
+
+    /// CR 605.3a: the player chooses which mana ability of the source to
+    /// activate when it has an intrinsic one (CR 305.6) or several printed
+    /// or granted ones (CR 113.10a).
+    #[inline]
+    pub(super) fn mana_ability_selection(&self, source: ObjectId) -> Result<bool, String> {
+        mana_ability_selection(self, source)
+    }
+}
+
+fn granted_mana_abilities(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> Result<Vec<(ObjectId, &ManaAbility)>, String> {
+    txn.granted_mana_with_sources(object, None)
+}
+
+fn granted_mana_with_sources<'a>(
+    txn: &'a RulesTxn,
+    object: ObjectId,
+    sources: Option<&'a [CardId]>,
+) -> Result<Vec<(ObjectId, &'a ManaAbility)>, String> {
+    if txn.current(object).is_ok_and(|o| o.hideaway.is_some()) {
+        return Ok(vec![]);
+    }
+    // CR 613.7: a later removal of every ability, static or resolved,
+    // takes an earlier grant (the order is `ability_rows`'s).
+    let mut granted = vec![];
+    for row in txn.ability_rows(object, sources)?.0 {
+        match row {
+            ability_layers::AbilityRow::GrantMana(source, abilities) => {
+                granted.extend(abilities.iter().map(|a| (source, a)))
+            }
+            ability_layers::AbilityRow::RemoveAll => granted.clear(),
+            _ => {}
+        }
+    }
+    Ok(granted)
+}
+
+fn printed_mana_abilities(txn: &RulesTxn, object: ObjectId) -> Result<&[ManaAbility], String> {
+    let definition = txn.copiable_definition(object)?;
+    Ok(if txn.printed_abilities_lost(object)? {
+        &[]
+    } else {
+        &definition.mana_abilities
+    })
+}
+
+fn current_mana_abilities(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> Result<Vec<(ManaSlot, ManaAbility)>, String> {
+    let mut out = vec![];
+    for (index, a) in txn.printed_mana_abilities(object)?.iter().enumerate() {
+        let index = u32::try_from(index).map_err(|_| "mana ability index overflow")?;
+        out.push((
+            ManaSlot::Printed(index),
+            txn.bind_mana_production(object, a.clone())?,
+        ));
+    }
+    for (index, (_, a)) in txn.granted_mana_abilities(object)?.into_iter().enumerate() {
+        let index = u32::try_from(index).map_err(|_| "mana ability index overflow")?;
+        out.push((ManaSlot::Granted(index), a.clone()));
+    }
+    Ok(out)
+}
+
+fn mana_ability_at(
+    txn: &RulesTxn,
+    source: ObjectId,
+    slot: ManaSlot,
+) -> Result<ManaAbility, String> {
+    let ability = match slot {
+        ManaSlot::Printed(index) => txn
+            .printed_mana_abilities(source)?
+            .get(index as usize)
+            .cloned(),
+        ManaSlot::Granted(index) => txn
+            .granted_mana_abilities(source)?
+            .get(index as usize)
+            .map(|(_, a)| (*a).clone()),
+    }
+    .ok_or("missing mana ability")?;
+    txn.bind_mana_production(source, ability)
+}
+
+fn bind_mana_production(
+    txn: &RulesTxn,
+    source: ObjectId,
+    mut ability: ManaAbility,
+) -> Result<ManaAbility, String> {
+    if ability.production.reads_source_chosen() {
+        let chosen = txn
+            .current(source)?
+            .entry_selection
+            .and_then(EntrySelection::color);
+        ability.production = ability.production.bind_color(chosen);
+    }
+    Ok(ability)
+}
+
+fn activation_matches(txn: &RulesTxn, a: &ManaActivation) -> Result<bool, String> {
+    Ok(
+        txn.mana_ability_at(a.source, a.slot()).ok().as_ref() == Some(&a.ability)
+            && a.rider as usize <= a.ability.riders.len(),
+    )
+}
+
+fn mana_use_key(txn: &RulesTxn, source: ObjectId, index: u32) -> ManaAbilityUse {
+    ManaAbilityUse {
+        source,
+        face: txn.current(source).map_or(source.face, Object::face),
+        kind: ManaAbilityKind::Mana,
+        index,
+        turn: txn.state.rules.turn.number,
+    }
+}
+
+fn mana_ability_used(txn: &RulesTxn, source: ObjectId) -> bool {
+    txn.mana_ability_index_used(source, 0)
+}
+
+fn mana_ability_index_used(txn: &RulesTxn, source: ObjectId, index: u32) -> bool {
+    txn.state
+        .rules
+        .mana_ability_uses
+        .contains(&txn.mana_use_key(source, index))
+}
+
+fn mana_receipt_tap_matches(
+    txn: &RulesTxn,
+    ability: &ManaAbility,
+    receipt: &PermanentManaUndo,
+) -> bool {
+    let chosen = ability
+        .costs
+        .chosen()
+        .filter(|cost| cost.action == ChosenCostAction::Tap);
+    match (chosen, receipt.tapped_other) {
+        (None, None) => true,
+        (Some(cost), Some(object)) if object == receipt.source.object => {
+            let facts = super::triggers::Frozen {
+                facts: &receipt.source,
+                token: txn.state.rules.tokens.contains_key(&object.card),
+                commander: None,
+                live: true,
+            };
+            !ability.taps_source()
+                && !cost.another
+                && !receipt.source.tapped
+                && crate::query::is_controlled_permanent(&facts, receipt.player)
+                && crate::query::matches_battlefield_pred(&facts, receipt.player, &cost.filter)
+                    .is_yes()
+        }
+        (Some(_), Some(_)) => true,
+        _ => false,
+    }
+}
+
+fn mana_receipt_can_pay_with_written_tap(txn: &RulesTxn, receipt: &PermanentManaUndo) -> bool {
+    let before = &receipt.source;
+    txn.fact_definition(before.object, before.transforms, before.face_down)
+        .is_ok_and(|definition| {
+            definition.mana_abilities.iter().any(|ability| {
+                !ability.taps_source() && txn.mana_receipt_tap_matches(ability, receipt)
+            })
+        })
+}
+
+fn validate_mana_condition_receipt(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    receipt: &PermanentManaUndo,
+) -> Result<(), String> {
+    if !restricted_mana::valid_buckets(&receipt.produced_restricted)
+        || !restricted_mana::valid_buckets(&receipt.spent_restricted)
+    {
+        return Err("invalid restricted mana receipt".into());
+    }
+    // CR 122.1, 733.1: reversal restores exactly the counters the source
+    // had as the activation began, which its captured facts also hold.
+    // A ceased token keeps no definition to compare its identity with.
+    if receipt.source.object != source {
+        return Err("mana receipt source mismatch".into());
+    }
+    RulesTxn::validate_fact_counters(&receipt.source)?;
+    if txn.definition(source.card).is_ok() {
+        txn.validate_fact_identity(&receipt.source)?;
+    } else if txn.current(source).is_ok() {
+        return Err("unknown mana receipt source".into());
+    }
+    // The source was on the battlefield and phased in as the activation
+    // began, so it held no hideaway link or Adventure permission, and
+    // its loyalty use and attachment are from this game's past.
+    let row = &receipt.source;
+    if row.zone != Zone::Battlefield
+        || row.phased_out.is_some()
+        || row.hideaway.is_some()
+        || row.adventure_player.is_some()
+        || row
+            .loyalty_used_turn
+            .is_some_and(|turn| turn == 0 || turn > txn.state.rules.turn.number)
+        || row.attached_to.is_some() != row.attachment_timestamp.is_some()
+        || row
+            .attachment_timestamp
+            .is_some_and(|timestamp| !txn.state.rules.timestamps.contains(timestamp))
+    {
+        return Err("invalid mana receipt source row".into());
+    }
+    if row
+        .counters
+        .iter()
+        .any(|stack| !txn.state.rules.timestamps.contains(stack.timestamp))
+    {
+        return Err("invalid mana receipt counters".into());
+    }
+    if receipt.tapped_other == Some(source) && !txn.mana_receipt_can_pay_with_written_tap(receipt) {
+        return Err("mana receipt source cannot be its written tap subject".into());
+    }
+    // Source costs can record a departure or death.
+    // The facts still hold and the cost events name published batches.
+    if receipt.ledger.records.iter().any(|record| {
+        let history_query::HistoryId::Actual(id) = &record.id else {
+            return true;
+        };
+        record.player != receipt.player
+            || !receipt.cost_events.contains(id)
+            || !match &record.fact {
+                history_query::HistoryFact::Moved {
+                    from: Some(Zone::Battlefield),
+                    appearance,
+                    ..
+                } => {
+                    (receipt.sacrificed && appearance.object == Some(receipt.source.object))
+                        || (receipt.kept
+                            && txn.definition(source.card).is_ok_and(|d| {
+                                d.mana_abilities.iter().any(|a| {
+                                    a.costs.chosen().is_some_and(|cost| {
+                                        // CR 701.21a: admission takes only
+                                        // "Sacrifice a creature" here
+                                        // (`tiers/executes.rs`, chosen mana cost).
+                                        cost.action == ChosenCostAction::Sacrifice
+                                            && appearance
+                                                .characteristics
+                                                .has_type(CardKind::Creature)
+                                            && (!cost.another || appearance.object != Some(source))
+                                    })
+                                })
+                            })
+                            && appearance.controller == player)
+                }
+                history_query::HistoryFact::Life { gain: false, .. } => true,
+                _ => false,
+            }
+    }) || receipt
+        .ledger
+        .check_holds(&txn.state.rules.history)
+        .is_err()
+        || !receipt.cost_events.windows(2).all(|w| w[0] < w[1])
+        || receipt
+            .cost_events
+            .iter()
+            .any(|e| e.occurrence.batch >= txn.state.rules.next_batch_id)
+    {
+        return Err("invalid mana receipt turn history".into());
+    }
+    let Some(evidence) = &receipt.condition else {
+        return Ok(());
+    };
+    // A token that ceased to exist after its activation keeps no
+    // definition to compare with; any other source does.
+    let definition = match txn.copiable_definition(source) {
+        Ok(definition) => definition,
+        Err(_) if txn.current(source).is_err() => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let condition = definition
+        .mana_abilities
+        .get(evidence.index as usize)
+        .and_then(|a| a.condition.as_ref())
+        .ok_or("snapshot activation condition evidence invariant")?;
+    txn.validate_activation_condition_check(player, source, Some(condition), Some(&evidence.check))
+}
+
+fn validate_mana_receipt_conditions(
+    txn: &RulesTxn,
+    receipts: &[ManaActivationUndo],
+) -> Result<(), String> {
+    for r in receipts {
+        if let Some(p) = &r.permanent {
+            txn.validate_mana_condition_receipt(r.player, r.object, p)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_mana_uses(txn: &RulesTxn) -> Result<(), String> {
+    if txn.state.rules.mana_ability_uses.len() > txn.state.rules.objects.len() {
+        return Err("mana use capacity invariant".into());
+    }
+    for k in &txn.state.rules.mana_ability_uses {
+        if k.turn != txn.state.rules.turn.number
+            || txn.current(k.source)?.zone != Zone::Battlefield
+            || txn
+                .face_definition(k.source.card, k.face)?
+                .mana_abilities
+                .get(k.index as usize)
+                .is_none_or(|a| a.restriction.is_none())
+        {
+            return Err("mana ability use invariant".into());
+        }
+    }
+    Ok(())
+}
+
+fn is_permanent_mana(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
+    Ok(!txn.printed_mana_abilities(object)?.is_empty()
+        || !txn.granted_mana_abilities(object)?.is_empty())
+}
+
+fn active_mana_production<'a>(
+    txn: &RulesTxn,
+    player: PlayerId,
+    production: &'a ManaProduction,
+) -> Result<&'a ManaProduction, String> {
+    use mtg_contracts::{
+        ManaReplacementCondition as Test,
+        kir::{CondSite, check_cond},
+    };
+    let ManaProduction::Instead {
+        condition,
+        original,
+        replacement,
+    } = production
+    else {
+        return Ok(production);
+    };
+    let replace = match condition {
+        // An activation condition read with no dependence on the source.
+        Test::Controlled { condition } => {
+            check_cond(CondSite::Activation { source: false }, condition)
+                .map_err(|e| e.to_string())?;
+            let ctx = CondCtx::Activation {
+                player,
+                source: None,
+            };
+            txn.evaluate_condition(&ctx, condition)?
+        }
+        Test::LandPlayedThisTurn => {
+            // CR 305.3: only the active player can play a land.
+            let turn = &txn.state.rules.turn;
+            txn.state.rules.active == Some(player) && turn.lands_played > 0
+        }
+    };
+    Ok(if replace { replacement } else { original })
+}
+
+fn mana_colors(
+    txn: &RulesTxn,
+    player: PlayerId,
+    production: &ManaProduction,
+    source: Option<ObjectId>,
+) -> Result<Vec<Color>, String> {
+    Ok(match txn.active_mana_production(player, production)? {
+        ManaProduction::Fixed { symbols } => symbols.clone(),
+        ManaProduction::SourceChosenColor
+        | ManaProduction::Choose {
+            source_chosen: true,
+            ..
+        } => {
+            return Err("unbound mana production".into());
+        }
+        ManaProduction::Instead { .. } => return Err("nested mana replacement".into()),
+        ManaProduction::Repeated { symbols, count } => {
+            if txn.immediate_mana_count(player, source, count)? > Quantity::zero() {
+                symbols.clone()
+            } else {
+                vec![]
+            }
+        }
+        ManaProduction::Bundles { options } => options.iter().flatten().copied().collect(),
+        ManaProduction::AnyColor | ManaProduction::ChooseDevotion {} => {
+            vec![Color::W, Color::U, Color::B, Color::R, Color::G]
+        }
+        ManaProduction::Choose { colors, .. } => colors.clone(),
+        ManaProduction::LandsCouldProduce {
+            controller,
+            colors_only,
+        } => txn
+            .lands_could_produce(player, *controller, *colors_only)?
+            .into_iter()
+            .collect(),
+        // CR 702.124c, 903.4: both designations contribute their
+        // original color identities, independently of zone or control.
+        ManaProduction::CommanderColor => {
+            let mut commanders = txn
+                .state
+                .rules
+                .commanders
+                .records
+                .values()
+                .filter(|history| history.owner == player)
+                .peekable();
+            match commanders.next() {
+                None => Vec::new(),
+                Some(history) if commanders.peek().is_none() => history.color_identity.clone(),
+                Some(history) => std::iter::once(history)
+                    .chain(commanders)
+                    .flat_map(|owner| owner.color_identity.iter().copied())
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect(),
+            }
+        }
+    })
+}
+
+fn lands_could_produce(
+    txn: &RulesTxn,
+    player: PlayerId,
+    controller: ManaLandController,
+    colors_only: bool,
+) -> Result<BTreeSet<Color>, String> {
+    let table = txn.could_produce_table()?;
+    let mut colors: BTreeSet<Color> = table
+        .iter()
+        .filter(|(land, _)| txn.names_land(player, controller, land.1))
+        .flat_map(|(_, types)| types.iter().copied())
+        .collect();
+    if colors_only {
+        colors.remove(&Color::C);
+    }
+    Ok(colors)
+}
+
+fn names_land(
+    txn: &RulesTxn,
+    player: PlayerId,
+    controller: ManaLandController,
+    land_controller: PlayerId,
+) -> bool {
+    match controller {
+        ManaLandController::You => land_controller == player,
+        ManaLandController::Opponents => land_controller != player && txn.is_live(land_controller),
+    }
+}
+
+fn could_produce_table(
+    txn: &RulesTxn,
+) -> Result<BTreeMap<(ObjectId, PlayerId), BTreeSet<Color>>, String> {
+    let mut table = BTreeMap::new();
+    let mut reads = vec![];
+    for o in txn.state.rules.objects.values() {
+        if !o.present_on_battlefield() || !txn.characteristics(o.id)?.has_type(CardKind::Land) {
+            continue;
+        }
+        let key = (o.id, o.controller);
+        let mut types: BTreeSet<Color> = txn.intrinsic_mana_colors(o.id)?.into_iter().collect();
+        // CR 106.7: granted abilities are abilities the land has.
+        for (_, ability) in txn.current_mana_abilities(o.id)? {
+            match &ability.production {
+                ManaProduction::LandsCouldProduce {
+                    controller,
+                    colors_only,
+                } => reads.push((key, *controller, *colors_only)),
+                ManaProduction::ChooseDevotion {} => {
+                    for color in txn.mana_colors(o.controller, &ability.production, Some(o.id))? {
+                        if txn.devotion(o.controller, &[color])? > Quantity::zero() {
+                            types.insert(color);
+                        }
+                    }
+                }
+                production => {
+                    types.extend(txn.mana_colors(o.controller, production, Some(o.id))?)
+                }
+            }
+        }
+        table.insert(key, types);
+    }
+    loop {
+        let mut changed = false;
+        for &(key, controller, colors_only) in &reads {
+            let mut found: BTreeSet<Color> = table
+                .iter()
+                .filter(|(land, _)| txn.names_land(key.1, controller, land.1))
+                .flat_map(|(_, types)| types.iter().copied())
+                .collect();
+            if colors_only {
+                found.remove(&Color::C);
+            }
+            let types = table.get_mut(&key).ok_or("missing could-produce land")?;
+            let before = types.len();
+            types.extend(found);
+            changed |= types.len() != before;
+        }
+        if !changed {
+            return Ok(table);
+        }
+    }
+}
+
+fn mana_continuation_charge(txn: &RulesTxn) -> Result<usize, String> {
+    let mut frame = &txn.state.rules.frame;
+    let mut charge = 0usize;
+    loop {
+        let activation = match frame {
+            Frame::ManaSourceChoice { resume, .. } => {
+                charge = charge.saturating_add(stored_history::payload_charge(frame));
+                frame = txn.saved_frame(*resume)?;
+                continue;
+            }
+            Frame::ManaAbility { activation } => activation,
+            // Payment owns the resolution and its nested mana receipts.
+            // kernel_charge already accounts for every saved Kernel task.
+            Frame::ResolutionPayment { .. } => {
+                return Ok(txn
+                    .state
+                    .rules
+                    .frames
+                    .iter()
+                    .filter(|parent| {
+                        !matches!(parent, Frame::Kernel { .. } | Frame::SettleBatch { .. })
+                    })
+                    .fold(
+                        stored_history::payload_charge(&txn.state.rules.frame),
+                        |charge, parent| {
+                            charge.saturating_add(stored_history::payload_charge(parent))
+                        },
+                    ));
+            }
+            _ => break,
+        };
+        frame = txn.saved_frame(activation.resume)?;
+    }
+    Ok(charge)
+}
+
+fn activation_settlement_frame<'a>(
+    txn: &'a RulesTxn,
+    frame: &'a Frame,
+) -> Result<&'a Frame, String> {
+    if let Frame::ReplacementOrder { order } = frame {
+        let resume = txn.saved_frame(order.resume)?;
+        if matches!(resume, Frame::Payment { order: Some(_), .. })
+            || matches!(resume, Frame::ManaAbility { activation } if activation.stage == ManaStage::Order)
+        {
+            return Ok(resume);
+        }
+    }
+    Ok(frame)
+}
+
+fn underlying_mana_frame<'a>(txn: &'a RulesTxn, frame: &'a Frame) -> Result<&'a Frame, String> {
+    let mut f = txn.activation_settlement_frame(frame)?;
+    loop {
+        f = match f {
+            Frame::ManaAbility { activation } => txn.saved_frame(activation.resume)?,
+            Frame::SettleBatch { batch } => match &batch.completion {
+                BatchCompletion::Mana { activation } => txn.saved_frame(activation.resume)?,
+                _ => break,
+            },
+            Frame::ManaSourceChoice { resume, .. } => txn.saved_frame(*resume)?,
+            _ => break,
+        };
+    }
+    Ok(f)
+}
+
+fn reserved_mana_source(txn: &RulesTxn, source: ObjectId) -> Result<bool, String> {
+    let mut f = &txn.state.rules.frame;
+    if let Frame::ManaSourceChoice {
+        source: selected,
+        resume,
+        ..
+    } = f
+    {
+        if *selected == source {
+            return Ok(true);
+        }
+        f = txn.saved_frame(*resume)?;
+    }
+    while let Frame::ManaAbility { activation } = f {
+        if activation.source == source {
+            return Ok(true);
+        }
+        f = txn.saved_frame(activation.resume)?;
+    }
+    // Mind Stone cannot tap itself for mana while paying its own tap cost.
+    if let Frame::Mana { cast } | Frame::SpendMana { cast } | Frame::Payment { cast, .. } = f
+        && cast.origin == AnnouncementOrigin::Activated
+        && let Ok(top) = txn.top()
+        && top.source_id()? == source
+        && txn.stack_cost_terms(top).is_some_and(|terms| {
+            terms.taps_source() || terms.has_source_object_cost(ChosenCostAction::Sacrifice)
+        })
+    {
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn validate_permanent_mana_activation(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+) -> Result<(), String> {
+    if txn.reserved_mana_source(source)? {
+        return Err("reserved permanent mana source".into());
+    }
+    if txn.mana_ability_selection(source)? {
+        return txn.mixed_mana_choices(player, source).map(|_| ());
+    }
+    txn.validate_permanent_mana_costs(player, source, txn.only_mana_slot(source)?)
+}
+
+fn only_mana_slot(txn: &RulesTxn, source: ObjectId) -> Result<ManaSlot, String> {
+    Ok(txn
+        .current_mana_abilities(source)?
+        .first()
+        .ok_or("unsupported permanent mana source")?
+        .0)
+}
+
+fn mana_ability_selection(txn: &RulesTxn, source: ObjectId) -> Result<bool, String> {
+    let current = txn.current_mana_abilities(source)?.len();
+    if current == 0 {
+        return Err("unsupported permanent mana source".into());
+    }
+    Ok(current > 1 || !txn.intrinsic_mana_colors(source)?.is_empty())
+}

@@ -173,125 +173,129 @@ impl PendingInput {
 }
 
 impl RulesTxn {
+    #[inline]
     pub(in crate::engine) fn validate_pending(&self, pending: &PendingInput) -> Result<(), String> {
-        if let Frame::Stabilize { resume, .. } = &self.state.rules.frame {
-            let mut validation = self.fork();
-            validation.rules_mut().frame = self.saved_frame(*resume)?.clone();
-            return validation.validate_pending(pending);
-        }
-        let current = self
-            .frame_decision()?
-            .ok_or("no decision for pending answer")?;
-        if current.player != pending.player || pending.player != pending.decision.player {
-            return Err("pending decision chooser changed".into());
-        }
-        pending.decision.shape.check(&pending.answer)?;
-        let original = &pending.decision;
-        let unchanged =
-            current.shape == original.shape && current.candidates == original.candidates;
-        if matches!(current.candidates.first(), Some(Candidate::CostTerm { .. }))
-            && (!unchanged || original.id != pending.decision_id)
-        {
-            return Err("activation cost order offer changed".into());
-        }
-        // CR 608.2d, 800.4a: require the full public offer for a resolution
-        // object choice. A departure that changes the offer discards the
-        // accepted input and gives the chooser a fresh decision.
-        if let Frame::ResolutionChoice {
-            frame,
-            choice: ResolutionChoice::Subjects {},
-        } = &self.state.rules.frame
-            && matches!(
-                self.subject_choice_spec(frame)?.0,
-                mtg_contracts::kir::ChoiceSubjects::Objects { .. }
-            )
-            && (!unchanged || original.id != pending.decision_id)
-        {
-            return Err("resolution object choice offer changed".into());
-        }
-        if !unchanged
-            && matches!(
-                &self.state.rules.frame,
-                Frame::ResolutionChoice {
-                    choice: ResolutionChoice::CopyTargets { .. },
-                    ..
-                }
-            )
-        {
-            return Err("spell copy target offer changed".into());
-        }
-        // CR 701.22a, 701.23a, 701.25a, 903.9b: nothing can change a library
-        // choice, or the command-zone choice of a found commander, while it
-        // waits, so its complete saved table, unselected rows included, must
-        // be the current offer; no remapping applies.
-        if !unchanged
-            && matches!(&self.state.rules.frame, Frame::Kernel { task } if task.has_library_choice())
-        {
-            return Err("library choice offer changed".into());
-        }
-        if unchanged {
-            return Ok(());
-        }
-        let index = |i| {
-            current
-                .index(original.candidate(i)?)
-                .ok_or_else(|| String::from("selected candidate no longer offered"))
-        };
-        let answer = match (&original.shape, &current.shape, &pending.answer) {
-            (
-                Shape::Pick { slots: old, .. },
-                Shape::Pick { slots: new, .. },
-                Answer::Pick { picks },
-            ) => {
-                let mut remapped = vec![vec![]; new.len()];
-                for (slot, pick) in old.iter().zip(picks) {
-                    if pick.is_empty() {
-                        continue;
-                    }
-                    let subject = slot.subject.map(index).transpose()?;
-                    let target = new
-                        .iter()
-                        .position(|s| s.role == slot.role && s.subject == subject)
-                        .ok_or("selected slot no longer available")?;
-                    remapped[target] = pick.iter().copied().map(index).collect::<Result<_, _>>()?;
-                }
-                Answer::Pick { picks: remapped }
-            }
-            (Shape::Order { .. }, Shape::Order { .. }, Answer::Order { order }) => Answer::Order {
-                order: order.iter().copied().map(index).collect::<Result<_, _>>()?,
-            },
-            (
-                Shape::Pay { .. },
-                Shape::Pay { .. },
-                Answer::Pay {
-                    pay: PayAnswer::Activate { source },
-                },
-            ) => Answer::Pay {
-                pay: PayAnswer::Activate {
-                    source: index(*source)?,
-                },
-            },
-            (
-                Shape::Distribute { buckets: old, .. },
-                Shape::Distribute { buckets: new, .. },
-                Answer::Distribute { amounts },
-            ) => {
-                let mut remapped = vec![Quantity::zero(); new.len()];
-                for (b, n) in old.iter().zip(amounts) {
-                    let i = index(b.candidate)?;
-                    let target = new
-                        .iter()
-                        .position(|bucket| bucket.candidate == i)
-                        .ok_or("damage recipient changed")?;
-                    remapped[target] = n.clone();
-                }
-                Answer::Distribute { amounts: remapped }
-            }
-            (Shape::CombatDistribute { .. }, _, _) | (_, Shape::CombatDistribute { .. }, _) => {
-                return Err("combat allocation offer changed".into());
-            }
-            _ => pending.answer.clone(),
-        };
-        current.shape.check(&answer)
+        validate_pending(self, pending)
     }
+}
+
+fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String> {
+    if let Frame::Stabilize { resume, .. } = &txn.state.rules.frame {
+        let mut validation = txn.fork();
+        validation.rules_mut().frame = txn.saved_frame(*resume)?.clone();
+        return validation.validate_pending(pending);
+    }
+    let current = txn
+        .frame_decision()?
+        .ok_or("no decision for pending answer")?;
+    if current.player != pending.player || pending.player != pending.decision.player {
+        return Err("pending decision chooser changed".into());
+    }
+    pending.decision.shape.check(&pending.answer)?;
+    let original = &pending.decision;
+    let unchanged = current.shape == original.shape && current.candidates == original.candidates;
+    if matches!(current.candidates.first(), Some(Candidate::CostTerm { .. }))
+        && (!unchanged || original.id != pending.decision_id)
+    {
+        return Err("activation cost order offer changed".into());
+    }
+    // CR 608.2d, 800.4a: require the full public offer for a resolution
+    // object choice. A departure that changes the offer discards the
+    // accepted input and gives the chooser a fresh decision.
+    if let Frame::ResolutionChoice {
+        frame,
+        choice: ResolutionChoice::Subjects {},
+    } = &txn.state.rules.frame
+        && matches!(
+            txn.subject_choice_spec(frame)?.0,
+            mtg_contracts::kir::ChoiceSubjects::Objects { .. }
+        )
+        && (!unchanged || original.id != pending.decision_id)
+    {
+        return Err("resolution object choice offer changed".into());
+    }
+    if !unchanged
+        && matches!(
+            &txn.state.rules.frame,
+            Frame::ResolutionChoice {
+                choice: ResolutionChoice::CopyTargets { .. },
+                ..
+            }
+        )
+    {
+        return Err("spell copy target offer changed".into());
+    }
+    // CR 701.22a, 701.23a, 701.25a, 903.9b: nothing can change a library
+    // choice, or the command-zone choice of a found commander, while it
+    // waits, so its complete saved table, unselected rows included, must
+    // be the current offer; no remapping applies.
+    if !unchanged
+        && matches!(&txn.state.rules.frame, Frame::Kernel { task } if task.has_library_choice())
+    {
+        return Err("library choice offer changed".into());
+    }
+    if unchanged {
+        return Ok(());
+    }
+    let index = |i| {
+        current
+            .index(original.candidate(i)?)
+            .ok_or_else(|| String::from("selected candidate no longer offered"))
+    };
+    let answer = match (&original.shape, &current.shape, &pending.answer) {
+        (
+            Shape::Pick { slots: old, .. },
+            Shape::Pick { slots: new, .. },
+            Answer::Pick { picks },
+        ) => {
+            let mut remapped = vec![vec![]; new.len()];
+            for (slot, pick) in old.iter().zip(picks) {
+                if pick.is_empty() {
+                    continue;
+                }
+                let subject = slot.subject.map(index).transpose()?;
+                let target = new
+                    .iter()
+                    .position(|s| s.role == slot.role && s.subject == subject)
+                    .ok_or("selected slot no longer available")?;
+                remapped[target] = pick.iter().copied().map(index).collect::<Result<_, _>>()?;
+            }
+            Answer::Pick { picks: remapped }
+        }
+        (Shape::Order { .. }, Shape::Order { .. }, Answer::Order { order }) => Answer::Order {
+            order: order.iter().copied().map(index).collect::<Result<_, _>>()?,
+        },
+        (
+            Shape::Pay { .. },
+            Shape::Pay { .. },
+            Answer::Pay {
+                pay: PayAnswer::Activate { source },
+            },
+        ) => Answer::Pay {
+            pay: PayAnswer::Activate {
+                source: index(*source)?,
+            },
+        },
+        (
+            Shape::Distribute { buckets: old, .. },
+            Shape::Distribute { buckets: new, .. },
+            Answer::Distribute { amounts },
+        ) => {
+            let mut remapped = vec![Quantity::zero(); new.len()];
+            for (b, n) in old.iter().zip(amounts) {
+                let i = index(b.candidate)?;
+                let target = new
+                    .iter()
+                    .position(|bucket| bucket.candidate == i)
+                    .ok_or("damage recipient changed")?;
+                remapped[target] = n.clone();
+            }
+            Answer::Distribute { amounts: remapped }
+        }
+        (Shape::CombatDistribute { .. }, _, _) | (_, Shape::CombatDistribute { .. }, _) => {
+            return Err("combat allocation offer changed".into());
+        }
+        _ => pending.answer.clone(),
+    };
+    current.shape.check(&answer)
 }

@@ -102,12 +102,7 @@ impl BatchCompletion {
                     };
                     movements.push(movement.clone());
                 }
-                return game.finish_instruction(
-                    frame,
-                    InstructionOutcome::SetMoved {
-                        movements,
-                    },
-                );
+                return game.finish_instruction(frame, InstructionOutcome::SetMoved { movements });
             }
             Self::Combat { .. } => game.grant_turn_priority()?,
             Self::Fight { frame } => {
@@ -359,6 +354,7 @@ impl PendingBatch {
 }
 
 impl RulesTxn {
+    #[inline]
     pub(super) fn propose_damage(
         &mut self,
         kind: DamageKind,
@@ -366,240 +362,285 @@ impl RulesTxn {
         cause: BatchCause,
         completion: BatchCompletion,
     ) -> Result<(), String> {
-        if entries.len() > self.damage_limit() {
-            return Err(self.capacity_error(RuleFault::DamageCapacityExceeded {
-                capacity: self.damage_limit(),
-                requested: entries.len(),
-            }));
-        }
-        if entries.is_empty() || entries.iter().any(|hit| hit.amount <= Quantity::zero()) {
-            return Err("invalid prepared damage group".into());
-        }
-        let id = self.state.rules.next_damage_transaction_id;
-        self.rules_mut().next_damage_transaction_id =
-            id.checked_add(1).ok_or("damage identity limit")?;
-        self.settle_event_batch(
-            cause,
-            vec![ProposedEvent::Damage {
-                group: Box::new(DamageGroup {
-                    id: DamageTransactionId(id),
-                    kind,
-                    entries,
-                    applications: vec![],
-                }),
-            }],
-            completion,
-        )
+        propose_damage(self, kind, entries, cause, completion)
     }
 
+    #[inline]
     pub(crate) fn pending_damage(&self) -> Result<&DamageGroup, String> {
-        if let Frame::SettleBatch { batch } = &self.state.rules.frame
-            && let Some(damage) = batch.damage()
-        {
-            return Ok(damage);
-        }
-        Err("missing retained damage proposal".into())
+        pending_damage(self)
     }
 
+    #[inline]
     pub(super) fn settlement_decision(
         &self,
         batch: &PendingBatch,
     ) -> Result<Option<Decision<Rules>>, String> {
-        let Some(group) = batch.damage() else {
-            return Ok(None);
-        };
-        let Some((player, recipient, pairs)) = self.damage_offer(group)? else {
-            return Ok(None);
-        };
-        if self.automatic_damage_pair(&pairs) {
-            return Ok(None);
-        }
-        Ok(Some(
-            self.pick(
-                player,
-                Reason::Replacement {
-                    affected: Some(recipient),
-                },
-                pairs
-                    .into_iter()
-                    .map(|pair| Candidate::Replacement {
-                        choice: ReplacementOption::Damage {
-                            effect: pair.effect,
-                            damage: pair.damage,
-                        },
-                    })
-                    .collect(),
-                1,
-                1,
-            ),
-        ))
+        settlement_decision(self, batch)
     }
 
+    #[inline]
     pub(super) fn settle_event_batch(
         &mut self,
         cause: BatchCause,
         occurrences: Vec<ProposedEvent>,
         completion: BatchCompletion,
     ) -> Result<(), String> {
-        if occurrences.len() > self.event_group_limit() {
-            return Err(self.capacity_error(RuleFault::EventGroupCapacityExceeded {
-                requested: occurrences.len(),
-                capacity: self.event_group_limit(),
-            }));
-        }
-        let batch = PendingBatch {
-            completion,
-            cause,
-            occurrences,
-        };
-        if batch.damage().is_none() && !self.destruction_wave_has_shield(&batch.occurrences)? {
-            return batch.commit(self, None);
-        }
-        self.rules_mut().frame = Frame::SettleBatch {
-            batch: Box::new(batch),
-        };
-        Ok(())
+        settle_event_batch(self, cause, occurrences, completion)
     }
 
     // A concession can interleave before the group commits (CR 104.3a,
     // 800.4a). Recheck the proposed members. The eventual batch will use the
     // effects that still apply on its revalidated prior.
+    #[inline]
     pub(super) fn revalidate_pending_batch(&mut self) -> Result<(), String> {
-        let Frame::SettleBatch { batch } = &self.state.rules.frame else {
-            return Ok(());
-        };
-        if batch.damage().is_some() {
-            if self
-                .state
-                .rules
-                .pending
-                .as_ref()
-                .is_some_and(|input| self.validate_pending(input).is_err())
-            {
-                self.rules_mut().pending = None;
-            }
-            return Ok(());
-        }
-        let mut batch = batch.clone();
-        let mut aura_sbas = vec![];
-        let mut legend_moves = BTreeSet::new();
-        if let BatchCompletion::StateBased { kept, .. } = &batch.completion {
-            self.attachment_sbas(&mut aura_sbas)?;
-            for group in self.legend_groups()? {
-                let kept_here = group.iter().filter(|o| kept.contains(o)).count();
-                if kept_here == 1 {
-                    legend_moves.extend(group.into_iter().filter(|o| !kept.contains(o)));
-                }
-            }
-        }
-        let count = batch.occurrences.len();
-        for event in std::mem::take(&mut batch.occurrences) {
-            let keep = match &event {
-                ProposedEvent::Sacrifice { object, .. } => {
-                    if let Ok(o) = self.current(*object) {
-                        self.saga_sacrifice(o, None)?.as_ref() == Some(&event)
-                    } else {
-                        false
-                    }
-                }
-                ProposedEvent::DestroyPermanent { object } => self
-                    .current(*object)
-                    .is_ok_and(|o| o.present_on_battlefield()),
-                ProposedEvent::StateBasedGraveyard { object, reason } => {
-                    self.creature_sba_reason(*object)? == Some(*reason)
-                }
-                ProposedEvent::Move { object, .. } => {
-                    aura_sbas.contains(&event) || legend_moves.contains(object)
-                }
-                ProposedEvent::Attach { .. } => aura_sbas.contains(&event),
-                ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseSpellCopy { object } => {
-                    self.current(*object)
-                        .is_ok_and(|o| self.cessation(o).as_ref() == Some(&event))
-                }
-                ProposedEvent::Lose { player, .. } => self.is_live(*player),
-                ProposedEvent::RemoveCounters { object, .. } => self
-                    .current(*object)
-                    .is_ok_and(|o| Self::annihilation(o).as_ref() == Some(&event)),
-                _ => return Err("unsupported retained event batch leaf".into()),
-            };
-            if keep {
-                batch.occurrences.push(event);
-            }
-        }
-        if batch.occurrences.len() != count {
-            self.rules_mut().pending = None;
-        }
-        self.rules_mut().frame = Frame::SettleBatch { batch };
-        Ok(())
+        revalidate_pending_batch(self)
     }
 
+    #[inline]
     pub(super) fn pending_batch_charge(&self) -> usize {
-        self.state
-            .rules
-            .frames
-            .iter()
-            .chain(std::iter::once(&self.state.rules.frame))
-            .filter(|frame| matches!(frame, Frame::SettleBatch { .. }))
-            .map(stored_history::payload_charge)
-            .fold(0, usize::saturating_add)
+        pending_batch_charge(self)
     }
 
+    #[inline]
     pub(super) fn validate_pending_batch(&self) -> Result<(), String> {
-        for frame in self
+        validate_pending_batch(self)
+    }
+
+    #[inline]
+    pub(super) fn settle_pending_batch(&mut self, batch: PendingBatch) -> Result<(), String> {
+        settle_pending_batch(self, batch)
+    }
+}
+
+fn propose_damage(
+    txn: &mut RulesTxn,
+    kind: DamageKind,
+    entries: Vec<PreparedDamage>,
+    cause: BatchCause,
+    completion: BatchCompletion,
+) -> Result<(), String> {
+    if entries.len() > txn.damage_limit() {
+        return Err(txn.capacity_error(RuleFault::DamageCapacityExceeded {
+            capacity: txn.damage_limit(),
+            requested: entries.len(),
+        }));
+    }
+    if entries.is_empty() || entries.iter().any(|hit| hit.amount <= Quantity::zero()) {
+        return Err("invalid prepared damage group".into());
+    }
+    let id = txn.state.rules.next_damage_transaction_id;
+    txn.rules_mut().next_damage_transaction_id =
+        id.checked_add(1).ok_or("damage identity limit")?;
+    txn.settle_event_batch(
+        cause,
+        vec![ProposedEvent::Damage {
+            group: Box::new(DamageGroup {
+                id: DamageTransactionId(id),
+                kind,
+                entries,
+                applications: vec![],
+            }),
+        }],
+        completion,
+    )
+}
+fn pending_damage(txn: &RulesTxn) -> Result<&DamageGroup, String> {
+    if let Frame::SettleBatch { batch } = &txn.state.rules.frame
+        && let Some(damage) = batch.damage()
+    {
+        return Ok(damage);
+    }
+    Err("missing retained damage proposal".into())
+}
+fn settlement_decision(
+    txn: &RulesTxn,
+    batch: &PendingBatch,
+) -> Result<Option<Decision<Rules>>, String> {
+    let Some(group) = batch.damage() else {
+        return Ok(None);
+    };
+    let Some((player, recipient, pairs)) = txn.damage_offer(group)? else {
+        return Ok(None);
+    };
+    if txn.automatic_damage_pair(&pairs) {
+        return Ok(None);
+    }
+    Ok(Some(
+        txn.pick(
+            player,
+            Reason::Replacement {
+                affected: Some(recipient),
+            },
+            pairs
+                .into_iter()
+                .map(|pair| Candidate::Replacement {
+                    choice: ReplacementOption::Damage {
+                        effect: pair.effect,
+                        damage: pair.damage,
+                    },
+                })
+                .collect(),
+            1,
+            1,
+        ),
+    ))
+}
+fn settle_event_batch(
+    txn: &mut RulesTxn,
+    cause: BatchCause,
+    occurrences: Vec<ProposedEvent>,
+    completion: BatchCompletion,
+) -> Result<(), String> {
+    if occurrences.len() > txn.event_group_limit() {
+        return Err(txn.capacity_error(RuleFault::EventGroupCapacityExceeded {
+            requested: occurrences.len(),
+            capacity: txn.event_group_limit(),
+        }));
+    }
+    let batch = PendingBatch {
+        completion,
+        cause,
+        occurrences,
+    };
+    if batch.damage().is_none() && !txn.destruction_wave_has_shield(&batch.occurrences)? {
+        return batch.commit(txn, None);
+    }
+    txn.rules_mut().frame = Frame::SettleBatch {
+        batch: Box::new(batch),
+    };
+    Ok(())
+}
+fn revalidate_pending_batch(txn: &mut RulesTxn) -> Result<(), String> {
+    let Frame::SettleBatch { batch } = &txn.state.rules.frame else {
+        return Ok(());
+    };
+    if batch.damage().is_some() {
+        if txn
             .state
             .rules
-            .frames
-            .iter()
-            .chain(std::iter::once(&self.state.rules.frame))
+            .pending
+            .as_ref()
+            .is_some_and(|input| txn.validate_pending(input).is_err())
         {
-            if let Frame::SettleBatch { batch } = frame {
-                batch.authorize(self)?;
+            txn.rules_mut().pending = None;
+        }
+        return Ok(());
+    }
+    let mut batch = batch.clone();
+    let mut aura_sbas = vec![];
+    let mut legend_moves = BTreeSet::new();
+    if let BatchCompletion::StateBased { kept, .. } = &batch.completion {
+        txn.attachment_sbas(&mut aura_sbas)?;
+        for group in txn.legend_groups()? {
+            let kept_here = group.iter().filter(|o| kept.contains(o)).count();
+            if kept_here == 1 {
+                legend_moves.extend(group.into_iter().filter(|o| !kept.contains(o)));
             }
         }
-        Ok(())
     }
-
-    pub(super) fn settle_pending_batch(&mut self, mut batch: PendingBatch) -> Result<(), String> {
-        let authority = batch.authorize(self)?;
-        if let Some(damage) = batch.damage_mut()
-            && let Some((_, _, pairs)) = self.damage_offer(damage)?
-        {
-            let automatic = self.automatic_damage_pair(&pairs);
-            let input = self.rules_mut().pending.take();
-            let pair = replacement::next_replacement(
-                pairs,
-                &[],
-                |pair| pair.clone(),
-                |pairs| {
-                    if automatic {
-                        return Ok(0);
-                    }
-                    let Some(Candidate::Replacement {
-                        choice: ReplacementOption::Damage { effect, damage },
-                    }) = input.as_ref().map(|input| input.one()).transpose()?
-                    else {
-                        return Err("missing damage replacement choice".into());
-                    };
-                    pairs
-                        .iter()
-                        .position(|pair| pair.effect == *effect && pair.damage == *damage)
-                        .ok_or_else(|| "invalid damage replacement choice".into())
-                },
-            )?
-            .ok_or("empty damage replacement offer")?;
-            let application = self.damage_application(damage, &pair)?;
-            let hit = damage
-                .entries
-                .get_mut(pair.damage.0 as usize)
-                .ok_or("missing damage occurrence")?;
-            hit.amount = application.after.clone();
-            hit.applied.push(pair.effect);
-            damage.applications.push(application);
-            self.rules_mut().frame = Frame::SettleBatch {
-                batch: Box::new(batch),
-            };
-            return Ok(());
+    let count = batch.occurrences.len();
+    for event in std::mem::take(&mut batch.occurrences) {
+        let keep = match &event {
+            ProposedEvent::Sacrifice { object, .. } => {
+                if let Ok(o) = txn.current(*object) {
+                    txn.saga_sacrifice(o, None)?.as_ref() == Some(&event)
+                } else {
+                    false
+                }
+            }
+            ProposedEvent::DestroyPermanent { object } => txn
+                .current(*object)
+                .is_ok_and(|o| o.present_on_battlefield()),
+            ProposedEvent::StateBasedGraveyard { object, reason } => {
+                txn.creature_sba_reason(*object)? == Some(*reason)
+            }
+            ProposedEvent::Move { object, .. } => {
+                aura_sbas.contains(&event) || legend_moves.contains(object)
+            }
+            ProposedEvent::Attach { .. } => aura_sbas.contains(&event),
+            ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseSpellCopy { object } => txn
+                .current(*object)
+                .is_ok_and(|o| txn.cessation(o).as_ref() == Some(&event)),
+            ProposedEvent::Lose { player, .. } => txn.is_live(*player),
+            ProposedEvent::RemoveCounters { object, .. } => txn
+                .current(*object)
+                .is_ok_and(|o| RulesTxn::annihilation(o).as_ref() == Some(&event)),
+            _ => return Err("unsupported retained event batch leaf".into()),
+        };
+        if keep {
+            batch.occurrences.push(event);
         }
-        batch.commit(self, Some(authority))
     }
+    if batch.occurrences.len() != count {
+        txn.rules_mut().pending = None;
+    }
+    txn.rules_mut().frame = Frame::SettleBatch { batch };
+    Ok(())
+}
+fn pending_batch_charge(txn: &RulesTxn) -> usize {
+    txn.state
+        .rules
+        .frames
+        .iter()
+        .chain(std::iter::once(&txn.state.rules.frame))
+        .filter(|frame| matches!(frame, Frame::SettleBatch { .. }))
+        .map(stored_history::payload_charge)
+        .fold(0, usize::saturating_add)
+}
+fn validate_pending_batch(txn: &RulesTxn) -> Result<(), String> {
+    for frame in txn
+        .state
+        .rules
+        .frames
+        .iter()
+        .chain(std::iter::once(&txn.state.rules.frame))
+    {
+        if let Frame::SettleBatch { batch } = frame {
+            batch.authorize(txn)?;
+        }
+    }
+    Ok(())
+}
+fn settle_pending_batch(txn: &mut RulesTxn, mut batch: PendingBatch) -> Result<(), String> {
+    let authority = batch.authorize(txn)?;
+    if let Some(damage) = batch.damage_mut()
+        && let Some((_, _, pairs)) = txn.damage_offer(damage)?
+    {
+        let automatic = txn.automatic_damage_pair(&pairs);
+        let input = txn.rules_mut().pending.take();
+        let pair = replacement::next_replacement(
+            pairs,
+            &[],
+            |pair| pair.clone(),
+            |pairs| {
+                if automatic {
+                    return Ok(0);
+                }
+                let Some(Candidate::Replacement {
+                    choice: ReplacementOption::Damage { effect, damage },
+                }) = input.as_ref().map(|input| input.one()).transpose()?
+                else {
+                    return Err("missing damage replacement choice".into());
+                };
+                pairs
+                    .iter()
+                    .position(|pair| pair.effect == *effect && pair.damage == *damage)
+                    .ok_or_else(|| "invalid damage replacement choice".into())
+            },
+        )?
+        .ok_or("empty damage replacement offer")?;
+        let application = txn.damage_application(damage, &pair)?;
+        let hit = damage
+            .entries
+            .get_mut(pair.damage.0 as usize)
+            .ok_or("missing damage occurrence")?;
+        hit.amount = application.after.clone();
+        hit.applied.push(pair.effect);
+        damage.applications.push(application);
+        txn.rules_mut().frame = Frame::SettleBatch {
+            batch: Box::new(batch),
+        };
+        return Ok(());
+    }
+    batch.commit(txn, Some(authority))
 }

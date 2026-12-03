@@ -66,161 +66,211 @@ fn program(verb: Verb) -> SpellProgram {
 impl RulesTxn {
     /// CR 725.1, 725.4: the player holding `designation`, if any. A player
     /// who leaves the game passes it on first, so a holder is always live.
+    #[inline]
     pub(super) fn designation_holder(&self, designation: PlayerDesignation) -> Option<PlayerId> {
-        match designation {
-            PlayerDesignation::Monarch => self.state.rules.monarch,
-        }
+        designation_holder(self, designation)
     }
 
+    #[inline]
     fn set_designated_player(
         &mut self,
         designation: PlayerDesignation,
         next: Option<PlayerId>,
     ) -> Result<(), String> {
-        let previous = self.designation_holder(designation);
-        if previous == next {
-            return Ok(());
-        }
-        match designation {
-            PlayerDesignation::Monarch => self.rules_mut().monarch = next,
-        }
-        self.record_event(Event::DesignationChanged {
-            designation,
-            previous,
-            next,
-        })
+        set_designated_player(self, designation, next)
     }
 
+    #[inline]
     pub(super) fn designate_player(
         &mut self,
         frame: &Resolving,
         designation: PlayerDesignation,
         holder: &PlayerExpr,
     ) -> Result<(), String> {
-        match self.kernel_players(frame, holder)? {
-            kir::Players::One(player) if self.is_live(player) => {
-                self.set_designated_player(designation, Some(player))
-            }
-            kir::Players::One(_) | kir::Players::Nobody => Ok(()),
-            kir::Players::EachOpponent => Err("designation requires one player".into()),
-        }
+        designate_player(self, frame, designation, holder)
     }
 
+    #[inline]
     pub(super) fn transfer_departing_designation(
         &mut self,
         player: PlayerId,
     ) -> Result<(), String> {
-        if self.state.rules.monarch != Some(player) {
-            return Ok(());
-        }
-        let next = self
-            .state
-            .rules
-            .active
-            .filter(|p| self.is_live(*p))
-            .or_else(|| self.next_live(self.state.rules.turn_owner));
-        self.set_designated_player(PlayerDesignation::Monarch, next)
+        transfer_departing_designation(self, player)
     }
 
+    #[inline]
     fn monarch_trigger(
         witness: &TriggerEventWitness,
         monarch: PlayerId,
     ) -> Option<RuleTriggeredAbility> {
-        match witness {
-            TriggerEventWitness::StepBegan {
-                turn,
-                active: Some(active),
-                owner,
-            } if turn.step == TurnStep::End && *active == monarch && *owner == monarch => {
-                Some(RuleTriggeredAbility::DrawAtDesignatedEndStep)
-            }
-            // CR 725.2: "Whenever a creature deals combat damage to the monarch, ..."
-            TriggerEventWitness::DamageDealt {
-                kind: DamageKind::Combat,
-                damage,
-                match_source,
-                ..
-            } if damage.recipient == (DamageRecipient::Player { player: monarch })
-                && damage.amount > Quantity::zero()
-                && match_source
-                    .as_deref()
-                    .unwrap_or(&damage.source)
-                    .characteristics
-                    .has_type(CardKind::Creature) =>
-            {
-                Some(RuleTriggeredAbility::TransferDesignationOnCombatDamage)
-            }
-            _ => None,
-        }
+        monarch_trigger(witness, monarch)
     }
 
+    #[inline]
     pub(super) fn validate_rule_trigger(
         &self,
         ability: RuleTriggeredAbility,
         controller: PlayerId,
         witness: &TriggerEventWitness,
     ) -> Result<(), String> {
-        if !self.state.rules.original_seating.contains(&controller)
-            || Self::monarch_trigger(witness, controller) != Some(ability)
-        {
-            return Err("rule trigger does not match its occurrence".into());
-        }
-        match witness {
-            TriggerEventWitness::StepBegan { turn, .. }
-                if turn.number <= self.state.rules.turn.number =>
-            {
-                Ok(())
-            }
-            TriggerEventWitness::DamageDealt {
-                damage,
-                match_source,
-                ..
-            } if match_source
-                .as_ref()
-                .is_none_or(|facts| facts.object == damage.source.object) =>
-            {
-                self.validate_fact_identity(&damage.source)
-            }
-            _ => Err("rule trigger has an invalid event witness".into()),
-        }
+        validate_rule_trigger(self, ability, controller, witness)
     }
 
+    #[inline]
     pub(super) fn collect_designation_trigger(
         &mut self,
         occurrence: &OccurrenceId,
         witness: &TriggerEventWitness,
     ) -> Result<(), String> {
-        let Some(monarch) = self.state.rules.monarch else {
-            return Ok(());
-        };
-        let mut witness = witness.clone();
-        if let TriggerEventWitness::DamageDealt {
+        collect_designation_trigger(self, occurrence, witness)
+    }
+}
+
+fn designation_holder(txn: &RulesTxn, designation: PlayerDesignation) -> Option<PlayerId> {
+    match designation {
+        PlayerDesignation::Monarch => txn.state.rules.monarch,
+    }
+}
+fn set_designated_player(
+    txn: &mut RulesTxn,
+    designation: PlayerDesignation,
+    next: Option<PlayerId>,
+) -> Result<(), String> {
+    let previous = txn.designation_holder(designation);
+    if previous == next {
+        return Ok(());
+    }
+    match designation {
+        PlayerDesignation::Monarch => txn.rules_mut().monarch = next,
+    }
+    txn.record_event(Event::DesignationChanged {
+        designation,
+        previous,
+        next,
+    })
+}
+fn designate_player(
+    txn: &mut RulesTxn,
+    frame: &Resolving,
+    designation: PlayerDesignation,
+    holder: &PlayerExpr,
+) -> Result<(), String> {
+    match txn.kernel_players(frame, holder)? {
+        kir::Players::One(player) if txn.is_live(player) => {
+            txn.set_designated_player(designation, Some(player))
+        }
+        kir::Players::One(_) | kir::Players::Nobody => Ok(()),
+        kir::Players::EachOpponent => Err("designation requires one player".into()),
+    }
+}
+fn transfer_departing_designation(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> {
+    if txn.state.rules.monarch != Some(player) {
+        return Ok(());
+    }
+    let next = txn
+        .state
+        .rules
+        .active
+        .filter(|p| txn.is_live(*p))
+        .or_else(|| txn.next_live(txn.state.rules.turn_owner));
+    txn.set_designated_player(PlayerDesignation::Monarch, next)
+}
+fn monarch_trigger(
+    witness: &TriggerEventWitness,
+    monarch: PlayerId,
+) -> Option<RuleTriggeredAbility> {
+    match witness {
+        TriggerEventWitness::StepBegan {
+            turn,
+            active: Some(active),
+            owner,
+        } if turn.step == TurnStep::End && *active == monarch && *owner == monarch => {
+            Some(RuleTriggeredAbility::DrawAtDesignatedEndStep)
+        }
+        // CR 725.2: "Whenever a creature deals combat damage to the monarch, ..."
+        TriggerEventWitness::DamageDealt {
+            kind: DamageKind::Combat,
             damage,
             match_source,
             ..
-        } = &mut witness
-            && self
-                .current(damage.source.object)
-                .is_ok_and(|object| object.present_on_battlefield())
+        } if damage.recipient == (DamageRecipient::Player { player: monarch })
+            && damage.amount > Quantity::zero()
+            && match_source
+                .as_deref()
+                .unwrap_or(&damage.source)
+                .characteristics
+                .has_type(CardKind::Creature) =>
         {
-            *match_source = Some(Box::new(self.object_before(damage.source.object)?));
+            Some(RuleTriggeredAbility::TransferDesignationOnCombatDamage)
         }
-        let Some(ability) = Self::monarch_trigger(&witness, monarch) else {
-            return Ok(());
-        };
-        let binding = self.followup_event_binding(&witness)?;
-        self.enqueue_trigger(
-            EffectiveTriggerAbility::Rule { ability },
-            monarch,
-            None,
-            None,
-            None,
-            (
-                TriggerOccurrenceId::Batch(occurrence.clone()),
-                witness,
-                binding,
-            ),
-        )?;
-        Ok(())
+        _ => None,
     }
+}
+fn validate_rule_trigger(
+    txn: &RulesTxn,
+    ability: RuleTriggeredAbility,
+    controller: PlayerId,
+    witness: &TriggerEventWitness,
+) -> Result<(), String> {
+    if !txn.state.rules.original_seating.contains(&controller)
+        || RulesTxn::monarch_trigger(witness, controller) != Some(ability)
+    {
+        return Err("rule trigger does not match its occurrence".into());
+    }
+    match witness {
+        TriggerEventWitness::StepBegan { turn, .. }
+            if turn.number <= txn.state.rules.turn.number =>
+        {
+            Ok(())
+        }
+        TriggerEventWitness::DamageDealt {
+            damage,
+            match_source,
+            ..
+        } if match_source
+            .as_ref()
+            .is_none_or(|facts| facts.object == damage.source.object) =>
+        {
+            txn.validate_fact_identity(&damage.source)
+        }
+        _ => Err("rule trigger has an invalid event witness".into()),
+    }
+}
+fn collect_designation_trigger(
+    txn: &mut RulesTxn,
+    occurrence: &OccurrenceId,
+    witness: &TriggerEventWitness,
+) -> Result<(), String> {
+    let Some(monarch) = txn.state.rules.monarch else {
+        return Ok(());
+    };
+    let mut witness = witness.clone();
+    if let TriggerEventWitness::DamageDealt {
+        damage,
+        match_source,
+        ..
+    } = &mut witness
+        && txn
+            .current(damage.source.object)
+            .is_ok_and(|object| object.present_on_battlefield())
+    {
+        *match_source = Some(Box::new(txn.object_before(damage.source.object)?));
+    }
+    let Some(ability) = RulesTxn::monarch_trigger(&witness, monarch) else {
+        return Ok(());
+    };
+    let binding = txn.followup_event_binding(&witness)?;
+    txn.enqueue_trigger(
+        EffectiveTriggerAbility::Rule { ability },
+        monarch,
+        None,
+        None,
+        None,
+        (
+            TriggerOccurrenceId::Batch(occurrence.clone()),
+            witness,
+            binding,
+        ),
+    )?;
+    Ok(())
 }
