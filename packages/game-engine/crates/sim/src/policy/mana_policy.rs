@@ -803,12 +803,8 @@ pub(super) fn plan_with_reservations(
                     a,
                 )
             });
-        let granted = granted_mana(catalog, view, o).map(|(id, a)| {
-            (
-                ManaAbilityIdentity::Granted { grant: id.clone() },
-                a,
-            )
-        });
+        let granted = granted_mana(catalog, view, o)
+            .map(|(id, a)| (ManaAbilityIdentity::Granted { grant: id.clone() }, a));
         for (identity, ability) in printed.chain(granted) {
             if ability
                 .spend_restriction
@@ -1039,12 +1035,12 @@ mod tests {
             .iter()
             .enumerate()
             .find_map(|(s, a)| match &a.effect {
-                mtg_contracts::StaticEffect::Continuous { changes, .. } => {
-                    changes.iter().position(|change| {
+                mtg_contracts::StaticEffect::Continuous { changes, .. } => changes
+                    .iter()
+                    .position(|change| {
                         matches!(change, mtg_contracts::kir::Change::GrantAbility { .. })
                     })
-                    .map(|change| (s as u32, change as u32))
-                }
+                    .map(|change| (s as u32, change as u32)),
                 _ => None,
             })
             .expect("Cryptolith Rite grants a mana ability");

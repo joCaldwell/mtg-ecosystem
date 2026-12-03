@@ -169,7 +169,9 @@ impl RulesTxn {
                     ManaAbilityIdentity::Intrinsic { color } => {
                         ManaAbilityIdentity::Intrinsic { color }
                     }
-                    ManaAbilityIdentity::Printed { index } => ManaAbilityIdentity::Printed { index },
+                    ManaAbilityIdentity::Printed { index } => {
+                        ManaAbilityIdentity::Printed { index }
+                    }
                     ManaAbilityIdentity::Granted { grant } => ManaAbilityIdentity::Granted {
                         grant: mtg_view::GrantedAbilityId {
                             grantor: handle(grant.grantor)?,

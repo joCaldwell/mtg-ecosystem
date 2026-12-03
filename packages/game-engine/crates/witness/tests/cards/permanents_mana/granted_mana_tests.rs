@@ -31,6 +31,9 @@ fn lowered(raw: &str) -> Definition {
 /// "Creatures you control have \"{T}: Add one mana of any color.\""
 const CRYPTOLITH_RITE: &str =
     include_str!("../../../../../tests/fixtures/cards/043f869d-b11c-4c0d-9591-2bf0df7bde55.json");
+/// "Destroy target artifact or enchantment."
+const DISENCHANT: &str =
+    include_str!("../../../../../tests/fixtures/cards/a7e97fa9-4b72-4548-b854-5be5f18a6f1a.json");
 /// "All creatures lose all abilities and have base power and toughness 1/1."
 const HUMILITY: &str =
     include_str!("../../../../../tests/fixtures/cards/ed7bdb3e-5c51-4547-9266-76a791e0b2b0.json");
@@ -47,6 +50,7 @@ fn catalog() -> Catalog {
             GEMHIDE,
             GROWTH,
             CRYPTOLITH_RITE,
+            DISENCHANT,
             HUMILITY,
             MERFOLK_TRICKSTER,
         ]
@@ -70,6 +74,15 @@ fn game(cards: &[(&str, u8, bool)]) -> Game {
     let mut g = Game::with_trace(board.libraries("Forest", 4).prepare(), TraceMode::Detailed);
     Driver::request(&mut g, u64::MAX);
     g
+}
+
+/// Restore `g`'s snapshot with its open mana activation edited and the
+/// state digest recomputed, so only state validation can reject it.
+fn forged_activation(g: &Game, edit: &dyn Fn(&mut serde_json::Value)) -> Result<(), String> {
+    let mut forged: serde_json::Value = strict_read(&g.snapshot().unwrap()).unwrap();
+    edit(&mut forged["state"]["frame"]["activation"]);
+    forged["state_sha256"] = mtg_contracts::digest(&forged["state"]).unwrap().into();
+    Game::restore(g.prepared.as_ref().clone(), &forged.to_string()).map(|_| ())
 }
 
 fn checked(g: &Game) {
@@ -144,9 +157,11 @@ fn grant(d: &Definition) -> (&Scope, &[mtg_contracts::ManaAbility]) {
                 changes,
                 condition: None,
             } => match changes.as_slice() {
-                [Change::GrantAbility {
-                    ability: GrantedAbility::Mana(ability),
-                }] => Some((affects, std::slice::from_ref(ability))),
+                [
+                    Change::GrantAbility {
+                        ability: GrantedAbility::Mana(ability),
+                    },
+                ] => Some((affects, std::slice::from_ref(ability))),
                 _ => None,
             },
             _ => None,
@@ -444,28 +459,53 @@ fn forged_granted_mana_activations_reject() {
     let activation = &base["state"]["frame"]["activation"];
     let grant = &activation["slot"]["granted"];
     assert_eq!(grant["static_ability"], grant_of(&g, 0).static_ability);
-    let forge = |edit: &dyn Fn(&mut serde_json::Value)| {
-        let mut forged = base.clone();
-        edit(&mut forged["state"]["frame"]["activation"]);
-        Game::restore(
-            g.prepared.as_ref().clone(),
-            &serde_json::to_string(&forged).unwrap(),
-        )
-        .is_err()
-    };
+    assert_eq!(forged_activation(&g, &|_| {}), Ok(()));
+    let forge = |edit: &dyn Fn(&mut serde_json::Value)| forged_activation(&g, edit).unwrap_err();
+    // The activation no longer names the source's current ability.
+    let stale = "nested mana snapshot invariant";
     // Another change, another static, a grantor that grants nothing, or
     // the first printed slot.
-    assert!(forge(&|a| a["slot"]["granted"]["change"] = 1.into()));
-    assert!(forge(
-        &|a| a["slot"]["granted"]["static_ability"] = 7.into()
-    ));
-    assert!(forge(&|a| a["slot"]["granted"]["grantor"] = a["source"].clone()));
-    assert!(forge(&|a| {
-        a.as_object_mut().unwrap().remove("slot");
-    }));
-    assert!(forge(
-        &|a| a["ability"]["production"] = serde_json::json!({"mana": "fixed", "symbols": ["G"]})
-    ));
+    assert_eq!(forge(&|a| a["slot"]["granted"]["change"] = 1.into()), stale);
+    assert_eq!(
+        forge(&|a| a["slot"]["granted"]["static_ability"] = 7.into()),
+        stale
+    );
+    assert_eq!(
+        forge(&|a| a["slot"]["granted"]["grantor"] = a["source"].clone()),
+        stale
+    );
+    assert_eq!(
+        forge(&|a| {
+            a.as_object_mut().unwrap().remove("slot");
+        }),
+        stale
+    );
+    // No admitted grant is restricted, so its receipt records no per-turn
+    // use (CR 605.1a); a use row on a granted receipt is impossible.
+    assert!(activation["paid"].is_object(), "{activation}");
+    let turn = g.state.rules.turn.number;
+    let evidence = "mana receipt ability evidence";
+    assert_eq!(
+        forge(&|a| {
+            a["paid"]["ability_use"] = serde_json::json!({
+                "source": a["source"].clone(),
+                "kind": "mana",
+                "index": 0,
+                "turn": turn,
+            })
+        }),
+        evidence
+    );
+    assert_eq!(
+        forge(&|a| a["paid"]["previously_used"] = true.into()),
+        evidence
+    );
+    assert_eq!(
+        forge(&|a| {
+            a["ability"]["production"] = serde_json::json!({"mana": "fixed", "symbols": ["G"]})
+        }),
+        stale
+    );
 }
 
 /// CR 113.10a, 602.1: only the admitted grant shape validates. A recipient
@@ -666,13 +706,16 @@ fn humility_takes_an_earlier_rite_grant_and_not_a_later_one() {
 /// static, not by its position. When the first of two Cryptolith Rites
 /// leaves, the second Rite's grant keeps its id on the engine and on the
 /// wire, and a saved activation naming the departed Rite's grant does not
-/// restore.
+/// restore. Disenchant destroys the first Rite (CR 701.8a).
 #[test]
 fn a_grant_keeps_its_id_when_an_earlier_grantor_leaves() {
     let mut g = game(&[
         ("Cryptolith Rite", 0, false),
         ("Cryptolith Rite", 0, false),
         ("Grizzly Bears", 0, false),
+        ("Disenchant", 0, true),
+        ("Plains", 0, false),
+        ("Plains", 0, false),
     ]);
     let (first, bears) = (Driver::object(&g, 0), Driver::object(&g, 2));
     let (gone, kept) = (grant_of(&g, 0), grant_of(&g, 1));
@@ -703,9 +746,15 @@ fn a_grant_keeps_its_id_when_an_earlier_grantor_leaves() {
     let before = wire(&g);
     assert_eq!(before.len(), 2);
 
-    g.move_object(first, Zone::Graveyard { owner: PlayerId(0) })
-        .unwrap();
-    g.refresh_visibility().unwrap();
+    Driver::cast(&mut g, CardId(3));
+    let r = Driver::request(&mut g, u64::MAX);
+    g.respond(r.player, r.id, r.targets(vec![first])).unwrap();
+    Driver::pay(&mut g, &[4, 5]);
+    settle_on(&mut g, first);
+    assert_eq!(
+        g.current(Driver::object(&g, 0)).unwrap().zone,
+        Zone::Graveyard { owner: PlayerId(0) }
+    );
     assert_eq!(keys(&g), vec![kept]);
     // The second Rite's published id is unchanged; a position would have
     // shifted from 1 to 0.
@@ -716,17 +765,36 @@ fn a_grant_keeps_its_id_when_an_earlier_grantor_leaves() {
     Driver::answer(&mut g, u64::MAX, answer);
     let d = Driver::request(&mut g, u64::MAX);
     assert_eq!(d.candidates, any_color());
-    let valid = g.snapshot().unwrap();
-    let mut forged: serde_json::Value = strict_read(&valid).unwrap();
-    let grantor = &mut forged["state"]["frame"]["activation"]["slot"]["granted"]["grantor"];
-    assert_eq!(*grantor, serde_json::to_value(kept.grantor).unwrap());
-    *grantor = serde_json::to_value(first).unwrap();
-    assert!(
-        Game::restore(
-            g.prepared.as_ref().clone(),
-            &serde_json::to_string(&forged).unwrap(),
-        )
-        .is_err()
-    );
+    assert_eq!(forged_activation(&g, &|_| {}), Ok(()));
+    let err = forged_activation(&g, &|a| {
+        let grantor = &mut a["slot"]["granted"]["grantor"];
+        assert_eq!(*grantor, serde_json::to_value(kept.grantor).unwrap());
+        *grantor = serde_json::to_value(first).unwrap();
+    })
+    .unwrap_err();
+    assert_eq!(err, "nested mana snapshot invariant");
     checked(&g);
+}
+
+/// Kwende, Pride of Femeref: "Creatures you control with first strike have
+/// double strike." A layer-6 grant whose recipients are read by a keyword
+/// would depend on the abilities it changes (CR 613.8). The compiler
+/// rejects its scope before a definition reaches the checker's layer guard
+/// (`predicate_in_layer`, unit-tested in contracts).
+#[test]
+fn kwende_keyword_scoped_grant_rejects_at_its_scope() {
+    const KWENDE: &str = include_str!(
+        "../../../../../tests/fixtures/cards/3adebbbf-39fe-4b42-b719-2f8edb009693.json"
+    );
+    let result = mtg_witness::compile_pinned(KWENDE);
+    let mtg_compiler::CompileResult::Unsupported { path, reason } = result else {
+        panic!("Kwende must reject: {result:?}");
+    };
+    assert_eq!(
+        (path.as_str(), reason.as_str()),
+        (
+            "static",
+            "static:scope:operand:filter:with_ability:first strike"
+        )
+    );
 }

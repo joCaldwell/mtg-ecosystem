@@ -390,24 +390,27 @@ impl RulesTxn {
             // activating player and matched the cost's filter as the
             // activation began.
             (Some(cost), Some(object)) => {
-                receipt.tapped_other_before.as_deref().is_some_and(|before| {
-                    let facts = super::triggers::Frozen {
-                        facts: before,
-                        token: self.state.rules.tokens.contains_key(&object.card),
-                        commander: None,
-                        live: true,
-                    };
-                    before.object == object
-                        && before.zone == Zone::Battlefield
-                        && !before.tapped
-                        && crate::query::is_controlled_permanent(&facts, receipt.player)
-                        && crate::query::matches_battlefield_pred(
-                            &facts,
-                            receipt.player,
-                            &cost.filter,
-                        )
-                        .is_yes()
-                })
+                receipt
+                    .tapped_other_before
+                    .as_deref()
+                    .is_some_and(|before| {
+                        let facts = super::triggers::Frozen {
+                            facts: before,
+                            token: self.state.rules.tokens.contains_key(&object.card),
+                            commander: None,
+                            live: true,
+                        };
+                        before.object == object
+                            && before.zone == Zone::Battlefield
+                            && !before.tapped
+                            && crate::query::is_controlled_permanent(&facts, receipt.player)
+                            && crate::query::matches_battlefield_pred(
+                                &facts,
+                                receipt.player,
+                                &cost.filter,
+                            )
+                            .is_yes()
+                    })
             }
             _ => false,
         }
@@ -455,11 +458,18 @@ impl RulesTxn {
                 }
             }
         };
+        // A use row and condition evidence name a printed ability only: no
+        // admitted grant has an activation restriction or condition, so a
+        // granted activation records neither.
         if !named
             || receipt
                 .condition
                 .as_ref()
                 .is_some_and(|e| Some(e.index) != receipt.slot.printed())
+            || receipt
+                .ability_use
+                .is_some_and(|k| Some(k.index) != receipt.slot.printed())
+            || (receipt.previously_used && receipt.slot.printed().is_none())
         {
             return Err("mana receipt ability evidence".into());
         }

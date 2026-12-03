@@ -298,7 +298,12 @@ pub enum Layer {
 
 /// A quoted ability a layer-6 effect grants (CR 113.10, 613.1f).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", content = "ability", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(
+    tag = "kind",
+    content = "ability",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
 pub enum GrantedAbility {
     /// CR 113.10a, 605.1a: a mana ability.
     Mana(crate::ManaAbility),

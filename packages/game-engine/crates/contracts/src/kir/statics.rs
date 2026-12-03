@@ -1322,10 +1322,8 @@ pub fn granted_mana_supported(
         })
     }
     let stable = affects.filter().is_none_or(|filter| !untap_status(filter));
-    stable
-        && condition.is_none()
-        && {
-            a.costs.taps_source()
+    stable && condition.is_none() && {
+        a.costs.taps_source()
                 && a.costs.chosen().is_none()
                 && !a.costs.has_source_object_cost(crate::ChosenCostAction::Sacrifice)
                 && a.costs.mana().is_none()
@@ -1340,7 +1338,7 @@ pub fn granted_mana_supported(
                 && a.spend_restriction.is_none()
                 && !a.production.reads_source_chosen()
                 && super::tiers::mana_production_supported(&a.production)
-        }
+    }
 }
 
 impl crate::StaticAbility {

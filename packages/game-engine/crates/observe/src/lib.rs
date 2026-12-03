@@ -429,8 +429,10 @@ pub fn encode(
                     object(&grant.grantor),
                     -1,
                     2,
-                    i32::try_from(grant.static_ability.min(0x7fff) << 16 | grant.change.min(0xffff))
-                        .unwrap_or(i32::MAX),
+                    i32::try_from(
+                        grant.static_ability.min(0x7fff) << 16 | grant.change.min(0xffff),
+                    )
+                    .unwrap_or(i32::MAX),
                 ),
                 ManaAbilityIdentity::Intrinsic { color: c } => (5, -1, -1, 0, color(*c) as i32),
             },

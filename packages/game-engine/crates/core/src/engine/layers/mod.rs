@@ -108,9 +108,7 @@ impl RulesTxn {
                 };
                 for (other, granting, _, grant) in &rows {
                     let overlaps = match (grant, removed) {
-                        (Change::AddKeywords { .. } | Change::GrantAbility { .. }, None) => {
-                            true
-                        }
+                        (Change::AddKeywords { .. } | Change::GrantAbility { .. }, None) => true,
                         (Change::AddKeywords { keywords }, Some(removed)) => {
                             keywords.iter().any(|k| removed.contains(k))
                         }

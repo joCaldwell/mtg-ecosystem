@@ -965,7 +965,8 @@ impl RulesTxn {
                 );
             }
         }
-        matching.sort_by_key(|(timestamp, (key, _), _, _)| (*timestamp, self.source_rank(key.source)));
+        matching
+            .sort_by_key(|(timestamp, (key, _), _, _)| (*timestamp, self.source_rank(key.source)));
         Ok(matching)
     }
 
