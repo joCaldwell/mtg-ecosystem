@@ -426,8 +426,13 @@ pub enum Node {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "performed", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReflexiveWhen {
-    PaidMana { payment: ManaCost },
-    Moved { step: u32, to: ResultZone },
+    /// CR 118.12, 603.12: the enclosing `IfPays` payment was made. Its
+    /// decision is the event, so this is admitted only as that body.
+    Paid,
+    Moved {
+        step: u32,
+        to: ResultZone,
+    },
 }
 
 impl Node {
@@ -460,6 +465,33 @@ impl Node {
                 Some((self, program))
             }
             Self::Seq(nodes) => nodes.last()?.resolution_followup(),
+            Self::IfPays { .. } => self
+                .reflexive_payment()
+                .and_then(|(_, _, trigger)| trigger.resolution_followup()),
+            _ => None,
+        }
+    }
+
+    /// CR 603.12: the final `IfPays` whose body is its reflexive trigger
+    /// ("you may [pay]. When you do, ..."): its payer, payment and trigger.
+    pub fn reflexive_payment(&self) -> Option<(&PlayerExpr, &ResolutionCost, &Self)> {
+        match self {
+            Self::IfPays {
+                payer,
+                payment,
+                node,
+                ..
+            } if matches!(
+                node.as_ref(),
+                Self::Reflexive {
+                    when: ReflexiveWhen::Paid,
+                    ..
+                }
+            ) =>
+            {
+                Some((payer, payment, node))
+            }
+            Self::Seq(nodes) => nodes.last()?.reflexive_payment(),
             _ => None,
         }
     }

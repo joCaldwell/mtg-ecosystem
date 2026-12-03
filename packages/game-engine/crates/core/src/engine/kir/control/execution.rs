@@ -435,12 +435,12 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                     // CR 118.11–12: a replacement of the chosen payment
                     // action does not undo the payment.
                     let frame = txn.kernel_root()?.clone();
-                    txn.settle_resolution_cost(
+                    let batch = txn.settle_resolution_cost(
                         &frame,
                         block,
                         activation_payment::object_cost_event(payer, *object, cost.action),
                     )?;
-                    (true, true)
+                    return paid(txn, task, &node, Some(&batch));
                 }
                 _ => return Err("invalid object payment decision".into()),
             }
@@ -575,15 +575,17 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 if !txn.state.rules.players[player.0 as usize].can_pay_life(&amount) {
                     return Err("unpayable kernel life payment".into());
                 }
-                if amount > Quantity::zero() {
+                let batch = if amount > Quantity::zero() {
                     let frame = txn.kernel_root()?.clone();
-                    txn.settle_resolution_cost(
+                    Some(txn.settle_resolution_cost(
                         &frame,
                         block,
                         activation_payment::life_cost_event(player, amount),
-                    )?;
-                }
-                return txn.decide(task, &node, true, true);
+                    )?)
+                } else {
+                    None
+                };
+                return paid(txn, task, &node, batch.as_ref());
             }
             Stage::Ask(AskKind::PayLife { .. }) => {
                 return txn.decide(task, &node, offered, false);
@@ -951,17 +953,12 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             txn.nested_attach(task, &target, block)?;
         }
         Node::Do(_) => return Err("kernel control requires an evaluated verb".into()),
+        // CR 603.12: the enclosing payment already created this trigger
+        // (`paid`); its decision is the event.
         Node::Reflexive {
-            when: mtg_contracts::kir::ReflexiveWhen::PaidMana { payment },
+            when: mtg_contracts::kir::ReflexiveWhen::Paid,
             ..
-        } => {
-            let player = txn.entry(txn.kernel_root()?.stack_id)?.controller;
-            if txn.is_live(player) {
-                txn.begin_kernel_payment(task, player, payment.clone())?;
-            } else {
-                txn.return_kernel(task.resume)?;
-            }
-        }
+        } => txn.return_kernel(task.resume)?,
         Node::Reflexive {
             when: mtg_contracts::kir::ReflexiveWhen::Moved { step, to },
             ..
@@ -1024,14 +1021,6 @@ fn kernel_mana_requirement(
     };
     let (node, block) = txn.node_at(task)?;
     match node {
-        Node::Reflexive {
-            when: mtg_contracts::kir::ReflexiveWhen::PaidMana { payment },
-            ..
-        } => Ok((
-            txn.entry(txn.kernel_root()?.stack_id)?.controller,
-            block,
-            Cow::Owned(payment.clone().into()),
-        )),
         Node::UnlessPays {
             payer,
             payment: ResolutionCost::Mana { cost },
@@ -1073,17 +1062,26 @@ fn finish_kernel_payment(
         return Err("invalid kernel payment parent".into());
     };
     let node = txn.node_at(&task)?.0.clone();
-    if let Node::Reflexive {
-        when: mtg_contracts::kir::ReflexiveWhen::PaidMana { payment: cost },
-        ..
-    } = node
-    {
-        if let Some(batch) = payment {
-            txn.collect_reflexive_payment(&cost, batch)?;
-        }
-        return txn.return_kernel(task.resume);
+    match payment {
+        Some(batch) => paid(txn, *task, &node, Some(batch)),
+        None => txn.decide(*task, &node, able, false),
     }
-    txn.decide(*task, &node, able, payment.is_some())
+}
+
+/// CR 118.12: the payer paid `node`'s cost by `batch`. CR 603.12: "When
+/// you do" is that payment, the event of the original ability, so its
+/// reflexive body triggers here, once (CR 603.12a).
+fn paid(
+    txn: &mut RulesTxn,
+    task: Task,
+    node: &Node,
+    batch: Option<&CommittedBatch>,
+) -> Result<(), String> {
+    if let Some((_, payment, _)) = node.reflexive_payment() {
+        let batch = batch.ok_or("reflexive payment without its event")?;
+        txn.collect_reflexive_payment(payment, batch)?;
+    }
+    txn.decide(task, node, true, true)
 }
 
 fn decide(

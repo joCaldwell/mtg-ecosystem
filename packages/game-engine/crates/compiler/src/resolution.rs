@@ -399,9 +399,19 @@ impl Resolution {
             let block = blocks.get(index).ok_or_else(|| {
                 unsupported("resolution", "resolution does not cover the AST blocks")
             })?;
+            // CR 603.7d-e, 603.12: a reflexive ability has its creator's
+            // source, so a source row scoped to one names this source.
+            let mut reflexives = Vec::new();
+            ability.visit_steps(|path, effect| {
+                if matches!(effect, ast::Effect::CreateReflexiveTrigger(_)) {
+                    reflexives.push(path.to_owned());
+                }
+            });
+            let reflexive = |scope: &str| reflexives.iter().any(|path| path == scope);
             ability.rewrite_self_references(|path, carrier| {
                 let source = block.refs.iter().any(|entry| {
-                    matches!(entry, RefEntry::Ref(r) if r.path == path && r.scope.is_none()
+                    matches!(entry, RefEntry::Ref(r) if r.path == path
+                        && r.scope.as_deref().is_none_or(reflexive)
                         && matches!(&*r.r#ref, ResolvedRef::Source(_)))
                 });
                 if !source {
