@@ -1281,7 +1281,9 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
 fn creature_scope(scope: &Scope, kind: CardKind) -> bool {
     match scope {
         Scope::Source => kind == CardKind::Creature,
-        Scope::Matching { filter, .. } | Scope::Attachment { filter, .. } => filter.only_creatures(),
+        Scope::Matching { filter, .. } | Scope::Attachment { filter, .. } => {
+            filter.only_creatures()
+        }
     }
 }
 
