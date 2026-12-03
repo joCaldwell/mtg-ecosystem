@@ -242,9 +242,11 @@ python3 packages/game-engine/rl/poolb.py "$cache/mtgjson" RECORDS BLOCKERS OUT "
 Every Cargo route, bare `cargo` included, builds in the worktree's
 `target/engine` ([.cargo/config.toml](../.cargo/config.toml)), which
 [engine-cache.py](../scripts/engine-cache.py) owns. `status|list|check` report
-and bound it; `engine:dev` and `check:engine*` run `prune` after Cargo. The
-gate's Clippy and the regenerated `mtg-oracle-ast` crate keep no incremental
-state, which little reuses. Prune and idle
+and bound it: over `ENGINE_CACHE_MAX_GIB` (8), `check` evicts incremental state,
+then other profiles, then the target. `engine:dev` and `check:engine*` run
+`prune` after Cargo. The
+regenerated `mtg-oracle-ast` crate keeps no incremental state, which little
+reuses. Prune and idle
 eviction act only inside the selected target, under its lock and Cargo's build
 locks. A unit is one Cargo compilation: its fingerprint and outputs. Prune
 deletes incremental sessions older than the newest finalized one, incremental
@@ -253,7 +255,7 @@ whose package target and output kinds have a more recently used build, and units
 unused for `ENGINE_CACHE_UNUSED_DAYS` (7). A fingerprint's access time records
 use; on a `noatime` mount no unit is pruned. Prune also starts one detached
 reaper per target, which deletes `incremental/` once no rustc session has started
-for `ENGINE_CACHE_IDLE_MINUTES` (60; 0 disables). `idle --now` evicts at once;
+for `ENGINE_CACHE_IDLE_MINUTES` (1440, a day; 0 disables). `idle --now` evicts at once;
 the next build recompiles edited crates without incremental state.
 
 Prune publishes external dependency units to a shared seed at

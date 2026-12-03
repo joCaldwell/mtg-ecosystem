@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GIB = 1024 ** 3
 # Inside the worktree: removing the checkout reclaims it and no cache is shared.
 DEFAULT_TARGET = Path('target/engine')
-DEFAULT_MAX_GIB = '16'
+DEFAULT_MAX_GIB = '8'
 # The single debug/test profile directory every gate command shares.
 GATE_PROFILE = 'debug'
 
@@ -421,7 +421,7 @@ def check(root=ROOT, environ=None):
 
 SECOND_NS = 10 ** 9
 HOUR = 3600
-DEFAULT_IDLE_MINUTES = '60'
+DEFAULT_IDLE_MINUTES = '1440'
 DEFAULT_STALE_HOURS = '6'
 DEFAULT_UNUSED_DAYS = '7'
 # Cargo 1.99 flocks these in each build directory (debug/, release/) while it

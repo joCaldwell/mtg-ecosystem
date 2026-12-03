@@ -250,8 +250,9 @@ export const cachePrune: CheckPhase = { label: "cache-prune", command: "python3"
 
 // Each worktree selects its own target (explicit CARGO_TARGET_DIR wins). Cargo
 // profiles own incrementality: dev/test/quick are incremental and release is
-// not, so CARGO_INCREMENTAL stays unset unless the caller or the gate's Clippy
-// (GATE_CLIPPY) chose a value.
+// not, so CARGO_INCREMENTAL stays unset unless the caller chose a value: it
+// changes Cargo's unit hashes, so only matching settings let the gate reuse what
+// check:engine built.
 // Test threads keep libtest's default 2 MiB stack, the size production threads
 // get, so an inherited RUST_MIN_STACK never hides a deeper test.
 // https://doc.rust-lang.org/std/thread/index.html#stack-size
@@ -286,13 +287,6 @@ const SHAPE = ["--locked", "--workspace", "--features", "mtg-core/testkit"];
 // `cargo fmt --all -- --check`, rerun only when a Rust source, manifest or rustfmt changes.
 const format: CheckPhase = { label: "format", command: "python3", args: ["-B", "scripts/check-cached.py", "format"] };
 const productionCheck: CheckPhase = { label: "production-check", command: "cargo", args: ["check", "--locked", "-p", "mtg-server", "-p", "mtg-sim"] };
-// Only the gate runs Clippy, so its incremental state (about 1.2 GiB per
-// worktree) serves just the next gate: from scratch Clippy ran about 11 s faster
-// without it and a warm one about 8 s slower (13.0 vs 5.2 s), beside the test
-// binaries of fast gate stage 1. The production check keeps the profile default:
-// CARGO_INCREMENTAL changes Cargo's unit hashes, so only matching settings let
-// the gate reuse what check:engine built. PR #555 has the numbers.
-const GATE_CLIPPY = { CARGO_INCREMENTAL: "0" };
 const archiveAgreement: CheckPhase = { label: "archive-parser", command: "node", args: ["--test", "packages/oracle-parser/test/engine-archive-agreement.test.ts"] };
 // The parser's tests run under Node type stripping, which never type-checks, so
 // `tsc -p packages/oracle-parser` runs here, through check-cached.py so that
@@ -313,7 +307,7 @@ export const engineCheckPlans = {
   gate: {
     needsCargo: true,
     phases: [cachePreflight, ...liveGuards, parserTypecheck, archiveAgreement, format,
-      { label: "clippy", command: "cargo", args: ["clippy", ...SHAPE, "--all-targets", "--", "-D", "warnings"], env: GATE_CLIPPY },
+      { label: "clippy", command: "cargo", args: ["clippy", ...SHAPE, "--all-targets", "--", "-D", "warnings"] },
       productionCheck,
       { label: "workspace-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads] },
       { label: "doc-tests", command: "cargo", args: ["test", ...SHAPE, "--doc", "--", testThreads] },
