@@ -1470,8 +1470,8 @@ export type Change =
       keywords: KeywordAbility[];
     }
   | {
-      abilities: ManaAbility[];
-      change: "add_mana_abilities";
+      ability: GrantedAbility;
+      change: "grant_ability";
     }
   | {
       change: "set_colors";
@@ -1502,6 +1502,16 @@ export type Change =
       change: "controller";
       player: PlayerExpr;
     };
+/**
+ * A quoted ability a layer-6 effect grants (CR 113.10, 613.1f).
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "GrantedAbility".
+ */
+export type GrantedAbility = {
+  ability: ManaAbility;
+  kind: "mana";
+};
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "ManaActivationRestriction".
