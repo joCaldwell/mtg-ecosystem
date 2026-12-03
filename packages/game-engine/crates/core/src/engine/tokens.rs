@@ -284,13 +284,12 @@ impl RulesTxn {
     #[inline]
     pub(super) fn create_evaluated_tokens(
         &mut self,
-        creators: Vec<PlayerId>,
-        count: &Quantity,
+        quantities: Vec<(PlayerId, Quantity)>,
         spec: TokenCreationSpec,
         tapped: bool,
         cause: BatchCause,
     ) -> Result<Vec<EventFacts>, String> {
-        create_evaluated_tokens(self, creators, count, spec, tapped, cause)
+        create_evaluated_tokens(self, quantities, spec, tapped, cause)
     }
 
     /// CR 111.1–3, 614.1, 614.16: replace the creation as a whole before
@@ -495,23 +494,30 @@ fn cessation(txn: &RulesTxn, object: &Object) -> Option<ProposedEvent> {
 }
 fn create_evaluated_tokens(
     txn: &mut RulesTxn,
-    creators: Vec<PlayerId>,
-    count: &Quantity,
+    quantities: Vec<(PlayerId, Quantity)>,
     spec: TokenCreationSpec,
     tapped: bool,
     cause: BatchCause,
 ) -> Result<Vec<EventFacts>, String> {
-    if *count <= Quantity::zero() || creators.is_empty() {
+    let creators: Vec<_> = quantities
+        .into_iter()
+        .filter(|(_, count)| *count > Quantity::zero())
+        .map(|(creator, count)| (creator, count.to_u32().unwrap_or(u32::MAX)))
+        .collect();
+    if creators.is_empty() {
         return Ok(Vec::new());
     }
-    let count = count.to_u32().unwrap_or(u32::MAX);
-    txn.check_token_capacity(count.saturating_mul(creators.len() as u32))?;
+    txn.check_token_capacity(
+        creators
+            .iter()
+            .fold(0u32, |total, (_, count)| total.saturating_add(*count)),
+    )?;
     let BatchCause::Instruction { source, .. } = cause else {
         return Err("token creation outside an instruction".into());
     };
     let mut occurrences: Vec<_> = creators
         .into_iter()
-        .map(|controller| ProposedEvent::CreateTokens {
+        .map(|(controller, count)| ProposedEvent::CreateTokens {
             controller,
             source,
             count,

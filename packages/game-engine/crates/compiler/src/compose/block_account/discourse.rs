@@ -674,6 +674,22 @@ impl Walker<'_> {
     /// keeps its own account). The set's own filter and the static's
     /// condition are not changes, so they keep `ref:evaluated`.
     fn member_of(&self, at: &str, path: &str) -> bool {
+        // CR 601.2f: the multiplier of a cost rule can name the spell
+        // whose casting cost is being determined.
+        if at == "/effect/scope/spells" && path.starts_with("/effect/multiplier/") {
+            return self.kind == "static"
+                && self.tree.nodes("/effect").any(|node| {
+                    matches!(
+                        node,
+                        ast::AbilityNode::StaticEffect(ast::StaticEffect::CostModification(_))
+                    )
+                })
+                && matches!(
+                    self.paths.object(at),
+                    Some(ast::ObjectRef::Each(each))
+                        if each.filter.cls == Some(ast::ObjectFilterCls::Spell)
+                );
+        }
         let Some(effect) = at.strip_suffix("/what") else {
             return false;
         };

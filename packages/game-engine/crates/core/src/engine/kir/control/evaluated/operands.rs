@@ -274,23 +274,32 @@ fn complete_evaluated(
     outcomes: impl IntoIterator<Item = InstructionOutcome>,
 ) -> Result<(), String> {
     if let Some(result) = result {
-        let step = txn.step_instance(task)?;
-        let Some(Frame::Kernel { task: root }) = txn.rules_mut().frames.get_mut(1) else {
-            return Err("missing step collector".into());
-        };
-        let Stage::Complete { results, .. } = &mut root.stage else {
-            return Err("invalid step collector".into());
-        };
-        if results
-            .0
-            .insert((step.path, step.iterations), result)
-            .is_some()
-        {
-            return Err("step already performed".into());
-        }
+        record_evaluated_result(txn, task, result)?;
     }
     txn.kernel_results()?.extend(outcomes);
     txn.return_kernel(task.resume)
+}
+
+pub(super) fn record_evaluated_result(
+    txn: &mut RulesTxn,
+    task: &Task,
+    result: StepResult,
+) -> Result<(), String> {
+    let step = txn.step_instance(task)?;
+    let Some(Frame::Kernel { task: root }) = txn.rules_mut().frames.get_mut(1) else {
+        return Err("missing step collector".into());
+    };
+    let Stage::Complete { results, .. } = &mut root.stage else {
+        return Err("invalid step collector".into());
+    };
+    if results
+        .0
+        .insert((step.path, step.iterations), result)
+        .is_some()
+    {
+        return Err("step already performed".into());
+    }
+    Ok(())
 }
 
 fn collect_reflexive_step_move(
@@ -590,6 +599,19 @@ fn evaluated_players(
     task: &Task,
     player: &PlayerExpr,
 ) -> Result<Resolved<Vec<PlayerId>>, String> {
+    if let Some(members) = txn.player_action_members(task)? {
+        let mut players = BTreeSet::new();
+        for (_, member) in members {
+            if let Resolved::Present(resolved) = txn.evaluated_players(&member, player)? {
+                players.extend(resolved);
+            }
+        }
+        return Ok(Resolved::Present(
+            txn.apnap_seats()
+                .filter(|seat| players.contains(seat))
+                .collect(),
+        ));
+    }
     let mut players = match txn.denoted_players(task, player)? {
         Resolved::Present(players) => players,
         Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
@@ -1440,6 +1462,34 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
 
 fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Result<(), String> {
     let (signature, operands) = verb.evaluated().ok_or("missing verb signature")?;
+    if matches!(verb, Verb::Draw { .. })
+        && let Some(members) = txn.player_action_members(&task)?
+    {
+        // CR 121.2c: this action completes every attempt for the first
+        // seat before the next one can draw. Its own count is already
+        // fixed by the producer receipt.
+        return txn.schedule(task.resume, members.into_iter().map(|(_, task)| task));
+    }
+    if let Evaluated::Tokens {
+        controller,
+        count,
+        token,
+        tapped,
+    } = operands
+        && let Some(members) = txn.player_action_members(&task)?
+    {
+        let mut quantities = Vec::new();
+        for (_, member) in members {
+            let Resolved::Present(count) = txn.evaluated_amount(&member, count)? else {
+                continue;
+            };
+            let Resolved::Present(creators) = txn.evaluated_players(&member, controller)? else {
+                continue;
+            };
+            quantities.extend(creators.into_iter().map(|creator| (creator, count.clone())));
+        }
+        return super::perform::perform_tokens(txn, &task, quantities, token, tapped, block);
+    }
     if let Evaluated::CapturedPrefix {
         player,
         amount,

@@ -590,6 +590,16 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             task.stage = Stage::Ask(AskKind::Optional { chooser });
             txn.install_kernel(task);
         }
+        Node::ForEach {
+            over: Domain::Players { .. },
+            body,
+            ..
+        } if task.path.is_empty() && mtg_contracts::kir::distributes_player_actions(body) => {
+            // CR 608.2e: schedule the actions, then bind each player when
+            // the action is evaluated. A Seq child advances the action
+            // address only after its earlier siblings have completed.
+            txn.install_kernel(task.child(0));
+        }
         Node::ForEach { var, over, .. } => {
             let members = match over {
                 Domain::Players { players } => txn

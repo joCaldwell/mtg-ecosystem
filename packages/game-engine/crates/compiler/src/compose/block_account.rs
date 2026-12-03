@@ -1955,7 +1955,7 @@ impl<'a> Walker<'a> {
         if !self.negated(at) && !self.player_rows.iter().any(|row| row.at == at) {
             self.player_rows.push(PlayerRow {
                 at: at.to_owned(),
-                named: Err("ref:evaluated"),
+                named: Ok(Candidate::Named(bound_var(at))),
                 member: true,
             });
         }
@@ -2391,7 +2391,9 @@ impl<'a> Walker<'a> {
                     return Err(no("amount:quantity:ambiguous"));
                 }
             }
-            return Ok(antecedent.expect("a quantity mention was found").to_owned());
+            let producer = antecedent.expect("a quantity mention was found");
+            self.quantity_member_scope(producer, path)?;
+            return Ok(producer.to_owned());
         }
 
         let ast::Effect::Discard(discard) = effect else {
@@ -2399,18 +2401,6 @@ impl<'a> Walker<'a> {
         };
         use ast::PlayerRef as P;
         let who = discard.who.as_ref();
-        if matches!(
-            who,
-            P::EachPlayer(_)
-                | P::EachOpponent(_)
-                | P::EachOpponentOf(_)
-                | P::Group(_)
-                | P::ThosePlayers(_)
-                | P::YourTeam(_)
-        ) || each_other_player(who)
-        {
-            return Err(no("amount:quantity:per-member"));
-        }
         if discard.starting_with.is_some()
             || discard.for_each.is_some()
             || discard.for_each_beyond.is_some()
@@ -2418,16 +2408,53 @@ impl<'a> Walker<'a> {
         {
             return Err(no("amount:quantity:unsupported-producer"));
         }
-        if !matches!(
+        self.quantity_member_scope(&prior, path)?;
+        if !(matches!(
             who,
-            P::You(_) | P::TargetPlayer(_) | P::TargetOpponent(_) | P::ThatPlayer(_)
-        ) || discard.optional.is_some()
+            P::You(_)
+                | P::TargetPlayer(_)
+                | P::TargetOpponent(_)
+                | P::ThatPlayer(_)
+                | P::EachPlayer(_)
+                | P::EachOpponent(_)
+        )) || discard.optional.is_some()
             || discard.decided_by.is_some()
             || discard.duration.is_some()
         {
             return Err(no("amount:quantity:unproved"));
         }
         Ok(prior)
+    }
+
+    /// CR 608.2e: a discard's actual belongs to the same member in the
+    /// following action. The stable domains here retain their membership
+    /// across the sequence, apart from players leaving the game.
+    fn quantity_member_scope(&self, producer: &str, reader: &str) -> Proof<()> {
+        use ast::PlayerRef as P;
+
+        let Some(
+            P::EachPlayer(_)
+            | P::EachOpponent(_)
+            | P::EachOpponentOf(_)
+            | P::Group(_)
+            | P::ThosePlayers(_)
+            | P::YourTeam(_)
+            | P::Filtered(_),
+        ) = self.paths.player(&format!("{producer}/who"))
+        else {
+            return Ok(());
+        };
+        let from = self.paths.player(&format!("{producer}/who"));
+        let to = step_of(reader).and_then(|step| self.paths.player(&format!("{step}/who")));
+        if matches!(
+            (from, to),
+            (Some(P::EachPlayer(_)), Some(P::EachPlayer(_)))
+                | (Some(P::EachOpponent(_)), Some(P::EachOpponent(_)))
+        ) {
+            Ok(())
+        } else {
+            Err(no("amount:quantity:per-member"))
+        }
     }
 
     fn object(&mut self, index: usize, mut you: You) -> Proof<()> {

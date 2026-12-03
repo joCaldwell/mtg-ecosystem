@@ -94,6 +94,22 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(super) fn player_action_scope(
+        &self,
+        task: &Task,
+    ) -> Result<Option<(u32, &PlayerExpr)>, String> {
+        player_action_scope(self, task)
+    }
+
+    #[inline]
+    pub(super) fn player_action_members(
+        &self,
+        task: &Task,
+    ) -> Result<Option<Vec<(PlayerId, Task)>>, String> {
+        player_action_members(self, task)
+    }
+
+    #[inline]
     pub(super) fn chooser(
         &self,
         task: &Task,
@@ -450,6 +466,50 @@ fn control_players(
         Resolved::Present(players) => players,
         Resolved::Absent(_) => vec![],
     })
+}
+
+/// CR 608.2e: the task for a distributed action has the leaf's address
+/// and no individual member. A member task has the same address, one
+/// player binding, and its stable ordinal in the turn's seating order.
+fn player_action_scope<'txn>(
+    txn: &'txn RulesTxn,
+    task: &Task,
+) -> Result<Option<(u32, &'txn PlayerExpr)>, String> {
+    if task.path.first() != Some(&0) {
+        return Ok(None);
+    }
+    let mut root = task.clone();
+    root.path.clear();
+    Ok(match txn.node_at(&root)?.0 {
+        Node::ForEach {
+            var,
+            over: Domain::Players { players },
+            body,
+        } if mtg_contracts::kir::distributes_player_actions(body) => Some((*var, players)),
+        _ => None,
+    })
+}
+
+fn player_action_members(
+    txn: &RulesTxn,
+    task: &Task,
+) -> Result<Option<Vec<(PlayerId, Task)>>, String> {
+    let Some((var, players)) = txn.player_action_scope(task)? else {
+        return Ok(None);
+    };
+    if task.bindings.contains_key(&var) {
+        return Ok(None);
+    }
+    let players = txn.control_players(task, players)?;
+    let mut members = Vec::new();
+    for (ordinal, player) in txn.apnap_seats().enumerate() {
+        if players.contains(&player) && txn.is_live(player) {
+            let mut member = task.with_player(var, player)?;
+            member.iterations.push(ordinal as u32);
+            members.push((player, member));
+        }
+    }
+    Ok(Some(members))
 }
 
 fn chooser(

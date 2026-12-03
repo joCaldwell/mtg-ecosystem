@@ -152,6 +152,13 @@ pub(crate) fn each_other_player(player: &ast::PlayerRef) -> bool {
 }
 
 fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+    if let Some(path) = crate::references::player_path(who)
+        && let Some(id) = cx.vars.named(&path)
+    {
+        return Ok(PlayerExpr::Is {
+            who: Ref::BoundVar { id },
+        });
+    }
     match who {
         // CR 608.2c, 608.2h: "that player" or "they" is the player the
         // block account resolved it to.
@@ -851,6 +858,8 @@ pub(crate) fn append_spell_effects(
                     .get(range)
                     .is_some_and(|r: &[bool]| r.contains(&true))
         };
+        let member_sequence = card_result::member_quantity_sequence(sentence);
+        let mut members = None;
         let mut at = 0;
         while let Some(s) = sentence.steps.get(at) {
             let mut cx = StepCx {
@@ -867,6 +876,18 @@ pub(crate) fn append_spell_effects(
                 result_from: None,
                 vars,
             };
+            if let Some((range, subjects)) = &member_sequence
+                && at == *range.start()
+            {
+                let players = pilot_player(&mut cx, subjects[0])?;
+                let member = vars.bind();
+                for who in subjects {
+                    let path = crate::references::player_path(who)
+                        .ok_or_else(|| operand("ref", "member_unplaced"))?;
+                    member.name(&path);
+                }
+                members = Some((players, member, cx.program.instructions.len()));
+            }
             // CR 701.23a, 701.24a: a search run spans its reveal, move and
             // shuffle steps. Neither run reads a bound X.
             if matches!(s, ast::Effect::Search(_)) {
@@ -1128,6 +1149,29 @@ pub(crate) fn append_spell_effects(
             } else {
                 program.instructions.push(instruction);
                 crate::references::lowered(s, program.instructions.len() - 1);
+            }
+            if let Some((range, _)) = &member_sequence
+                && at == *range.end()
+            {
+                let (players, member, start) = members.take().expect("started member sequence");
+                if program.instructions.len() != start + 1 || result_from != Some(start) {
+                    return Err(operand("amount", "quantity_member_scope"));
+                }
+                let Some(Instruction::Kernel {
+                    node: node @ kir::Node::Seq(_),
+                    source_block,
+                }) = program.instructions.pop()
+                else {
+                    return Err(operand("amount", "quantity_member_scope"));
+                };
+                program.instructions.push(Instruction::Kernel {
+                    node: kir::Node::ForEach {
+                        var: member.id(),
+                        over: kir::Domain::Players { players },
+                        body: Box::new(node),
+                    },
+                    source_block,
+                });
             }
             at += 1;
         }

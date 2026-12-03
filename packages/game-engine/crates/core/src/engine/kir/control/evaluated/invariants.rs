@@ -194,12 +194,25 @@ fn specialist_resumes(txn: &RulesTxn, depth: usize) -> bool {
 }
 
 fn step_order(txn: &RulesTxn, task: &Task) -> Result<Vec<(u32, u32)>, String> {
+    let distributed = txn.player_action_scope(task)?.is_some();
     let mut prefix = task.clone();
     prefix.path.clear();
     let mut iterations = task.iterations.iter().copied();
     let mut order = Vec::new();
+    let mut member = None;
     for &index in &task.path {
         let iteration = match txn.node_at(&prefix)?.0 {
+            Node::ForEach { .. } if distributed && prefix.path.is_empty() => {
+                member = iterations.next();
+                if member.is_some_and(|ordinal| {
+                    txn.apnap_seats()
+                        .nth(ordinal as usize)
+                        .is_none_or(|player| !txn.state.rules.original_seating.contains(&player))
+                }) {
+                    return Err("invalid distributed player ordinal".into());
+                }
+                0
+            }
             Node::ForEach { over, .. } => {
                 let ordinal = iterations.next().ok_or("missing step iteration")?;
                 let limit = match over {
@@ -219,11 +232,30 @@ fn step_order(txn: &RulesTxn, task: &Task) -> Result<Vec<(u32, u32)>, String> {
     if iterations.next().is_some() {
         return Err("unexpected step iteration ordinal".into());
     }
+    if let Some(member) = member {
+        order.push((u32::MAX, member));
+    }
     Ok(order)
 }
 
 fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
     txn.step_order(task)?;
+    if let Some((var, players)) = txn.player_action_scope(task)? {
+        match (task.iterations.as_slice(), task.bindings.get(&var)) {
+            ([], None) if task.bindings.is_empty() => return Ok(()),
+            ([ordinal], Some(Binding::Player(player)))
+                if task.bindings.len() == 1
+                    && txn.apnap_seats().nth(*ordinal as usize) == Some(*player)
+                    && matches!(txn.node_at(task)?.0, Node::Do(Verb::Draw { .. })) =>
+            {
+                if !txn.is_live(*player) || txn.control_players(task, players)?.contains(player) {
+                    return Ok(());
+                }
+            }
+            _ => {}
+        }
+        return Err("invalid distributed player task".into());
+    }
     let mut scope = BTreeMap::new();
     let mut prefix = task.clone();
     prefix.path.clear();

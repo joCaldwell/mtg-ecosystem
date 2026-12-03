@@ -980,6 +980,58 @@ pub fn step_producer(node: &Node) -> Option<(&'static VerbSignature, Option<u32>
     Some((producer_signature(verb)?, child))
 }
 
+/// CR 608.2e–f: the straight-line player bodies the executor can perform
+/// one action at a time, across all members. Draws whose quantities are
+/// already settled read them in APNAP order (CR 121.2c).
+pub fn distributes_player_actions(body: &Node) -> bool {
+    let steps = match body {
+        Node::Seq(steps) => steps.as_slice(),
+        body => std::slice::from_ref(body),
+    };
+    !steps.is_empty()
+        && steps.iter().all(|step| {
+            let Node::Do(verb) = step else { return false };
+            match verb {
+                Verb::CreateTokens {
+                    token: TokenSpec::Creature { .. } | TokenSpec::Predefined { .. },
+                    ..
+                } => true,
+                Verb::Draw { amount, .. } => settled_player_quantity(amount),
+                Verb::Discard { amount, .. } | Verb::Sacrifice { count: amount, .. } => amount
+                    .as_ref()
+                    .is_none_or(|amount| amount.as_fixed().is_some()),
+                Verb::Damage { amount, .. }
+                | Verb::GainLife { amount, .. }
+                | Verb::LoseLife { amount, .. }
+                | Verb::Mill { amount, .. } => amount.as_fixed().is_some(),
+                _ => false,
+            }
+        })
+        && steps
+            .iter()
+            .filter(|step| matches!(step, Node::Do(Verb::CreateTokens { .. })))
+            .count()
+            <= 1
+}
+
+fn settled_player_quantity(amount: &Amount) -> bool {
+    match amount {
+        Amount::Fixed { .. }
+        | Amount::Var {
+            of:
+                Ref::StepResult {
+                    role: StepRole::Amount,
+                    ..
+                },
+        } => true,
+        Amount::Difference {
+            minuend,
+            subtrahend,
+        } => settled_player_quantity(minuend) && settled_player_quantity(subtrahend),
+        _ => false,
+    }
+}
+
 /// The signature whose projections a step of `verb` records: an evaluated
 /// verb's, or a continuous effect's captured set.
 pub fn producer_signature(verb: &Verb) -> Option<&'static VerbSignature> {
