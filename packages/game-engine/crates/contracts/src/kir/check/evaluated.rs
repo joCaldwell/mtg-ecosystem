@@ -599,14 +599,7 @@ impl Walk<'_, '_> {
                 | Ref::EventObject { .. }
                 | Ref::BoundVar { .. }
                 | Ref::CostResult { .. } => {}
-                Ref::Target { slot } => match self.domain(*slot)? {
-                    // CR 122.1: every kind goes on any permanent the target
-                    // domain admits; P/T and keyword kinds act only while
-                    // their meaning applies (CR 122.1a-b, 208.3).
-                    TargetDomain::BattlefieldPermanent
-                    | TargetDomain::ControlledBattlefieldPermanent => {}
-                    _ => return unaudited("counter target domain"),
-                },
+                Ref::Target { slot } => self.audit_counter_target_domain(*slot)?,
                 _ => return unaudited("counter recipient"),
             },
             SetExpr::Matching {
@@ -620,13 +613,11 @@ impl Walk<'_, '_> {
                 zone: ResultZone::Battlefield,
                 ..
             } => {}
-            // CR 608.2b, 608.2f: one placement on each legal member of a
-            // counted creature occurrence.
+            // CR 608.2b, 608.2f: one placement on each legal target of the
+            // counted occurrence.
             SetExpr::Targets { slots } => {
                 for slot in slots {
-                    if !self.creature_target(*slot)? {
-                        return unaudited("counter target domain");
-                    }
+                    self.audit_counter_target_domain(*slot)?;
                 }
             }
             _ => return unaudited("counter recipient"),
@@ -645,6 +636,17 @@ impl Walk<'_, '_> {
             }
         }
         Ok(Tiers::EXECUTES)
+    }
+
+    /// CR 122.1, 122.1a-b, 208.3: counters can be placed on any permanent the
+    /// target domain admits. P/T and keyword counters act while their meaning applies.
+    fn audit_counter_target_domain(&self, slot: u32) -> Result<(), KirError> {
+        match self.domain(slot)? {
+            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent => {
+                Ok(())
+            }
+            _ => unaudited("counter target domain"),
+        }
     }
 
     /// CR 701.21a: one designated permanent, or each denoted player's choice
