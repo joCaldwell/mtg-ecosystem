@@ -638,6 +638,7 @@ fn resolving_permanent_spell_copy_enters_as_a_token_without_creation() {
     std::sync::Arc::make_mut(&mut copy.state.rules.tokens).insert(
         spell.source.unwrap().card,
         tokens::TokenIdentity {
+            origin: None,
             source: spell.source.unwrap(),
             spec: tokens::TokenTemplate::SpellCopy {
                 original: spell.source.unwrap(),

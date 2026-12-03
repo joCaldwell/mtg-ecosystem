@@ -175,12 +175,15 @@ impl kir::Node {
     pub fn delayed_permanent_move(
         block: u32,
         event: kir::DelayedEvent,
-        to: kir::CapturedPermanentDestination,
+        to: kir::Destination,
     ) -> Self {
         let mut body = SpellProgram::instructions(SpellTiming::Instant);
         body.instructions.push(Instruction::Kernel {
             source_block: block,
-            node: kir::Node::Do(kir::Verb::MoveCapturedPermanent { to }),
+            node: kir::Node::Do(kir::Verb::Move {
+                what: kir::SetExpr::Captured {},
+                to,
+            }),
         });
         kir::Node::Delayed {
             event,
@@ -202,7 +205,7 @@ impl TriggeredAbility {
                     object: kir::Ref::Source,
                 },
                 count: Some(kir::Amount::fixed(1)),
-                filter: kir::Pred::source(),
+                what: kir::SetExpr::source(),
                 greatest_power: false,
             }),
         });
@@ -240,7 +243,7 @@ impl TriggeredAbility {
                 node: Box::new(kir::Node::Do(kir::Verb::Sacrifice {
                     player: you,
                     count: Some(kir::Amount::fixed(1)),
-                    filter: kir::Pred::source(),
+                    what: kir::SetExpr::source(),
                     greatest_power: false,
                 })),
             },
@@ -278,7 +281,7 @@ impl ActivatedAbility {
         let mut delayed = kir::Node::delayed_permanent_move(
             block,
             kir::DelayedEvent::NextEndStep,
-            kir::CapturedPermanentDestination::Exile,
+            kir::Destination::Exile,
         );
         let kir::Node::Delayed { capture_from, .. } = &mut delayed else {
             unreachable!();

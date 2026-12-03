@@ -8,15 +8,17 @@
 //!
 //! CR 400.7j, 513.2, 603.7a–e, 603.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use super::tokens::TokenTemplate;
+use super::tokens::{TokenOrigin, TokenTemplate};
 use super::*;
-use mtg_contracts::kir::{CapturedPermanentDestination, DelayedEvent, Node};
+use mtg_contracts::kir::{DelayedEvent, Node};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum CreatorProgram {
     Spell {
         mode: Option<u8>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        alternate: bool,
     },
     /// The paid alternative cost supplies the trigger printed by this spell.
     PermanentCompletion,
@@ -92,11 +94,16 @@ pub struct ResolutionTriggerClock {
 }
 
 impl CreatorProgram {
-    fn of(entry: &StackInstance) -> Result<Self, String> {
+    fn of(txn: &RulesTxn, entry: &StackInstance) -> Result<Self, String> {
         match entry.kind {
-            StackKind::Spell => Ok(Self::Spell {
-                mode: entry.mode_mask,
-            }),
+            StackKind::Spell => {
+                let program = txn.program_for(entry)?;
+                let alternate = txn.stack_definition(entry)?.alternative_spell.as_ref();
+                Ok(Self::Spell {
+                    mode: entry.mode_mask,
+                    alternate: alternate.is_some_and(|other| std::ptr::eq(program, other)),
+                })
+            }
             StackKind::Activated { ability, .. } => Ok(match ability {
                 ActivatedAbilityIdentity::Printed { index } => Self::Activated { index },
                 ActivatedAbilityIdentity::Granted { grant } => Self::Granted {
@@ -118,10 +125,22 @@ impl CreatorProgram {
 
     fn program(self, definition: &Definition) -> Option<&SpellProgram> {
         match self {
-            Self::Spell { mode: None } => definition.spell.as_ref(),
-            Self::Spell { mode: Some(mask) } => {
-                definition.modal_spell.as_ref()?.selections.get(&mask)
-            }
+            Self::Spell {
+                mode: None,
+                alternate: false,
+            } => definition.spell.as_ref(),
+            Self::Spell {
+                mode: None,
+                alternate: true,
+            } => definition.alternative_spell.as_ref(),
+            Self::Spell {
+                mode: Some(mask),
+                alternate: false,
+            } => definition.modal_spell.as_ref()?.selections.get(&mask),
+            Self::Spell {
+                mode: Some(_),
+                alternate: true,
+            } => None,
             Self::Activated { index } => {
                 definition.activated.get(index as usize).map(|a| &a.program)
             }
@@ -312,23 +331,17 @@ impl RulesTxn {
         resolution_trigger_created_token(self, source, needle)
     }
 
-    /// CR 603.7c, 702.26b: only the captured incarnations, while present.
     #[inline]
-    pub(super) fn captured_battlefield_objects(
-        &self,
-        frame: &Resolving,
-    ) -> Result<Vec<ObjectId>, String> {
-        captured_battlefield_objects(self, frame)
+    pub(super) fn resolution_capture(&self, frame: &Resolving) -> Result<&[ObjectId], String> {
+        resolution_capture(self, frame)
     }
 
     #[inline]
-    pub(super) fn execute_captured_permanent_move(
-        &mut self,
-        frame: Resolving,
-        to: CapturedPermanentDestination,
-        block: u32,
-    ) -> Result<(), String> {
-        execute_captured_permanent_move(self, frame, to, block)
+    pub(super) fn resolution_capture_members(
+        &self,
+        frame: &Resolving,
+    ) -> Result<Vec<ObjectId>, String> {
+        resolution_capture_members(self, frame)
     }
 }
 
@@ -433,7 +446,7 @@ fn register_resolution_trigger(
         source_face: entry.program_face(),
         source_transforms: txn.current(entry.source_id()?).map_or(0, |o| o.transforms),
         controller: entry.controller,
-        creator_program: CreatorProgram::of(entry)?,
+        creator_program: CreatorProgram::of(txn, entry)?,
         cursor: frame.cursor,
         first_batch: txn.state.rules.next_batch_id,
         turn: txn.state.rules.turn.number,
@@ -474,6 +487,9 @@ fn register_permanent_completion(
     if !txn.is_live(controller) {
         return Ok(());
     }
+    // CR 702.109a, 603.7d: dash's stack-functioning static ability is the
+    // admission fence's sole static exception. The resolved spell and its
+    // controller supply the delayed ability's source and controller.
     let row = ResolutionTrigger {
         source: source_facts.object,
         source_face: source_facts.object.face,
@@ -571,36 +587,38 @@ fn execute_delayed_trigger(
             .get(producer as usize)
             .ok_or("missing delayed capture outcome")?;
         let entry = txn.entry(frame.stack_id)?;
-        let capture = if let InstructionOutcome::Effect {
-            actual:
-                Some(EventFacts {
-                    creation: Some(creation),
-                    ..
-                }),
-        } = outcome
-        {
-            // CR 111.1, 614.16: every token the creation made, however
-            // many a replacement made. Creating none captures nothing.
-            let recipe = txn
-                .program_for(entry)?
-                .instructions
-                .get(producer as usize)
-                .and_then(Instruction::token_recipe)
-                .ok_or("delayed capture without its creation")?;
-            if creation.controller != entry.controller
-                || !created_capture_holds(
-                    txn,
-                    entry.source_id()?,
-                    entry.controller,
-                    recipe,
-                    &creation.objects,
-                )
-            {
+        let instruction = txn
+            .program_for(entry)?
+            .instructions
+            .get(producer as usize)
+            .ok_or("missing delayed capture instruction")?;
+        let capture = if let Some(recipe) = instruction.token_recipe() {
+            let created = match outcome {
+                InstructionOutcome::Effect {
+                    actual:
+                        Some(EventFacts {
+                            creation: Some(creation),
+                            ..
+                        }),
+                } if creation.controller == entry.controller => creation.objects.clone(),
+                InstructionOutcome::Effect { actual: None } => vec![],
+                _ => return Err("invalid delayed capture creation outcome".into()),
+            };
+            let origin = TokenOrigin {
+                stack_id: frame.stack_id,
+                instruction: producer,
+            };
+            if !created_members_match(
+                txn,
+                origin,
+                entry.source_id()?,
+                entry.controller,
+                recipe,
+                &created,
+            ) {
                 return Err("invalid delayed capture creation".into());
             }
-            (!creation.objects.is_empty()).then(|| Capture::Created {
-                created: creation.objects.clone(),
-            })
+            Some(Capture::Created { created })
         } else {
             RulesTxn::entry_move_outcome(entry, outcome)?.map(|actual| Capture::Moved {
                 target: actual.previous,
@@ -776,46 +794,46 @@ fn resolution_trigger_created_token(
     }
     Ok(false)
 }
-fn captured_battlefield_objects(
-    txn: &RulesTxn,
-    frame: &Resolving,
-) -> Result<Vec<ObjectId>, String> {
+/// CR 603.7c: membership survives the departure of any captured incarnation.
+fn resolution_capture<'a>(txn: &'a RulesTxn, frame: &Resolving) -> Result<&'a [ObjectId], String> {
     let StackKind::Triggered {
         ability: EffectiveTriggerAbility::Followup { creator },
         ..
     } = txn.entry(frame.stack_id)?.kind
     else {
-        return Err("captured permanent move has no delayed invocation".into());
+        return Err("capture read outside a resolution-created ability".into());
     };
-    let row = txn
+    let capture = txn
         .state
         .rules
         .resolution_triggers
         .get(&creator)
-        .ok_or("missing captured permanent move origin")?;
-    let captured = match &row.capture {
-        None => &[][..],
-        Some(Capture::Moved { actual, .. }) => std::slice::from_ref(&actual.successor),
-        Some(Capture::Created { created }) => created.as_slice(),
-    };
-    Ok(captured
+        .and_then(|row| row.capture.as_ref())
+        .ok_or("missing resolution trigger capture")?;
+    Ok(match capture {
+        Capture::Moved { actual, .. } => std::slice::from_ref(&actual.successor),
+        Capture::Created { created } => created.as_slice(),
+    })
+}
+
+/// CR 400.7, 712.18, 702.26b: changing zones makes a new object.
+/// Transforming keeps the incarnation. Act on the current face if present.
+fn resolution_capture_members(txn: &RulesTxn, frame: &Resolving) -> Result<Vec<ObjectId>, String> {
+    Ok(resolution_capture(txn, frame)?
         .iter()
-        .copied()
-        .filter(|target| {
-            txn.current(*target)
-                .is_ok_and(Object::present_on_battlefield)
+        .filter_map(|member| {
+            let current = txn.state.rules.objects.get(&member.card)?;
+            (current.id.incarnation == member.incarnation && current.present_on_battlefield())
+                .then_some(current.id)
         })
         .collect())
 }
-/// CR 111.1–2, 603.7c, 607.3: `created` is one creation's whole result:
-/// distinct tokens with consecutive identities (allocated in creation
-/// order, `tokens.rs`), each made by `source` with `recipe` and owned by
-/// its creator `controller`, each still the incarnation that entered or
-/// gone from the battlefield. Those still there entered together, and no
-/// adjacent token of the same source entered with them. An earlier whole
-/// creation of the same source and recipe is not told apart.
-fn created_capture_holds(
+
+/// CR 111.1, 603.7c, 607.3: read the exact ordered result of the producing
+/// instruction. Identity rows remain available after any members cease to exist.
+fn created_members_match(
     txn: &RulesTxn,
+    origin: TokenOrigin,
     source: ObjectId,
     controller: PlayerId,
     recipe: &mtg_contracts::kir::TokenSpec,
@@ -823,76 +841,32 @@ fn created_capture_holds(
 ) -> bool {
     use mtg_contracts::kir::TokenSpec;
     let rules = &txn.state.rules;
-    let made_here = |card: CardId| {
-        rules.tokens.get(&card).is_some_and(|identity| {
-            identity.source == source
-                && match (&identity.spec, recipe) {
-                    (TokenTemplate::Created(made), TokenSpec::Creature { spec }) => made == spec,
-                    (TokenTemplate::Predefined { kind: made }, TokenSpec::Predefined { kind }) => {
-                        made == kind
-                    }
-                    _ => false,
+    rules
+        .tokens
+        .iter()
+        .filter(|(_, identity)| identity.origin == Some(origin))
+        .map(|(&card, identity)| {
+            let recipe_matches = match (&identity.spec, recipe) {
+                (TokenTemplate::Created(made), TokenSpec::Creature { spec }) => made == spec,
+                (TokenTemplate::Predefined { kind: made }, TokenSpec::Predefined { kind }) => {
+                    made == kind
                 }
-        }) && rules
-            .cards
-            .get(&card)
-            .is_some_and(|card| card.owner == controller)
-    };
-    let entered = |card: CardId| {
-        rules
-            .objects
-            .get(&card)
-            .filter(|object| object.id.incarnation == 0)
-            .map(|object| object.battlefield_entry_timestamp)
-    };
-    let mut timestamp = None;
-    for (index, member) in created.iter().enumerate() {
-        let consecutive =
-            index == 0 || created[index - 1].card.0.checked_add(1) == Some(member.card.0);
-        if !consecutive
-            || member.incarnation != 0
-            || !member.face.is_front()
-            || !made_here(member.card)
-        {
-            return false;
-        }
-        match rules.objects.get(&member.card) {
-            Some(object) if object.id.incarnation == 0 => {
-                if object.id != *member
-                    || object.zone != Zone::Battlefield
-                    || object.battlefield_entry_timestamp.is_none()
-                    || timestamp.is_some_and(|t| Some(t) != object.battlefield_entry_timestamp)
-                {
-                    return false;
-                }
-                timestamp = object.battlefield_entry_timestamp;
-            }
-            _ => {}
-        }
-    }
-    let (Some(first), Some(last)) = (created.first(), created.last()) else {
-        return false;
-    };
-    timestamp.is_none_or(|t| {
-        [first.card.0.checked_sub(1), last.card.0.checked_add(1)]
-            .into_iter()
-            .flatten()
-            .map(CardId)
-            .all(|card| !(made_here(card) && entered(card) == Some(Some(t))))
-    })
-}
-fn execute_captured_permanent_move(
-    txn: &mut RulesTxn,
-    frame: Resolving,
-    to: CapturedPermanentDestination,
-    block: u32,
-) -> Result<(), String> {
-    let objects = txn.captured_battlefield_objects(&frame)?;
-    let action = match to {
-        CapturedPermanentDestination::Exile => wipes::SetMove::Exile,
-        CapturedPermanentDestination::OwnersHand => wipes::SetMove::Hand,
-    };
-    txn.move_board_objects(frame, objects, action, block, false)
+                (TokenTemplate::TokenCopy { .. }, TokenSpec::Copy { .. }) => true,
+                _ => false,
+            };
+            (identity.source == source
+                && recipe_matches
+                && rules
+                    .cards
+                    .get(&card)
+                    .is_some_and(|card| card.owner == controller))
+            .then_some(ObjectId {
+                card,
+                face: CardFace::Front,
+                incarnation: 0,
+            })
+        })
+        .eq(created.iter().copied().map(Some))
 }
 
 impl RulesTxn {
@@ -1068,7 +1042,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
         if let Ok(entry) = txn.entry(creator)
             && (entry.source_id()? != row.source
                 || entry.controller != row.controller
-                || CreatorProgram::of(entry)? != row.creator_program
+                || CreatorProgram::of(txn, entry)? != row.creator_program
                 || entry.paid.is_none()
                 || !rules.frame.holds(&rules.frames, creator))
         {
@@ -1090,19 +1064,16 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     .map(|index| txn.resolution_trigger_producer(row, index))
                     .transpose()?;
                 if let Some(Capture::Created { created }) = &row.capture {
-                    let holds = !from_completion
-                        && *event == DelayedEvent::NextEndStep
-                        && matches!(
-                            row.creator_program,
-                            CreatorProgram::Activated { .. }
-                                | CreatorProgram::Granted { .. }
-                                | CreatorProgram::Triggered { .. }
-                        )
-                        && producer
-                            .and_then(Instruction::token_recipe)
-                            .is_some_and(|recipe| {
-                                created_capture_holds(
+                    let holds = *event == DelayedEvent::NextEndStep
+                        && capture_from
+                            .zip(producer.and_then(Instruction::token_recipe))
+                            .is_some_and(|(instruction, recipe)| {
+                                created_members_match(
                                     txn,
+                                    TokenOrigin {
+                                        stack_id: creator,
+                                        instruction,
+                                    },
                                     row.source,
                                     row.controller,
                                     recipe,
@@ -1149,8 +1120,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                             .is_some_and(|object| {
                                 object.id.incarnation < movement.successor.incarnation
                                     || (object.id.incarnation == movement.successor.incarnation
-                                        && (object.id != movement.successor
-                                            || object.zone != landed))
+                                        && object.zone != landed)
                             })
                     {
                         return Err("resolution trigger captured incarnation invariant".into());

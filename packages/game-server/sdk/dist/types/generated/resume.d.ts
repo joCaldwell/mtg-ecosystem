@@ -1076,6 +1076,9 @@ export type SetExpr =
       slots: number[];
     }
   | {
+      set: "captured";
+    }
+  | {
       filter?: Pred;
       set: "live_result";
       step: number;
@@ -2091,7 +2094,6 @@ export type Verb =
     }
   | {
       count?: Amount | null;
-      filter: Pred;
       /**
        * CR 608.2h: only the highest-power members of each chooser's
        * controlled set are eligible, including every tied member.
@@ -2099,6 +2101,7 @@ export type Verb =
       greatest_power?: boolean;
       player: PlayerExpr;
       verb: "sacrifice";
+      what: SetExpr;
     }
   | {
       player: PlayerExpr;
@@ -2141,10 +2144,6 @@ export type Verb =
       rule: ReplacementRule;
       until: Until;
       verb: "install_replacement";
-    }
-  | {
-      to: CapturedPermanentDestination;
-      verb: "move_captured_permanent";
     }
   | {
       change: FaceChange;
@@ -2465,13 +2464,6 @@ export type Scope =
  * via the `definition` "AttachmentKind".
  */
 export type AttachmentKind = "equipped" | "enchanted";
-/**
- * CR 400.3: a permanent going to a hand goes to its owner's hand.
- *
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "CapturedPermanentDestination".
- */
-export type CapturedPermanentDestination = "exile" | "owners_hand";
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "FaceChange".

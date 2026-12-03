@@ -404,7 +404,7 @@ fn per_player_forms_stay_bounded() {
                 if let Instruction::Kernel {
                     node:
                         Node::Do(Verb::Sacrifice {
-                            filter,
+                            what: SetExpr::Matching { filter, .. },
                             greatest_power,
                             ..
                         }),

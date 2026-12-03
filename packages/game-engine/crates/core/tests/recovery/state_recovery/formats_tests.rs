@@ -30,11 +30,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "b70f56ac49d306ea5754fd07be26794afa567e5e666b916f61279e1155da60fe",
+    "e9334788744ec8f5916aea7e6846f945e039ae7c40c6c86715b584e5f9695fb2",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "a38871013aa6d37e4c40098370583bb270f6eed91769ca0e480e4167187ff380",
+    "5835f1b356615325ef7c5d2b6a23ddc1896cb835a0d0371259f62d9ead14a84c",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1934,7 +1934,7 @@ fn registered_permanent_completion() -> Game {
             delayed: mtg_contracts::kir::Node::delayed_permanent_move(
                 0,
                 mtg_contracts::kir::DelayedEvent::NextEndStep,
-                mtg_contracts::kir::CapturedPermanentDestination::OwnersHand,
+                mtg_contracts::kir::Destination::OwnerHand,
             ),
         }),
     });
@@ -2259,7 +2259,8 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain([
             loyalty_activation(),
             sacrificed_mana_receipt(),
-            face_down_copy_token_shape(),
+            token_identity_shapes(),
+            spell_capture_shape(),
         ])
         .collect::<Vec<_>>();
     for raw in &samples {
@@ -2275,23 +2276,44 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
     );
 }
 
-/// CR 707.2, 708.2: the retained recipe records the original appearance.
-fn face_down_copy_token_shape() -> String {
-    use mtg_core::testkit::tokens::{TokenIdentity, TokenTemplate};
+/// CR 707.2, 708.2: copies record their original appearance.
+/// CR 603.7c: created tokens record their producing instruction.
+fn token_identity_shapes() -> String {
+    use mtg_core::testkit::tokens::{TokenIdentity, TokenOrigin, TokenTemplate};
     let game = suspended_copy_targets();
     let original = game.state.rules.stack[0].source.unwrap();
     let mut value: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
     value["state"]["tokens"] = serde_json::json!({
         "100000": TokenIdentity {
             source: original,
+            origin: None,
             spec: TokenTemplate::SpellCopy {
                 original,
                 stack_id: StackId(42),
                 original_face_down: true,
             },
             definition: FixtureCatalog::Base.get().definitions[0].clone(),
+        },
+        "100001": TokenIdentity {
+            source: original,
+            origin: Some(TokenOrigin { stack_id: StackId(42), instruction: 0 }),
+            spec: TokenTemplate::Predefined { kind: mtg_contracts::PredefinedToken::Treasure },
+            definition: FixtureCatalog::Base.get().definitions[0].clone(),
         }
     });
+    canonical(&value).unwrap()
+}
+
+/// CR 603.7d: the spell that created a delayed ability retains its program selection.
+fn spell_capture_shape() -> String {
+    let game = registered_move_capture();
+    let mut value: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    let registrations = value["state"]["resolution_triggers"]
+        .as_object_mut()
+        .unwrap();
+    let registration = registrations.values_mut().next().unwrap();
+    registration["creator_program"] =
+        serde_json::json!({"kind": "spell", "mode": null, "alternate": true});
     canonical(&value).unwrap()
 }
 

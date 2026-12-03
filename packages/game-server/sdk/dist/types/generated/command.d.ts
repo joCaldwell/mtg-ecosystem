@@ -683,6 +683,9 @@ export type SetExpr =
       slots: number[];
     }
   | {
+      set: "captured";
+    }
+  | {
       filter?: Pred;
       set: "live_result";
       step: number;

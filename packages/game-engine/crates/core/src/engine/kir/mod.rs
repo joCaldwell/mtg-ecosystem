@@ -157,9 +157,6 @@ fn execute_kernel(
     if let Node::Delayed { capture_from, .. } = &node {
         return txn.execute_delayed_trigger(frame, *capture_from);
     }
-    if let Node::Do(Verb::MoveCapturedPermanent { to }) = node {
-        return txn.execute_captured_permanent_move(frame, to, source_block);
-    }
     if node.verb().is_some_and(Verb::is_evaluated) {
         return txn.begin_kernel_control(frame);
     }
