@@ -241,13 +241,10 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
                 .into_iter()
                 .filter(|path| path.starts_with("/effects/") && path.ends_with("/who"))
                 .map(|path| {
-                    RefEntry::Ref(Box::new(RefEntryRef {
+                    reference_entry(
                         path,
-                        scope: None,
-                        r#ref: Box::new(kernel_player_ref(
-                            mtg_contracts::kir::EventPlayerRole::AttackingOpponent,
-                        )),
-                    }))
+                        kernel_player_ref(mtg_contracts::kir::EventPlayerRole::AttackingOpponent),
+                    )
                 }),
         );
         refs.sort_by(|a, b| entry_path(a).cmp(entry_path(b)));

@@ -2,7 +2,7 @@
 //! defending seat, with different multiplicities for different triggers.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::{CounterKind, EventPlayerRole, PlayerExpr, Verb};
+use mtg_contracts::kir::{Amount, CounterKind, EventPlayerRole, PlayerExpr, Verb};
 
 const GAHIJI: &str = record!("110d5d45-7174-4d1b-9e9c-e1ccd950ee3b");
 const DECREE: &str = record!("e4ab5ee4-4683-4219-9e15-31975e69efbb");
@@ -124,7 +124,7 @@ fn an_attack_binding_keeps_the_attacker_and_defender_distinct() {
     instructions.push(Instruction::act(
         Verb::GainLife {
             player: PlayerExpr::event(EventPlayerRole::AttackingPlayer),
-            amount: 2.into(),
+            amount: Amount::fixed(2),
         },
         source_block,
     ));
