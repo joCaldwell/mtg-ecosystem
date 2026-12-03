@@ -664,7 +664,7 @@ fn validate_resolving_children(
     txn.validate_damage_bindings(entry)?;
     if entry.id != frame.stack_id
         || entry.id.0 >= txn.state.rules.next_stack_id
-        || !txn.announced_target_count_valid(program, entry)
+        || !txn.announced_target_count_valid(program, entry)?
         || !txn.stack_entry_complete(entry)
         || frame.cursor as usize > program.instructions.len()
         || frame.outcomes.len() != frame.cursor as usize

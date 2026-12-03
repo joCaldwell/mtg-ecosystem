@@ -541,6 +541,10 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                         // entry names its completing spell, once, and a
                         // retained cast join names the same spell. A
                         // retained cast's mana value fixes its X (CR 202.3e).
+                        // A copy of a spell was never cast (CR 707.10), so
+                        // its carrier has no cast row: its X is checked only
+                        // for shape here (non-negative, one carrier per stack
+                        // id), not against a cast.
                         let resolved = *from == Some(Zone::Stack) && *to == Some(Zone::Battlefield);
                         let carrier = completing_spell.as_ref().is_some_and(|spell| {
                             spell.stack_id.0 < rules.next_stack_id
