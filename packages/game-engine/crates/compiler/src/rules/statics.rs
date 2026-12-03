@@ -14,6 +14,7 @@ fn gap(code: &str) -> Failure {
 pub(crate) enum QuotedAbility {
     Mana(ManaAbility),
     Activated(mtg_contracts::ActivatedAbility),
+    Triggered(mtg_contracts::TriggeredAbility),
 }
 
 /// The block-level lowerers a static's leaves need. The shared static
@@ -983,8 +984,7 @@ fn entry_condition(value: &ast::Condition) -> Result<Cond, Failure> {
         amount: &amount,
         reject: &|what| gap(&format!("enters-tapped:{what}")),
         object: None,
-        committed: crate::compose::condition::Committed::Source,
-        turn_history: true,
+        at: crate::compose::condition::ReadAt::Source,
         leaf: None,
         vars: &crate::compose::vars::VarIds::default(),
     };
@@ -1119,8 +1119,7 @@ fn condition(value: &ast::Condition) -> Result<Cond, Failure> {
         amount: &amount,
         reject: &|what| gap(&format!("conditional:{what}")),
         object: None,
-        committed: crate::compose::condition::Committed::Source,
-        turn_history: true,
+        at: crate::compose::condition::ReadAt::Source,
         leaf: None,
         vars: &crate::compose::vars::VarIds::default(),
     };
@@ -1884,6 +1883,9 @@ fn modify(
                                 QuotedAbility::Mana(ability) => GrantedAbility::Mana(ability),
                                 QuotedAbility::Activated(ability) => {
                                     GrantedAbility::Activated(ability)
+                                }
+                                QuotedAbility::Triggered(ability) => {
+                                    GrantedAbility::Triggered(ability)
                                 }
                             });
                         }

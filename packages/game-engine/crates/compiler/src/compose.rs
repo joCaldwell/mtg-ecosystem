@@ -35,6 +35,8 @@ mod modal;
 mod printed;
 mod printed_keywords;
 pub(crate) mod probe;
+#[cfg(test)]
+mod quoted_trigger_tests;
 pub(super) mod resolution_triggers;
 mod sagas;
 #[cfg(test)]
@@ -99,9 +101,12 @@ enum TriggerBody<'a> {
 /// Where a static's quoted abilities lower: the static's block, its
 /// installed tree and printed line, and the block's variable ids.
 struct QuotedSite<'a> {
+    card: &'a Card<'a>,
     resolution: &'a resolution::Resolution,
     block: usize,
     tree: &'a ast::Ability,
+    /// The static's printed (pre-canonical) typed block.
+    typed: &'a ast::Ability,
     line: &'a SourceLine,
     vars: &'a VarIds,
 }
@@ -124,6 +129,9 @@ fn quoted_ability(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<Quote
 
 fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedAbility, Failure> {
     let quoted = || unsupported("static", "static:modifier:grant:quoted");
+    if let ast::Ability::Triggered(triggered) = ability {
+        return quoted_trigger(triggered, ability, site).map(QuotedAbility::Triggered);
+    }
     let immediate = is_mana_activation(ability)?;
     let ast::Ability::Activated(activated) = ability else {
         return Err(quoted());
@@ -191,6 +199,139 @@ fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedA
     env.granted = true;
     control::admitted(&peeled, &ability.program.instructions, &env)?;
     Ok(QuotedAbility::Activated(ability))
+}
+
+/// CR 113.10a, 603.1: a quoted triggered ability lowers as a printed
+/// trigger does, at its path in the static's account, and functions on the
+/// battlefield. What the holder's own trigger cannot represent rejects by
+/// name:
+/// - an ability word, an intervening "if" (CR 603.4), a limit (its use row
+///   is keyed by printed index), a modal body, or a turn window or ordinal;
+/// - an event naming the card (the grantor, CR 201.5a) or its attachment:
+///   the trigger's source is the holder, so neither reads the grantor;
+/// - an event that does not function on the battlefield (a cast of the
+///   source, mana spent).
+fn quoted_trigger(
+    triggered: &ast::AbilityTriggered,
+    ability: &ast::Ability,
+    site: &QuotedSite<'_>,
+) -> Result<TriggeredAbility, Failure> {
+    let reject = |what: &str| {
+        unsupported(
+            "static",
+            format!("static:modifier:grant:quoted:trigger:{what}"),
+        )
+    };
+    let ast::AbilityTriggered {
+        ability_word,
+        condition,
+        trigger: event,
+        effects,
+        limit,
+        variable_constraints,
+        action_limit,
+    } = triggered;
+    if ability_word.is_some() {
+        return Err(reject("ability_word"));
+    }
+    if condition.is_some() {
+        return Err(reject("intervening_if"));
+    }
+    if limit.is_some() {
+        return Err(reject("limit"));
+    }
+    if variable_constraints.is_some() || action_limit.is_some() {
+        return Err(reject("fields"));
+    }
+    if modal::declared(effects) {
+        return Err(reject("modal"));
+    }
+    let taken = event.clone().take_modifiers(false);
+    if taken.during.is_some() || taken.occurrence.is_some() {
+        return Err(reject("event_modifier"));
+    }
+    let path = quoted_path(ability, site)?;
+    let mut named = None;
+    ability.visit_operands(|at, node| {
+        if !(at == "/trigger" || at.starts_with("/trigger/")) {
+            return;
+        }
+        match node {
+            ast::AbilityNode::Object(ast::ObjectRef::SelfObject(_)) => {
+                named.get_or_insert("grantor_subject");
+            }
+            ast::AbilityNode::Object(ast::ObjectRef::Variant29(_)) => {
+                named.get_or_insert("attachment");
+            }
+            _ => {}
+        }
+    });
+    if let Some(what) = named {
+        return Err(reject(what));
+    }
+    let peeled = control::peel_at(effects, path)?;
+    let modifiers = ast::TriggerModifiers::default();
+    let lower = |sentences: &[ast::Sentence]| {
+        trigger(
+            site.card,
+            event,
+            &modifiers,
+            TriggerBody::Effects(sentences),
+            None,
+            site.block,
+            site.vars,
+        )
+    };
+    let mut lowered = lower(&peeled.sentences)?;
+    let pattern = lowered.condition.pattern();
+    if lowered.functioning_zone != FunctioningZone::Battlefield
+        || pattern
+            .alternatives()
+            .any(|event| matches!(event, EventPattern::ManaSpent { .. }))
+    {
+        return Err(reject("functioning_zone"));
+    }
+    // CR 303.4: the holder is never the Aura, so an event reading the
+    // source's attachment checks as a non-attachment source's would.
+    if mtg_contracts::kir::check_event(pattern, false).is_err()
+        || pattern.alternatives().any(|event| {
+            event
+                .object()
+                .is_some_and(|pred| pred.is_ref(Ref::AttachedTo))
+        })
+    {
+        return Err(reject("attachment"));
+    }
+    let control_site = control::Site {
+        resolution: site.resolution,
+        index: site.block,
+        typed: site.typed,
+        context: Context::Triggered,
+        vars: site.vars,
+    };
+    control::apply(
+        &peeled,
+        &control_site,
+        &mut lowered.program.instructions,
+        0,
+        |prefix| Ok(lower(prefix)?.program.instructions),
+    )?;
+    site.resolution
+        .quoted_target_slots(site.block, path, ability, &lowered.program.targets)?;
+    let mut env = control_env(
+        Context::Triggered,
+        lowered.functioning_zone,
+        &lowered.program.targets,
+        Some(&lowered.condition),
+    );
+    env.granted = true;
+    control::admitted(&peeled, &lowered.program.instructions, &env)?;
+    // CR 603.7, 603.12: a delayed or reflexive trigger's creator is read
+    // from a printed ability; a granted creator has no such row.
+    if mtg_contracts::kir::granted_program_creates_trigger(&lowered.program) {
+        return Err(reject("delayed"));
+    }
+    Ok(lowered)
 }
 
 fn quoted_unlocated() -> Failure {
@@ -1376,9 +1517,11 @@ fn compose_face(
                         return Ok(());
                     } else {
                         let site = QuotedSite {
+                            card: &card,
                             resolution,
                             block,
                             tree: installed,
+                            typed: &typed_blocks[block],
                             line: &result.lines[block],
                             vars: &vars,
                         };
@@ -1427,6 +1570,7 @@ fn compose_face(
                             &result.lines[block].text,
                             &typed_blocks[block],
                             &segments,
+                            &result.lines[block].node_starts,
                         );
                     }
                     let program = definition.spell.as_mut().expect("spell program");
@@ -1640,7 +1784,12 @@ fn compose_face(
                         ability.modal = Some(modal);
                         labels.activated.push(label);
                         definition.activated.push(ability);
-                        return printed::choices_printed(text, &typed_blocks[block], &segments);
+                        return printed::choices_printed(
+                            text,
+                            &typed_blocks[block],
+                            &segments,
+                            &result.lines[block].node_starts,
+                        );
                     }
                     if immediate
                         && let Some(mana) =
@@ -1874,7 +2023,12 @@ fn compose_face(
                         limit_trigger(&mut ability, once_each_turn, modifiers.grouped)?;
                         labels.triggered.push(label);
                         definition.triggered.push(ability);
-                        return printed::choices_printed(text, &typed_blocks[block], &segments);
+                        return printed::choices_printed(
+                            text,
+                            &typed_blocks[block],
+                            &segments,
+                            &result.lines[block].node_starts,
+                        );
                     }
                     let site = control::Site {
                         resolution,
@@ -1963,7 +2117,12 @@ fn compose_face(
             // print exactly the choices, limits and conditions its AST
             // carries, sentence by sentence (`printed`). Checked once lowering
             // succeeded, so a block a table cannot lower keeps that blocker.
-            printed::choices_printed(&result.lines[block].text, &typed_blocks[block], &segments)?;
+            printed::choices_printed(
+                &result.lines[block].text,
+                &typed_blocks[block],
+                &segments,
+                &result.lines[block].node_starts,
+            )?;
             // CR 601.2c: the block's announced targets are the resolution's
             // block-relative slots.
             {

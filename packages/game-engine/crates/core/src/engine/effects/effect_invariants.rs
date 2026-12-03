@@ -115,6 +115,27 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
         {
             return Err("effect origin stack identity invariant".into());
         }
+        // CR 113.7a, 113.10a: exactly a granted ability's effect names its
+        // grant, the same grant its activated identity names, read from a
+        // face of the grantor (CR 712.18).
+        let granted_activation = match e.origin.activated_ability {
+            Some(ActivatedAbilityIdentity::Granted { grant }) => Some(grant),
+            _ => None,
+        };
+        if let Some(granted) = e.origin.granted {
+            if granted_activation.is_some_and(|grant| grant != granted.grant)
+                || matches!(
+                    e.origin.activated_ability,
+                    Some(ActivatedAbilityIdentity::Printed { .. })
+                )
+                || (granted.face != granted.grant.grantor.face
+                    && !txn.definition(granted.grant.grantor.card)?.transforms())
+            {
+                return Err("effect origin grant invariant".into());
+            }
+        } else if granted_activation.is_some() {
+            return Err("effect origin grant invariant".into());
+        }
 
         let programs = txn.origin_programs(&e.origin)?;
         let instructions = programs

@@ -221,6 +221,19 @@ impl RulesTxn {
         granted_activated_abilities(self, object)
     }
 
+    /// CR 113.10a, 603.1, 613.1f: the triggered abilities `object` has as
+    /// this transaction reads it: its printed ones unless an effect
+    /// removed them (CR 113.10, 603.10), then each one a battlefield static
+    /// grants it that no later removal took, named by its grant and the
+    /// grantor's face (CR 712.18). Every trigger collector reads this list.
+    #[inline]
+    pub(in crate::engine) fn object_triggered_abilities(
+        &self,
+        object: ObjectId,
+    ) -> Result<Vec<(EffectiveTriggerAbility, &mtg_contracts::TriggeredAbility)>, String> {
+        object_triggered_abilities(self, object)
+    }
+
     /// CR 113.10a, 613.7: every ability statics grant `object` now, of any
     /// kind, with each grant in timestamp order; `sources` narrows the
     /// statics read as for `ability_rows`.
@@ -466,9 +479,33 @@ fn granted_activated_abilities(
         .into_iter()
         .filter_map(|(grant, ability)| match ability {
             GrantedAbility::Activated(ability) => Some((grant, ability)),
-            GrantedAbility::Mana(_) => None,
+            GrantedAbility::Mana(_) | GrantedAbility::Triggered(_) => None,
         })
         .collect())
+}
+fn object_triggered_abilities(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> Result<Vec<(EffectiveTriggerAbility, &mtg_contracts::TriggeredAbility)>, String> {
+    let mut abilities = vec![];
+    if !txn.printed_abilities_lost(object)? {
+        for (index, ability) in txn
+            .copiable_definition(object)?
+            .triggered
+            .iter()
+            .enumerate()
+        {
+            let index = u32::try_from(index).map_err(|_| "trigger ability index limit")?;
+            abilities.push((EffectiveTriggerAbility::Intrinsic { index }, ability));
+        }
+    }
+    for (grant, ability) in txn.granted_abilities(object, None)? {
+        if let GrantedAbility::Triggered(ability) = ability {
+            let face = txn.current(grant.grantor)?.face();
+            abilities.push((EffectiveTriggerAbility::Granted { grant, face }, ability));
+        }
+    }
+    Ok(abilities)
 }
 fn granted_abilities<'a>(
     txn: &'a RulesTxn,
@@ -514,6 +551,43 @@ pub(in crate::engine) fn granted_activated(
             ability: GrantedAbility::Activated(ability),
         }) => Ok(ability),
         _ => Err("grant names no activated ability".into()),
+    }
+}
+
+/// CR 113.10a: the programs of the ability `grant` names, of any kind
+/// that has one.
+pub(in crate::engine) fn granted_programs(
+    definition: &Definition,
+    grant: GrantKey,
+) -> Result<Vec<&SpellProgram>, String> {
+    if let Ok(ability) = granted_activated(definition, grant) {
+        return Ok(ability.programs().collect());
+    }
+    Ok(granted_triggered(definition, grant)?.programs().collect())
+}
+
+/// CR 113.7a, 113.10a: the triggered ability `grant` names in the
+/// grantor's face `definition`, as `granted_activated` reads an activation.
+pub(in crate::engine) fn granted_triggered(
+    definition: &Definition,
+    grant: GrantKey,
+) -> Result<&mtg_contracts::TriggeredAbility, String> {
+    let change = match &definition
+        .static_abilities
+        .get(grant.static_ability as usize)
+        .ok_or("missing granting static")?
+        .effect
+    {
+        mtg_contracts::kir::StaticEffect::Continuous { changes, .. } => {
+            changes.get(grant.change as usize)
+        }
+        _ => None,
+    };
+    match change {
+        Some(Change::GrantAbility {
+            ability: GrantedAbility::Triggered(ability),
+        }) => Ok(ability),
+        _ => Err("grant names no triggered ability".into()),
     }
 }
 

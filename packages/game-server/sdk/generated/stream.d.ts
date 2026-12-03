@@ -1712,6 +1712,10 @@ export type GrantedAbility =
   | {
       ability: ActivatedAbility;
       kind: "activated";
+    }
+  | {
+      ability: TriggeredAbility;
+      kind: "triggered";
     };
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
@@ -2900,6 +2904,10 @@ export type VisibleTriggerAbility =
       origin: "intrinsic";
     }
   | {
+      grant: GrantedAbilityId;
+      origin: "granted";
+    }
+  | {
       origin: "followup";
     }
   | {
@@ -3782,6 +3790,28 @@ export interface ActivationRestriction {
    */
   times_each_turn?: number | null;
   window?: ActivationWindow | null;
+}
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "TriggeredAbility".
+ */
+export interface TriggeredAbility {
+  /**
+   * CR 714.2d, 714.4: the printed chapter of this ability.
+   */
+  chapter?: number | null;
+  condition: TriggerCondition;
+  functioning_zone: FunctioningZone;
+  /**
+   * CR 603.3c, 700.2: a modal trigger's modes are chosen as it is put on
+   * the stack; `program` then carries timing only.
+   */
+  modal?: ModalSpell | null;
+  /**
+   * This mandatory stack program is placed by the rules, never cast or
+   * activated. Its existing Instant shape carries no timing permission.
+   */
+  program: SpellProgram;
 }
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema

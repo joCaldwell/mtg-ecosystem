@@ -120,6 +120,12 @@ impl Peeled<'_> {
 /// printed sentence's, so the block's account table answers for both
 /// (`crate::references`).
 pub(super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled<'_>, Failure> {
+    peel_at(effects, "")
+}
+
+/// [`peel`] for sentences at `root` in the block's tree: a quoted ability's
+/// sentences are read where the static's account certified them.
+pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Peeled<'e>, Failure> {
     if shows_prefix(effects)
         || private_selection(effects)
         || crate::rules::reveal::top_card_pair(effects)
@@ -144,10 +150,10 @@ pub(super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled<'_>, Failure> {
             paid_sentence(sentence, printed.peek().map(|(_, next)| *next))
         {
             payment = Some(Kind::Pays {
-                path: format!("/effects/{index}/steps/0"),
+                path: format!("{root}/effects/{index}/steps/0"),
                 step,
                 unless,
-                decider: named.then(|| format!("/effects/{}/condition/who", index + 1)),
+                decider: named.then(|| format!("{root}/effects/{}/condition/who", index + 1)),
             });
             continue;
         }
@@ -168,7 +174,7 @@ pub(super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled<'_>, Failure> {
         for (j, step) in sentence_steps.iter().enumerate() {
             peel_step(
                 step,
-                &format!("/effects/{index}/steps/{j}"),
+                &format!("{root}/effects/{index}/steps/{j}"),
                 core_index,
                 &mut steps,
                 &mut wraps,
@@ -189,7 +195,7 @@ pub(super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled<'_>, Failure> {
                 .ok_or_else(|| unsupported("compose.control", "value_choice_may"))?;
             peel_step(
                 &next.steps[0],
-                &format!("/effects/{next_index}/steps/0"),
+                &format!("{root}/effects/{next_index}/steps/0"),
                 core_index,
                 &mut steps,
                 &mut wraps,
@@ -223,7 +229,7 @@ pub(super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled<'_>, Failure> {
             let condition_kind =
                 condition_kind.ok_or_else(|| unsupported("compose.control", "condition_kind"))?;
             let unless = condition_kind == ast::SentenceConditionKind::Unless;
-            let path = format!("/effects/{index}/condition");
+            let path = format!("{root}/effects/{index}/condition");
             let kind = match condition {
                 ast::Condition::Pays(condition) => {
                     if !unless {
@@ -979,8 +985,7 @@ impl Site<'_> {
             amount: &|_| reject("condition:compare"),
             reject: &|what| unsupported("compose.control", format!("condition:{what}")),
             object: Some(&object),
-            committed: super::condition::Committed::Unnamed,
-            turn_history: false,
+            at: super::condition::ReadAt::Resolution,
             leaf: Some(&leaf),
             vars: self.vars,
         };
@@ -1233,68 +1238,6 @@ impl Site<'_> {
                     right: kir::Amount::Fixed { value },
                 }
             }
-            // CR 601.2i, 602.2b: "you've cast a spell from a graveyard" and
-            // "activated an ability of a card in a graveyard" this turn.
-            // Temporary resolution-only reads: `turn_facts` doesn't read
-            // graveyard origin, and folding them there would admit them at
-            // trigger and activation sites. Owner S3: fold them into
-            // `turn_facts::lower` with witnesses and drop
-            // `condition::Site::turn_history`.
-            C::CastCount(clause)
-                if matches!(
-                    clause.who.as_ref(),
-                    ast::AmountPlayerActionCountWho::PlayerRef(player)
-                        if matches!(player.as_ref(), ast::PlayerRef::You(_))
-                ) && clause.during == ast::ConditionCastCountDuring::ThisTurn
-                    && self.player(&format!("{path}/who"))?.is_you() =>
-            {
-                if clause.what.cls != Some(ast::ObjectFilterCls::Spell)
-                    || present_fields(&clause.what) != ["cls"]
-                    || !any_graveyard(clause.from.as_deref())
-                {
-                    return reject("graveyard_history_shape");
-                }
-                let (cmp, value) = compare_fixed(&clause.comparison)?;
-                kir::HistoryQuery::casts(
-                    kir::HistoryWindow::Turn,
-                    kir::HistoryPlayer::Controller,
-                    kir::HistoryCast {
-                        from: Some(kir::HistoryZone::Graveyard),
-                        ..kir::HistoryCast::default()
-                    },
-                )
-                .compare(cmp, value)
-            }
-            C::PlayerActionHistory(clause)
-                if matches!(clause.who.as_ref(), ast::PlayerRef::You(_))
-                    && clause.during == ast::ConditionLifeChangeDuring::ThisTurn
-                    && self.player(&format!("{path}/who"))?.is_you() =>
-            {
-                let ast::PlayerHistoryAction::Activate(action) = clause.action.as_ref() else {
-                    return reject("graveyard_history_shape");
-                };
-                let Some(source) = action.what.ability_source.as_deref().and_then(one_object)
-                else {
-                    return reject("graveyard_history_shape");
-                };
-                if action.what.cls != Some(ast::ObjectFilterCls::Ability)
-                    || present_fields(&action.what) != ["cls", "ability_source"]
-                    || source.cls != Some(ast::ObjectFilterCls::Card)
-                    || present_fields(source) != ["cls", "zone"]
-                    || !any_graveyard(source.zone.as_deref())
-                {
-                    return reject("graveyard_history_shape");
-                }
-                let (cmp, value) = compare_fixed(&clause.comparison)?;
-                kir::HistoryQuery::count(
-                    kir::HistoryWindow::Turn,
-                    kir::HistoryEvent::Activate {
-                        from: kir::HistoryZone::Graveyard,
-                    },
-                    kir::HistoryPlayer::Controller,
-                )
-                .compare(cmp, value)
-            }
             // CR 702.33d: "if this spell was kicked" reads the spell's own
             // declared kicker cost.
             C::Kicked(clause)
@@ -1338,32 +1281,6 @@ impl Site<'_> {
 
 fn is_one(amount: &ast::Amount) -> bool {
     matches!(amount, ast::Amount::Fixed(one) if one.value == 1)
-}
-
-fn one_object(reference: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
-    let ast::ObjectRef::Filter(filter) = reference else {
-        return None;
-    };
-    let ast::ObjectRefFilter {
-        filter,
-        count,
-        up_to: None,
-        group_constraints: None,
-        random: None,
-    } = filter.as_ref()
-    else {
-        return None;
-    };
-    is_one(count).then_some(filter)
-}
-
-fn any_graveyard(zone: Option<&ast::ZoneRef>) -> bool {
-    matches!(zone, Some(ast::ZoneRef {
-        zone: ast::Zone::Graveyard,
-        owner: Some(owner),
-        position: None,
-        depth: None,
-    }) if matches!(owner.as_ref(), ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any))
 }
 
 /// CR 118.12: the sibling immediately before the reader, when it records a

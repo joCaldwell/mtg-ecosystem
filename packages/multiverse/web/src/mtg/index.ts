@@ -14,12 +14,6 @@ export { CardSheet } from "./CardSheet.tsx";
 export { CardOpenProvider, CardRef } from "./CardRef.tsx";
 export { RichText, InlineText } from "./RichText.tsx";
 
-export { TextCard } from "./table/TextCard.tsx";
-export { TapButton } from "./table/TapButton.tsx";
-export { TableZone } from "./table/TableZone.tsx";
-export { PlayerSummary } from "./table/PlayerSummary.tsx";
-export { CardInspection } from "./table/CardInspection.tsx";
-
 export { DeckThumbnail } from "./DeckThumbnail.tsx";
 export { DeckCard } from "./DeckCard.tsx";
 export { TokenRow } from "./TokenRow.tsx";

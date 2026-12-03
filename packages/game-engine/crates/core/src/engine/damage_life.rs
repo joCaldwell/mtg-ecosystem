@@ -20,13 +20,16 @@ fn update_entry(entry: &mut StackInstance, fact: &ObjectBefore) {
         entry.source_facts = Some(fact.clone());
     }
     // CR 608.2h: a granted ability's grantor is read as last known.
-    if let StackKind::Activated {
-        grantor: Some(record),
-        ..
-    } = &mut entry.kind
-        && record.facts.object == fact.object
-    {
-        record.facts = fact.clone();
+    match &mut entry.kind {
+        StackKind::Activated {
+            grantor: Some(record),
+            ..
+        } if record.facts.object == fact.object => record.facts = fact.clone(),
+        StackKind::Triggered {
+            grantor: Some(record),
+            ..
+        } if record.facts.object == fact.object => record.facts = fact.clone(),
+        _ => {}
     }
 }
 /// Whether `update_entry` would write `entry` for this departure.
@@ -34,7 +37,7 @@ fn reads_last_known(entry: &StackInstance, fact: &ObjectBefore) -> bool {
     entry
         .target_triggers
         .iter()
-        .any(|target| target.source() == fact.object)
+        .any(|target| target.reads(fact.object))
         || (entry.source == Some(fact.object) && entry.source_facts.is_some())
         || entry
             .kind
@@ -257,6 +260,12 @@ fn retain_source_facts(txn: &mut RulesTxn, fact: &ObjectBefore) {
         trigger.binding.refresh(&trigger.witness, fact);
         if trigger.source == Some(object) {
             trigger.source_facts = Some(fact.clone());
+        }
+        // CR 608.2h: a granted trigger's grantor is read as last known.
+        if let Some(record) = &mut trigger.grantor
+            && record.facts.object == object
+        {
+            record.facts = fact.clone();
         }
     }
     // The stack is shared with the staged copy's origin: write it only

@@ -16,6 +16,10 @@ pub enum StackKind {
         event: TriggerOccurrenceId,
         witness: TriggerEventWitness,
         binding: triggers::EventBinding,
+        /// CR 113.7a, 113.10a: a granted trigger's grantor as it
+        /// triggered. Its face is the one `ability` names.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grantor: Option<Box<GrantorFacts>>,
     },
     Activated {
         ability: ability_layers::ActivatedKey,
@@ -58,13 +62,72 @@ impl StackKind {
         matches!(self, Self::Spell)
     }
 
-    /// The grantor of a granted activated ability (CR 113.10a).
-    pub(super) fn grantor(&self) -> Option<&GrantorRecord> {
+    /// CR 113.7a, 113.10a: the grant and grantor face of a granted
+    /// ability, activated or triggered, whose program this entry runs.
+    pub(super) fn granted_origin(&self) -> Option<effects::GrantedOrigin> {
+        let grant = match self {
+            Self::Activated {
+                ability: ActivatedAbilityIdentity::Granted { grant },
+                ..
+            } => *grant,
+            Self::Triggered {
+                ability: EffectiveTriggerAbility::Granted { grant, .. },
+                ..
+            } => *grant,
+            _ => return None,
+        };
+        Some(effects::GrantedOrigin {
+            grant,
+            face: self.grantor_face()?,
+        })
+    }
+
+    /// The grantor of a granted ability (CR 113.10a): its facts and
+    /// handles as the ability was put on the stack.
+    pub(super) fn grantor(&self) -> Option<GrantorSeen<'_>> {
         match self {
-            Self::Activated { grantor, .. } => grantor.as_deref(),
-            _ => None,
+            Self::Activated { grantor, .. } => grantor.as_deref().map(|record| GrantorSeen {
+                facts: &record.facts,
+                handles: &record.handles,
+            }),
+            Self::Triggered { grantor, .. } => grantor.as_deref().map(|record| GrantorSeen {
+                facts: &record.facts,
+                handles: &record.handles,
+            }),
+            Self::Spell => None,
         }
     }
+
+    /// CR 712.18: the grantor face a granted ability reads. An activation
+    /// records it; a trigger's identity names it, so it has one authority.
+    pub(super) fn grantor_face(&self) -> Option<CardFace> {
+        match self {
+            Self::Activated { grantor, .. } => grantor.as_deref().map(|record| record.face),
+            Self::Triggered {
+                ability: EffectiveTriggerAbility::Granted { face, .. },
+                ..
+            } => Some(*face),
+            Self::Triggered { .. } | Self::Spell => None,
+        }
+    }
+}
+
+/// A borrowed view of a granted ability's recorded grantor.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct GrantorSeen<'a> {
+    pub facts: &'a ObjectBefore,
+    pub handles: &'a [publish::StoredObjectHandle],
+}
+
+/// CR 113.7a, 113.10a: the object whose static granted a triggered ability,
+/// as the ability triggered: its facts, last known once it leaves (CR
+/// 608.2h), and each viewer's handle for it. The face it granted from is
+/// the trigger identity's (`EffectiveTriggerAbility::Granted`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GrantorFacts {
+    pub facts: ObjectBefore,
+    pub handles: Vec<publish::StoredObjectHandle>,
 }
 
 /// CR 113.7a, 113.10a: the object that granted an activated ability on the
@@ -762,10 +825,7 @@ fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
             entry.source_id()?,
             txn.activated_condition(
                 entry.source_id()?,
-                entry
-                    .kind
-                    .grantor()
-                    .map_or(entry.source_face, |grantor| grantor.face),
+                entry.kind.grantor_face().unwrap_or(entry.source_face),
                 *ability,
             )?
             .as_ref(),

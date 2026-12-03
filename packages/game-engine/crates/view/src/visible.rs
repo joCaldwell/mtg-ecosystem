@@ -99,11 +99,33 @@ pub struct TriggerHandle(pub String);
 /// Public origin uses only already captured public/historical handles.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(bound(deserialize = "O: Deserialize<'de>"))]
 #[schemars(rename = "VisibleTriggerAbility")]
-pub enum VisibleTriggerAbility {
-    Intrinsic { index: u32 },
+pub enum VisibleTriggerAbility<O = ObjectHandle> {
+    Intrinsic {
+        index: u32,
+    },
+    /// CR 113.7a, 113.10a: a triggered ability a static grants; the
+    /// grantor's handle is the one announced as it triggered.
+    Granted {
+        grant: GrantedAbilityId<O>,
+    },
     Followup {},
-    Rule { label: String },
+    Rule {
+        label: String,
+    },
+}
+impl<O> VisibleTriggerAbility<O> {
+    pub fn map_handles<T>(self, convert: impl FnOnce(O) -> T) -> VisibleTriggerAbility<T> {
+        match self {
+            Self::Intrinsic { index } => VisibleTriggerAbility::Intrinsic { index },
+            Self::Granted { grant } => VisibleTriggerAbility::Granted {
+                grant: grant.map_handles(convert),
+            },
+            Self::Followup {} => VisibleTriggerAbility::Followup {},
+            Self::Rule { label } => VisibleTriggerAbility::Rule { label },
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -115,7 +137,7 @@ pub struct VisibleTriggered<H = StackHandle, O = ObjectHandle> {
     pub source: Option<VisibleTarget<O>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oracle_id: Option<String>,
-    pub ability: VisibleTriggerAbility,
+    pub ability: VisibleTriggerAbility<O>,
 }
 impl<H, O> VisibleTriggered<H, O> {
     pub fn map_handles<T, P: for<'a> From<&'a O>>(
@@ -126,7 +148,7 @@ impl<H, O> VisibleTriggered<H, O> {
             handle: convert(self.handle),
             source: self.source.map(VisibleTarget::convert),
             oracle_id: self.oracle_id,
-            ability: self.ability,
+            ability: self.ability.map_handles(|object| P::from(&object)),
         }
     }
 }

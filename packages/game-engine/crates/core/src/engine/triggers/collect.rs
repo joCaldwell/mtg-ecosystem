@@ -107,12 +107,10 @@ fn source_tap_witness(
     let current = txn.current(object)?;
     Ok((current.present_on_battlefield()
         && current.tapped
-        && !txn.printed_abilities_lost(object)?
         && txn
-            .copiable_definition(object)?
-            .triggered
-            .iter()
-            .any(|ability| {
+            .object_triggered_abilities(object)?
+            .into_iter()
+            .any(|(_, ability)| {
                 ability
                     .condition
                     .pattern()
@@ -133,10 +131,9 @@ fn source_face_up_witness(
     Ok((current.present_on_battlefield()
         && !current.face_down
         && txn
-            .copiable_definition(object)?
-            .triggered
-            .iter()
-            .any(|ability| {
+            .object_triggered_abilities(object)?
+            .into_iter()
+            .any(|(_, ability)| {
                 ability
                     .condition
                     .pattern()
@@ -635,6 +632,7 @@ fn collect_mana_spent_triggers(txn: &mut RulesTxn, cast: CastOccurrence) -> Resu
                 EffectiveTriggerAbility::Intrinsic { index: ability },
                 cast.caster,
                 Some(facts),
+                None,
                 None,
                 None,
                 (occurrence, witness, binding),
