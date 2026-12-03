@@ -290,12 +290,15 @@ fn quoted_trigger(
     {
         return Err(reject("functioning_zone"));
     }
-    if pattern.alternatives().any(|event| {
-        matches!(event, EventPattern::AttachedPlayerAttacked)
-            || event
+    // CR 303.4: the holder is never the Aura, so an event reading the
+    // source's attachment checks as a non-attachment source's would.
+    if mtg_contracts::kir::check_event(pattern, false).is_err()
+        || pattern.alternatives().any(|event| {
+            event
                 .object()
                 .is_some_and(|pred| pred.is_ref(Ref::AttachedTo))
-    }) {
+        })
+    {
         return Err(reject("attachment"));
     }
     let control_site = control::Site {
@@ -322,6 +325,11 @@ fn quoted_trigger(
     );
     env.granted = true;
     control::admitted(&peeled, &lowered.program.instructions, &env)?;
+    // CR 603.7, 603.12: a delayed or reflexive trigger's creator is read
+    // from a printed ability; a granted creator has no such row.
+    if mtg_contracts::kir::granted_program_creates_trigger(&lowered.program) {
+        return Err(reject("delayed"));
+    }
     Ok(lowered)
 }
 
