@@ -339,8 +339,33 @@ fn perform_step(
             else {
                 return txn.complete_evaluated(&task, None, [empty]);
             };
+            // CR 111.1, 608.2b, 707.2: a copy reads its original as the
+            // step is performed; an original that left is not copied. The
+            // checker admits a copy for its one controller only.
+            let spec = match token {
+                mtg_contracts::kir::TokenSpec::Copy { original } => {
+                    let [controller] = players.as_slice() else {
+                        return Err("token copy names one creator".into());
+                    };
+                    match txn.evaluated_object(&task, original)? {
+                        Resolved::Present(original)
+                            if txn.is_controlled_token(*controller, original)? =>
+                        {
+                            TokenCreationSpec::Copy { original }
+                        }
+                        // A face-down or back-face token original is
+                        // unreachable: no admitted effect makes one. If one
+                        // is admitted, it must copy per CR 707.8 and 708.2
+                        // instead of creating nothing.
+                        _ => return txn.complete_evaluated(&task, None, [empty]),
+                    }
+                }
+                token => TokenCreationSpec::Recipe {
+                    token: Box::new(token.clone()),
+                },
+            };
             let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-            let actuals = txn.create_evaluated_tokens(players, &amount, token, tapped, cause)?;
+            let actuals = txn.create_evaluated_tokens(players, &amount, spec, tapped, cause)?;
             // CR 111.1, 614.1: the step's objects are the tokens it
             // created, however many a replacement made.
             let mut result = performed;

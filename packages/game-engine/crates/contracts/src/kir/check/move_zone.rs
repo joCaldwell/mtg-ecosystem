@@ -153,6 +153,22 @@ impl Walk<'_, '_> {
                 },
                 Destination::Exile,
             ) => Self::library_card_filter(filter).map(|()| Tiers::EXECUTES),
+            // CR 400.3, 400.7, 608.2c-d: the objects an enclosing object
+            // choice named (its domain was audited as a current public
+            // set) to exile or their owners' hands; a chosen object that
+            // has since changed zones is a new object and stays put.
+            (
+                SetExpr::Pool {
+                    pool: Ref::BoundVar { id },
+                },
+                Destination::Exile | Destination::OwnerHand,
+            ) if self
+                .bound
+                .iter()
+                .any(|(var, kind)| var == id && *kind == RefKind::Pool) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             _ => unaudited("verb"),
         }
     }
