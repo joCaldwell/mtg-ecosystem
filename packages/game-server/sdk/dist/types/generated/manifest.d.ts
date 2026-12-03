@@ -1709,8 +1709,8 @@ export type ValueDomain =
       value: "card_type";
     };
 /**
- * CR 205.2a: every card type a player can name, including those no
- * admitted object has (battle and kindred cards are rejected at
+ * CR 205.2a: the card types a Commander object can have, including those
+ * no admitted object has (battle and kindred cards are rejected at
  * admission, so naming one matches nothing).
  *
  * This interface was referenced by `PublicManifest`'s JSON-Schema

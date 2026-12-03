@@ -168,8 +168,8 @@ export type Color = "W" | "U" | "B" | "R" | "G" | "C";
  */
 export type CreatureType = string;
 /**
- * CR 205.2a: every card type a player can name, including those no
- * admitted object has (battle and kindred cards are rejected at
+ * CR 205.2a: the card types a Commander object can have, including those
+ * no admitted object has (battle and kindred cards are rejected at
  * admission, so naming one matches nothing).
  *
  * This interface was referenced by `SeatResume`'s JSON-Schema
