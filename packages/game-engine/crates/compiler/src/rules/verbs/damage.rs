@@ -62,7 +62,7 @@ pub(super) fn lower(
                 to.r#ref.as_ref(),
                 ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_)
             ) && (for_each.as_deref().is_some_and(names_controller)
-                || count_names_controller(amount)) =>
+                || count_reads_recipient(amount, &to.r#ref)) =>
         {
             Some(pilot_player(cx, &to.r#ref)?)
         }
@@ -146,10 +146,19 @@ fn names_controller(filter: &ast::ObjectFilter) -> bool {
     )
 }
 
-fn count_names_controller(amount: &ast::Amount) -> bool {
+fn count_reads_recipient(amount: &ast::Amount, who: &ast::PlayerRef) -> bool {
     match amount {
-        ast::Amount::Count(count) => names_controller(&count.of),
-        ast::Amount::Twice(twice) => count_names_controller(&twice.of),
+        ast::Amount::Count(count) => {
+            names_controller(&count.of) || referent::zone_owner_names(&count.of, who)
+        }
+        ast::Amount::Twice(twice) => count_reads_recipient(&twice.of, who),
+        ast::Amount::Half(half) => count_reads_recipient(&half.of, who),
+        ast::Amount::Plus(plus) => {
+            count_reads_recipient(&plus.a, who) || count_reads_recipient(&plus.b, who)
+        }
+        ast::Amount::Minus(minus) => {
+            count_reads_recipient(&minus.a, who) || count_reads_recipient(&minus.b, who)
+        }
         _ => false,
     }
 }

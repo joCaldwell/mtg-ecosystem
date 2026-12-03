@@ -1015,6 +1015,7 @@ impl TriggerEventWitness {
                 Some(entrant.controller)
             }
             (Self::StepBegan { active, .. }, kir::EventPlayerRole::ActivePlayer) => *active,
+            (Self::SpellCast { cast }, kir::EventPlayerRole::Caster) => Some(cast.caster),
             _ => None,
         }
     }
