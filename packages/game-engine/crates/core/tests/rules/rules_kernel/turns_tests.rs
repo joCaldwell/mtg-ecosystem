@@ -903,7 +903,23 @@ fn turn_script_reaches_fifth_precombat_main_after_a_land_play() {
 }
 
 #[test]
-fn concessions_at_each_casting_and_scheduler_stage_remain_recoverable() {
+fn concessions_at_each_casting_and_scheduler_stage_remain_recoverable_seat_0() {
+    concessions_at_each_casting_and_scheduler_stage_remain_recoverable(PlayerId(0));
+}
+#[test]
+fn concessions_at_each_casting_and_scheduler_stage_remain_recoverable_seat_1() {
+    concessions_at_each_casting_and_scheduler_stage_remain_recoverable(PlayerId(1));
+}
+#[test]
+fn concessions_at_each_casting_and_scheduler_stage_remain_recoverable_seat_2() {
+    concessions_at_each_casting_and_scheduler_stage_remain_recoverable(PlayerId(2));
+}
+#[test]
+fn concessions_at_each_casting_and_scheduler_stage_remain_recoverable_seat_3() {
+    concessions_at_each_casting_and_scheduler_stage_remain_recoverable(PlayerId(3));
+}
+/// One departing seat per test, so the four seats' replays run in parallel.
+fn concessions_at_each_casting_and_scheduler_stage_remain_recoverable(player: PlayerId) {
     let mut game = Game::new(FixtureCatalog::Base.admit(ScenarioConfig::turns_permanents()));
     let mut samples = BTreeMap::new();
     for _ in 0..6000 {
@@ -939,35 +955,33 @@ fn concessions_at_each_casting_and_scheduler_stage_remain_recoverable() {
     }
     assert!(samples.len() >= 20, "missing scheduler/casting boundaries");
     for (boundary, snapshot) in samples {
-        for player in 0..4 {
-            let mut branch = Game::restore(
-                FixtureCatalog::Base.admit(ScenarioConfig::turns_permanents()),
-                &snapshot,
-            )
-            .unwrap();
-            branch.concede(PlayerId(player)).unwrap();
-            let result = Driver::settle(&mut branch, u64::MAX);
-            assert!(
-                matches!(
-                    result,
-                    Advance::AwaitingDecision(_) | Advance::Finished { .. }
-                ),
-                "{boundary}: {result:?}"
-            );
-            let replay = Game::replay(
-                FixtureCatalog::Base.admit(ScenarioConfig::turns_permanents()),
-                &branch.replay_journal(),
-            )
-            .unwrap();
-            assert_eq!(
-                replay.state, branch.state,
-                "departure {player} at {boundary}"
-            );
-            assert_eq!(
-                replay.trace, branch.trace,
-                "departure {player} at {boundary}"
-            );
-        }
+        let mut branch = Game::restore(
+            FixtureCatalog::Base.admit(ScenarioConfig::turns_permanents()),
+            &snapshot,
+        )
+        .unwrap();
+        branch.concede(player).unwrap();
+        let result = Driver::settle(&mut branch, u64::MAX);
+        assert!(
+            matches!(
+                result,
+                Advance::AwaitingDecision(_) | Advance::Finished { .. }
+            ),
+            "{boundary}: {result:?}"
+        );
+        let replay = Game::replay(
+            FixtureCatalog::Base.admit(ScenarioConfig::turns_permanents()),
+            &branch.replay_journal(),
+        )
+        .unwrap();
+        assert_eq!(
+            replay.state, branch.state,
+            "departure {player:?} at {boundary}"
+        );
+        assert_eq!(
+            replay.trace, branch.trace,
+            "departure {player:?} at {boundary}"
+        );
     }
 }
 

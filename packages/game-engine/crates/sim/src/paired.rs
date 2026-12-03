@@ -196,6 +196,7 @@ pub fn run(
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "slow tier"]
     fn identical_arms_have_identical_journals_and_exact_zero_effect() {
         let source =
             PodSource::Embedded(mtg_core::match_profile("commander-foundations-v1").unwrap());

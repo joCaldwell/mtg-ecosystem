@@ -246,10 +246,13 @@ fn prepared_arc_real400_decks_setup_knowledge_and_departures_match_deep_owned_re
     let root = Game::with_trace(admitted_match(), TraceMode::Off);
     let mut actual = root.fork();
     let mut reference = old_deep_owned_fork(&root);
-    for i in 0..64 {
+    // Per PR 16 steps with departures at 6 and 12;
+    // `MTG_RECOVERY=full` walks 64 with departures at 24 and 48.
+    let steps = if full_recovery() { 64 } else { 16 };
+    for i in 0..steps {
         if let Some(player) = match i {
-            24 => Some(PlayerId(2)),
-            48 => Some(PlayerId(1)),
+            i if i == steps * 3 / 8 => Some(PlayerId(2)),
+            i if i == steps * 3 / 4 => Some(PlayerId(1)),
             _ => None,
         } {
             actual.concede(player).unwrap();

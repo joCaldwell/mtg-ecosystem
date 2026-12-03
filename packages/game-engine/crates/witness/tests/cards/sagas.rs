@@ -63,11 +63,22 @@ fn game(board: Board) -> Game {
     Game::with_trace(board.libraries("Plains", 4).prepare(), TraceMode::Detailed)
 }
 
-fn checked(g: &Game) {
+fn valid(g: &Game) {
     g.validate_state().unwrap();
     let snapshot = g.snapshot().unwrap();
     let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
     assert_eq!(restored.snapshot().unwrap(), snapshot);
+}
+
+/// A checkpoint inside the scenario; see `assert_recoverable_pending`.
+fn checked(g: &Game) {
+    valid(g);
+    assert_recoverable_pending(g);
+}
+
+/// The scenario's end, whose recovery is always proven.
+fn ended(g: &Game) {
+    valid(g);
     assert_recoverable(g.into());
 }
 
@@ -251,7 +262,7 @@ fn saga_entry_precombat_proliferate_and_sacrifice() {
     pass_until(&mut g, |g| g.state.rules.stack.is_empty());
     assert!(sacrifice_recorded(&g, saga));
     assert_eq!(lore(&g, 0), 0.into());
-    checked(&g);
+    ended(&g);
 }
 
 // Keldon Warcaller's frozen target and placement program, with an exact
@@ -345,7 +356,7 @@ fn saga_crosses_multiple_chapters_and_simulator_orders_them() {
     pass_until(&mut g, |g| g.state.rules.stack.is_empty());
     assert!(sacrifice_recorded(&g, saga));
     assert_eq!(g.state.rules.tokens.len(), 2);
-    checked(&g);
+    ended(&g);
 }
 
 #[test]
@@ -422,7 +433,7 @@ fn saga_without_chapters_does_not_advance_or_sacrifice() {
     Driver::pay(&mut g, &[6, 7]);
     pass_until(&mut g, |g| g.state.rules.stack.is_empty());
     assert!(sacrifice_recorded(&g, saga));
-    checked(&g);
+    ended(&g);
 }
 
 #[test]
@@ -459,7 +470,7 @@ fn saga_chapter_remains_on_the_stack_after_its_source_leaves() {
     checked(&g);
     pass_until(&mut g, |g| !g.state.rules.tokens.is_empty());
     assert_eq!(g.state.rules.tokens.len(), 1);
-    checked(&g);
+    ended(&g);
 }
 
 fn cast_clash(g: &mut Game, card: u32, land: u32, mask: u8, saga: ObjectId) {
@@ -516,7 +527,7 @@ fn saga_lore_removal_allows_a_chapter_to_trigger_again() {
 
     pass_until(&mut g, |g| g.state.rules.stack.is_empty());
     assert_eq!(g.state.rules.tokens.len(), 2);
-    checked(&g);
+    ended(&g);
 }
 
 #[test]

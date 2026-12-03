@@ -121,6 +121,7 @@ fn execute(
 }
 
 #[test]
+#[ignore = "slow tier"]
 fn first_eight_worlds_all_candidates_are_exact_across_worker_schedules() {
     let catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
     let fixture = super::super::search_roots::prepare(&catalog, 0).unwrap();

@@ -381,6 +381,32 @@ fn assert_replay(g: &Game, p: &Prepared) {
     let replay = Game::replay_with_trace(p.clone(), &g.replay_journal(), TraceMode::Off).unwrap();
     assert_eq!(replay.state_digest().unwrap(), g.state_digest().unwrap());
 }
+/// The snapshot's setup phase, without building the rest of its JSON tree.
+fn setup_phase(g: &Game) -> Value {
+    #[derive(serde::Deserialize)]
+    struct Snapshot {
+        #[serde(rename = "state")]
+        body: State,
+    }
+    #[derive(serde::Deserialize)]
+    struct State {
+        match_state: Option<MatchSetup>,
+    }
+    #[derive(serde::Deserialize)]
+    struct MatchSetup {
+        setup: Option<Setup>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Setup {
+        phase: Value,
+    }
+    let snapshot: Snapshot = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+    snapshot
+        .body
+        .match_state
+        .and_then(|m| m.setup)
+        .map_or(Value::Null, |s| s.phase)
+}
 fn state(g: &Game) -> Value {
     serde_json::from_str::<Value>(&g.snapshot().unwrap()).unwrap()["state"].clone()
 }
@@ -987,8 +1013,7 @@ fn partial_simultaneous_redraw_and_accepted_bottom_departures_never_short_draw_s
     let mut partial = false;
     for _ in 0..2000 {
         let _ = g.advance(Budget::new(1));
-        let s = state(&g);
-        let phase = &s["match_state"]["setup"]["phase"];
+        let phase = setup_phase(&g);
         if phase["phase"] == "draw" && phase["players"][0] == 2 && phase["remaining"] == 3 {
             partial = true;
             break;
@@ -1086,7 +1111,7 @@ fn exact_spending(
     assert_eq!(generic, Quantity::zero());
     spent
 }
-fn dual_yargle_returns() -> (Prepared, Game) {
+fn dual_commander_returns() -> (Prepared, Game) {
     let mut c = config();
     c.starting_player = PlayerId(1);
     let bg = Decklist {
@@ -1119,12 +1144,12 @@ fn dual_yargle_returns() -> (Prepared, Game) {
             },
         ],
     };
-    c.decks = [bg.clone(), bg, w.clone(), w];
+    // Seats 0 and 1 cast the one-mana Isamaru, so their commanders trade in
+    // the starting player's second combat; seats 2 and 3 never cast.
+    c.decks = [w.clone(), w, bg.clone(), bg];
     let (p, mut g) = initial_match(c, 4096);
     keep_all(&mut g);
-    let yargle = oracle("Yargle and Multani");
-    let swamp = oracle("Swamp");
-    let forest = oracle("Forest");
+    let commander = oracle("Isamaru, Hound of Konda");
     for _ in 0..3000 {
         let (actor, r) = request(&g);
         let view = observation(&g, actor).view;
@@ -1155,21 +1180,12 @@ fn dual_yargle_returns() -> (Prepared, Game) {
                     })
                     .collect::<Vec<_>>();
                 if main && turn(&view).lands_played == 0 {
-                    let need = if lands.iter().filter(|o| o.oracle_id == swamp).count() < 2 {
-                        &swamp
-                    } else {
-                        &forest
-                    };
-                    let land = view
-                        .objects
-                        .iter()
-                        .filter(|o| {
-                            o.zone == (Zone::Hand { owner: actor })
-                                && o.characteristics
-                                    .as_ref()
-                                    .is_some_and(|c| c.kind == CardKind::Land)
-                        })
-                        .min_by_key(|o| o.oracle_id != *need);
+                    let land = view.objects.iter().find(|o| {
+                        o.zone == (Zone::Hand { owner: actor })
+                            && o.characteristics
+                                .as_ref()
+                                .is_some_and(|c| c.kind == CardKind::Land)
+                    });
                     if let Some(land) = land {
                         {
                             let selected_answer = r.select(Candidate::Action {
@@ -1187,15 +1203,10 @@ fn dual_yargle_returns() -> (Prepared, Game) {
                     .filter(|o| !o.tapped)
                     .copied()
                     .collect::<Vec<_>>();
-                if main
-                    && actor.0 < 2
-                    && ready.len() >= 6
-                    && ready.iter().filter(|o| o.oracle_id == swamp).count() >= 2
-                    && ready.iter().any(|o| o.oracle_id == forest)
-                {
+                if main && actor.0 < 2 && !ready.is_empty() {
                     if let Some(cmd) = view.objects.iter().find(|o| {
                         o.owner == actor
-                            && o.oracle_id == yargle
+                            && o.oracle_id == commander
                             && o.zone == (Zone::Command { owner: actor })
                     }) {
                         r.select(Candidate::Action {
@@ -1261,13 +1272,13 @@ fn dual_yargle_returns() -> (Prepared, Game) {
                 {
                     let own = view.objects.iter().find(|o| {
                         visible_controller(o) == actor
-                            && o.oracle_id == yargle
+                            && o.oracle_id == commander
                             && o.zone == Zone::Battlefield
                             && o.attack_ready
                     });
                     let opposing = view.objects.iter().any(|o| {
                         visible_controller(o) == PlayerId(0)
-                            && o.oracle_id == yargle
+                            && o.oracle_id == commander
                             && o.zone == Zone::Battlefield
                     });
                     r.attack(if actor == PlayerId(1) && opposing {
@@ -1319,7 +1330,7 @@ fn dual_yargle_returns() -> (Prepared, Game) {
         };
         input_match(&mut g, response);
     }
-    panic!("dual Yargle natural development bound")
+    panic!("dual commander natural development bound")
 }
 fn commander_zone(g: &Game, card: u32) -> String {
     let owner = PlayerId((card / 100) as u8);
@@ -1345,7 +1356,7 @@ fn commander_zone(g: &Game, card: u32) -> String {
 
 #[test]
 fn simultaneous_commander_returns_choose_apnap_before_atomic_wave_and_survive_departures() {
-    let (p, g) = dual_yargle_returns();
+    let (p, g) = dual_commander_returns();
     let (actor, r) = request(&g);
     assert_eq!(
         actor,
@@ -1495,6 +1506,15 @@ fn naturally_cast_pumped_ready_defender_cannot_attack_and_later_blocks_normally(
         );
     }
     keep_all(&mut g);
+    // Seats 1 and 2 only pass, so they leave at once: seats 0 and 3 alternate
+    // turns and each step asks two players for priority.
+    for player in [PlayerId(1), PlayerId(2)] {
+        g.concede(player).unwrap();
+    }
+    assert!(matches!(
+        settle_match(&mut g, 1),
+        Advance::AwaitingDecision(_)
+    ));
     let mut pumped = false;
     let mut blocked = false;
     let mut verifier = SnapshotVerifier::new(p.clone(), TraceMode::Off);

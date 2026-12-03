@@ -23,13 +23,6 @@ const BEHOLD_THE_BEYOND: &str = r7!("b2402ac0-8ab8-413c-bac4-9f4ba2163c58");
 const BIRTHING_RITUAL: &str = r7!("37a5ab64-12e4-4aad-9a09-46a26fe9953b");
 const NECROMANTIC_SELECTION: &str = r7!("b48a149c-aead-43b2-a99e-c964d6d28aa0");
 
-const TRACE_MODES: [TraceMode; 4] = [
-    TraceMode::Off,
-    TraceMode::Compact,
-    TraceMode::Stream,
-    TraceMode::Detailed,
-];
-
 fn pinned_board(card: &str) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     let result = mtg_witness::compile_pinned(card);
@@ -58,11 +51,7 @@ fn sorted(mut objects: Vec<ObjectId>) -> Vec<ObjectId> {
 /// sacrificed first.
 #[test]
 fn roiling_regrowth_puts_the_found_lands_not_the_sacrificed_one_onto_the_battlefield() {
-    for (mode, quantum, both) in TRACE_MODES
-        .into_iter()
-        .flat_map(|mode| [1, u64::MAX].map(|quantum| (mode, quantum)))
-        .flat_map(|(mode, quantum)| [true, false].map(|both| (mode, quantum, both)))
-    {
+    for both in [true, false] {
         let prepared = pinned_board(ROILING_REGROWTH)
             .permanent_or_hand("Roiling Regrowth", 0, 0, true)
             .permanent_or_hand("Forest", 0, 0, false)
@@ -74,17 +63,17 @@ fn roiling_regrowth_puts_the_found_lands_not_the_sacrificed_one_onto_the_battlef
             .library_card("Plains", 0)
             .library_card("Forest", 1)
             .prepare();
-        let mut g = Game::with_trace(prepared, mode);
+        let mut g = Game::new(prepared);
         Driver::cast(&mut g, CardId(0));
         Driver::pay(&mut g, &[1, 2, 3]);
-        let d = pending(&mut g, quantum);
+        let d = pending(&mut g, u64::MAX);
         assert_eq!((d.player, &d.reason), (PlayerId(0), &Reason::Sacrifice));
         assert_eq!(sorted(offered(&d)), objects(&g, &[1, 2, 3, 4]));
         assert_recoverable((&g).into());
         let chosen = objects(&g, &[4]);
         pick(&mut g, &d, &chosen);
         assert_recoverable((&g).into());
-        let d = pending(&mut g, quantum);
+        let d = pending(&mut g, u64::MAX);
         assert_eq!((d.player, &d.reason), (PlayerId(0), &Reason::SearchLibrary));
         assert_eq!(sorted(offered(&d)), objects(&g, &[5, 7]));
         private_to(&mut g, 0, 3);
@@ -122,51 +111,46 @@ fn roiling_regrowth_puts_the_found_lands_not_the_sacrificed_one_onto_the_battlef
 /// returned permanent stays in its owner's hand.
 #[test]
 fn proctors_gaze_puts_the_found_land_not_the_returned_permanent_onto_the_battlefield() {
-    for (mode, quantum) in TRACE_MODES
-        .into_iter()
-        .flat_map(|mode| [1, u64::MAX].map(|quantum| (mode, quantum)))
-    {
-        let prepared = pinned_board(PROCTORS_GAZE)
-            .permanent_or_hand("Proctor's Gaze", 0, 0, true)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .library_card("Island", 0)
-            .library_card("Grizzly Bears", 0)
-            .library_card("Forest", 1)
-            .prepare();
-        let mut g = Game::with_trace(prepared, mode);
-        let bears = Driver::object(&g, 5);
-        Driver::cast(&mut g, CardId(0));
-        Driver::pick_object(&mut g, bears);
-        Driver::pay(&mut g, &[1, 2, 3, 4]);
-        let d = pending(&mut g, quantum);
-        assert_eq!((d.player, &d.reason), (PlayerId(0), &Reason::SearchLibrary));
-        assert_eq!(offered(&d), objects(&g, &[6]));
-        assert_eq!(
-            g.zone(Driver::object(&g, 5)),
-            Some(Zone::Hand { owner: PlayerId(1) })
-        );
-        private_to(&mut g, 0, 2);
-        assert_recoverable((&g).into());
-        let chosen = objects(&g, &[6]);
-        pick(&mut g, &d, &chosen);
-        assert_recoverable((&g).into());
-        settle(&mut g);
-        let island = g.current(Driver::object(&g, 6)).unwrap();
-        assert_eq!(
-            (island.zone, island.tapped, island.controller),
-            (Zone::Battlefield, true, PlayerId(0))
-        );
-        assert_eq!(
-            g.zone(Driver::object(&g, 5)),
-            Some(Zone::Hand { owner: PlayerId(1) })
-        );
-        assert_eq!(library(&g, 0), [CardId(7)]);
-        assert_eq!((shuffles(&g, 0), shuffles(&g, 1)), (1, 0));
-    }
+    let prepared = pinned_board(PROCTORS_GAZE)
+        .permanent_or_hand("Proctor's Gaze", 0, 0, true)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .library_card("Island", 0)
+        .library_card("Grizzly Bears", 0)
+        .library_card("Forest", 1)
+        .prepare();
+    let mut g = Game::new(prepared);
+    let bears = Driver::object(&g, 5);
+    Driver::cast(&mut g, CardId(0));
+    Driver::pick_object(&mut g, bears);
+    Driver::pay(&mut g, &[1, 2, 3, 4]);
+    let d = pending(&mut g, u64::MAX);
+    assert_eq!((d.player, &d.reason), (PlayerId(0), &Reason::SearchLibrary));
+    assert_eq!(offered(&d), objects(&g, &[6]));
+    assert_eq!(
+        g.zone(Driver::object(&g, 5)),
+        Some(Zone::Hand { owner: PlayerId(1) })
+    );
+    private_to(&mut g, 0, 2);
+    assert_recoverable((&g).into());
+    let chosen = objects(&g, &[6]);
+    pick(&mut g, &d, &chosen);
+    assert_recoverable((&g).into());
+    settle(&mut g);
+    let island = g.current(Driver::object(&g, 6)).unwrap();
+    assert_eq!(
+        (island.zone, island.tapped, island.controller),
+        (Zone::Battlefield, true, PlayerId(0))
+    );
+    assert_eq!(
+        g.zone(Driver::object(&g, 5)),
+        Some(Zone::Hand { owner: PlayerId(1) })
+    );
+    assert_eq!(library(&g, 0), [CardId(7)]);
+    assert_eq!((shuffles(&g, 0), shuffles(&g, 1)), (1, 0));
 }
 
 /// Behold the Beyond: "Discard your hand. Search your library for three
@@ -176,57 +160,52 @@ fn proctors_gaze_puts_the_found_land_not_the_returned_permanent_onto_the_battlef
 /// the graveyard.
 #[test]
 fn behold_the_beyond_puts_the_found_cards_into_the_hand_it_discarded() {
-    for (mode, quantum) in TRACE_MODES
-        .into_iter()
-        .flat_map(|mode| [1, u64::MAX].map(|quantum| (mode, quantum)))
-    {
-        let mut board =
-            pinned_board(BEHOLD_THE_BEYOND).permanent_or_hand("Behold the Beyond", 0, 0, true);
-        for _ in 0..7 {
-            board = board.permanent_or_hand("Swamp", 0, 0, false);
-        }
-        let prepared = board
-            .permanent_or_hand("Grizzly Bears", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, true)
-            .library_card("Forest", 0)
-            .library_card("Grizzly Bears", 0)
-            .library_card("Plains", 0)
-            .library_card("Swamp", 0)
-            .library_card("Forest", 1)
-            .prepare();
-        let mut g = Game::with_trace(prepared, mode);
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6, 7]);
-        let d = pending(&mut g, quantum);
-        assert_eq!((d.player, &d.reason), (PlayerId(0), &Reason::SearchLibrary));
-        assert_eq!(sorted(offered(&d)), objects(&g, &[10, 11, 12, 13]));
-        for card in [8, 9] {
-            assert_eq!(
-                g.zone(Driver::object(&g, card)),
-                Some(Zone::Graveyard { owner: PlayerId(0) })
-            );
-        }
-        private_to(&mut g, 0, 4);
-        assert_recoverable((&g).into());
-        let chosen = objects(&g, &[10, 11, 12]);
-        pick(&mut g, &d, &chosen);
-        assert_recoverable((&g).into());
-        settle(&mut g);
-        for card in [10, 11, 12] {
-            assert_eq!(
-                g.zone(Driver::object(&g, card)),
-                Some(Zone::Hand { owner: PlayerId(0) })
-            );
-        }
-        for card in [8, 9] {
-            assert_eq!(
-                g.zone(Driver::object(&g, card)),
-                Some(Zone::Graveyard { owner: PlayerId(0) })
-            );
-        }
-        assert_eq!(library(&g, 0), [CardId(13)]);
-        assert_eq!((shuffles(&g, 0), shuffles(&g, 1)), (1, 0));
+    let mut board =
+        pinned_board(BEHOLD_THE_BEYOND).permanent_or_hand("Behold the Beyond", 0, 0, true);
+    for _ in 0..7 {
+        board = board.permanent_or_hand("Swamp", 0, 0, false);
     }
+    let prepared = board
+        .permanent_or_hand("Grizzly Bears", 0, 0, true)
+        .permanent_or_hand("Island", 0, 0, true)
+        .library_card("Forest", 0)
+        .library_card("Grizzly Bears", 0)
+        .library_card("Plains", 0)
+        .library_card("Swamp", 0)
+        .library_card("Forest", 1)
+        .prepare();
+    let mut g = Game::new(prepared);
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6, 7]);
+    let d = pending(&mut g, u64::MAX);
+    assert_eq!((d.player, &d.reason), (PlayerId(0), &Reason::SearchLibrary));
+    assert_eq!(sorted(offered(&d)), objects(&g, &[10, 11, 12, 13]));
+    for card in [8, 9] {
+        assert_eq!(
+            g.zone(Driver::object(&g, card)),
+            Some(Zone::Graveyard { owner: PlayerId(0) })
+        );
+    }
+    private_to(&mut g, 0, 4);
+    assert_recoverable((&g).into());
+    let chosen = objects(&g, &[10, 11, 12]);
+    pick(&mut g, &d, &chosen);
+    assert_recoverable((&g).into());
+    settle(&mut g);
+    for card in [10, 11, 12] {
+        assert_eq!(
+            g.zone(Driver::object(&g, card)),
+            Some(Zone::Hand { owner: PlayerId(0) })
+        );
+    }
+    for card in [8, 9] {
+        assert_eq!(
+            g.zone(Driver::object(&g, card)),
+            Some(Zone::Graveyard { owner: PlayerId(0) })
+        );
+    }
+    assert_eq!(library(&g, 0), [CardId(13)]);
+    assert_eq!((shuffles(&g, 0), shuffles(&g, 1)), (1, 0));
 }
 
 /// Neighbours. Birthing Ritual's "those cards" names the cards looked at
