@@ -15,7 +15,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use syn::visit::Visit;
-use syn::{Expr, FnArg, ImplItem, ImplItemFn, Item, ItemImpl, Pat, ReturnType, Stmt, Type, UseTree, Visibility};
+use syn::{
+    Expr, FnArg, ImplItem, ImplItemFn, Item, ItemImpl, Pat, ReturnType, Stmt, Type, UseTree,
+    Visibility,
+};
 
 /// The module that defines `RulesTxn`; its methods stay as they are.
 const DEFINING: &str = "api/game.rs";
@@ -41,7 +44,10 @@ impl Source {
     /// proc-macro2 columns count characters, not bytes.
     fn pos(&self, at: LineColumn) -> usize {
         let start = self.lines[at.line - 1];
-        self.text[start..].char_indices().nth(at.column).map_or(self.text.len(), |(i, _)| start + i)
+        self.text[start..]
+            .char_indices()
+            .nth(at.column)
+            .map_or(self.text.len(), |(i, _)| start + i)
     }
     fn start(&self, span: Span) -> usize {
         self.pos(span.start())
@@ -86,17 +92,37 @@ fn flatten(src: &Source, stream: TokenStream, out: &mut Vec<Tok>) {
                 let delimited = group.delimiter() != Delimiter::None;
                 if delimited {
                     let open = group.span_open();
-                    out.push(Tok { leaf: Leaf::Open, start: src.start(open), end: src.end(open) });
+                    out.push(Tok {
+                        leaf: Leaf::Open,
+                        start: src.start(open),
+                        end: src.end(open),
+                    });
                 }
                 flatten(src, group.stream(), out);
                 if delimited {
                     let close = group.span_close();
-                    out.push(Tok { leaf: Leaf::Close, start: src.start(close), end: src.end(close) });
+                    out.push(Tok {
+                        leaf: Leaf::Close,
+                        start: src.start(close),
+                        end: src.end(close),
+                    });
                 }
             }
-            TokenTree::Ident(ident) => out.push(Tok { leaf: Leaf::Ident(ident.to_string()), start, end }),
-            TokenTree::Punct(punct) => out.push(Tok { leaf: Leaf::Punct(punct.as_char(), punct.spacing()), start, end }),
-            TokenTree::Literal(_) => out.push(Tok { leaf: Leaf::Literal, start, end }),
+            TokenTree::Ident(ident) => out.push(Tok {
+                leaf: Leaf::Ident(ident.to_string()),
+                start,
+                end,
+            }),
+            TokenTree::Punct(punct) => out.push(Tok {
+                leaf: Leaf::Punct(punct.as_char(), punct.spacing()),
+                start,
+                end,
+            }),
+            TokenTree::Literal(_) => out.push(Tok {
+                leaf: Leaf::Literal,
+                start,
+                end,
+            }),
         }
     }
 }
@@ -130,7 +156,9 @@ fn render(src: &Source, (start, end): (usize, usize), mut edits: Vec<Edit>) -> R
 /// `self::` module paths are left alone.
 fn self_edits(toks: &[Tok], receiver: &str, edits: &mut Vec<Edit>) {
     for (i, tok) in toks.iter().enumerate() {
-        let Leaf::Ident(name) = &tok.leaf else { continue };
+        let Leaf::Ident(name) = &tok.leaf else {
+            continue;
+        };
         if name == "Self" {
             edits.push(Edit(tok.start, tok.end, "RulesTxn".into()));
         } else if name == "self" && !path_prefix(toks, i) {
@@ -140,8 +168,10 @@ fn self_edits(toks: &[Tok], receiver: &str, edits: &mut Vec<Edit>) {
 }
 
 fn path_prefix(toks: &[Tok], i: usize) -> bool {
-    matches!(toks.get(i + 1).map(|t| &t.leaf), Some(Leaf::Punct(':', Spacing::Joint)))
-        && matches!(toks.get(i + 2).map(|t| &t.leaf), Some(Leaf::Punct(':', _)))
+    matches!(
+        toks.get(i + 1).map(|t| &t.leaf),
+        Some(Leaf::Punct(':', Spacing::Joint))
+    ) && matches!(toks.get(i + 2).map(|t| &t.leaf), Some(Leaf::Punct(':', _)))
 }
 
 // ---------------------------------------------------------------------------
@@ -164,8 +194,12 @@ fn wrapper_callee(method: &ImplItemFn) -> Option<String> {
     if !has_attr(&method.attrs, "inline") {
         return None;
     }
-    let [Stmt::Expr(Expr::Call(call), None)] = method.block.stmts.as_slice() else { return None };
-    let Expr::Path(func) = &*call.func else { return None };
+    let [Stmt::Expr(Expr::Call(call), None)] = method.block.stmts.as_slice() else {
+        return None;
+    };
+    let Expr::Path(func) = &*call.func else {
+        return None;
+    };
     if func.qself.is_some() || func.path.leading_colon.is_some() || func.path.segments.len() != 1 {
         return None;
     }
@@ -173,7 +207,9 @@ fn wrapper_callee(method: &ImplItemFn) -> Option<String> {
     if !matches!(method.sig.inputs.first(), Some(FnArg::Receiver(_))) {
         return Some(callee);
     }
-    let Some(Expr::Path(first)) = call.args.first() else { return None };
+    let Some(Expr::Path(first)) = call.args.first() else {
+        return None;
+    };
     first.path.is_ident("self").then_some(callee)
 }
 
@@ -199,7 +235,11 @@ impl<'ast> Visit<'ast> for Lifetimes {
             self.named += 1;
         }
     }
-    fn visit_parenthesized_generic_arguments(&mut self, _: &'ast syn::ParenthesizedGenericArguments) {}
+    fn visit_parenthesized_generic_arguments(
+        &mut self,
+        _: &'ast syn::ParenthesizedGenericArguments,
+    ) {
+    }
     fn visit_type_bare_fn(&mut self, _: &'ast syn::TypeBareFn) {}
 }
 
@@ -237,13 +277,22 @@ fn convert(cx: &MethodContext, method: &ImplItemFn, lead: &str) -> Result<Conver
     let inputs = sig.inputs.iter().skip(usize::from(receiver.is_some()));
     let sig_toks = tokens(src, sig);
     let body_toks = tokens(src, &method.block);
-    let mentions_txn = sig_toks.iter().chain(&body_toks).any(|t| t.leaf == Leaf::Ident("txn".into()));
+    let mentions_txn = sig_toks
+        .iter()
+        .chain(&body_toks)
+        .any(|t| t.leaf == Leaf::Ident("txn".into()));
     // An unused receiver keeps the free function free of unused-variable warnings.
     // A body with `#[cfg]`-gated code may not use it in every configuration.
     let gated = body_toks.windows(3).any(|w| {
-        w[0].leaf == Leaf::Punct('#', Spacing::Alone) && w[1].leaf == Leaf::Open && w[2].leaf == Leaf::Ident("cfg".into())
+        w[0].leaf == Leaf::Punct('#', Spacing::Alone)
+            && w[1].leaf == Leaf::Open
+            && w[2].leaf == Leaf::Ident("cfg".into())
     });
-    let uses_receiver = !gated && body_toks.iter().enumerate().any(|(i, t)| t.leaf == Leaf::Ident("self".into()) && !path_prefix(&body_toks, i));
+    let uses_receiver = !gated
+        && body_toks
+            .iter()
+            .enumerate()
+            .any(|(i, t)| t.leaf == Leaf::Ident("self".into()) && !path_prefix(&body_toks, i));
     let receiver_name = match (mentions_txn, uses_receiver) {
         (false, true) => "txn",
         (true, true) => "rules_txn",
@@ -259,7 +308,11 @@ fn convert(cx: &MethodContext, method: &ImplItemFn, lead: &str) -> Result<Conver
     }
 
     // ----- wrapper
-    let vis_start = if matches!(method.vis, Visibility::Inherited) { None } else { Some(src.range(&method.vis)) };
+    let vis_start = if matches!(method.vis, Visibility::Inherited) {
+        None
+    } else {
+        Some(src.range(&method.vis))
+    };
     let head_start = vis_start.map_or(src.range(sig).0, |r| r.0);
     let sig_end = src.range(sig).1;
     let mut edits = Vec::new();
@@ -271,7 +324,9 @@ fn convert(cx: &MethodContext, method: &ImplItemFn, lead: &str) -> Result<Conver
     let mut args = Vec::new();
     let mut patterns = Vec::new();
     for (index, input) in inputs.enumerate() {
-        let FnArg::Typed(typed) = input else { unreachable!() };
+        let FnArg::Typed(typed) = input else {
+            unreachable!()
+        };
         match &*typed.pat {
             Pat::Ident(p) if p.by_ref.is_none() && p.subpat.is_none() && typed.attrs.is_empty() => {
                 // `mut name` binds mutably in the free function only.
@@ -292,11 +347,18 @@ fn convert(cx: &MethodContext, method: &ImplItemFn, lead: &str) -> Result<Conver
         }
     }
     // Comments inside the signature stay with the free function only.
-    let head_toks: Vec<Tok> = vis_start.map(|_| tokens(src, &method.vis)).unwrap_or_default().into_iter().chain(tokens(src, sig)).collect();
+    let head_toks: Vec<Tok> = vis_start
+        .map(|_| tokens(src, &method.vis))
+        .unwrap_or_default()
+        .into_iter()
+        .chain(tokens(src, sig))
+        .collect();
     for pair in head_toks.windows(2) {
         let (from, to) = (pair[0].end, pair[1].start);
         let gap = &src.text[from..to];
-        if (gap.contains("//") || gap.contains("/*")) && !patterns.iter().any(|&(s, e)| s <= from && to <= e) {
+        if (gap.contains("//") || gap.contains("/*"))
+            && !patterns.iter().any(|&(s, e)| s <= from && to <= e)
+        {
             edits.push(Edit(from, to, " ".into()));
         }
     }
@@ -326,7 +388,11 @@ fn convert(cx: &MethodContext, method: &ImplItemFn, lead: &str) -> Result<Conver
     } else {
         format!("::<{}>", generics.join(", "))
     };
-    let call_args: Vec<String> = receiver.map(|_| "self".to_string()).into_iter().chain(args).collect();
+    let call_args: Vec<String> = receiver
+        .map(|_| "self".to_string())
+        .into_iter()
+        .chain(args)
+        .collect();
     let call = format!("{free_name}{turbofish}({})", call_args.join(", "));
     let mut wrapper = String::from(lead);
     if let (Some(first), Some(last)) = (method.attrs.first(), method.attrs.last()) {
@@ -352,18 +418,30 @@ fn convert(cx: &MethodContext, method: &ImplItemFn, lead: &str) -> Result<Conver
         ReturnType::Type(_, ty) => Some(lifetimes_of(ty)),
         ReturnType::Default => None,
     };
-    let other_lifetimes = sig.inputs.iter().skip(usize::from(receiver.is_some())).any(|input| {
-        let FnArg::Typed(typed) = input else { return false };
-        let found = lifetimes_of(&typed.ty);
-        !found.elided_refs.is_empty() || !found.underscores.is_empty() || found.named > 0
-    }) || sig.generics.lifetimes().next().is_some();
-    let elided_output = output.as_ref().is_some_and(|o| !o.elided_refs.is_empty() || !o.underscores.is_empty());
+    let other_lifetimes = sig
+        .inputs
+        .iter()
+        .skip(usize::from(receiver.is_some()))
+        .any(|input| {
+            let FnArg::Typed(typed) = input else {
+                return false;
+            };
+            let found = lifetimes_of(&typed.ty);
+            !found.elided_refs.is_empty() || !found.underscores.is_empty() || found.named > 0
+        })
+        || sig.generics.lifetimes().next().is_some();
+    let elided_output = output
+        .as_ref()
+        .is_some_and(|o| !o.elided_refs.is_empty() || !o.underscores.is_empty());
     let mut lifetime = "";
     if let Some((_, receiver_lifetime)) = receiver.and_then(|r| r.reference.as_ref()) {
         let receiver = receiver.unwrap();
         if elided_output && (other_lifetimes || receiver_lifetime.is_some()) {
             if receiver_lifetime.is_some() || receiver.colon_token.is_some() {
-                return Err(format!("{}: elided output with an explicit receiver lifetime is unsupported", here()));
+                return Err(format!(
+                    "{}: elided output with an explicit receiver lifetime is unsupported",
+                    here()
+                ));
             }
             lifetime = "'txn ";
             let output = output.as_ref().unwrap();
@@ -389,34 +467,45 @@ fn convert(cx: &MethodContext, method: &ImplItemFn, lead: &str) -> Result<Conver
     }
     let mut receiver_range = (sig_start, sig_start);
     if let Some(receiver) = receiver {
-    let receiver_type = if receiver.colon_token.is_some() {
-        let ty = tokens(src, &receiver.ty);
-        let mut ty_edits = Vec::new();
-        self_edits(&ty, receiver_name, &mut ty_edits);
-        render(src, src.range(&*receiver.ty), ty_edits)?
-    } else {
-        let reference = match &receiver.reference {
-            Some((_, Some(l))) => format!("&{} ", l),
-            Some((_, None)) => format!("&{lifetime}"),
-            None => String::new(),
-        };
-        let mutability = if receiver.mutability.is_some() { "mut " } else { "" };
-        if receiver.reference.is_some() {
-            format!("{reference}{mutability}RulesTxn")
+        let receiver_type = if receiver.colon_token.is_some() {
+            let ty = tokens(src, &receiver.ty);
+            let mut ty_edits = Vec::new();
+            self_edits(&ty, receiver_name, &mut ty_edits);
+            render(src, src.range(&*receiver.ty), ty_edits)?
         } else {
-            "RulesTxn".to_string()
-        }
-    };
-    let receiver_binding = if receiver.reference.is_none() && receiver.mutability.is_some() {
-        format!("mut {receiver_name}")
-    } else {
-        receiver_name.to_string()
-    };
-    receiver_range = src.range(receiver);
-    edits.push(Edit(receiver_range.0, receiver_range.1, format!("{receiver_binding}: {receiver_type}")));
+            let reference = match &receiver.reference {
+                Some((_, Some(l))) => format!("&{} ", l),
+                Some((_, None)) => format!("&{lifetime}"),
+                None => String::new(),
+            };
+            let mutability = if receiver.mutability.is_some() {
+                "mut "
+            } else {
+                ""
+            };
+            if receiver.reference.is_some() {
+                format!("{reference}{mutability}RulesTxn")
+            } else {
+                "RulesTxn".to_string()
+            }
+        };
+        let receiver_binding = if receiver.reference.is_none() && receiver.mutability.is_some() {
+            format!("mut {receiver_name}")
+        } else {
+            receiver_name.to_string()
+        };
+        receiver_range = src.range(receiver);
+        edits.push(Edit(
+            receiver_range.0,
+            receiver_range.1,
+            format!("{receiver_binding}: {receiver_type}"),
+        ));
     }
     let all_toks: Vec<Tok> = sig_toks.into_iter().chain(body_toks).collect();
-    let outside_receiver: Vec<Tok> = all_toks.into_iter().filter(|t| t.end <= receiver_range.0 || t.start >= receiver_range.1).collect();
+    let outside_receiver: Vec<Tok> = all_toks
+        .into_iter()
+        .filter(|t| t.end <= receiver_range.0 || t.start >= receiver_range.1)
+        .collect();
     self_edits(&outside_receiver, receiver_name, &mut edits);
     let mut free_fn = String::new();
     for attr in method.attrs.iter().filter(|a| !a.path().is_ident("doc")) {
@@ -447,14 +536,18 @@ fn value_items(file: &syn::File) -> BTreeSet<String> {
     }
     let mut out = BTreeSet::new();
     for item in &file.items {
-        match item {
-            Item::Fn(f) => drop(out.insert(f.sig.ident.to_string())),
-            Item::Const(c) => drop(out.insert(c.ident.to_string())),
-            Item::Static(s) => drop(out.insert(s.ident.to_string())),
-            Item::Struct(s) if !matches!(s.fields, syn::Fields::Named(_)) => drop(out.insert(s.ident.to_string())),
-            Item::Use(u) => uses(&u.tree, &mut out),
-            _ => {}
-        }
+        let name = match item {
+            Item::Fn(f) => &f.sig.ident,
+            Item::Const(c) => &c.ident,
+            Item::Static(s) => &s.ident,
+            Item::Struct(s) if !matches!(s.fields, syn::Fields::Named(_)) => &s.ident,
+            Item::Use(u) => {
+                uses(&u.tree, &mut out);
+                continue;
+            }
+            _ => continue,
+        };
+        out.insert(name.to_string());
     }
     out
 }
@@ -484,20 +577,41 @@ struct Module {
 fn module_of(rel: &str) -> Module {
     let stem = rel.strip_suffix(".rs").unwrap();
     let stem = stem.strip_suffix("/mod").unwrap_or(stem);
-    Module { rel: rel.to_string(), path: format!("{ENGINE_PATH}::{}", stem.replace('/', "::")) }
+    Module {
+        rel: rel.to_string(),
+        path: format!("{ENGINE_PATH}::{}", stem.replace('/', "::")),
+    }
 }
 
 /// Visibility of a method moved one module down, reaching the same modules.
 fn moved_visibility(vis: &Visibility, root: &Module) -> Result<Option<String>> {
-    let parent = root.path.rsplit_once("::").map(|(p, _)| p.to_string()).unwrap();
+    let parent = root
+        .path
+        .rsplit_once("::")
+        .map(|(p, _)| p.to_string())
+        .unwrap();
     Ok(match vis {
         Visibility::Inherited => Some("pub(super)".into()),
         Visibility::Public(_) => None,
         Visibility::Restricted(r) if r.in_token.is_none() && r.path.is_ident("crate") => None,
-        Visibility::Restricted(r) if r.in_token.is_none() && r.path.is_ident("self") => Some("pub(super)".into()),
-        Visibility::Restricted(r) if r.in_token.is_none() && r.path.is_ident("super") => Some(format!("pub(in {parent})")),
-        Visibility::Restricted(r) if r.path.leading_colon.is_none() && r.path.segments.first().is_some_and(|s| s.ident == "crate") => None,
-        _ => return Err(format!("{}: unsupported visibility on a moved method", root.rel)),
+        Visibility::Restricted(r) if r.in_token.is_none() && r.path.is_ident("self") => {
+            Some("pub(super)".into())
+        }
+        Visibility::Restricted(r) if r.in_token.is_none() && r.path.is_ident("super") => {
+            Some(format!("pub(in {parent})"))
+        }
+        Visibility::Restricted(r)
+            if r.path.leading_colon.is_none()
+                && r.path.segments.first().is_some_and(|s| s.ident == "crate") =>
+        {
+            None
+        }
+        _ => {
+            return Err(format!(
+                "{}: unsupported visibility on a moved method",
+                root.rel
+            ));
+        }
     })
 }
 
@@ -508,7 +622,8 @@ fn generated_child(file: &syn::File) -> Option<BTreeSet<String>> {
     let mut free = BTreeSet::new();
     for item in &file.items {
         match item {
-            Item::Use(u) if matches!(&u.tree, UseTree::Path(p) if p.ident == "super" && matches!(*p.tree, UseTree::Glob(_))) => {}
+            Item::Use(u) if matches!(&u.tree, UseTree::Path(p) if p.ident == "super" && matches!(*p.tree, UseTree::Glob(_))) =>
+                {}
             Item::Impl(i) if is_rulestxn_impl(i) => {
                 for member in &i.items {
                     let ImplItem::Fn(f) = member else { return None };
@@ -555,7 +670,10 @@ fn convert_file(module: &Module, text: String, plan: Option<&Plan>) -> Result<Fi
             continue;
         }
         if !block.attrs.is_empty() {
-            return Err(format!("{}: attributes on impl RulesTxn are unsupported", module.rel));
+            return Err(format!(
+                "{}: attributes on impl RulesTxn are unsupported",
+                module.rel
+            ));
         }
         let (start, end) = src.range(block);
         let open = src.end(block.brace_token.span.open());
@@ -599,7 +717,12 @@ fn convert_file(module: &Module, text: String, plan: Option<&Plan>) -> Result<Fi
                     entry.free_fns.push(converted.free_fn);
                 }
                 None => {
-                    let cx = MethodContext { src: &src, taken: &taken, visibility: None, file: &module.rel };
+                    let cx = MethodContext {
+                        src: &src,
+                        taken: &taken,
+                        visibility: None,
+                        file: &module.rel,
+                    };
                     let converted = convert(&cx, method, &lead)?;
                     members.push(converted.wrapper);
                     free_fns.push(converted.free_fn);
@@ -637,11 +760,18 @@ fn convert_file(module: &Module, text: String, plan: Option<&Plan>) -> Result<Fi
     if !children.is_empty() {
         out = declare_children(&module.rel, out, children.keys())?;
     }
-    Ok(FileOutput { text: out, children })
+    Ok(FileOutput {
+        text: out,
+        children,
+    })
 }
 
 /// Declares new child modules right after the root's `use super::*;`.
-fn declare_children<'a>(rel: &str, text: String, children: impl Iterator<Item = &'a String>) -> Result<String> {
+fn declare_children<'a>(
+    rel: &str,
+    text: String,
+    children: impl Iterator<Item = &'a String>,
+) -> Result<String> {
     let src = Source::new(text);
     let file = syn::parse_file(&src.text).map_err(|e| format!("{rel}: {e}"))?;
     let declared: BTreeSet<String> = file
@@ -662,7 +792,10 @@ fn declare_children<'a>(rel: &str, text: String, children: impl Iterator<Item = 
             _ => None,
         })
         .ok_or(format!("{rel}: a split root needs `use super::*;`"))?;
-    let new: String = children.filter(|c| !declared.contains(*c)).map(|c| format!("\nmod {c};")).collect();
+    let new: String = children
+        .filter(|c| !declared.contains(*c))
+        .map(|c| format!("\nmod {c};"))
+        .collect();
     let mut out = src.text.clone();
     out.insert_str(anchor, &new);
     Ok(out)
@@ -674,11 +807,18 @@ fn child_text(child: &Child) -> String {
     let mut wrappers = String::new();
     for (i, (block, wrapper)) in child.wrappers.iter().enumerate() {
         if i > 0 {
-            wrappers.push_str(if child.wrappers[i - 1].0 == *block { "\n\n" } else { "\n" });
+            wrappers.push_str(if child.wrappers[i - 1].0 == *block {
+                "\n\n"
+            } else {
+                "\n"
+            });
         }
         wrappers.push_str(wrapper);
     }
-    format!("use super::*;\n\nimpl RulesTxn {{\n{wrappers}\n}}\n\n{}\n", child.free_fns.join("\n\n"))
+    format!(
+        "use super::*;\n\nimpl RulesTxn {{\n{wrappers}\n}}\n\n{}\n",
+        child.free_fns.join("\n\n")
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -696,19 +836,35 @@ fn read_splits(path: &Path) -> Result<BTreeMap<String, Plan>> {
             continue;
         }
         if let Some(section) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            let (root, child) = section.rsplit_once('/').map_or(("", section), |(r, c)| (r, c));
+            let (root, child) = section
+                .rsplit_once('/')
+                .map_or(("", section), |(r, c)| (r, c));
             if root.is_empty() {
-                return Err(format!("{}:{}: section needs root/child", path.display(), n + 1));
+                return Err(format!(
+                    "{}:{}: section needs root/child",
+                    path.display(),
+                    n + 1
+                ));
             }
             current = Some((format!("{root}.rs"), child.to_string()));
             continue;
         }
         let Some((root, child)) = &current else {
-            return Err(format!("{}:{}: method before any [root/child] section", path.display(), n + 1));
+            return Err(format!(
+                "{}:{}: method before any [root/child] section",
+                path.display(),
+                n + 1
+            ));
         };
-        let plan = plans.entry(root.clone()).or_insert_with(|| Plan { moves: BTreeMap::new() });
+        let plan = plans.entry(root.clone()).or_insert_with(|| Plan {
+            moves: BTreeMap::new(),
+        });
         if let Some(previous) = plan.moves.insert(line.to_string(), child.clone()) {
-            return Err(format!("{}:{}: {line} already maps to {previous}", path.display(), n + 1));
+            return Err(format!(
+                "{}:{}: {line} already maps to {previous}",
+                path.display(),
+                n + 1
+            ));
         }
     }
     Ok(plans)
@@ -717,7 +873,10 @@ fn read_splits(path: &Path) -> Result<BTreeMap<String, Plan>> {
 // ---------------------------------------------------------------------------
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-    let mut entries: Vec<_> = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?.map(|e| e.unwrap().path()).collect();
+    let mut entries: Vec<_> = fs::read_dir(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .map(|e| e.unwrap().path())
+        .collect();
     entries.sort();
     for path in entries {
         if path.is_dir() {
@@ -733,11 +892,19 @@ fn run(engine: &Path, splits: &Path, check: bool) -> Result<Vec<String>> {
     let plans = read_splits(splits)?;
     let mut files = Vec::new();
     rust_files(engine, &mut files)?;
-    let rel_of = |p: &Path| p.strip_prefix(engine).unwrap().to_string_lossy().replace('\\', "/");
+    let rel_of = |p: &Path| {
+        p.strip_prefix(engine)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
     let mut outputs: BTreeMap<String, String> = BTreeMap::new();
     let mut originals: BTreeMap<String, String> = BTreeMap::new();
     for path in &files {
-        originals.insert(rel_of(path), fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?);
+        originals.insert(
+            rel_of(path),
+            fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?,
+        );
     }
     // Split roots first: their children are written whole.
     let mut regenerated = BTreeSet::new();
@@ -757,9 +924,16 @@ fn run(engine: &Path, splits: &Path, check: bool) -> Result<Vec<String>> {
                         "{rel} holds more than generated wrappers, but {root} still holds methods the split map moves there; port them by hand"
                     ));
                 };
-                let moving: BTreeSet<&String> = plan.moves.iter().filter(|(_, c)| *c == child).map(|(m, _)| m).collect();
+                let moving: BTreeSet<&String> = plan
+                    .moves
+                    .iter()
+                    .filter(|(_, c)| *c == child)
+                    .map(|(m, _)| m)
+                    .collect();
                 for dropped in methods.iter().filter(|m| !moving.contains(m)) {
-                    eprintln!("note: regenerating {rel} drops {dropped}, which {root} no longer defines");
+                    eprintln!(
+                        "note: regenerating {rel} drops {dropped}, which {root} no longer defines"
+                    );
                 }
             }
             outputs.insert(rel.clone(), child_text(generated));
@@ -802,7 +976,11 @@ fn main() -> ExitCode {
             for rel in &changed {
                 println!("{rel}");
             }
-            if check && !changed.is_empty() { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+            if check && !changed.is_empty() {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            }
         }
         Err(error) => {
             eprintln!("rulestxn-split: {error}");
