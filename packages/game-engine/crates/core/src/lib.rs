@@ -52,7 +52,7 @@ pub use engine::{
     Gate, GrantedAbilityId, GroupId, History, HypotheticalCard, InputProcessingCause,
     InputProcessingFact, InterveningStage, JointRule, KnownHandMemory, KnownLibraryPosition,
     LedgerDelta, LibraryBefore, LifeChange, LifelinkGain, Lineage, MATCH_PROFILES,
-    ManaAbilityIdentity, ManaPool, MatchAdmissionError, MatchConfig, MatchProfile, MatchRandom,
+    ActivatedAbilityIdentity, ManaAbilityIdentity, ManaPool, MatchAdmissionError, MatchConfig, MatchProfile, MatchRandom,
     MatchState, Mode, MoveKind, MoveOutcome, ObjectBefore, ObjectHandle, ObjectId, Observation,
     Observed, OccurrenceId, OccurrenceResult, OpenDecklist, OpenStream, OpeningPlayer,
     OpeningSetup, Origin, OwnKnowledgeAction, PayAnswer, PayStep, PermanentManaUndo,

@@ -282,13 +282,7 @@ fn entry_hybrid_symbols<'txn>(
         // CR 118.9, 608.2g: a cast without its mana cost pays no symbol.
         StackKind::Spell if entry.without_mana_cost => &[],
         StackKind::Spell => &txn.stack_definition(entry)?.characteristics.hybrid_mana,
-        StackKind::Activated { ability, .. } => {
-            &txn.stack_definition(entry)?
-                .activated
-                .get(ability as usize)
-                .ok_or("missing activated hybrid definition")?
-                .hybrid_mana
-        }
+        StackKind::Activated { .. } => &txn.entry_activated(entry)?.hybrid_mana,
         _ => &[],
     })
 }
@@ -534,13 +528,7 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
             return Err("activation announcement order invariant".into());
         }
         let changes = match entry.kind {
-            StackKind::Activated { ability, .. } => {
-                &txn.stack_definition(entry)?
-                    .activated
-                    .get(ability as usize)
-                    .ok_or("missing activated cost definition")?
-                    .cost_changes
-            }
+            StackKind::Activated { .. } => &txn.entry_activated(entry)?.cost_changes,
             _ => &vec![],
         };
         return match &entry.cost_lock {

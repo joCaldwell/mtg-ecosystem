@@ -18,7 +18,7 @@ pub enum StackKind {
         binding: triggers::EventBinding,
     },
     Activated {
-        ability: u32,
+        ability: ActivatedAbilityIdentity,
         source_handles: Vec<publish::StoredObjectHandle>,
         /// CR 602.5: what an "Activate only if" condition read as this
         /// activation began.
@@ -43,7 +43,8 @@ impl StackKind {
         }
     }
 
-    pub(super) fn activated_index(&self) -> Option<u32> {
+    /// The activated ability this stack item came from (CR 602.2).
+    pub(super) fn activated(&self) -> Option<ActivatedAbilityIdentity> {
         match self {
             Self::Activated { ability, .. } => Some(*ability),
             _ => None,

@@ -626,7 +626,7 @@ fn create_resolved_effect(
         id: EffectId(txn.state.rules.next_effect_id),
         timestamp: txn.state.rules.timestamps.next(),
         origin: EffectOrigin {
-            activated_ability: txn.entry(frame.stack_id)?.kind.activated_index(),
+            activated_ability: txn.entry(frame.stack_id)?.kind.activated(),
             source_face: txn.entry(frame.stack_id)?.program_face(),
             stack_id: frame.stack_id,
             source: txn.entry(frame.stack_id)?.source_id()?,

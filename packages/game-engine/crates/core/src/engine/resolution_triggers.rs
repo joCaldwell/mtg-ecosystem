@@ -21,7 +21,7 @@ enum CreatorProgram {
     /// The paid alternative cost supplies the trigger printed by this spell.
     PermanentCompletion,
     Activated {
-        index: u32,
+        ability: ActivatedAbilityIdentity,
     },
     Triggered {
         index: u32,
@@ -86,7 +86,7 @@ impl CreatorProgram {
             StackKind::Spell => Ok(Self::Spell {
                 mode: entry.mode_mask,
             }),
-            StackKind::Activated { ability, .. } => Ok(Self::Activated { index: ability }),
+            StackKind::Activated { ability, .. } => Ok(Self::Activated { ability }),
             StackKind::Triggered {
                 ability: EffectiveTriggerAbility::Intrinsic { index },
                 ..
@@ -101,9 +101,9 @@ impl CreatorProgram {
             Self::Spell { mode: Some(mask) } => {
                 definition.modal_spell.as_ref()?.selections.get(&mask)
             }
-            Self::Activated { index } => {
-                definition.activated.get(index as usize).map(|a| &a.program)
-            }
+            Self::Activated {
+                ability: ActivatedAbilityIdentity::Printed { index },
+            } => definition.activated.get(index as usize).map(|a| &a.program),
             Self::Triggered { index } => {
                 definition.triggered.get(index as usize).map(|a| &a.program)
             }
