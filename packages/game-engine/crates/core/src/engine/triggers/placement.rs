@@ -224,6 +224,17 @@ fn enqueue_trigger(
     if ability.granted().map(|grant| grant.grantor) != grantor.as_ref().map(|facts| facts.object) {
         return Err("granted trigger grantor mismatch".into());
     }
+    // CR 603.3a: an object's triggered ability is controlled by whoever
+    // controlled its source when it triggered.
+    if matches!(
+        ability,
+        EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. }
+    ) && source_facts
+        .as_ref()
+        .is_some_and(|fact| fact.controller != controller)
+    {
+        return Err("trigger controller is not its source's controller".into());
+    }
     txn.preflight_trigger_emission(1)?;
     let id = TriggerId(txn.state.rules.next_trigger_id);
     txn.rules_mut().next_trigger_id += 1;

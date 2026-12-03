@@ -46,6 +46,8 @@ const PAIN_DISTRIBUTOR: &str = record!("435df16b-3dd4-446e-a643-f9478aaa47c0");
 const DOVESCAPE: &str = record!("d9f4af37-c85e-44ab-9fea-3c67e2f3cf27");
 const TRANSMOGRIFYING_WAND: &str = record!("921345ce-2eaf-4b95-b65d-1c27204665ed");
 
+/// "When this creature enters, draw a card."
+const ELVISH_VISIONARY: &str = record!("c6a3a882-a127-4590-93d7-679ef4313efe");
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
@@ -383,6 +385,82 @@ fn genesis_chamber_gives_the_myr_to_the_creatures_current_controller() {
             assert_eq!(tokens(&g, taker, "Myr Token"), 1);
             assert_eq!(tokens(&g, other, "Myr Token"), 0);
         }
+    }
+}
+
+/// Pass priority until `stop` holds while a player has priority.
+fn pass_until(g: &mut Game, mut stop: impl FnMut(&Game, PlayerId) -> bool) {
+    for _ in 0..24 {
+        let d = Driver::request(g, u64::MAX);
+        assert_eq!(d.reason, Reason::Priority, "{d:?}");
+        if stop(g, d.player) {
+            return;
+        }
+        Driver::pass(g);
+    }
+    panic!("the stop condition never held");
+}
+
+/// CR 603.3a, 608.2h: Elvish Visionary's enters trigger is controlled by
+/// seat 0, who controlled it when it triggered. Seat 1 takes the
+/// Visionary with Act of Aggression and Bolts it while the trigger waits.
+/// The trigger's source facts now name seat 1 as its last controller, but
+/// the trigger stays seat 0's, the board stays valid and recoverable, and
+/// seat 0 draws.
+#[test]
+fn a_stolen_entering_sources_trigger_keeps_its_controller() {
+    for quantum in [1, u64::MAX] {
+        let mut g = game(
+            &[ELVISH_VISIONARY, ACT_OF_AGGRESSION],
+            &[
+                ("Elvish Visionary", 0, true),
+                ("Forest", 0, false),
+                ("Forest", 0, false),
+                ("Act of Aggression", 1, true),
+                ("Mountain", 1, false),
+                ("Mountain", 1, false),
+                ("Mountain", 1, false),
+                ("Mountain", 1, false),
+                ("Mountain", 1, false),
+                ("Lightning Bolt", 1, true),
+                ("Mountain", 1, false),
+            ],
+        );
+        Driver::cast(&mut g, CardId(0));
+        Driver::pay(&mut g, &[1, 2]);
+        to_response(&mut g, 0);
+        let visionary = Driver::object(&g, 0);
+        aggression(&mut g, 3, visionary, &[4, 5, 6, 7, 8]);
+        pass_until(&mut g, |g, player| {
+            player == P1
+                && g.state.rules.stack.len() == 1
+                && g.current(visionary).unwrap().controller == P1
+        });
+        Driver::cast(&mut g, CardId(9));
+        Driver::pick_object(&mut g, visionary);
+        Driver::pay(&mut g, &[10]);
+        pass_until(&mut g, |g, _| {
+            g.current(visionary).is_err() && g.state.rules.stack.len() == 1
+        });
+        let entry = &g.state.rules.stack[0];
+        assert!(
+            matches!(entry.kind, StackKind::Triggered { .. }),
+            "{entry:?}"
+        );
+        assert_eq!(entry.controller, P0);
+        assert_eq!(entry.source_facts.as_ref().unwrap().controller, P1);
+        checked(&g);
+        let hand = |g: &Game, seat| {
+            g.state
+                .rules
+                .objects
+                .values()
+                .filter(|o| o.zone == Zone::Hand { owner: seat })
+                .count()
+        };
+        let (seat0, seat1) = (hand(&g, P0), hand(&g, P1));
+        resolve(&mut g, quantum);
+        assert_eq!((hand(&g, P0), hand(&g, P1)), (seat0 + 1, seat1));
     }
 }
 

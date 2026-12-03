@@ -234,9 +234,10 @@ fn validate_trigger_source(
         }
     };
     // CR 712.18: only a transforming card's ability can come from a
-    // face other than the one its incarnation entered with. A bound
-    // entrant's witness preserves its controller at entry even if a
-    // later departure refreshes the source facts under different control.
+    // face other than the one its incarnation entered with. The source
+    // facts are refreshed as last known on departure (CR 608.2h), so they
+    // can name a later controller; CR 603.3a fixes the trigger's
+    // controller when it triggers (`enqueue_trigger`).
     if controller.0 >= 4
         || (face != source.face && !txn.definition(source.card)?.transforms())
         || fact.object != source
@@ -272,9 +273,6 @@ fn validate_trigger_source(
                     // spell's controller, who may have cast another
                     // player's card (CR 608.2g).
                     || (expected == FunctioningZone::Stack && controller != fact.controller)
-                    || (*definition.condition.pattern() == EventPattern::self_enters()
-                        && !captures_event_object_handles(&definition)
-                        && fact.controller != controller)
         })
         || handles.len() != 4
     {

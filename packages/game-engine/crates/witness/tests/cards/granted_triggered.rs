@@ -732,3 +732,71 @@ fn a_granted_trigger_reads_its_departed_grantor_as_last_known() {
     assert_eq!((hand(&g, 0), hand(&g, 1)), (seat0 + 1, seat1 + 1));
     checked(&g);
 }
+
+/// CR 603.3a, 608.2h: a lone Dormant Sliver enters under seat 0 and grants
+/// itself its enters trigger, which seat 0 controls. Seat 1 takes the
+/// Sliver with Act of Aggression and Bolts it while the trigger waits. The
+/// source and grantor facts now name seat 1, but the trigger stays seat
+/// 0's, the board stays valid and recoverable, and seat 0 draws.
+#[test]
+fn a_stolen_granted_entering_trigger_keeps_its_controller() {
+    let mut g = game(&[
+        ("Dormant Sliver", 0, true),
+        ("Forest", 0, false),
+        ("Forest", 0, false),
+        ("Island", 0, false),
+        ("Island", 0, false),
+        ("Act of Aggression", 1, true),
+        ("Mountain", 1, false),
+        ("Mountain", 1, false),
+        ("Mountain", 1, false),
+        ("Mountain", 1, false),
+        ("Mountain", 1, false),
+        ("Lightning Bolt", 1, true),
+        ("Mountain", 1, false),
+    ]);
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[1, 2, 3, 4]);
+    let responds = |g: &Game, d: &Decision<Rules>| {
+        d.reason == Reason::Priority && d.player == P1 && stacked(g).len() == 1
+    };
+    drive(&mut g, responds, |_, _| None);
+    let grant = grant_of(&g, 0);
+    let sliver = grant.grantor;
+    aggression(&mut g, 5, sliver, &[6, 7, 8, 9, 10]);
+    drive(
+        &mut g,
+        |g, d| {
+            responds(g, d)
+                && g.state.rules.stack.len() == 1
+                && g.current(sliver).unwrap().controller == P1
+        },
+        |_, _| None,
+    );
+    cast_on(&mut g, 11, sliver, &[12]);
+    drive(
+        &mut g,
+        |g, d| {
+            d.reason == Reason::Priority
+                && g.current(sliver).is_err()
+                && g.state.rules.stack.len() == 1
+        },
+        |_, _| None,
+    );
+    assert_eq!(stacked(&g), [(grant, P0)]);
+    let entry = &g.state.rules.stack[0];
+    let StackKind::Triggered {
+        grantor: Some(record),
+        ..
+    } = &entry.kind
+    else {
+        panic!("a granted trigger: {entry:?}");
+    };
+    assert_eq!(record.facts.controller, P1);
+    assert_eq!(entry.source_facts.as_ref().unwrap().controller, P1);
+    checked(&g);
+    let (seat0, seat1) = (hand(&g, 0), hand(&g, 1));
+    settle(&mut g);
+    assert_eq!((hand(&g, 0), hand(&g, 1)), (seat0 + 1, seat1));
+    checked(&g);
+}
