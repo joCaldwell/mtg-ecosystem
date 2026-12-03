@@ -1215,6 +1215,12 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             )?;
             compose::resolution_triggers::delayed(e, cx.context, cx.source_block, cx.program)
         }
+        // CR 603.12: reached only as the body of the payment it reads
+        // (`compose::control::peel`).
+        E::CreateReflexiveTrigger(e) => {
+            reads_only(s, &["event", "effects"])?;
+            compose::resolution_triggers::paid_reflexive(e, cx.context, cx.source_block)
+        }
         E::GainControl(e) => {
             reads_only(s, &["who", "what", "duration"])?;
             continuous::control(cx, &e.who, &e.what, e.duration.as_deref())
@@ -1441,7 +1447,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::Attach(_)
         | E::Unattach(_)
         | E::Variant37(_)
-        | E::CreateReflexiveTrigger(_)
         | E::SelfReplacement(_)
         | E::OptionalGroup(_)
         | E::RepeatProcess(_)

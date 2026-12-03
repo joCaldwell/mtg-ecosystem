@@ -3695,76 +3695,47 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
 fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
     let crackshot =
         include_str!("../../../../tests/fixtures/cards/b1ce2971-fffa-40b3-9bfd-29afdb929e74.json");
-    let self_attacks = EventPattern::Attacks {
-        attacker: Pred::source(),
-        defender: None,
-    };
-    for (raw, pattern, cost, target) in [
-        (
-            SPARKTONGUE_DRAGON,
-            EventPattern::self_enters(),
-            "{2}{R}",
-            TargetDomain::AnyDamageTarget,
-        ),
-        (
-            crackshot,
-            self_attacks,
-            "{2}{W}",
-            TargetDomain::BattlefieldPermanent,
-        ),
+    for (raw, cost, target) in [
+        (SPARKTONGUE_DRAGON, "{2}{R}", TargetDomain::AnyDamageTarget),
+        (crackshot, "{2}{W}", TargetDomain::BattlefieldPermanent),
     ] {
-        assert!(matches!(
-            compile(CURRENT, raw),
-            CompileResult::Lowered { .. }
-        ));
-        let row: serde_json::Value = serde_json::from_str(raw).unwrap();
-        let line = row["faces"][0]["result"]["lines"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|line| line["ability"]["kind"] == "triggered")
-            .unwrap();
-        let printed = &line["ability"];
-        let effects = printed["effects"].as_array().unwrap();
-        let text = line["text"].as_str().unwrap();
-        let start = text.find("you may pay ").unwrap();
-        let when = text.find("When you do, ").unwrap();
-        let resolution = resolution::Resolution::proved(
-            serde_json::from_value(json!({
-                "artifactKind":"oracle-resolution", "schemaVersion":1,
-                "faces":[{"sourceFaceIndex":0,"blocks":[{
-                    "refs":[], "steps":[], "spans":{"certificate":{"bytes":text.len(),"segments":[
-                        {"start":0,"end":start,"fields":["/trigger"]},
-                        {"start":start,"end":when-1,"fields":["/effects/0"]},
-                        {"start":when,"end":text.len(),"fields":["/effects/1"]}
-                    ]}}
-                }]}]
-            }))
-            .unwrap(),
+        let definition = match compile(CURRENT, raw) {
+            CompileResult::Lowered { definition } => definition,
+            other => panic!("{cost}: {other:?}"),
+        };
+        // CR 603.12, 118.12: "When you do" is the optional payment's body.
+        let paid = definition.triggered.iter().find_map(|trigger| {
+            match trigger.program.instructions.last() {
+                Some(Instruction::Kernel {
+                    node:
+                        kir::Node::IfPays {
+                            payer,
+                            payment,
+                            required: false,
+                            node,
+                        },
+                    ..
+                }) => Some((payer, payment, node)),
+                _ => None,
+            }
+        });
+        let Some((payer, payment, node)) = paid else {
+            panic!(
+                "frozen payment and reflexive body: {:?}",
+                definition.triggered
+            );
+        };
+        assert_eq!(*payer, PlayerExpr::you(Context::Triggered));
+        assert_eq!(
+            *payment,
+            kir::ResolutionCost::mana(mana_cost(cost).unwrap())
         );
-        let site = control::Site {
-            resolution: &resolution,
-            index: 0,
-            typed: &ast::Ability::deserialize(printed).unwrap(),
-            context: Context::Triggered,
-            vars: &crate::compose::vars::VarIds::default(),
-        };
-        let typed = Vec::<ast::Sentence>::deserialize(&printed["effects"]).unwrap();
-        let Some(TriggerBody::Reflexive(payment, body)) =
-            resolution_triggers::reflexive(&typed, &site, text).unwrap()
+        let kir::Node::Reflexive {
+            when: kir::ReflexiveWhen::Paid,
+            program,
+        } = node.as_ref()
         else {
-            panic!("frozen payment and reflexive body");
-        };
-        assert_eq!(payment, mana_cost(cost).unwrap());
-        let condition = TriggerCondition::on(pattern);
-        let instruction =
-            resolution_triggers::lower_reflexive(payment.clone(), body, &condition, 0).unwrap();
-        let Instruction::Kernel {
-            node: kir::Node::Reflexive { program, .. },
-            source_block: 0,
-        } = instruction
-        else {
-            panic!("a separate one-shot ability");
+            panic!("a separate one-shot ability: {node:?}");
         };
         assert_eq!(program.targets.len(), 1);
         assert_eq!(program.targets[0].domain, target);
@@ -3777,6 +3748,7 @@ fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
             );
         }
         match &program.instructions[..] {
+            // CR 603.7e: "it" is the reflexive ability's source.
             [
                 Instruction::Kernel {
                     node:
@@ -3786,15 +3758,7 @@ fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
                         }),
                     ..
                 },
-            ] if target == TargetDomain::AnyDamageTarget => {
-                let other_death = TriggerCondition::on(EventPattern::Dies {
-                    object: Pred::creatures(),
-                });
-                assert!(matches!(
-                    resolution_triggers::lower_reflexive(payment, body, &other_death, 0),
-                    Err(failure) if failure.unsupported && failure.reason == "verb:create-reflexive-trigger:damage_source"
-                ));
-            }
+            ] if target == TargetDomain::AnyDamageTarget => (),
             [
                 Instruction::Kernel {
                     node: kir::Node::Do(kir::Verb::Tap { .. }),
@@ -3803,14 +3767,41 @@ fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
             ] if target == TargetDomain::BattlefieldPermanent => (),
             instructions => panic!("unexpected reflexive body: {instructions:?}"),
         }
-        let mut bad = effects.clone();
-        bad[1]["steps"][0]["event"]["performed"] = json!(false);
+        // CR 603.7d: a spell's reflexive source is the spell, which core's
+        // resolution triggers do not prove; it rejects by name.
+        let row: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let triggered = row["faces"][0]["result"]["abilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|ability| ability["kind"] == "triggered")
+            .unwrap();
+        let ast::Effect::CreateReflexiveTrigger(trigger) =
+            serde_json::from_value(triggered["effects"][1]["steps"][0].clone()).unwrap()
+        else {
+            panic!("the printed reflexive step");
+        };
         assert!(matches!(
-            resolution_triggers::reflexive(
-                &Vec::<ast::Sentence>::deserialize(json!(bad)).unwrap(), &site, text
-            ),
-            Err(failure) if failure.unsupported && failure.reason == "verb:create-reflexive-trigger:preceding_action"
+            resolution_triggers::paid_reflexive(&trigger, Context::Spell, 0),
+            Err(failure) if failure.unsupported
+                && failure.reason == "verb:create-reflexive-trigger:spell_source"
         ));
+        // A reflexive trigger no payment reads is a result read (slice 4).
+        let unread = changed(raw, |row| {
+            let triggered = row["faces"][0]["result"]["abilities"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|ability| ability["kind"] == "triggered")
+                .unwrap();
+            triggered["effects"][1]["steps"][0]["event"]["performed"] = json!(false);
+        });
+        let result = compile(CURRENT, &unread);
+        assert!(
+            matches!(&result, CompileResult::Unsupported { reason, .. }
+                if reason == "verb:create-reflexive-trigger:preceding_action"),
+            "{result:?}"
+        );
     }
     // Use an edited source to check that composition rejects before
     // the typed reflexive lowerer can read a null as an absent modifier.

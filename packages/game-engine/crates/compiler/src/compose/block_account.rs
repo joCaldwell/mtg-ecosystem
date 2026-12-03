@@ -2282,9 +2282,20 @@ impl<'a> Walker<'a> {
             return Ok(());
         }
         // CR 603.12: a reflexive body chooses targets on its own stack
-        // entry. Keep its slots and antecedents local to that ability.
+        // entry. Keep its slots and antecedents local to that ability. It
+        // is a whole sentence after the one it reads; the compiler links
+        // the two (`compose::control::peel`) and names a spell source's
+        // rejection (CR 603.7d).
         if matches!(effect, Some(ast::Effect::CreateReflexiveTrigger(_))) {
-            if self.kind != "triggered" || path != "/effects/1/steps/0" {
+            let sentence = path
+                .strip_prefix("/effects/")
+                .and_then(|rest| rest.strip_suffix("/steps/0"))
+                .and_then(|index| index.parse::<usize>().ok());
+            if !matches!(
+                self.kind,
+                "triggered" | "chapter" | "activated" | "loyalty" | "spell"
+            ) || sentence.is_none_or(|index| index == 0)
+            {
                 return Err(no("scope:nested-ability"));
             }
             let mut body = self.clone();
@@ -2301,12 +2312,29 @@ impl<'a> Walker<'a> {
             let inner = format!("{path}/effects/");
             for mut entry in body.out.drain(before..) {
                 if entry_path(&entry).starts_with(&inner) {
-                    let RefEntry::Ref(row) = &entry else {
-                        return Err(no("scope:nested-ability"));
-                    };
-                    match row.r#ref.as_ref() {
-                        ResolvedRef::Controller(_) | ResolvedRef::EventObject(_) => {}
-                        ResolvedRef::Target(_) if self.paths.selection_id(&row.path).is_some() => {}
+                    match &mut entry {
+                        RefEntry::Ref(row) => match row.r#ref.as_ref() {
+                            // CR 603.7e: the reflexive ability's source is
+                            // the creating ability's. Where the trigger's
+                            // event object is that source (CR 603.2), it
+                            // names it.
+                            ResolvedRef::EventObject(_) if self.source_event => {
+                                *row.r#ref = source()
+                            }
+                            ResolvedRef::Controller(_)
+                            | ResolvedRef::EventObject(_)
+                            | ResolvedRef::Source(_) => {}
+                            ResolvedRef::Target(_)
+                                if self.paths.selection_id(&row.path).is_some() => {}
+                            _ => return Err(no("scope:nested-ability")),
+                        },
+                        // CR 603.7d, 603.12: its controller is the creating
+                        // ability's, so a relation of that player holds.
+                        RefEntry::Derived(row)
+                            if matches!(row.derived.of.as_ref(), ResolvedRef::Controller(_)) => {}
+                        // CR 608.2c: a set the body itself evaluates as it
+                        // resolves.
+                        RefEntry::Evaluated(_) => {}
                         _ => return Err(no("scope:nested-ability")),
                     }
                     *path_and_scope(&mut entry).1 = Some(path.to_owned());
@@ -4446,7 +4474,8 @@ mod tests {
             "to":{"to":"any-target","selectionId":"victim"}});
         assert!(test_refs(sacrifice(damage), true).is_ok());
 
-        // CR 603.12: this account cannot borrow a reflexive ability's new target.
+        // CR 603.7e, 603.12: a reflexive body names the creating ability's
+        // source in its own scope; it is a sentence after the one it reads.
         let row: Value = serde_json::from_str(SPARKTONGUE_DRAGON).unwrap();
         let mut reflexive = row["faces"][0]["result"]["abilities"]
             .as_array()
@@ -4457,6 +4486,13 @@ mod tests {
             .clone();
         reflexive["effects"][1]["steps"][0]["effects"][0]["steps"][0]["source"] =
             json!({"ref":"this","noun":"creature"});
+        let refs = test_refs(reflexive.clone(), true).unwrap();
+        assert!(refs.iter().any(|entry| entry["path"]
+            == "/effects/1/steps/0/effects/0/steps/0/source"
+            && entry["ref"]["ref"] == "source"
+            && entry["scope"] == "/effects/1/steps/0"));
+        let first = reflexive["effects"][1].clone();
+        reflexive["effects"] = json!([first]);
         assert_eq!(
             test_refs(reflexive, true).unwrap_err().0,
             "scope:nested-ability"

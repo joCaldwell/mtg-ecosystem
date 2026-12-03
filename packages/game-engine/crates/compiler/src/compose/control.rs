@@ -202,6 +202,20 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
             )?;
             wraps[may].end = steps.len();
         }
+        // CR 603.12: a reflexive trigger here is the body of the payment
+        // it follows; any other preceding action is a result read.
+        let paid = matches!(payment, Some(Kind::Pays { .. }));
+        if !paid
+            && sentence
+                .steps
+                .iter()
+                .any(|step| matches!(step, ast::Effect::CreateReflexiveTrigger(_)))
+        {
+            return Err(unsupported(
+                "effects.steps",
+                "verb:create-reflexive-trigger:preceding_action",
+            ));
+        }
         // CR 608.2c: where the condition is printed does not change it.
         if let Some(kind) = payment.take() {
             wraps.push(Wrap {
@@ -315,22 +329,33 @@ fn private_selection(effects: &[ast::Sentence]) -> bool {
 /// followed by an "If [they] do" or "If [they] don't" sentence, is the
 /// payment that sentence performs on. An intervening action cannot supply
 /// this dependency, and the clause reads the choice to pay.
+///
+/// CR 603.12, 118.12: "You may pay [cost]. When you do, ..." reads the same
+/// decision: starting to pay an optional cost is paying it in full (CR
+/// 118.3), and that payment is the event "due to" this ability. The
+/// reflexive trigger is then the payment's body.
 fn paid_sentence<'e>(
     sentence: &'e ast::Sentence,
     next: Option<&ast::Sentence>,
 ) -> Option<(PaymentStep<'e>, bool, bool)> {
     let next = next?;
-    let (who, outcome) = decision_read(next.condition.as_deref()?)?;
-    let unless = match outcome {
-        ast::PlayerFilterPrecedingAction::Performed => false,
-        ast::PlayerFilterPrecedingAction::NotPerformed => true,
-        ast::PlayerFilterPrecedingAction::Unable => return None,
+    let reflexive = reflexive_reader(next);
+    let (who, unless) = if reflexive {
+        (None, false)
+    } else {
+        let (who, outcome) = decision_read(next.condition.as_deref()?)?;
+        let unless = match outcome {
+            ast::PlayerFilterPrecedingAction::Performed => false,
+            ast::PlayerFilterPrecedingAction::NotPerformed => true,
+            ast::PlayerFilterPrecedingAction::Unable => return None,
+        };
+        if next.condition_kind != Some(ast::SentenceConditionKind::If)
+            || next.condition_position.is_some()
+        {
+            return None;
+        }
+        (who, unless)
     };
-    if next.condition_kind != Some(ast::SentenceConditionKind::If)
-        || next.condition_position.is_some()
-    {
-        return None;
-    }
     let ast::Sentence {
         condition: None,
         condition_kind: None,
@@ -358,8 +383,10 @@ fn paid_sentence<'e>(
         // CR 608.2c, 701.21a: "[Player] sacrifices a creature [of their
         // choice]. If [they] do": the sentence performs on whether the
         // mandatory sacrifice was performed.
+        // CR 603.12: after a mandatory sacrifice, "when you do" reads the
+        // event, not a decision; that result read is not this payment.
         ast::Effect::Sacrifice(sacrifice)
-            if (sacrifice.optional.is_some() || !unless)
+            if (sacrifice.optional.is_some() || !(unless || reflexive))
                 && sacrifice
                     .chosen_by
                     .as_deref()
@@ -373,6 +400,21 @@ fn paid_sentence<'e>(
         _ => return None,
     };
     Some((step, unless, who.is_some()))
+}
+
+/// A sentence that is only "When you do, ...": a reflexive trigger whose
+/// event is the preceding action of "you" (CR 603.12).
+fn reflexive_reader(sentence: &ast::Sentence) -> bool {
+    matches!(sentence, ast::Sentence {
+        condition: None,
+        condition_kind: None,
+        condition_position: None,
+        otherwise: None,
+        bindings: None,
+        after_conditional: None,
+        steps,
+    } if matches!(steps.as_slice(), [ast::Effect::CreateReflexiveTrigger(trigger)]
+        if super::resolution_triggers::performed_by_you(trigger)))
 }
 
 /// Append one typed printed step's core steps, each with the printed step
@@ -780,17 +822,33 @@ impl Site<'_> {
                         self.implicit_payer(&format!("{path}/costs/0/payer"), &payer)?;
                         payment(&pay.costs)?
                     }
-                    PaymentStep::Sacrifice(sacrifice)
-                        if single_card(&sacrifice.what, "creature", None) =>
-                    {
-                        ResolutionCost::chosen(
-                            mtg_contracts::ChosenCostAction::Sacrifice,
-                            1,
-                            kir::Pred::creatures(),
-                        )
+                    // CR 701.21a: the one chosen-object lowerer, for any
+                    // permanent type (`costs::chosen`).
+                    PaymentStep::Sacrifice(sacrifice) => {
+                        let cost = super::costs::chosen::lower(&ast::Cost::Sacrifice(Box::new(
+                            ast::CostSacrifice {
+                                what: sacrifice.what.clone(),
+                            },
+                        )))
+                        .map_err(|_| unsupported("compose.control", "payment_sacrifice"))?;
+                        if cost.count != 1 {
+                            return reject("payment_sacrifice");
+                        }
+                        ResolutionCost::Object {
+                            cost: mtg_contracts::ObjectCost::Chosen(cost),
+                        }
                     }
-                    PaymentStep::Sacrifice(_) => return reject("payment_sacrifice"),
                 };
+                // CR 603.12: "when you do" after a discard reads the
+                // discarded card's event, which no frozen consumer
+                // witnesses yet.
+                if matches!(&*node, Node::Reflexive { .. })
+                    && payment
+                        .chosen_object()
+                        .is_some_and(|cost| cost.action == mtg_contracts::ChosenCostAction::Discard)
+                {
+                    return reject("reflexive:discard_payment");
+                }
                 if *unless {
                     Node::UnlessPays {
                         payer,
