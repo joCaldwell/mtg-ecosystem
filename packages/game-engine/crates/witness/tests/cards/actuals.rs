@@ -920,7 +920,7 @@ fn loyalty_actuals(mode: TraceMode) -> (Game, ActualJournal) {
         &mut g,
         Action::ActivateAbility {
             object: jace,
-            ability: 1,
+            ability: ActivatedAbilityIdentity::Printed { index: 1 },
         },
     );
     let d = Driver::request(&mut g, 1);
@@ -1000,7 +1000,7 @@ fn paid_counter_cost(mode: TraceMode) -> (Game, ActualJournal) {
             g,
             Action::ActivateAbility {
                 object: source,
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         );
         Driver::pick_object(g, bears);
@@ -1126,7 +1126,7 @@ fn abort_after_counter_payment_discards_publication() {
         &mut ready,
         Action::ActivateAbility {
             object: source,
-            ability: 1,
+            ability: ActivatedAbilityIdentity::Printed { index: 1 },
         },
     );
     // Announcement binds the invocation before the payment step.

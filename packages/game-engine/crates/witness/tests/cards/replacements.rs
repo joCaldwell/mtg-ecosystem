@@ -857,7 +857,7 @@ fn doubling_season_doubles_effects_but_not_a_loyalty_cost() {
         &mut g,
         Action::ActivateAbility {
             object: jace,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     let d = Driver::request(&mut g, u64::MAX);

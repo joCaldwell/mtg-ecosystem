@@ -215,7 +215,7 @@ fn cast_and_age(g: &mut Game, quantum: u64) -> ObjectId {
             g.next_test_decision().select(Candidate::Action {
                 action: Action::ActivateAbility {
                     object: royal,
-                    ability: 0,
+                    ability: ActivatedAbilityIdentity::Printed { index: 0 },
                 },
             }),
         )
@@ -253,7 +253,7 @@ fn activate(g: &mut Game, quantum: u64, royal: ObjectId, target: ObjectId) -> St
         g.next_test_decision().select(Candidate::Action {
             action: Action::ActivateAbility {
                 object: royal,
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         }),
     );
@@ -353,7 +353,7 @@ fn activate(g: &mut Game, quantum: u64, royal: ObjectId, target: ObjectId) -> St
         g.next_test_decision().select(Candidate::Action {
             action: Action::ActivateAbility {
                 object: royal,
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         }),
     );

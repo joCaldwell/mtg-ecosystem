@@ -45,7 +45,7 @@ fn activation_funding(game: &Game, index: u32) -> Option<(i32, u8, u8)> {
         game,
         Action::ActivateAbility {
             object: handle(game, index),
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     )
 }

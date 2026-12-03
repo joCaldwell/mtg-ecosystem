@@ -382,7 +382,13 @@ fn keening_stone_counts_the_target_graveyard_at_resolution() {
             .prepare(),
     );
     let object = Driver::object(&g, 0);
-    Driver::action(&mut g, Action::ActivateAbility { object, ability: 0 });
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
     pick_player(&mut g, target);
     Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
     priority(&mut g, target);

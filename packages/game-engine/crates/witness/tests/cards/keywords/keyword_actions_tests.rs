@@ -380,7 +380,7 @@ fn investigate_clue_activation_sacrifices_the_artifact_and_draws() {
         &mut game,
         Action::ActivateAbility {
             object: clue,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     pay(&mut game, 0, &["Plains", "Plains"]);
@@ -723,7 +723,7 @@ fn proliferate_can_choose_an_unanimated_permanent_with_a_counter() {
         &mut game,
         Action::ActivateAbility {
             object: maverick,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pick_object(&mut game, land);
@@ -755,7 +755,7 @@ fn proliferate_can_choose_an_unanimated_permanent_with_a_counter() {
         &mut game,
         Action::ActivateAbility {
             object: bastion,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     pay(&mut game, 0, &["Forest", "Forest", "Forest", "Forest"]);
@@ -801,7 +801,7 @@ fn populate_copies_an_animated_clues_artifact_values() {
         &mut game,
         Action::ActivateAbility {
             object: animist,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pick_object(&mut game, original);
@@ -836,7 +836,7 @@ fn populate_copies_an_animated_clues_artifact_values() {
         &mut game,
         Action::ActivateAbility {
             object: copied,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     pay(&mut game, 0, &["Plains", "Plains"]);
@@ -947,7 +947,7 @@ fn copy_of_target_artifact_token_copies_a_clue_and_a_copy_of_it() {
         &mut departed,
         Action::ActivateAbility {
             object: clue,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     pay(&mut departed, 0, &["Forest", "Forest"]);

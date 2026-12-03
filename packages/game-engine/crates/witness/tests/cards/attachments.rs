@@ -52,7 +52,7 @@ fn equip(g: &mut Game, gear: ObjectId, host: ObjectId) {
         g,
         Action::ActivateAbility {
             object: gear,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     let r = Driver::request(g, u64::MAX);
@@ -93,7 +93,7 @@ fn equipment_timestamps_and_targeting() {
         &mut g,
         Action::ActivateAbility {
             object: greaves,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     let r = Driver::request(&mut g, u64::MAX);
@@ -271,7 +271,14 @@ fn gaining_protection_removes_aura_and_detaches_equipment() {
     let r = Driver::request(&mut g, u64::MAX);
     g.respond(r.player, r.id, r.targets(vec![host])).unwrap();
     mtg_witness::equipped::pay_to_priority(&mut g, u64::MAX, vec![]);
-    assert!(g.validate_activation(PlayerId(0), greaves, 0).is_err());
+    assert!(
+        g.validate_activation(
+            PlayerId(0),
+            greaves,
+            ActivatedAbilityIdentity::Printed { index: 0 }
+        )
+        .is_err()
+    );
     mtg_witness::equipped::pay_and_resolve(&mut g, u64::MAX, vec![]);
     equip(&mut g, boots, host);
     equip(&mut g, greaves, host);
@@ -407,7 +414,7 @@ fn equip_rechecks_control_and_keeps_its_previous_host() {
         &mut g,
         Action::ActivateAbility {
             object: boots,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     let r = Driver::request(&mut g, u64::MAX);

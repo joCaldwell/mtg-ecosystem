@@ -25,6 +25,7 @@ mod departed_objects;
 mod designation_reads;
 mod discard_events;
 mod event_alternatives;
+mod event_gates;
 mod intervening_history;
 mod intervening_reads;
 mod keyword_triggers;
@@ -241,7 +242,7 @@ fn icy(g: &mut Game, icy: ObjectId, target: ObjectId, land: u32) {
     let activate = g.next_test_decision().select(Candidate::Action {
         action: Action::ActivateAbility {
             object: icy,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     });
     Driver::answer(g, u64::MAX, activate);

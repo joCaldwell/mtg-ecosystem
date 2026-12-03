@@ -72,8 +72,12 @@ fn forge(g: &Game, counts: Vec<u32>) -> Game {
 }
 
 fn may(g: &Game, seat: u8, object: ObjectId, ability: u32) -> bool {
-    g.validate_activation(PlayerId(seat), object, ability)
-        .is_ok()
+    g.validate_activation(
+        PlayerId(seat),
+        object,
+        ActivatedAbilityIdentity::Printed { index: ability },
+    )
+    .is_ok()
 }
 
 /// Cast the hand card at board index `card` targeting `target` (if any),

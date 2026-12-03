@@ -487,7 +487,9 @@ fn beginning_candidates(
         }
         if priority && (controlled || hand || graveyard) && obj.hideaway.is_none() {
             for (index, _) in txn.copiable_definition(id)?.activated.iter().enumerate() {
-                let ability = u32::try_from(index).map_err(|_| "activated ability index limit")?;
+                let ability = ActivatedAbilityIdentity::Printed {
+                    index: u32::try_from(index).map_err(|_| "activated ability index limit")?,
+                };
                 if txn.validate_activation(player, id, ability).is_ok() {
                     actions.push(Action::ActivateAbility {
                         object: id,
@@ -538,13 +540,7 @@ fn hybrid_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
     let entry = txn.top()?;
     let definition = txn.stack_definition(entry)?;
     let symbols = match &entry.kind {
-        StackKind::Activated { ability, .. } => {
-            &definition
-                .activated
-                .get(*ability as usize)
-                .ok_or("missing hybrid activated ability")?
-                .hybrid_mana
-        }
+        StackKind::Activated { .. } => &txn.entry_activated(entry)?.hybrid_mana,
         _ => &definition.characteristics.hybrid_mana,
     };
     Ok(txn.hybrid_pick(entry.controller, symbols))

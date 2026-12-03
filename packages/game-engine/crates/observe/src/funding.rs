@@ -130,8 +130,11 @@ pub(super) fn funding(
                     }
                     (cost, def.characteristics.hybrid_mana.as_slice())
                 }
-                Action::ActivateAbility { ability, .. } => {
-                    let Some(a) = def.activated.get(*ability as usize) else {
+                Action::ActivateAbility {
+                    ability: ActivatedAbilityIdentity::Printed { index },
+                    ..
+                } => {
+                    let Some(a) = def.activated.get(*index as usize) else {
                         return 2;
                     };
                     let terms = &a.cost;

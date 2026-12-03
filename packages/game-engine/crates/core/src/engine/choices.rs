@@ -2,7 +2,7 @@
 //! CR 601.2b-c, 603.3d/603.4/603.10a and 608.2a-b, pinned official rules:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::{Cond, CondSite, check_cond};
+use mtg_contracts::kir::{Cond, CondSite, HistoryQuery, check_cond, check_trigger_gate};
 #[cfg(feature = "testkit")]
 pub const SEEDS: &str = "dd3d4d96-1e88-49e1-8276-7f62c22ad91a";
 
@@ -20,6 +20,25 @@ pub(super) fn intervening(definition: &TriggeredAbility) -> Result<Option<Cond>,
         })
         .transpose()
         .map_err(|e| format!("unaudited intervening condition: {e}"))
+}
+
+/// CR 603.2, 603.4: the one condition a trigger reads as its event occurs.
+/// A condition of the occurrence itself (a turn ordinal or a printed
+/// "while") is part of the trigger event: it is read only then, never as the
+/// ability resolves. Otherwise it is the first of an intervening "if"'s two
+/// reads. The executes tier admits at most one of them.
+pub(super) fn match_condition(definition: &TriggeredAbility) -> Result<Option<Cond>, String> {
+    let Some(condition) = definition.condition.match_if() else {
+        return intervening(definition);
+    };
+    let pattern = definition.condition.pattern();
+    if definition.condition.intervening_if().is_some()
+        || HistoryQuery::compared(condition).is_none()
+            && check_trigger_gate(pattern, condition).is_err()
+    {
+        return Err("unaudited trigger match condition".into());
+    }
+    Ok(Some(condition.clone()))
 }
 
 /// What a trigger instance, pending or on the stack, carries for its
@@ -101,6 +120,18 @@ impl RulesTxn {
     // retain_source_lki, including taps AFTER collection. Its lifetime is
     // bounded by outstanding stack/pending entries, independent of tracing.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    /// CR 603.2, 603.4: the condition a trigger of any kind read as its
+    /// event occurred ([`match_condition`]).
+    #[inline]
+    pub(super) fn trigger_match_condition(
+        &self,
+        ability: EffectiveTriggerAbility,
+        source: Option<ObjectId>,
+        face: CardFace,
+    ) -> Result<Option<Cond>, String> {
+        trigger_match_condition(self, ability, source, face)
+    }
+
     #[inline]
     pub(super) fn check_trigger_condition(
         &self,
@@ -178,6 +209,21 @@ fn trigger_condition(
 ) -> Result<Option<Cond>, String> {
     match ability {
         EffectiveTriggerAbility::Intrinsic { .. } => intervening(&*txn.effective_trigger(
+            source.ok_or("missing trigger source")?,
+            face,
+            ability,
+        )?),
+        EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. } => Ok(None),
+    }
+}
+fn trigger_match_condition(
+    txn: &RulesTxn,
+    ability: EffectiveTriggerAbility,
+    source: Option<ObjectId>,
+    face: CardFace,
+) -> Result<Option<Cond>, String> {
+    match ability {
+        EffectiveTriggerAbility::Intrinsic { .. } => match_condition(&*txn.effective_trigger(
             source.ok_or("missing trigger source")?,
             face,
             ability,
@@ -265,7 +311,7 @@ fn validate_condition_cache(txn: &RulesTxn, frame: &Resolving) -> Result<(), Str
 }
 
 impl RulesTxn {
-    /// Snapshot validation of a trigger instance's match evidence (CR 603.4):
+    /// Snapshot validation of a trigger instance's match evidence (CR 603.2, 603.4):
     /// a trigger whose definition has a condition carries passing evidence
     /// that condition could have read. A trigger with no condition has no evidence.
     #[inline]
@@ -284,7 +330,7 @@ fn validate_match_condition(
     check: Option<&ConditionEvidence>,
 ) -> Result<(), String> {
     let invalid = || "invalid trigger match condition proof".to_string();
-    let expected = txn.trigger_condition(instance.ability, instance.source, instance.face)?;
+    let expected = txn.trigger_match_condition(instance.ability, instance.source, instance.face)?;
     let (condition, check) = match (expected, check) {
         (None, None) => return Ok(()),
         (Some(condition), Some(check)) if check.passed => (condition, check),
@@ -311,7 +357,7 @@ fn origin_programs<'a>(
 ) -> Result<Vec<&'a SpellProgram>, String> {
     // CR 113.7a: the program of the face that created the effect.
     let d = txn.face_definition(origin.source.card, origin.source_face)?;
-    if let Some(index) = origin.activated_ability {
+    if let Some(ActivatedAbilityIdentity::Printed { index }) = origin.activated_ability {
         return Ok(d
             .activated
             .get(index as usize)

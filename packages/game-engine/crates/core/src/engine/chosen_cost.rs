@@ -197,7 +197,7 @@ fn invocation_chosen_cost(
     txn: &RulesTxn,
     entry: &StackInstance,
 ) -> Result<Option<ChosenObjectCost>, String> {
-    let Some(index) = entry.kind.activated_index() else {
+    if entry.kind.activated().is_none() {
         // CR 702.81a, 601.2h: a retrace cast discards one land card
         // after its mana window.
         if entry.kind.is_spell()
@@ -236,12 +236,8 @@ fn invocation_chosen_cost(
                 .cloned());
         }
         return Ok(None);
-    };
-    let activation = txn
-        .stack_definition(entry)?
-        .activated
-        .get(index as usize)
-        .ok_or("missing activation cost")?;
+    }
+    let activation = txn.entry_activated(entry)?;
     Ok(activation
         .cost
         .chosen()
@@ -252,14 +248,8 @@ fn stack_cost_terms<'txn>(
     txn: &'txn RulesTxn,
     entry: &StackInstance,
 ) -> Option<&'txn ActivationCost> {
-    let index = entry.kind.activated_index()?;
-    Some(
-        &txn.stack_definition(entry)
-            .ok()?
-            .activated
-            .get(index as usize)?
-            .cost,
-    )
+    entry.kind.activated()?;
+    Some(&txn.entry_activated(entry).ok()?.cost)
 }
 fn spell_cost_terms<'a>(
     txn: &'a RulesTxn,

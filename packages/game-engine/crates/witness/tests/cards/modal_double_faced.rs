@@ -332,7 +332,7 @@ fn a_graveyard_spell_filter_reads_the_proposed_face() {
         &mut game,
         Action::ActivateAbility {
             object: walker,
-            ability: 2,
+            ability: ActivatedAbilityIdentity::Printed { index: 2 },
         },
     );
     Driver::request(&mut game, 1);

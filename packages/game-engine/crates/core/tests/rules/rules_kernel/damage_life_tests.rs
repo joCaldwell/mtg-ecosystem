@@ -20,7 +20,12 @@ fn game() -> Game {
 fn hit(g: &mut Game, source: u32, recipient: DamageRecipient) -> ProposedEvent {
     let source = Driver::object(g, source);
     let ability = (g.definition(source.card).unwrap().activated.len() - 1) as u32;
-    Driver::prepare_damage_activation(g, source, ability, recipient);
+    Driver::prepare_damage_activation(
+        g,
+        source,
+        ActivatedAbilityIdentity::Printed { index: ability },
+        recipient,
+    );
     ProposedEvent::Damage {
         group: Box::new(g.pending_damage().unwrap().clone()),
     }

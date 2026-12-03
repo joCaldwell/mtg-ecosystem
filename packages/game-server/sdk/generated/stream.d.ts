@@ -239,7 +239,7 @@ export type Action =
       object: string;
     }
   | {
-      ability: number;
+      ability: ActivatedAbilityIdentity;
       action: "activate_ability";
       object: string;
     };
@@ -252,6 +252,17 @@ export type Action =
  * via the `definition` "CardFace".
  */
 export type CardFace = "front" | "back";
+/**
+ * CR 602.1, 602.2: the activated ability an action activates or a stack
+ * item came from: an index into its source's printed activated abilities.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ActivatedAbilityIdentity".
+ */
+export type ActivatedAbilityIdentity = {
+  ability: "printed";
+  index: number;
+};
 /**
  * Display facts. Bounds and joint constraints are carried by the shape.
  *
@@ -2550,7 +2561,9 @@ export type TriggerCondition = {
   event: {
     intervening_if?: Cond | null;
     /**
-     * CR 603.2: a condition of the triggering occurrence itself.
+     * CR 603.2: a condition of the triggering occurrence itself, read
+     * once as the event occurs: a turn ordinal, or a printed "while"
+     * ([`kir::check_trigger_gate`]). Never beside `intervening_if`.
      */
     match_if?: Cond | null;
     /**
@@ -3735,7 +3748,7 @@ export interface VisibleStackEntry {
  * via the `definition` "VisibleAbility".
  */
 export interface VisibleAbility {
-  ability: number;
+  ability: ActivatedAbilityIdentity;
   handle: string;
   oracle_id: string;
   source: VisibleTarget;

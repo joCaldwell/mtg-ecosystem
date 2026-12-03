@@ -190,7 +190,7 @@ fn krenko_counts_goblins_as_the_ability_resolves() {
             &mut g,
             Action::ActivateAbility {
                 object: krenko,
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         );
         if respond {

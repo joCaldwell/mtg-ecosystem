@@ -96,7 +96,7 @@ fn mana(generic: i64, colored: &[Color]) -> ManaCost {
 fn activate(g: &mut Game, id: u32, ability: u32) -> ManaCost {
     let action = Action::ActivateAbility {
         object: Driver::object(g, id),
-        ability,
+        ability: ActivatedAbilityIdentity::Printed { index: ability },
     };
     let d = Driver::request(g, u64::MAX);
     assert!(

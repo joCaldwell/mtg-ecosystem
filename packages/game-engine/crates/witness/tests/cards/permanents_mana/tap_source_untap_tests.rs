@@ -198,7 +198,7 @@ fn announce(g: &mut Game, q: u64, target: ObjectId) {
         g.next_test_decision().select(Candidate::Action {
             action: Action::ActivateAbility {
                 object: source,
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         }),
     );
@@ -301,7 +301,7 @@ fn activate(g: &mut Game, q: u64, target: ObjectId) -> StackId {
         g.next_test_decision().select(Candidate::Action {
             action: Action::ActivateAbility {
                 object: source,
-                ability: 0,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         }),
     );
@@ -372,7 +372,7 @@ fn cast_and_age(g: &mut Game, q: u64) {
             g.next_test_decision().select(Candidate::Action {
                 action: Action::ActivateAbility {
                     object: source,
-                    ability: 0
+                    ability: ActivatedAbilityIdentity::Printed { index: 0 }
                 }
             })
         )

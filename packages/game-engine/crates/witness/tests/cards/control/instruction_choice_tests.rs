@@ -332,7 +332,7 @@ fn teardrop_kami_offers_tap_or_untap_for_the_same_creature() {
                 &mut g,
                 Action::ActivateAbility {
                     object: kami,
-                    ability: 0,
+                    ability: mtg_core::ActivatedAbilityIdentity::Printed { index: 0 },
                 },
             );
             let d = Driver::request(&mut g, quanta);

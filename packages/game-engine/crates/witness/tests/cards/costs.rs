@@ -346,7 +346,7 @@ fn lay_waste_cycles_from_hand_and_draws_privately() {
     let lay_waste = Driver::object(&g, 0);
     let cycle = Action::ActivateAbility {
         object: lay_waste,
-        ability: 0,
+        ability: ActivatedAbilityIdentity::Printed { index: 0 },
     };
     assert!(actions(&mut g).contains(&cycle));
     Driver::action(&mut g, cycle);
@@ -569,7 +569,7 @@ fn greed_pays_life_with_mana_and_is_not_offered_without_it() {
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let greed = Action::ActivateAbility {
             object: Driver::object(&g, 0),
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         };
         if start < 2 {
             assert!(!actions(&mut g).contains(&greed));
@@ -605,7 +605,7 @@ fn spike_feeder_removes_its_own_counters_as_a_cost() {
     );
     let gain = Action::ActivateAbility {
         object: feeder,
-        ability: 1,
+        ability: ActivatedAbilityIdentity::Printed { index: 1 },
     };
     let before = life(&g, 0);
     Driver::action(&mut g, gain.clone());
@@ -643,7 +643,7 @@ fn quagmire_druid_taps_and_sacrifices_a_chosen_creature() {
         &mut g,
         Action::ActivateAbility {
             object: druid,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     let anthem = Driver::object(&g, 3);
@@ -680,7 +680,7 @@ fn voracious_null_sacrifices_only_another_creature() {
         let null = Driver::object(&g, 0);
         let grow = Action::ActivateAbility {
             object: null,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         };
         if !with_bears {
             assert!(!actions(&mut g).contains(&grow));
@@ -724,7 +724,7 @@ fn krark_clan_engineers_sacrifices_two_artifacts() {
         &mut g,
         Action::ActivateAbility {
             object: engineers,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pick_object(&mut g, ring);
@@ -802,7 +802,7 @@ fn unspeakable_symbol_pays_life_after_targets_without_a_mana_window() {
         &mut g,
         Action::ActivateAbility {
             object: symbol,
-            ability: 0,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
     Driver::pick_object(&mut g, bears);
@@ -1169,7 +1169,10 @@ fn shuffles(g: &Game, seat: u8) -> u64 {
 }
 
 fn activate(object: ObjectId, ability: u32) -> Action<Rules> {
-    Action::ActivateAbility { object, ability }
+    Action::ActivateAbility {
+        object,
+        ability: ActivatedAbilityIdentity::Printed { index: ability },
+    }
 }
 
 /// Ash Barrens: "Basic landcycling {1}" and Shoreline Ranger: "Islandcycling
@@ -1261,8 +1264,22 @@ fn eternal_student_exiles_itself_from_its_owners_graveyard() {
     // Another owner's graveyard and the battlefield are not where it works.
     assert!(!offered.contains(&activate(theirs, 0)));
     assert!(!offered.contains(&activate(in_play, 0)));
-    assert!(g.validate_activation(PlayerId(1), theirs, 0).is_ok());
-    assert!(g.validate_activation(PlayerId(0), theirs, 0).is_err());
+    assert!(
+        g.validate_activation(
+            PlayerId(1),
+            theirs,
+            ActivatedAbilityIdentity::Printed { index: 0 }
+        )
+        .is_ok()
+    );
+    assert!(
+        g.validate_activation(
+            PlayerId(0),
+            theirs,
+            ActivatedAbilityIdentity::Printed { index: 0 }
+        )
+        .is_err()
+    );
     let before = g
         .state
         .rules
@@ -1371,7 +1388,14 @@ fn drake_hatchling_activates_only_once_each_turn() {
     assert!(!actions(&mut g).contains(&pump));
     settle(&mut g);
     assert!(!actions(&mut g).contains(&pump));
-    assert!(g.validate_activation(PlayerId(0), drake, 0).is_err());
+    assert!(
+        g.validate_activation(
+            PlayerId(0),
+            drake,
+            ActivatedAbilityIdentity::Printed { index: 0 }
+        )
+        .is_err()
+    );
 }
 
 /// Gate to Phyrexia: "Sacrifice a creature: Destroy target artifact.
@@ -1409,8 +1433,12 @@ fn printed_windows_gate_activation_by_turn_and_step() {
         .prepare();
         let g = Game::with_trace(prepared, TraceMode::Detailed);
         let ok = |card, seat| {
-            g.validate_activation(PlayerId(seat), Driver::object(&g, card), 0)
-                .is_ok()
+            g.validate_activation(
+                PlayerId(seat),
+                Driver::object(&g, card),
+                ActivatedAbilityIdentity::Printed { index: 0 },
+            )
+            .is_ok()
         };
         assert_eq!(
             [ok(0, 0), ok(1, 0), ok(2, 0)],
