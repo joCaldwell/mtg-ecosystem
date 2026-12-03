@@ -25,12 +25,10 @@ test("one feature shape, a production-only dead-code check and no release build 
   const shape = ["--locked", "--workspace", "--features", "mtg-core/testkit"];
   const cargo = (name: keyof typeof engineCheckPlans) => engineCheckPlans[name].phases.filter(phase => phase.command === "cargo").map(phase => phase.args);
   assert.deepEqual(cargo("check"), [
-    ["fmt", "--all", "--", "--check"],
     ["check", ...shape, "--all-targets"],
     ["check", "--locked", "-p", "mtg-server", "-p", "mtg-sim"],
   ]);
   assert.deepEqual(cargo("gate"), [
-    ["fmt", "--all", "--", "--check"],
     ["clippy", ...shape, "--all-targets", "--", "-D", "warnings"],
     ["check", "--locked", "-p", "mtg-server", "-p", "mtg-sim"],
     ["test", ...shape, "--tests", "--", testThreads],
@@ -51,7 +49,7 @@ test("one feature shape, a production-only dead-code check and no release build 
   }
   const gate = engineCheckPlans.gate.phases;
   assert.deepEqual(gate.find(phase => phase.label === "archive-parser")?.args, ["--test", "packages/oracle-parser/test/engine-archive-agreement.test.ts"]);
-  assert.deepEqual(gate.find(phase => phase.label === "parser-typecheck")?.args, ["node_modules/typescript/bin/tsc", "-p", "packages/oracle-parser", "--noEmit"]);
+  assert.deepEqual(gate.find(phase => phase.label === "parser-typecheck")?.args, ["-B", "scripts/check-cached.py", "parser-typecheck"]);
   for (const plan of Object.values(engineCheckPlans)) {
     assert.ok(!plan.phases.some(phase => phase.args.includes("--release") || phase.args.includes("run")));
     assert.ok(!plan.phases.some(phase => phase.args.includes("--profile")));
@@ -67,6 +65,7 @@ test("native plans admit the cache under their lock; gate and tooling retain eve
     ["worktree-safety", "python3", ["-B", "scripts/test-engine-worktrees.py"]],
     ["structure-tests", "python3", ["-B", "scripts/test-engine-structure.py"]],
     ["cache-tests", "python3", ["-B", "scripts/test-engine-cache.py"]],
+    ["check-cached-tests", "python3", ["-B", "scripts/test-check-cached.py"]],
     ["deck-harness-tests", "python3", ["-B", "scripts/test-engine-decks.py"]],
     ["rework-sweep-tests", "python3", ["-B", "scripts/test-rework-sweep.py"]],
     ["archive-cut-tests", "python3", ["-B", "scripts/test-archive-cut.py"]],
@@ -130,20 +129,22 @@ function withCheckCli(work: (fixture: {
       fs.copyFileSync(fileURLToPath(new URL(name, import.meta.url)), path.join(root, "scripts", name));
     }
     fs.writeFileSync(path.join(root, "rust-toolchain.toml"), 'channel = "1.99.0"\n');
-    const proxy = `#!${process.execPath}\n` + String.raw`
-const fs = require("node:fs");
-const path = require("node:path");
-const { spawnSync } = require("node:child_process");
-const command = path.basename(process.argv[1]);
-const args = process.argv.slice(2);
-if (command === "python3" && args[0].endsWith("/check-engine-command.py")) {
-  const result = spawnSync(process.env.TEST_REAL_PYTHON, args, { stdio: "inherit" });
-  process.exit(result.status ?? 99);
-}
-fs.appendFileSync(process.env.TEST_TRACE, JSON.stringify({command, args}) + "\n");
-if (["rustc", "cargo", "flock"].includes(command) || args.includes("scripts/engine-cache.py")) process.exit(91);
-if (args.includes(process.env.TEST_MUTATE_PHASE)) fs.writeFileSync("mutated-source", "changed");
-process.exit(args.includes(process.env.TEST_FAIL_PHASE) ? 7 : 0);
+    // A Python stand-in starts in ~15 ms where a Node one takes ~50 ms, and the
+    // CLI runs launch two per phase.
+    const proxy = `#!${python.stdout.trim()} -S\n` + String.raw`
+import json, os, sys
+command = os.path.basename(sys.argv[0])
+args = sys.argv[1:]
+if command == "python3" and args and args[0].endswith("/check-engine-command.py"):
+    os.execv(os.environ["TEST_REAL_PYTHON"], [os.environ["TEST_REAL_PYTHON"], "-S", *args])
+with open(os.environ["TEST_TRACE"], "a") as trace:
+    trace.write(json.dumps({"command": command, "args": args}) + "\n")
+if command in ("rustc", "cargo", "flock") or "scripts/engine-cache.py" in args:
+    sys.exit(91)
+if os.environ.get("TEST_MUTATE_PHASE") in args:
+    with open("mutated-source", "w") as mutated:
+        mutated.write("changed")
+sys.exit(7 if os.environ.get("TEST_FAIL_PHASE") in args else 0)
 `;
     for (const name of ["node", "python3", "rustc", "cargo", "flock"]) fs.writeFileSync(path.join(bin, name), proxy, { mode: 0o755 });
     for (const args of [["init", "--quiet"], ["add", "."], ["-c", "commit.gpgsign=false", "-c", "user.name=Focused test", "-c", "user.email=focused@example.invalid", "commit", "--quiet", "-m", "fixture"]]) {
@@ -204,7 +205,10 @@ test("CLI plan/help execute no commands or native setup for any mode", () => {
 
 test("tooling CLI propagates suite/guard failures and rejects changed source", () => {
   withCheckCli(({ run }) => {
-    for (const name of ["scripts/test-engine-cache.py", "scripts/engine-structure-check.py", "scripts/check-docs.py"]) {
+    // Every phase goes through one runCheckPhases loop, whose stop-on-failure
+    // is unit-tested for each exit kind below; one CLI failure proves the exit
+    // code and failed label reach the caller.
+    for (const name of ["scripts/test-engine-cache.py"]) {
       const result = run(["--tooling"], { TEST_FAIL_PHASE: name });
       const failedIndex = engineCheckPlans.tooling.phases.findIndex(phase => phase.args.includes(name));
       assert.equal(result.status, 7, result.stderr);
@@ -464,7 +468,7 @@ test("Cargo must execute each named harness and both authority doctests", async 
     `test src/engine/${file}.rs - engine::${file}::${type} (line 15) - compile fail ... ok`;
   const action = example("api::decision::model", "Rules");
   const session = example("player_session", "PlayerSession");
-  for (const [label, lines, expected] of [
+  const cases = [
     ["workspace-tests", ordinary, 0],
     ["workspace-tests", names.filter(n => n !== "recovery").flatMap(n => harness(n)), 1],
     ["workspace-tests", [...ordinary.slice(0, -2), ...harness("host")], 1],
@@ -475,11 +479,14 @@ test("Cargo must execute each named harness and both authority doctests", async 
     ["doc-tests", [core, action, summary(1)], 1],
     ["doc-tests", [core, session, session, summary(2)], 1],
     ["doc-tests", [core, action, session, summary(1)], 1],
-  ] as const) {
-    // Match Cargo's real split streams, including the banner/result order.
-    const emit = 'const fs = require("node:fs"); for (const line of JSON.parse(process.argv[1])) fs.writeSync(/^(Running|Doc-tests)/.test(line) ? 2 : 1, line + "\\n");';
-    const result = await measuredCommand(label, process.execPath, ["-e", emit, JSON.stringify(lines)], { cwd: process.cwd(), record() {} });
-    assert.equal(result.code, expected);
+  ] as const;
+  // Match Cargo's real split streams, including the banner/result order.
+  const emit = 'const fs = require("node:fs"); for (const line of JSON.parse(process.argv[1])) fs.writeSync(/^(Running|Doc-tests)/.test(line) ? 2 : 1, line + "\\n");';
+  // Independent cases run five at a time (each holds three signal listeners).
+  for (let start = 0; start < cases.length; start += 5) {
+    const codes = await Promise.all(cases.slice(start, start + 5).map(([label, lines]) =>
+      measuredCommand(label, process.execPath, ["-e", emit, JSON.stringify(lines)], { cwd: process.cwd(), record() {} }).then(result => result.code)));
+    assert.deepEqual(codes, cases.slice(start, start + 5).map(([, , expected]) => expected));
   }
 });
 
@@ -688,6 +695,9 @@ process.exit(0);
       TEST_TARGETS: JSON.stringify(targets),
     };
     delete baseEnv.RUST_MIN_STACK;
+    // The final gate runs these tests under MTG_ENGINE_GATE_NO_CACHE=1; the warm
+    // rerun below needs stamps read, so the nested gate never inherits it.
+    delete baseEnv.MTG_ENGINE_GATE_NO_CACHE;
     const stampable = Object.keys(CLOSED_INPUTS).sort();
 
     // Commit stamps as check-engine.ts does once the source identity held.
@@ -726,7 +736,7 @@ process.exit(0);
     assert.equal(warm.res.code, 0, JSON.stringify(warm.res));
     assert.deepEqual(warm.records.filter(r => r.cache_hit === true).map(r => r.label).sort(), stampable);
     assert.equal(warm.docRuns, 1);
-    assert.equal(warm.calls.filter(c => c.cmd === "cargo" && c.args[0] === "fmt").length, 1);
+    assert.equal(warm.calls.filter(c => c.cmd === "python3" && c.args.join(" ") === "-B scripts/check-cached.py format").length, 1);
     for (const script of ["scripts/engine-structure-check.py", "scripts/check-docs.py"]) {
       assert.equal(warm.calls.filter(c => c.cmd === "python3" && c.args.includes(script)).length, 1, script);
     }

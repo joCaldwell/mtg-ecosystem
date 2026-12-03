@@ -14,6 +14,12 @@
 //     A phase that cannot be keyed runs. Not keyed: in-place edits to
 //     installed npm packages that leave that inventory unchanged, and files
 //     outside the listed paths (no stamped phase reads any).
+//   - format, generated-ast-guard and parser-typecheck run through
+//     scripts/check-cached.py, which (like the archive agreement) may reuse its
+//     own content-keyed pass inside the phase. That inner record is written
+//     only when its key holds across the check, so a stamp committed over a
+//     reused pass is no weaker than one over a fresh run, and
+//     MTG_ENGINE_GATE_NO_CACHE=1 bypasses both layers.
 //   - Nothing is stamped during the run. `check-engine.ts` commits a passing
 //     phase's stamp only after the end-of-run source identity equals the
 //     start, and only if the phase's key, recomputed then, equals the key
@@ -97,6 +103,7 @@ const STAMP_ENV_IGNORED = new Set(["MTG_ENGINE_TIMING_FILE", "MTG_ENGINE_LOCK_FD
 export const CLOSED_INPUTS: Readonly<Record<string, ClosedInputSpec>> = {
   "generated-ast-guard": {
     paths: [
+      "scripts/check-cached.py",
       "scripts/generate-rust-ast.ts",
       "scripts/generate-rust-ast.legacy-decoder.sha256",
       "packages/oracle-parser/src",
@@ -106,7 +113,7 @@ export const CLOSED_INPUTS: Readonly<Record<string, ClosedInputSpec>> = {
       "package.json",
       "package-lock.json",
     ],
-    tools: ["node", "node_modules"],
+    tools: ["node", "node_modules", "python3"],
   },
   "generated-step-visitor-guard": {
     paths: [
@@ -133,7 +140,7 @@ export const CLOSED_INPUTS: Readonly<Record<string, ClosedInputSpec>> = {
       "package.json",
       "package-lock.json",
     ],
-    tools: ["node", "node_modules"],
+    tools: ["node", "node_modules", "python3"],
   },
   "archive-parser": {
     paths: [
@@ -174,6 +181,10 @@ export const CLOSED_INPUTS: Readonly<Record<string, ClosedInputSpec>> = {
   "cache-tests": {
     paths: ["scripts"],
     tools: ["python3", "git"],
+  },
+  "check-cached-tests": {
+    paths: ["scripts"],
+    tools: ["python3"],
   },
   "deck-harness-tests": {
     paths: ["scripts", "packages/game-engine/tests/fixtures"],

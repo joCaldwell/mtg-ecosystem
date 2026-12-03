@@ -224,6 +224,7 @@ const harnessSelfTests: CheckPhase[] = [
   { label: "worktree-safety", command: "python3", args: ["-B", "scripts/test-engine-worktrees.py"] },
   { label: "structure-tests", command: "python3", args: ["-B", "scripts/test-engine-structure.py"] },
   { label: "cache-tests", command: "python3", args: ["-B", "scripts/test-engine-cache.py"] },
+  { label: "check-cached-tests", command: "python3", args: ["-B", "scripts/test-check-cached.py"] },
   { label: "deck-harness-tests", command: "python3", args: ["-B", "scripts/test-engine-decks.py"] },
   { label: "rework-sweep-tests", command: "python3", args: ["-B", "scripts/test-rework-sweep.py"] },
   { label: "archive-cut-tests", command: "python3", args: ["-B", "scripts/test-archive-cut.py"] },
@@ -234,8 +235,9 @@ const harnessSelfTests: CheckPhase[] = [
 const liveGuards: CheckPhase[] = [
   { label: "structure-guard", command: "python3", args: ["-B", "scripts/engine-structure-check.py"] },
   { label: "documentation-guard", command: "python3", args: ["-B", "scripts/check-docs.py"] },
-  // The compiler's typed archive AST is generated from the parser's TypeScript.
-  { label: "generated-ast-guard", command: "node", args: ["scripts/generate-rust-ast.ts", "--check"] },
+  // The compiler's typed archive AST is generated from the parser's TypeScript;
+  // check-cached.py reruns `node scripts/generate-rust-ast.ts --check` only when its inputs change.
+  { label: "generated-ast-guard", command: "python3", args: ["-B", "scripts/check-cached.py", "generated-ast"] },
   { label: "generated-step-visitor-guard", command: "node", args: ["scripts/generate-rust-step-visitor.ts", "--check"] },
   { label: "generated-field-inventory-guard", command: "node", args: ["scripts/generate-rust-field-inventory.ts", "--check"] },
 ];
@@ -276,11 +278,14 @@ export function pinnedRust(root: string) {
 // share one compiled engine. A separate metadata-only check of the host without
 // `testkit` keeps dead-code warnings visible to the production feature set.
 const SHAPE = ["--locked", "--workspace", "--features", "mtg-core/testkit"];
-const format: CheckPhase = { label: "format", command: "cargo", args: ["fmt", "--all", "--", "--check"] };
+// `cargo fmt --all -- --check`, rerun only when a Rust source, manifest or rustfmt changes.
+const format: CheckPhase = { label: "format", command: "python3", args: ["-B", "scripts/check-cached.py", "format"] };
 const productionCheck: CheckPhase = { label: "production-check", command: "cargo", args: ["check", "--locked", "-p", "mtg-server", "-p", "mtg-sim"] };
 const archiveAgreement: CheckPhase = { label: "archive-parser", command: "node", args: ["--test", "packages/oracle-parser/test/engine-archive-agreement.test.ts"] };
-// The parser's tests run under Node type stripping, which never type-checks, so tsc runs here.
-const parserTypecheck: CheckPhase = { label: "parser-typecheck", command: "node", args: ["node_modules/typescript/bin/tsc", "-p", "packages/oracle-parser", "--noEmit"] };
+// The parser's tests run under Node type stripping, which never type-checks, so
+// `tsc -p packages/oracle-parser` runs here, through check-cached.py so that
+// MTG_ENGINE_GATE_NO_CACHE=1 bypasses tsc's incremental build info.
+const parserTypecheck: CheckPhase = { label: "parser-typecheck", command: "python3", args: ["-B", "scripts/check-cached.py", "parser-typecheck"] };
 
 export const testThreads = `--test-threads=${Math.min(os.availableParallelism(), 16)}`;
 
