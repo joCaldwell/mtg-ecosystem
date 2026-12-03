@@ -66,16 +66,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn valid_modify_capture(
-        &self,
-        effect: &ResolvedEffect,
-        what: &SetExpr,
-        targets: &[ObjectId],
-    ) -> bool {
-        valid_modify_capture(self, effect, what, targets)
-    }
-
-    #[inline]
     pub(super) fn valid_continuous_capture(
         &self,
         effect: &ResolvedEffect,
@@ -191,14 +181,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                     *source_block == e.origin.source_block
                         && *until == e.duration.until
                         && txn.valid_resolved_changes(e, changes, saved, announced_x.as_ref())
-                        && if changes
-                            .iter()
-                            .any(|c| matches!(c, Change::PowerToughness { .. }))
-                        {
-                            txn.valid_modify_capture(e, what, targets)
-                        } else {
-                            txn.valid_continuous_capture(e, what, targets)
-                        }
+                        && txn.valid_continuous_capture(e, what, targets)
                         && (!changes
                             .iter()
                             .any(|c| matches!(c, Change::Controller { .. }))
@@ -305,14 +288,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                 until,
                             }) if *until == e.duration.until
                                 && txn.valid_resolved_changes(e, changes, saved, None)
-                                && if changes
-                                    .iter()
-                                    .any(|c| matches!(c, Change::PowerToughness { .. }))
-                                {
-                                    txn.valid_modify_capture(e, what, targets)
-                                } else {
-                                    txn.valid_continuous_capture(e, what, targets)
-                                })
+                                && txn.valid_continuous_capture(e, what, targets))
                         })
                 }
                 (
@@ -584,28 +560,6 @@ fn valid_permanent_capture(txn: &RulesTxn, effect: &ResolvedEffect, targets: &[O
                 | CardKind::Planeswalker
         )
     })
-}
-
-fn valid_modify_capture(
-    txn: &RulesTxn,
-    effect: &ResolvedEffect,
-    what: &SetExpr,
-    targets: &[ObjectId],
-) -> bool {
-    txn.valid_continuous_capture(effect, what, targets)
-            // CR 608.2b, 611.2c: the checker admits creature targets and
-            // matching creature sets for these modifications. The source,
-            // the event object and the last-known host can be noncreatures
-            // at capture (CR 208.3a, 608.2h, 704.5m). Replay proves the
-            // exact recipient and its legality at resolution.
-            && (!matches!(
-                what,
-                SetExpr::One { object: Ref::Target { .. } }
-                    | SetExpr::Targets { .. }
-                    | SetExpr::Matching { .. }
-            ) || targets.iter().all(|object| {
-                txn.object_creature_possible(*object).unwrap_or(false)
-            }))
 }
 
 fn valid_continuous_capture(

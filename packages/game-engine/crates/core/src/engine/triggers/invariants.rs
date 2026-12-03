@@ -464,8 +464,9 @@ fn validate_trigger_branch(
         live: true,
         ..txn.frozen_event_fact(facts)
     };
-    // CR 700.4: a pattern that names a creature reviewed the dying or
-    // entering card as a creature card.
+    // CR 603.2, 603.10a: a creature pattern reads the event object's type,
+    // looking back before departure when required. Replay checks those
+    // event-time characteristics.
     let creature_card = |pred: &Pred, object: ObjectId| -> Result<bool, String> {
         Ok(!pred.0.contains(&Atom::Type {
             kind: CardKind::Creature,
