@@ -1253,7 +1253,9 @@ fn project_stack_entry<H: for<'a> From<&'a HandleId<b's'>>, O: for<'a> From<&'a 
                         .ok(),
                 },
                 oracle_id: txn.visible_ability_oracle_id(instance.source_id()?)?.into(),
-                ability: *ability,
+                ability: ability.try_map_handles(|grantor| {
+                    txn.object_handle_id(viewer, grantor).map(O::from)
+                })?,
             }),
             None,
         ),

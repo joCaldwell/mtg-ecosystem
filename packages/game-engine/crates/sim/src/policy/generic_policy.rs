@@ -351,7 +351,9 @@ impl Strategy<'_> {
             (d, &d.triggered.get(*index as usize)?.program)
         } else if let Some(a) = &s.ability {
             let d = definition(self.catalog, &a.oracle_id).ok()?;
-            let ActivatedAbilityIdentity::Printed { index } = a.ability;
+            let ActivatedAbilityIdentity::Printed { index } = a.ability else {
+                return None;
+            };
             (d, &d.activated.get(index as usize)?.program)
         } else {
             let o = v

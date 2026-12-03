@@ -51,6 +51,10 @@ impl StaticKey {
 /// recipient's current list.
 pub(crate) type GrantKey = mtg_view::GrantedAbilityId<ObjectId>;
 
+/// CR 602.1, 113.10a: an activated ability of an object, printed or
+/// granted, with the grantor named by its incarnation.
+pub(crate) type ActivatedKey = mtg_view::ActivatedAbilityIdentity<ObjectId>;
+
 /// A static all-ability removal that exists after layer-6 ordering.
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct Removal<'a> {
@@ -67,8 +71,8 @@ pub(in crate::engine) enum AbilityRow<'a> {
     Grant(&'a [KeywordAbility]),
     Remove(&'a [KeywordAbility]),
     RemoveAll,
-    /// A quoted mana ability and its grant (CR 113.10a).
-    GrantMana(GrantKey, &'a ManaAbility),
+    /// A quoted ability and its grant (CR 113.10a).
+    GrantAbility(GrantKey, &'a GrantedAbility),
 }
 
 pub(in crate::engine) fn first_layer(changes: &[Change]) -> Option<Layer> {
@@ -204,6 +208,17 @@ impl RulesTxn {
         sources: Option<&'a [CardId]>,
     ) -> Result<(Vec<AbilityRow<'a>>, Vec<KeywordAbility>), String> {
         ability_rows(self, object, sources)
+    }
+
+    /// CR 113.10a, 613.1f: the activated abilities battlefield statics
+    /// grant `object` now that no later removal took, with each grant, in
+    /// timestamp order. They fold the same rows as granted mana abilities.
+    #[inline]
+    pub(crate) fn granted_activated_abilities(
+        &self,
+        object: ObjectId,
+    ) -> Result<Vec<(GrantKey, &ActivatedAbility)>, String> {
+        granted_activated_abilities(self, object)
     }
 
     /// Whether the static `key` of `source`, whose effect starts in `first`
@@ -430,6 +445,50 @@ fn resolved_removal(txn: &RulesTxn, object: ObjectId) -> bool {
     txn.resolved_changes(object)
         .any(|(_, change)| matches!(change, ResolvedChange::RemoveAllAbilities { .. }))
 }
+fn granted_activated_abilities(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> Result<Vec<(GrantKey, &ActivatedAbility)>, String> {
+    // CR 613.7: a later removal of every ability takes an earlier grant.
+    let mut granted = vec![];
+    for row in txn.ability_rows(object, None)?.0 {
+        match row {
+            AbilityRow::GrantAbility(grant, GrantedAbility::Activated(ability)) => {
+                granted.push((grant, ability))
+            }
+            AbilityRow::RemoveAll => granted.clear(),
+            _ => {}
+        }
+    }
+    Ok(granted)
+}
+
+/// CR 113.7a, 113.10a: the activated ability `grant` names in the
+/// grantor's face `definition`, read from the grant itself, so it exists
+/// after the grantor or its recipient leaves.
+pub(in crate::engine) fn granted_activated(
+    definition: &Definition,
+    grant: GrantKey,
+) -> Result<&ActivatedAbility, String> {
+    let change = match &definition
+        .static_abilities
+        .get(grant.static_ability as usize)
+        .ok_or("missing granting static")?
+        .effect
+    {
+        mtg_contracts::kir::StaticEffect::Continuous { changes, .. } => {
+            changes.get(grant.change as usize)
+        }
+        _ => None,
+    };
+    match change {
+        Some(Change::GrantAbility {
+            ability: GrantedAbility::Activated(ability),
+        }) => Ok(ability),
+        _ => Err("grant names no activated ability".into()),
+    }
+}
+
 fn ability_rows<'a>(
     txn: &'a RulesTxn,
     object: ObjectId,
@@ -449,11 +508,9 @@ fn ability_rows<'a>(
             Change::AddKeywords { keywords } => {
                 rows.push(((timestamp, 0, rank | 1), AbilityRow::Grant(keywords)))
             }
-            Change::GrantAbility {
-                ability: GrantedAbility::Mana(ability),
-            } => rows.push((
+            Change::GrantAbility { ability } => rows.push((
                 (timestamp, 0, rank | 1),
-                AbilityRow::GrantMana(key.grant(change_index), ability),
+                AbilityRow::GrantAbility(key.grant(change_index), ability),
             )),
             Change::RemoveKeywords { keywords } => {
                 rows.push(((timestamp, 0, rank), AbilityRow::Remove(keywords)))

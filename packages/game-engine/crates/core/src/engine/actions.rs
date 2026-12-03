@@ -18,7 +18,11 @@ pub enum StackKind {
         binding: triggers::EventBinding,
     },
     Activated {
-        ability: ActivatedAbilityIdentity,
+        ability: ability_layers::ActivatedKey,
+        /// CR 113.7a, 113.10a: a granted ability's grantor as the ability
+        /// was activated.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grantor: Option<Box<GrantorRecord>>,
         source_handles: Vec<publish::StoredObjectHandle>,
         /// CR 602.5: what an "Activate only if" condition read as this
         /// activation began.
@@ -44,7 +48,7 @@ impl StackKind {
     }
 
     /// The activated ability this stack item came from (CR 602.2).
-    pub(super) fn activated(&self) -> Option<ActivatedAbilityIdentity> {
+    pub(super) fn activated(&self) -> Option<ability_layers::ActivatedKey> {
         match self {
             Self::Activated { ability, .. } => Some(*ability),
             _ => None,
@@ -53,6 +57,24 @@ impl StackKind {
     pub fn is_spell(&self) -> bool {
         matches!(self, Self::Spell)
     }
+
+    /// The grantor of a granted activated ability (CR 113.10a).
+    pub(super) fn grantor(&self) -> Option<&GrantorRecord> {
+        match self {
+            Self::Activated { grantor, .. } => grantor.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+/// CR 113.7a, 113.10a: the object that granted an activated ability on the
+/// stack: the face whose static granted it, fixed at activation (CR
+/// 712.18), and its facts, last known once it leaves (CR 608.2h).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GrantorRecord {
+    pub face: CardFace,
+    pub facts: ObjectBefore,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "choice", rename_all = "snake_case", deny_unknown_fields)]
@@ -128,7 +150,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         object: ObjectId,
-        ability: ActivatedAbilityIdentity,
+        ability: ability_layers::ActivatedKey,
     ) -> Result<(), String> {
         validate_activation(self, player, object, ability)
     }
@@ -142,7 +164,7 @@ impl RulesTxn {
         player: PlayerId,
         decision_id: u64,
         object: ObjectId,
-        ability: ActivatedAbilityIdentity,
+        ability: ability_layers::ActivatedKey,
     ) -> Result<(), String> {
         activate_ability(self, player, decision_id, object, ability)
     }
@@ -428,7 +450,7 @@ fn validate_activation(
     txn: &RulesTxn,
     player: PlayerId,
     object: ObjectId,
-    identity: ActivatedAbilityIdentity,
+    identity: ability_layers::ActivatedKey,
 ) -> Result<(), String> {
     if txn.stack_restricts_actions() {
         return Err("a spell on the stack prohibits nonmana activation".into());
@@ -439,10 +461,11 @@ fn validate_activation(
         || match ability.functioning_zone {
             // CR 113.10, 305.7: a permanent without its abilities has
             // none to activate.
+            // A granted ability exists only while its grant applies.
             FunctioningZone::Battlefield => {
                 !source.present_on_battlefield()
                     || source.controller != player
-                    || txn.printed_abilities_lost(object)?
+                    || (identity.granted().is_none() && txn.printed_abilities_lost(object)?)
             }
             FunctioningZone::Hand => !txn.hand_activation_source_payable(player, object),
             FunctioningZone::Graveyard => !txn.graveyard_activation_source_payable(player, object),
@@ -482,7 +505,7 @@ fn activate_ability(
     player: PlayerId,
     decision_id: u64,
     object: ObjectId,
-    ability: ActivatedAbilityIdentity,
+    ability: ability_layers::ActivatedKey,
 ) -> Result<(), String> {
     txn.check_stack_capacity(1)?;
     txn.validate_activation(player, object, ability)?;
@@ -735,6 +758,7 @@ fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
             ability,
             source_handles,
             condition,
+            ..
         } = &entry.kind
         else {
             continue;
@@ -743,7 +767,11 @@ fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
         txn.validate_activation_condition_check(
             entry.controller,
             entry.source_id()?,
-            txn.activated_condition(entry.source_id()?, entry.source_face, *ability)?
+            txn.activated_condition(
+                entry.source_id()?,
+                entry.kind.grantor().map_or(entry.source_face, |grantor| grantor.face),
+                *ability,
+            )?
                 .as_ref(),
             condition.as_ref(),
         )?;

@@ -590,7 +590,9 @@ impl RootHandleMap {
                     ability,
                 } => Action::ActivateAbility {
                     object: object(id)?,
-                    ability: *ability,
+                    ability: ability
+                        .clone()
+                        .try_map_handles(|grantor| map.object(&grantor).map_err(invariant))?,
                 },
             };
             let index = sampled

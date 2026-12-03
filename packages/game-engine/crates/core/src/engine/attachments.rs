@@ -390,7 +390,7 @@ fn current_keywords_with_sources(
             }
             AbilityRow::Remove(removed) => keywords.retain(|k| !removed.contains(k)),
             AbilityRow::RemoveAll => keywords.clear(),
-            AbilityRow::GrantMana(..) => {}
+            AbilityRow::GrantAbility(..) => {}
         }
     }
     keywords.retain(|k| !forbidden.contains(k));

@@ -35,7 +35,7 @@ impl RulesTxn {
     pub(crate) fn object_activated(
         &self,
         object: ObjectId,
-        ability: ActivatedAbilityIdentity,
+        ability: ability_layers::ActivatedKey,
     ) -> Result<&ActivatedAbility, String> {
         object_activated(self, object, ability)
     }
@@ -118,7 +118,7 @@ fn copiable_characteristics<'txn>(
 fn object_activated(
     txn: &RulesTxn,
     object: ObjectId,
-    ability: ActivatedAbilityIdentity,
+    ability: ability_layers::ActivatedKey,
 ) -> Result<&ActivatedAbility, String> {
     match ability {
         ActivatedAbilityIdentity::Printed { index } => txn
@@ -126,6 +126,12 @@ fn object_activated(
             .activated
             .get(index as usize)
             .ok_or_else(|| "unknown activated ability".into()),
+        // CR 113.10a, 613.1f: a granted ability exists while its row does.
+        ActivatedAbilityIdentity::Granted { grant } => txn
+            .granted_activated_abilities(object)?
+            .into_iter()
+            .find_map(|(key, ability)| (key == grant).then_some(ability))
+            .ok_or_else(|| "ability is not granted".into()),
     }
 }
 fn entry_activated<'txn>(
@@ -141,6 +147,11 @@ fn entry_activated<'txn>(
             .activated
             .get(index as usize)
             .ok_or_else(|| "missing activated ability".into()),
+        // CR 113.7a: read from the grantor's face as it was activated.
+        ActivatedAbilityIdentity::Granted { grant } => {
+            let face = entry.kind.grantor().ok_or("granted ability without its grantor")?.face;
+            ability_layers::granted_activated(txn.face_definition(grant.grantor.card, face)?, grant)
+        }
     }
 }
 fn stack_definition<'txn>(

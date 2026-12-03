@@ -260,7 +260,10 @@ fn granted_mana_with_sources<'a>(
     let mut granted = vec![];
     for row in txn.ability_rows(object, sources)?.0 {
         match row {
-            ability_layers::AbilityRow::GrantMana(grant, ability) => granted.push((grant, ability)),
+            ability_layers::AbilityRow::GrantAbility(
+                grant,
+                mtg_contracts::kir::GrantedAbility::Mana(ability),
+            ) => granted.push((grant, ability)),
             ability_layers::AbilityRow::RemoveAll => granted.clear(),
             _ => {}
         }
