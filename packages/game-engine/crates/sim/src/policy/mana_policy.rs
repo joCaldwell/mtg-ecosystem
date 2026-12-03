@@ -17,7 +17,8 @@ pub(super) fn granted_mana(
         .iter()
         .filter_map(|granted| match &granted.ability {
             mtg_contracts::kir::GrantedAbility::Mana(ability) => Some((&granted.id, ability)),
-            mtg_contracts::kir::GrantedAbility::Activated(_) => None,
+            mtg_contracts::kir::GrantedAbility::Activated(_)
+            | mtg_contracts::kir::GrantedAbility::Triggered(_) => None,
         })
 }
 

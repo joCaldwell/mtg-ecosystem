@@ -330,6 +330,7 @@ mod tests {
             id: EffectId(2),
             origin: EffectOrigin {
                 activated_ability: None,
+                granted: None,
                 source_face: CardFace::Front,
                 stack_id: StackId(3),
                 source: ObjectId {

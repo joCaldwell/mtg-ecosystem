@@ -549,19 +549,32 @@ impl Resolution {
             .blocks()?
             .get(index)
             .ok_or_else(|| invalid("resolution", "missing block"))?;
-        let kind = BlockKind::of(ability);
+        // CR 113.10a: inside a quoted ability the account scopes its
+        // references to that ability, and its "you" is that ability's
+        // controller; the innermost enclosing quoted ability answers.
+        // Operand paths stay absolute in the block's tree.
         let nodes = target_evidence::Paths::operands(ability);
+        let abilities = target_evidence::Paths::new(ability);
+        let (scope, ability) =
+            std::iter::successors(path.rsplit_once('/').map(|(head, _)| head), |at| {
+                at.rsplit_once('/').map(|(head, _)| head)
+            })
+            .take_while(|at| !at.is_empty())
+            .find_map(|at| abilities.ability(at).map(|inner| (Some(at), inner)))
+            .unwrap_or((None, ability));
+        let in_scope = |at: &Option<String>| at.as_deref() == scope;
+        let kind = BlockKind::of(ability);
         let of = format!("{path}/of");
         Ok(block.refs.iter().find_map(|entry| match entry {
             // CR 608.2h: "its controller" the account evaluates, whose
             // object is one of the block's announced targets.
             RefEntry::Evaluated(e)
                 if e.path == path
-                    && e.scope.is_none()
+                    && in_scope(&e.scope)
                     && matches!(nodes.player(path), Some(ast::PlayerRef::Controller(_))) =>
             {
                 block.refs.iter().find_map(|entry| match entry {
-                    RefEntry::Ref(r) if r.path == of && r.scope.is_none() => {
+                    RefEntry::Ref(r) if r.path == of && in_scope(&r.scope) => {
                         match &*r.r#ref {
                             ResolvedRef::Target(t) => u32::try_from(t.slot).ok().map(|slot| {
                                 kir::PlayerExpr::ControllerOf {
@@ -574,7 +587,7 @@ impl Resolution {
                     _ => None,
                 })
             }
-            RefEntry::Ref(r) if r.path == path && r.scope.is_none() => match &*r.r#ref {
+            RefEntry::Ref(r) if r.path == path && in_scope(&r.scope) => match &*r.r#ref {
                 ResolvedRef::Controller(c) if Some(c.role) == kind.controller() => {
                     Some(kir::PlayerExpr::you(context))
                 }
@@ -603,7 +616,7 @@ impl Resolution {
             },
             // CR 608.2h: "its controller", the current or last-known
             // controller of one of the block's announced targets.
-            RefEntry::Derived(d) if d.path == path && d.scope.is_none() => {
+            RefEntry::Derived(d) if d.path == path && in_scope(&d.scope) => {
                 match (&d.derived.relation, &*d.derived.of) {
                     (vocabulary::PlayerRelation::Controller, ResolvedRef::Target(t)) => {
                         u32::try_from(t.slot)
