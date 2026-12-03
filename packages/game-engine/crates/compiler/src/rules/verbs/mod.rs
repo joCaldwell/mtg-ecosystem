@@ -507,10 +507,7 @@ fn pilot_amount_relative(
     match amount {
         ast::Amount::Fixed(number) if number.value >= 0 => Ok(Amount::fixed(number.value)),
         ast::Amount::X(_) => Ok(cx.bound_x().unwrap_or_else(Amount::announced_x)),
-        ast::Amount::ThatMuch(_) if cx.event.amount => Ok(Amount::Var {
-            of: Ref::EventAmount,
-        }),
-        ast::Amount::ThatMuch(_) => card_result::counted(cx),
+        ast::Amount::ThatMuch(_) => card_result::counted(cx, amount),
         ast::Amount::Plus(sum) => Ok(Amount::Sum {
             terms: vec![
                 pilot_amount_relative(cx, &sum.a, subject)?,

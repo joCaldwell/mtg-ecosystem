@@ -110,9 +110,8 @@ pub(crate) fn event_roles(condition: &TriggerCondition) -> EventRoles {
 }
 
 /// CR 603.2, 608.2: the typed effects of a triggered ability, lowered once
-/// against its event: a trigger quantity ("that much") only as a standalone
-/// draw, every damage source bound to the invocation, then an audited
-/// kernel procedure or the shared effect lowering.
+/// against its event, with every damage source bound to the invocation,
+/// using an audited kernel procedure or the shared effect lowering.
 pub(crate) fn triggered_effects(
     condition: &TriggerCondition,
     intervening: Option<&kir::Cond>,
@@ -121,30 +120,6 @@ pub(crate) fn triggered_effects(
     program: &mut SpellProgram,
     vars: &VarIds,
 ) -> Result<(), Failure> {
-    fn draws_quantity(step: &ast::Effect) -> bool {
-        match step {
-            ast::Effect::Draw(draw) => matches!(draw.amount.as_ref(), ast::Amount::ThatMuch(_)),
-            ast::Effect::Modal(modal) => modal
-                .options
-                .iter()
-                .flat_map(|option| &option.effects)
-                .flat_map(|sentence| &sentence.steps)
-                .any(draws_quantity),
-            _ => false,
-        }
-    }
-    if effects.iter().flat_map(|s| &s.steps).any(draws_quantity)
-        && !matches!(effects, [ast::Sentence {bindings, steps, condition: None, condition_kind: None, ..}] if bindings.as_ref().is_none_or(Vec::is_empty)
-            && matches!(steps.as_slice(), [ast::Effect::Draw(draw)] if matches!(draw.amount.as_ref(), ast::Amount::ThatMuch(_))))
-    {
-        // Prior effects may produce another quantity. This finite binder only
-        // proves the standalone trigger-quantity reference; it never guesses
-        // the antecedent of "that much" in an arbitrary instruction sequence.
-        return Err(unsupported(
-            "effects.draw",
-            "damage quantity requires a standalone draw sentence",
-        ));
-    }
     let block_id = source_block(block)?;
     if let Some(instruction) =
         source_dies_nonland_destroy::instruction(condition, effects, intervening, block_id)

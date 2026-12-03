@@ -76,9 +76,9 @@
 //! Victimize). A move or introduced object hides earlier antecedents only
 //! within its own mode (CR 700.2). "That many" after one player's discard
 //! counts the cards that instruction discarded (CR 608.2c; Tolarian Winds,
-//! Heartwarming Redemption); a measured
-//! trigger's "that much" is read only by its first instruction, and an
-//! each-player or up-to producer rejects.
+//! Heartwarming Redemption). The first instruction of a measured trigger
+//! can name the event's amount, and another mention after that reader
+//! keeps its antecedent. An each-player producer needs per-player results.
 //!
 //! "That player" names one player (CR 603.2, 603.10a, 608.2c, 608.2h):
 //!
@@ -2346,6 +2346,75 @@ impl<'a> Walker<'a> {
         Ok(())
     }
 
+    /// CR 603.2, 608.2c, 608.2h–i: a settled quantity in the same
+    /// sequence takes precedence over a recorded trigger amount. A step
+    /// that consumes "that many" carries its antecedent forward. The step's
+    /// own actual could differ (for example, when a replacement doubles
+    /// the counters placed).
+    fn quantity_antecedent(&self, path: &str) -> Proof<String> {
+        let event = self.kind == "triggered" && self.trigger.is_some_and(measured) && !self.grouped;
+        if event && step_of(path).is_some_and(first_instruction) {
+            return Ok("/trigger".to_owned());
+        }
+        let Some((prior, effect)) = self.paths.prior_quantity_step(path).map_err(no)? else {
+            return Err(no("amount:quantity:unproved"));
+        };
+
+        let mut mentions = Vec::new();
+        effect.visit_operands(|relative, node| {
+            if matches!(node, ast::AbilityNode::Amount(ast::Amount::ThatMuch(_))) {
+                mentions.push(format!("{prior}{relative}"));
+            }
+        });
+        if !mentions.is_empty() {
+            let mut antecedent = None;
+            for mention in mentions {
+                let Some(producer) = self.out.iter().find_map(|entry| match entry {
+                    RefEntry::Ref(row) if row.path == mention && row.scope.is_none() => {
+                        match row.r#ref.as_ref() {
+                            ResolvedRef::StepResult(result)
+                                if result.role == StepResultRole::Quantity =>
+                            {
+                                Some(result.step.as_str())
+                            }
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                }) else {
+                    return Err(no("amount:quantity:unproved"));
+                };
+                if antecedent
+                    .replace(producer)
+                    .is_some_and(|first| first != producer)
+                {
+                    return Err(no("amount:quantity:ambiguous"));
+                }
+            }
+            return Ok(antecedent.expect("a quantity mention was found").to_owned());
+        }
+
+        let ast::Effect::Discard(discard) = effect else {
+            return Err(no("amount:quantity:unsupported-producer"));
+        };
+        use ast::PlayerRef as P;
+        if !matches!(
+            discard.who.as_ref(),
+            P::You(_) | P::TargetPlayer(_) | P::TargetOpponent(_) | P::ThatPlayer(_)
+        ) || discard.starting_with.is_some()
+            || discard.for_each.is_some()
+            || discard.for_each_beyond.is_some()
+            || discard.for_each_vote.is_some()
+        {
+            return Err(no("amount:quantity:per-member"));
+        }
+        if discard.optional.is_some() || discard.decided_by.is_some() || discard.duration.is_some()
+        {
+            return Err(no("amount:quantity:unproved"));
+        }
+        Ok(prior)
+    }
+
     fn object(&mut self, index: usize, mut you: You) -> Proof<()> {
         use ast::{AbilityNode, ObjectRef};
         use object_evidence::{self as evidence, Reference};
@@ -2484,23 +2553,12 @@ impl<'a> Walker<'a> {
             AbilityNode::Amount(amount) => Some(amount),
             _ => None,
         });
-        // CR 603.2, 608.2c: "that much" in the ability's first instruction
-        // is the quantity the triggering event measured. After one player's
-        // discard it counts the cards that discard moved ("discard all the
-        // cards in your hand, then draw that many cards"); a measured
-        // trigger's later "that much" could name either quantity and stays
-        // rejected.
         if matches!(amount, Some(ast::Amount::ThatMuch(_))) {
-            let measures = self.kind == "triggered" && self.trigger.is_some_and(measured);
-            let first = step_of(path).is_some_and(first_instruction);
-            let quantity = if measures && first && !self.grouped {
-                step_result("/trigger", StepResultRole::Quantity)
-            } else if !measures && let Some(producer) = self.paths.counted_producer(path) {
-                step_result(producer, StepResultRole::Quantity)
-            } else {
-                return Err(no("amount:that-much"));
-            };
-            self.refer(path.to_owned(), quantity);
+            let producer = self.quantity_antecedent(path)?;
+            self.refer(
+                path.to_owned(),
+                step_result(producer, StepResultRole::Quantity),
+            );
         }
         let amount_x = matches!(amount, Some(ast::Amount::X(_)))
             || tree.nodes(&format!("{path}/amount")).any(|node| {
@@ -4273,27 +4331,104 @@ mod tests {
 
     #[test]
     fn that_many_counts_the_previous_single_player_move() {
-        let one = json!({"amount":"fixed","value":1});
         let discard = json!({"effect":"discard","who":{"player":"you"},
             "what":{"ref":"all","filter":{"cls":"card","zone":{"zone":"hand","owner":"your"}}}});
         let draw = json!({"effect":"draw","who":{"player":"you"},"amount":{"amount":"that-much"}});
-        let producer = |steps: Vec<Value>| {
-            let ability =
-                ast::Ability::deserialize(json!({"kind":"spell","effects":[{"steps":steps}]}))
-                    .unwrap();
-            AbilityPaths::new(&ability).counted_producer("/effects/0/steps/1/amount")
+        let account = |steps: Vec<Value>| {
+            test_refs(json!({"kind":"spell","effects":[{"steps":steps}]}), false)
         };
-        assert_eq!(
-            producer(vec![discard.clone(), draw.clone()]).as_deref(),
-            Some("/effects/0/steps/0")
-        );
-        // CR 608.2c: each player's discard is a per-player count, and an
-        // instruction that moves nothing is no producer.
-        let mut each = discard.clone();
+        let refs = account(vec![discard.clone(), draw.clone()]).unwrap();
+        assert!(refs.contains(&json!({
+            "path": "/effects/0/steps/1/amount",
+            "ref": {"ref":"step-result","step":"/effects/0/steps/0","role":"quantity"}
+        })));
+        let mut each = discard;
         each["who"] = json!({"player":"each-player"});
-        assert_eq!(producer(vec![each, draw.clone()]), None);
-        let gain = json!({"effect":"gain-life","who":{"player":"you"},"amount":one});
-        assert_eq!(producer(vec![gain, draw]), None);
+        assert_eq!(
+            account(vec![each, draw.clone()]).unwrap_err().0,
+            "amount:quantity:per-member"
+        );
+        let gain = json!({"effect":"gain-life","who":{"player":"you"},"amount":{"amount":"fixed","value":1}});
+        assert_eq!(
+            account(vec![gain, draw.clone()]).unwrap_err().0,
+            "amount:quantity:unsupported-producer"
+        );
+        assert_eq!(
+            account(vec![draw]).unwrap_err().0,
+            "amount:quantity:unproved"
+        );
+    }
+
+    #[test]
+    fn that_many_needs_a_producer_in_its_own_sequence() {
+        let draw = json!({"effect":"draw","who":{"player":"you"},"amount":{"amount":"that-much"}});
+        let discard = json!({"effect":"discard","who":{"player":"you"},
+            "what":{"ref":"all","filter":{"cls":"card","zone":{"zone":"hand","owner":"your"}}}});
+        // CR 700.2: a discard in another modal branch cannot supply this draw.
+        assert_eq!(
+            test_refs(
+                json!({"kind":"spell","effects":[{"steps":[{
+                    "effect":"modal","count":{"exactly":1},"options":[
+                        {"effects":[{"steps":[discard]}]},
+                        {"effects":[{"steps":[draw]}]}
+                    ]
+                }]}]}),
+                false
+            )
+            .unwrap_err()
+            .0,
+            "amount:quantity:unproved"
+        );
+        // An entry event has no amount; a measured event also cannot fill
+        // in for a preceding quantity producer that has no checked read.
+        assert_eq!(
+            test_refs(
+                json!({"kind":"triggered",
+                    "trigger":{"trigger":"enters","what":{"ref":"this","noun":"creature"}},
+                    "effects":[{"steps":[draw]}]
+                }),
+                true
+            )
+            .unwrap_err()
+            .0,
+            "amount:quantity:unproved"
+        );
+        assert_eq!(
+            test_refs(json!({"kind":"triggered",
+                "trigger":{"trigger":"gains-life","who":{"player":"you"}},
+                "effects":[{"steps":[{
+                    "effect":"gain-life","who":{"player":"you"},"amount":{"amount":"fixed","value":1}
+                }, draw]}]
+            }), true).unwrap_err().0,
+            "amount:quantity:unsupported-producer"
+        );
+    }
+
+    #[test]
+    fn that_many_keeps_the_event_antecedent_after_a_reader() {
+        // Two life gained, four counters placed if a replacement doubles
+        // them. The draw still reads two from the trigger (CR 614.1).
+        let refs = test_refs(
+            json!({
+                "kind":"triggered","trigger":{"trigger":"gains-life","who":{"player":"you"}},
+                "effects":[{"steps":[{
+                    "effect":"put-counters","on":{"ref":"self"},"counter":{"type":"+1/+1"},
+                    "count":{"amount":"that-much"}
+                }]},{"steps":[{
+                    "effect":"draw","who":{"player":"you"},"amount":{"amount":"that-much"}
+                }]}]
+            }),
+            true,
+        )
+        .unwrap();
+        for path in ["/effects/0/steps/0/count", "/effects/1/steps/0/amount"] {
+            assert!(
+                refs.contains(&json!({
+                    "path":path,"ref":{"ref":"step-result","step":"/trigger","role":"quantity"}
+                })),
+                "{refs:?}"
+            );
+        }
     }
 
     #[test]

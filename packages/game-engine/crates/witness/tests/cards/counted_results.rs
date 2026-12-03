@@ -7,7 +7,7 @@
 //! source; every resolution replays in all trace modes at quanta 1 and
 //! u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{Tiers, definition_tiers};
+use mtg_contracts::kir::{CounterKind, SetExpr, Tiers, Verb, definition_tiers};
 use mtg_core::testkit::*;
 
 macro_rules! r7 {
@@ -26,22 +26,36 @@ const REVEILLARK: &str = r7!("1be13ede-98f8-497e-800c-03e5802932b3");
 const CREMATE: &str =
     include_str!("../../../../tests/fixtures/cards/c6a2e410-b182-48d1-aeb2-bc8de27e9cd2.json");
 
+const SHOCKER: &str = r7!("8981d1d1-e102-4a3d-96ad-3904c83d1611");
+const APRIL: &str = r7!("1c371003-e4f0-4d7c-b021-273176772f97");
+const VITO: &str = r7!("7336a541-3ae9-4ab2-acb8-f574c0a5b3a9");
+const AWAKEN: &str = r7!("06fa6719-aa4f-4857-8029-e42d01232645");
+const ARMOR: &str = r7!("e5fa232a-c8f2-4532-88bf-60d1223181b0");
+const DOUBLING_SEASON: &str = r7!("01546b7d-a233-4176-8843-d732074dc5b6");
+
 const P0: PlayerId = PlayerId(0);
+const P1: PlayerId = PlayerId(1);
 const START: i64 = 20;
 fn board(card: &str) -> Board {
     boards(&[card])
 }
 
 fn boards(cards: &[&str]) -> Board {
+    board_with(cards.iter().map(|raw| lowered(raw)))
+}
+
+fn lowered(card: &str) -> Definition {
+    let result = mtg_witness::compile_pinned(card);
+    let mtg_compiler::CompileResult::Lowered { definition } = result else {
+        panic!("counted-result witness failed to lower: {result:?}");
+    };
+    assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
+    *definition
+}
+
+fn board_with(definitions: impl IntoIterator<Item = Definition>) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    for card in cards {
-        let result = mtg_witness::compile_pinned(card);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("counted-result witness failed to lower: {result:?}");
-        };
-        assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-        catalog.definitions.push(*definition);
-    }
+    catalog.definitions.extend(definitions);
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
@@ -89,11 +103,15 @@ fn resolve(g: &mut Game, sacrifice: &[ObjectId]) {
 }
 
 fn in_hand(g: &Game) -> usize {
+    hand(g, P0)
+}
+
+fn hand(g: &Game, owner: PlayerId) -> usize {
     g.state
         .rules
         .objects
         .values()
-        .filter(|o| o.zone == Zone::Hand { owner: P0 })
+        .filter(|o| o.zone == Zone::Hand { owner })
         .count()
 }
 
@@ -303,6 +321,187 @@ fn reveillark_returns_only_its_chosen_legal_targets() {
     }
 }
 
+/// Shocker's damaged player draws the actual discard count, even
+/// when that differs from the damage (CR 608.2c, 701.9). A private
+/// activation lets Shocker deal noncombat damage. Armor prevents one
+/// of its three points (CR 120.8).
+#[test]
+fn shocker_counts_the_damaged_players_discard_instead_of_damage() {
+    for held in [0, 1, 3] {
+        let mut shocker = lowered(SHOCKER);
+        Driver::add_damage_activation(&mut shocker, 3.into());
+        let mut b = board_with([shocker, lowered(ARMOR)])
+            .permanent_or_hand("Shocker", 0, 0, false)
+            .permanent_or_hand("Urza's Armor", 1, 1, false);
+        for _ in 0..held {
+            b = b.permanent_or_hand("Grizzly Bears", 1, 1, true);
+        }
+        let mut g = Game::new(b.libraries("Swamp", 6).prepare());
+        let source = Driver::object(&g, 0);
+        Driver::prepare_damage_activation(
+            &mut g,
+            source,
+            0,
+            DamageRecipient::Player { player: P1 },
+        );
+        let first = Driver::request(&mut g, 1);
+        assert_eq!(first.reason, Reason::Priority);
+        assert!(matches!(&g.top().unwrap().kind, StackKind::Triggered {
+            witness: TriggerEventWitness::DamageDealt { damage, .. }, ..
+        } if damage.amount == 2.into()));
+        assert_recoverable((&g).into());
+
+        for _ in 0..g.live_players().len() {
+            Driver::pass(&mut g);
+        }
+        if held > 0 {
+            // At quantum one, the joined draw is still pending after the
+            // discard has committed. Replay from this exact boundary.
+            for _ in 0..64 {
+                let advance = g.advance(Budget::new(1));
+                if zone(&g, 2) == (Zone::Graveyard { owner: P1 }) && hand(&g, P1) == 0 {
+                    assert!(
+                        matches!(advance, Advance::Suspended { .. }),
+                        "{advance:?}, held {held}, hand {}, stack {:?}",
+                        hand(&g, P1),
+                        g.top().ok().map(|entry| &entry.kind)
+                    );
+                    assert_recoverable((&g).into());
+                    break;
+                }
+                assert!(matches!(advance, Advance::Suspended { .. }), "{advance:?}");
+            }
+            assert_eq!(hand(&g, P1), 0);
+        }
+        resolve(&mut g, &[]);
+        assert_eq!(life(&g, 1), (START - 2).into());
+        for card in 2..2 + held {
+            assert_eq!(zone(&g, card), Zone::Graveyard { owner: P1 });
+        }
+        assert_eq!(hand(&g, P1), held as usize);
+        assert_eq!(hand(&g, P0), 0);
+    }
+}
+
+/// April draws the damage that got through prevention. The mandatory
+/// discard happens after that draw and may discard the drawn card.
+#[test]
+fn april_draws_the_committed_combat_damage_then_discards() {
+    let prepared = boards(&[APRIL, ARMOR])
+        .step(TurnStep::BeginningCombat)
+        .permanent_or_hand("April, Reporter of the Weird", 0, 0, false)
+        .permanent_or_hand("Urza's Armor", 1, 1, false)
+        .libraries("Swamp", 6)
+        .prepare();
+    let mut g = Game::new(prepared);
+    resolve_april_combat(&mut g, 1);
+}
+
+/// Checked synthetic continuation for the compiler's repeated-mention
+/// proof. The first reader places four counters after replacement, but
+/// the second still draws the two cards measured by the trigger.
+#[test]
+fn the_second_event_read_is_independent_of_a_replaced_counter_count() {
+    let mut april = lowered(APRIL);
+    let program = &mut april.triggered[0].program;
+    let draw = &program.instructions[0];
+    let Some(Verb::Draw { amount, .. }) = draw.verb() else {
+        panic!("expected the compiled event draw");
+    };
+    program.instructions.insert(
+        0,
+        Instruction::act(
+            Verb::PutCounters {
+                on: SetExpr::source(),
+                counter: CounterKind::PlusOnePlusOne,
+                amount: amount.clone(),
+            },
+            draw.source_block(),
+        ),
+    );
+    april.source_labels = None;
+    april.capabilities = april.requirements();
+    let prepared = board_with([april, lowered(DOUBLING_SEASON)])
+        .step(TurnStep::BeginningCombat)
+        .permanent_or_hand("April, Reporter of the Weird", 0, 0, false)
+        .permanent_or_hand("Doubling Season", 0, 0, false)
+        .libraries("Swamp", 6)
+        .prepare();
+    let mut g = Game::new(prepared);
+    resolve_april_combat(&mut g, 2);
+    let april = Driver::object(&g, 0);
+    assert_eq!(g.current(april).unwrap().plus_one_counters, 4.into());
+}
+
+fn resolve_april_combat(g: &mut Game, dealt: i64) {
+    let april = Driver::object(g, 0);
+    let mut discarded = false;
+    for _ in 0..48 {
+        let d = Driver::request(g, 1);
+        let answer = match d.reason {
+            Reason::Attackers => d.attack(vec![(april, P1)]),
+            Reason::Blockers => d.block(vec![]),
+            Reason::Priority if g.state.rules.turn.step == TurnStep::PostcombatMain => {
+                checked(g);
+                assert_recoverable((&*g).into());
+                assert_eq!(life(g, 1), (START - dealt).into());
+                assert_eq!(hand(g, P0), dealt as usize - 1);
+                assert!(discarded);
+                return;
+            }
+            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Discard | Reason::ResolveDiscard => {
+                assert!(!discarded);
+                discarded = true;
+                assert_eq!(d.player, P0);
+                assert_eq!(hand(g, P0), dealt as usize);
+                assert_eq!(d.candidates.len(), dealt as usize);
+                assert_recoverable((&*g).into());
+                d.pick_one(&d.candidates[0]).unwrap()
+            }
+            ref reason => panic!("unexpected decision {reason:?}"),
+        };
+        g.respond(d.player, d.id, answer).unwrap();
+    }
+    panic!("combat did not finish");
+}
+
+/// Heartwarming Redemption gains one life after drawing into an empty
+/// hand. Vito's targeted trigger carries that amount through recovery.
+#[test]
+fn vito_reads_the_life_gain_occurrence_at_resolution() {
+    let prepared = boards(&[VITO, HEARTWARMING_REDEMPTION])
+        .permanent_or_hand("Vito, Thorn of the Dusk Rose", 0, 0, false)
+        .permanent_or_hand("Heartwarming Redemption", 0, 0, true)
+        .permanent_or_hand("Mountain", 0, 0, false)
+        .permanent_or_hand("Mountain", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .libraries("Swamp", 6)
+        .prepare();
+    let mut g = Game::new(prepared);
+    Driver::cast(&mut g, CardId(1));
+    Driver::pay(&mut g, &[2, 3, 4, 5]);
+    for _ in 0..g.live_players().len() {
+        Driver::pass(&mut g);
+    }
+    let d = Driver::request(&mut g, 1);
+    assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
+    assert_recoverable((&g).into());
+    let answer = d.player_targets(vec![P1]);
+    g.respond(d.player, d.id, answer).unwrap();
+    let d = Driver::request(&mut g, 1);
+    assert_eq!(d.reason, Reason::Priority);
+    assert!(matches!(&g.top().unwrap().kind, StackKind::Triggered {
+        witness: TriggerEventWitness::LifeGained { amount, .. }, ..
+    } if *amount == 1.into()));
+    assert_recoverable((&g).into());
+
+    resolve(&mut g, &[]);
+    assert_eq!(life(&g, 0), (START + 1).into());
+    assert_eq!(life(&g, 1), (START - 1).into());
+}
+
 /// Negative neighbours stay explicit rejections: Dark Deal's "that many"
 /// follows a discard by each player, a group the count would have to split
 /// per player, and Daretti's "+2: Discard up to two cards, then draw that
@@ -311,7 +510,8 @@ fn reveillark_returns_only_its_chosen_legal_targets() {
 #[test]
 fn per_player_and_up_to_discards_stay_rejected() {
     for (card, path, reason) in [
-        (DARK_DEAL, "account", "account:amount:that-much"),
+        (DARK_DEAL, "account", "account:amount:quantity:per-member"),
+        (AWAKEN, "account", "account:amount:quantity:per-member"),
         (
             DARETTI,
             "account",
