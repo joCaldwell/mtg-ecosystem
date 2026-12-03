@@ -417,6 +417,9 @@ export type Ref =
     }
   | {
       ref: "event_stack_object";
+    }
+  | {
+      ref: "grantor";
     };
 /**
  * Whose "you" a controller reference means (CR 109.5). The role is fixed by
@@ -1513,10 +1516,15 @@ export type Change =
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "GrantedAbility".
  */
-export type GrantedAbility = {
-  ability: ManaAbility;
-  kind: "mana";
-};
+export type GrantedAbility =
+  | {
+      ability: ManaAbility;
+      kind: "mana";
+    }
+  | {
+      ability: ActivatedAbility;
+      kind: "activated";
+    };
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "ManaActivationRestriction".
@@ -2319,6 +2327,7 @@ export type Capability =
   | "named_counters_v1"
   | "resolution_card_choice_v1"
   | "granted_mana_abilities_v1"
+  | "granted_activated_abilities_v1"
   | "exile_play_permission_v1"
   | "resolution_cast_v1"
   | "library_exile_until_v1";
