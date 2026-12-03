@@ -33,6 +33,12 @@ const ADDITIVE_EVOLUTION: &str = record!("ce1a6c1f-6b4e-4d19-b256-48d073b359b7")
 /// "Tap up to two target creatures and put a stun counter on each of them.
 /// Investigate."
 const OUT_COLD: &str = record!("2d16d51b-47e0-4cdc-83dd-a805ba50bd83");
+/// "Tap up to two target artifacts and/or creatures. Put two stun counters
+/// on each of them. ..."
+const INVOLUNTARY_COOLDOWN: &str = record!("4640ce0e-f82f-4bfd-93fc-2d865863fc2e");
+const BURST_OF_ENERGY: &str = record!("b795ecfd-31ac-4a2a-9679-97b088932d93");
+const IMPRISONED_IN_THE_MOON: &str = record!("339a7418-9a29-4eae-a3c2-ea590d175936");
+const VEDALKEN_ORRERY: &str = record!("60d640a4-032b-4279-ac75-8f200ca776fb");
 /// "Put a +1/+1 counter on each of up to three target creatures. Untap
 /// them."
 const LEOS_GUIDANCE: &str = record!("f386bca6-a08e-462b-b1d9-c3b03929c68d");
@@ -265,6 +271,103 @@ fn out_cold_and_leos_guidance_act_on_their_target_groups() {
             counters(&g, bears[2], CounterKind::PlusOnePlusOne),
             Quantity::zero()
         );
+        checked(&g);
+    }
+}
+
+/// CR 608.2c, 608.2f: an already tapped artifact is still one of the targets
+/// that receives counters. At its next untap, it spends one (CR 122.1d).
+#[test]
+fn involuntary_cooldown_counters_a_tapped_noncreature_artifact() {
+    for quantum in [1, u64::MAX] {
+        let b = board(&[INVOLUNTARY_COOLDOWN, BURST_OF_ENERGY])
+            .permanent_or_hand("Involuntary Cooldown", 0, 0, true)
+            .permanent_or_hand("Sol Ring", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Burst of Energy", 0, 0, true)
+            .permanent_or_hand("Plains", 0, 0, false);
+        let mut g = Game::new(b.libraries("Island", 4).prepare());
+        let [ring, bears] = [1, 2].map(|card| Driver::object(&g, card));
+        let ring_types = g.characteristics(ring).unwrap();
+        assert!(ring_types.has_type(CardKind::Artifact));
+        assert!(!ring_types.has_type(CardKind::Creature));
+
+        Driver::action(&mut g, Action::ActivateMana { object: ring });
+        Driver::cast(&mut g, CardId(0));
+        let d = Driver::request(&mut g, quantum);
+        assert!(matches!(d.reason, Reason::Targets { .. }));
+        assert!(g.current(ring).unwrap().tapped);
+        assert!(!g.current(bears).unwrap().tapped);
+        let mut offered = d.objects_offered();
+        offered.sort_unstable();
+        assert_eq!(offered, [ring, bears]);
+        let answer = pick(
+            &d,
+            &[
+                Candidate::Object { object: ring },
+                Candidate::Object { object: bears },
+            ],
+        );
+        g.respond(d.player, d.id, answer).unwrap();
+        Driver::pay(&mut g, &[3, 4]);
+        settle(&mut g, quantum);
+        checked(&g);
+
+        let mut g = Game::restore(g.prepared.as_ref().clone(), &g.snapshot().unwrap()).unwrap();
+        for object in [ring, bears] {
+            assert!(g.current(object).unwrap().tapped);
+            assert_eq!(counters(&g, object, CounterKind::Stun), Quantity::from(2));
+        }
+        cast(&mut g, 5, None, &[ring], &[6]);
+        settle(&mut g, quantum);
+        assert!(g.current(ring).unwrap().tapped);
+        assert_eq!(counters(&g, ring, CounterKind::Stun), Quantity::from(1));
+        checked(&g);
+    }
+}
+
+/// CR 608.2b: the same Bears becomes a land in response. The remaining
+/// artifact still gets both instructions.
+#[test]
+fn involuntary_cooldown_skips_a_target_that_loses_its_qualification() {
+    for quantum in [1, u64::MAX] {
+        let mut b = board(&[
+            INVOLUNTARY_COOLDOWN,
+            IMPRISONED_IN_THE_MOON,
+            VEDALKEN_ORRERY,
+        ])
+        .permanent_or_hand("Involuntary Cooldown", 0, 0, true)
+        .permanent_or_hand("Sol Ring", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .permanent_or_hand("Imprisoned in the Moon", 1, 1, true)
+        .permanent_or_hand("Vedalken Orrery", 1, 1, false);
+        for seat in [0, 0, 0, 0, 1, 1, 1] {
+            b = b.permanent_or_hand("Island", seat, seat, false);
+        }
+        let mut g = Game::new(b.libraries("Island", 4).prepare());
+        let [ring, bears] = [1, 2].map(|card| Driver::object(&g, card));
+        cast(&mut g, 0, None, &[ring, bears], &[5, 6, 7, 8]);
+        Driver::pass(&mut g);
+        assert_eq!(Driver::request(&mut g, quantum).player, PlayerId(1));
+        cast(&mut g, 3, None, &[bears], &[9, 10, 11]);
+        for _ in 0..g.live_players().len() {
+            Driver::pass(&mut g);
+        }
+        assert_eq!(Driver::request(&mut g, quantum).reason, Reason::Priority);
+        assert_eq!(g.state.rules.stack.len(), 1);
+        assert_eq!(Driver::object(&g, 2), bears);
+        let moon_types = g.characteristics(bears).unwrap();
+        assert!(moon_types.has_type(CardKind::Land));
+        assert!(!moon_types.has_type(CardKind::Artifact));
+        assert!(!moon_types.has_type(CardKind::Creature));
+
+        settle(&mut g, quantum);
+        assert!(g.current(ring).unwrap().tapped);
+        assert_eq!(counters(&g, ring, CounterKind::Stun), Quantity::from(2));
+        assert!(!g.current(bears).unwrap().tapped);
+        assert_eq!(counters(&g, bears, CounterKind::Stun), Quantity::zero());
         checked(&g);
     }
 }
