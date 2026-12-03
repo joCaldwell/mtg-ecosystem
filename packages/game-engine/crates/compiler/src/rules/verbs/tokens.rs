@@ -16,6 +16,9 @@ pub(super) fn lower(
     token: &ast::TokenSpec,
     for_each: Option<&ast::ObjectFilter>,
 ) -> Result<Instruction, Failure> {
+    if let ast::TokenSpec::CopyOf(copy) = token {
+        return copy_of(cx, who, count, for_each, copy);
+    }
     let (token, tapped) = recipe(token)?;
     let count = amount(cx, count, for_each)?;
     let controller = match who {
@@ -33,6 +36,66 @@ pub(super) fn lower(
         count,
         token,
         tapped,
+    }))
+}
+
+/// CR 111.1, 707.2, 608.2b: "you create a token that's a copy of target
+/// [token] you control". The announced original is proved a token by its
+/// filter, so its definition is the whole set of copiable values. Copies of
+/// a nontoken original, of an unannounced object, with "except"
+/// modifications or entering tapped or in combat reject by name.
+fn copy_of(
+    cx: &mut StepCx<'_>,
+    who: Option<&ast::PlayerRef>,
+    count: &ast::Amount,
+    for_each: Option<&ast::ObjectFilter>,
+    copy: &ast::TokenSpecCopyOf,
+) -> Result<Instruction, Failure> {
+    let ast::TokenSpecCopyOf {
+        copy_of,
+        modifications,
+        tapped,
+        attacking,
+        attacking_defender,
+        blocking,
+    } = copy;
+    if modifications.is_some() {
+        return Err(operand("token", "copy_of:except"));
+    }
+    if tapped.is_some() || attacking.is_some() || attacking_defender.is_some() || blocking.is_some()
+    {
+        return Err(operand("token", "copy_of:entry"));
+    }
+    if !matches!(who, None | Some(ast::PlayerRef::You(_))) || for_each.is_some() {
+        return Err(operand("token", "copy_of:creator"));
+    }
+    let count = Amount::Fixed {
+        value: fixed_positive_amount(count)?,
+    };
+    let what = copy_of.as_ref();
+    if !matches!(what, ast::ObjectRef::Target(_)) {
+        return Err(operand("token", "copy_of:original"));
+    }
+    let slot = bind_permanent_target(cx.program, cx.slots, what)?;
+    let target = &cx.program.targets[slot as usize];
+    let token_you_control = matches!(
+        target.domain,
+        TargetDomain::ControlledBattlefieldPermanent | TargetDomain::ControlledBattlefieldCreature
+    ) && target
+        .filter
+        .as_ref()
+        .and_then(|filter| filter.predicate.as_ref())
+        .is_some_and(|predicate| predicate.0.contains(&Atom::Token));
+    if !token_you_control {
+        return Err(operand("token", "copy_of:nontoken"));
+    }
+    Ok(cx.act(Verb::CreateTokens {
+        controller: PlayerExpr::you(cx.context),
+        count,
+        token: kir::TokenSpec::Copy {
+            original: kir::Ref::Target { slot },
+        },
+        tapped: false,
     }))
 }
 

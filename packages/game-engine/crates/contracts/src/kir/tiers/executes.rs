@@ -359,42 +359,7 @@ fn validate_program(
         return cell("program", "multiple_resolution_triggers");
     }
     let mut used = BTreeSet::new();
-    for (position, Instruction::Kernel { node, source_block }) in p.instructions.iter().enumerate()
-    {
-        // CR 400.7, 608.2c: the result binds an earlier producer in this
-        // program that can leave actual objects on the battlefield.
-        if let kir::Node::ChooseSubjects {
-            from:
-                kir::ChoiceSubjects::Objects {
-                    set:
-                        kir::SetExpr::LiveResult {
-                            step,
-                            zone: kir::ResultZone::Battlefield,
-                            ..
-                        },
-                },
-            ..
-        } = node
-            && !((*step as usize) < position
-                && p.instructions.get(*step as usize).is_some_and(|producer| {
-                    producer.source_block() == *source_block
-                        && matches!(
-                            producer.verb(),
-                            Some(
-                                kir::Verb::CreateTokens { .. }
-                                    | kir::Verb::Move {
-                                        to: kir::Destination::Battlefield { .. },
-                                        ..
-                                    }
-                            )
-                        )
-                }))
-        {
-            return cell(
-                "program",
-                "live_result_requires_an_earlier_battlefield_producer",
-            );
-        }
+    for Instruction::Kernel { node, source_block } in &p.instructions {
         used.extend(
             kir::check(node, &env)
                 .map_err(|error| error.at_source_block(*source_block))?
@@ -1302,18 +1267,19 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     for p in a.programs() {
         if a.modal.as_ref().and_then(|m| m.selections.get(&0)) != Some(p) {
             if d.characteristics.subtypes != ["Equipment"]
-                && p.instructions.iter().any(|instruction| {
-                    matches!(
-                        instruction,
-                        Instruction::Kernel {
-                            node: kir::Node::ChooseSubjects {
-                                action: kir::SubjectChoiceAction::AttachSource,
-                                ..
-                            },
-                            ..
-                        }
-                    )
-                })
+                && p.instructions
+                    .iter()
+                    .any(|Instruction::Kernel { node, .. }| {
+                        node.any_verb(&mut |verb| {
+                            matches!(
+                                verb,
+                                kir::Verb::Attach {
+                                    what: kir::Ref::Source,
+                                    to: kir::Ref::BoundVar { .. },
+                                }
+                            )
+                        })
+                    })
             {
                 return cell("trigger", "attachment_choice_requires_equipment");
             }

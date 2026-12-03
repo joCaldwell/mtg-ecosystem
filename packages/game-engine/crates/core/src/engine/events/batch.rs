@@ -159,16 +159,6 @@ impl RulesTxn {
         move_object_for(self, object, destination, cause)
     }
 
-    #[inline]
-    pub(in crate::engine) fn move_instruction_object(
-        &mut self,
-        object: ObjectId,
-        destination: Zone,
-        cause: BatchCause,
-    ) -> Result<MoveOutcome, String> {
-        move_instruction_object(self, object, destination, cause)
-    }
-
     #[cfg(any(test, feature = "testkit"))]
     #[inline]
     pub(crate) fn move_object(
@@ -872,28 +862,37 @@ fn commit_batch_inner(
             }
         )
     }) {
-        let (
-            Frame::ResolutionChoice {
-                frame,
-                choice: ResolutionChoice::Subjects {},
+        // CR 111.1, 707.2: a copy is created only by a resolving
+        // instruction whose node holds a `Copy` recipe with this event's
+        // count and entry, for its controller.
+        let [
+            ProposedEvent::CreateTokens {
+                controller,
+                source,
+                count,
+                spec: TokenCreationSpec::Copy { .. },
+                tapped,
             },
-            [
-                ProposedEvent::CreateTokens {
-                    controller,
-                    source,
-                    count: 1,
-                    spec: TokenCreationSpec::Copy { .. },
-                    tapped: false,
-                },
-            ],
-        ) = (&txn.state.rules.frame, events.as_slice())
+        ] = events.as_slice()
         else {
-            return Err("copy creation requires a resolving subject choice".into());
+            return Err("copy creation is one creation event".into());
         };
+        let frame = txn.kernel_root()?;
         let entry = txn.entry(frame.stack_id)?;
-        let (_, action, block) = txn.subject_choice_spec(frame)?;
-        if action != mtg_contracts::kir::SubjectChoiceAction::CopyToken {
-            return Err("copy creation requires a token copy action".into());
+        let (node, block) = txn.resolving_node(frame)?;
+        let proposed = Quantity::from(i64::from(*count));
+        if !node.any_verb(&mut |verb| {
+            super::tokens::copies_token(verb)
+                && matches!(
+                    verb,
+                    mtg_contracts::kir::Verb::CreateTokens {
+                        count: mtg_contracts::kir::Amount::Fixed { value },
+                        tapped: recipe_tapped,
+                        ..
+                    } if *value == proposed && recipe_tapped == tapped
+                )
+        }) {
+            return Err("copy creation requires a token copy recipe".into());
         }
         if *controller != entry.controller
             || *source != entry.source_id()?
@@ -1372,26 +1371,6 @@ fn move_object_for(
             ..
         } => Ok(movement),
         _ => Err("movement outcome invariant".into()),
-    }
-}
-
-fn move_instruction_object(
-    txn: &mut RulesTxn,
-    object: ObjectId,
-    destination: Zone,
-    cause: BatchCause,
-) -> Result<MoveOutcome, String> {
-    if matches!(destination, Zone::Library { .. }) {
-        match txn.commit(ProposedEvent::PutOnTopOwnerLibrary { object }, cause)? {
-            EventFacts {
-                movement: Some(movement),
-                library: Some(LibraryChange { .. }),
-                ..
-            } => Ok(movement),
-            _ => Err("missing top-library movement outcome".into()),
-        }
-    } else {
-        txn.move_object_for(object, destination, cause)
     }
 }
 

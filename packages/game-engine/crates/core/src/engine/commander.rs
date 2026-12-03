@@ -10,10 +10,6 @@ pub enum CommanderContinuation {
         choices: Vec<(ObjectId, bool)>,
         source_block: u32,
     },
-    SpellMove {
-        frame: Resolving,
-        source_block: u32,
-    },
     ResolutionDraw {
         resume: FrameLink,
     },
@@ -103,21 +99,19 @@ impl RulesTxn {
     pub(super) fn answer_commander_return(
         &mut self,
         object: ObjectId,
-        destination: Zone,
         continuation: CommanderContinuation,
     ) -> Result<(), String> {
-        answer_commander_return(self, object, destination, continuation)
+        answer_commander_return(self, object, continuation)
     }
 
     #[inline]
     fn resume_commander_return(
         &mut self,
         object: ObjectId,
-        destination: Zone,
         continuation: CommanderContinuation,
         to_command: bool,
     ) -> Result<(), String> {
-        resume_commander_return(self, object, destination, continuation, to_command)
+        resume_commander_return(self, object, continuation, to_command)
     }
 
     #[inline]
@@ -283,7 +277,6 @@ fn offer_commander_draw(
 fn answer_commander_return(
     txn: &mut RulesTxn,
     object: ObjectId,
-    destination: Zone,
     continuation: CommanderContinuation,
 ) -> Result<(), String> {
     let input = txn
@@ -295,22 +288,16 @@ fn answer_commander_return(
     if input.player != txn.state.rules.cards[&object.card].owner {
         return Err("commander return owner invariant".into());
     }
-    txn.resume_commander_return(object, destination, continuation, to_command)
+    txn.resume_commander_return(object, continuation, to_command)
 }
 fn resume_commander_return(
     txn: &mut RulesTxn,
     object: ObjectId,
-    destination: Zone,
     continuation: CommanderContinuation,
     to_command: bool,
 ) -> Result<(), String> {
     let owner = txn.state.rules.cards[&object.card].owner;
     let present = txn.current(object).is_ok() && txn.is_live(owner);
-    let actual_destination = if to_command {
-        Zone::Command { owner }
-    } else {
-        destination
-    };
     match continuation {
         CommanderContinuation::BoardReturn {
             frame,
@@ -327,21 +314,6 @@ fn resume_commander_return(
                 choices.push((object, to_command));
             }
             txn.continue_board_return(frame, objects, remaining, choices, source_block)?;
-        }
-        CommanderContinuation::SpellMove {
-            frame,
-            source_block,
-        } => {
-            // CR 400.3, 903.9b: the object a resolution choice selected.
-            let outcome = if !present {
-                InstructionOutcome::ObjectNoLongerPresent { target: object }
-            } else {
-                let cause = txn.instruction_cause(&frame, source_block)?;
-                InstructionOutcome::Moved {
-                    movement: txn.move_instruction_object(object, actual_destination, cause)?,
-                }
-            };
-            txn.finish_instruction(frame, outcome)?;
         }
         CommanderContinuation::ResolutionDraw { resume } => {
             txn.finish_commander_draw(resume, present.then_some(to_command))?;
@@ -425,16 +397,16 @@ fn revalidate_commander_departure(txn: &mut RulesTxn) -> Result<(), String> {
         .retain(|id| objects.get(&id.card).is_some_and(|o| o.id == *id));
     if let Frame::CommanderReturn {
         object,
-        destination,
         continuation,
+        ..
     } = &txn.state.rules.frame
         && (txn.current(*object).is_err()
             || !txn.is_live(txn.state.rules.cards[&object.card].owner))
     {
-        let (object, destination) = (*object, *destination);
+        let object = *object;
         let continuation = CommanderContinuation::clone(continuation);
         txn.rules_mut().pending = None;
-        txn.resume_commander_return(object, destination, continuation, false)?;
+        txn.resume_commander_return(object, continuation, false)?;
     }
     Ok(())
 }
@@ -475,37 +447,6 @@ fn validate_commander_state(txn: &RulesTxn) -> Result<(), String> {
                 if remaining.first() != Some(object) || *destination != (Zone::Hand { owner }) {
                     return Err("mass return current choice".into());
                 }
-            }
-            CommanderContinuation::SpellMove {
-                frame,
-                source_block,
-            } => {
-                let program = txn.program_for(txn.entry(frame.stack_id)?)?;
-                let Some(Instruction::Kernel {
-                    node:
-                        mtg_contracts::kir::Node::ChooseSubjects {
-                            action: mtg_contracts::kir::SubjectChoiceAction::ReturnToOwnerHand,
-                            ..
-                        },
-                    source_block: expected_block,
-                }) = program.instructions.get(frame.cursor as usize)
-                else {
-                    return Err("snapshot commander instruction continuation invariant".into());
-                };
-                let expected_destination = Zone::Hand { owner };
-                // The chooser has already acted. Concession may change
-                // control before the commander owner answers. Replay
-                // authenticates the exact earlier selection (CR 800.4a).
-                let valid_object = current.present_on_battlefield();
-                if !valid_object
-                    || *destination != expected_destination
-                    || source_block != expected_block
-                    || frame.stack_id.0 >= txn.state.rules.next_stack_id
-                    || frame.outcomes.len() != frame.cursor as usize
-                {
-                    return Err("snapshot commander spell continuation invariant".into());
-                }
-                txn.validate_resolving(frame)?;
             }
             CommanderContinuation::ResolutionDraw { resume } => {
                 if current.zone != (Zone::Library { owner })
