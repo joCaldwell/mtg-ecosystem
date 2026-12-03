@@ -63,67 +63,77 @@ mod tests {
         )
         .unwrap()
     }
+    // One test per trace mode, so the four 400-step journals run in parallel.
     #[test]
-    fn sequence_verification_matches_standalone_restore_through_pending_and_automatic_work() {
-        for mode in [
-            TraceMode::Off,
-            TraceMode::Compact,
-            TraceMode::Stream,
-            TraceMode::Detailed,
-        ] {
-            let p = prepared(ScenarioConfig::combat_interactions());
-            let mut game = Game::with_trace(p.clone(), mode);
-            let mut verifier = SnapshotVerifier::new(p.clone(), mode);
-            let mut finished = false;
-            let mut saw_automatic_work = false;
-            let mut saw_decision = false;
-            for index in 0..400 {
-                let json = game.snapshot().unwrap();
-                let recovered = verifier.verify(&json).unwrap();
-                assert_eq!(recovered.state, game.state);
-                assert_eq!(recovered.trace, game.trace);
-                assert_eq!(
-                    verifier.verified_digest(),
-                    Some(game.state_digest().unwrap().as_str())
-                );
-                if index % 23 == 0 {
-                    let standalone = Game::restore(p.clone(), &json).unwrap();
-                    assert_eq!(recovered.state, standalone.state);
-                    assert_eq!(recovered.trace, standalone.trace);
-                }
-                // Alternating short and long advances exercises the cursor across
-                // both adjacent and skipped automatic boundaries in the same journal.
-                let quantum = if index % 2 == 0 { 1 } else { 8 };
-                match game.advance(Budget::new(quantum)) {
-                    Advance::AwaitingDecision(request) => {
-                        saw_decision = true;
-                        let response = match request {
-                            Decision {
-                                reason: Reason::Priority,
-                                ..
-                            } => Answer::Pick {
-                                picks: vec![vec![0]],
-                            },
-                            Decision {
-                                reason: Reason::Attackers,
-                                ..
-                            } => request.attack(vec![]),
-                            _ => panic!("unexpected passive request"),
-                        };
-                        game.respond(request.player, request.id, response).unwrap();
-                    }
-                    Advance::Suspended { .. } => saw_automatic_work = true,
-                    Advance::Finished { winner } => {
-                        assert_eq!(winner, PlayerId(0));
-                        verifier.verify(&game.snapshot().unwrap()).unwrap();
-                        finished = true;
-                        break;
-                    }
-                    other => panic!("unexpected {other:?}"),
-                }
+    fn sequence_verification_matches_standalone_restore_off() {
+        sequence_verification_matches_standalone_restore(TraceMode::Off);
+    }
+    #[test]
+    fn sequence_verification_matches_standalone_restore_compact() {
+        sequence_verification_matches_standalone_restore(TraceMode::Compact);
+    }
+    #[test]
+    fn sequence_verification_matches_standalone_restore_stream() {
+        sequence_verification_matches_standalone_restore(TraceMode::Stream);
+    }
+    #[test]
+    fn sequence_verification_matches_standalone_restore_detailed() {
+        sequence_verification_matches_standalone_restore(TraceMode::Detailed);
+    }
+    /// Verifies the snapshot sequence through pending and automatic work.
+    fn sequence_verification_matches_standalone_restore(mode: TraceMode) {
+        let p = prepared(ScenarioConfig::combat_interactions());
+        let mut game = Game::with_trace(p.clone(), mode);
+        let mut verifier = SnapshotVerifier::new(p.clone(), mode);
+        let mut finished = false;
+        let mut saw_automatic_work = false;
+        let mut saw_decision = false;
+        for index in 0..400 {
+            let json = game.snapshot().unwrap();
+            let recovered = verifier.verify(&json).unwrap();
+            assert_eq!(recovered.state, game.state);
+            assert_eq!(recovered.trace, game.trace);
+            assert_eq!(
+                verifier.verified_digest(),
+                Some(game.state_digest().unwrap().as_str())
+            );
+            if index % 23 == 0 {
+                let standalone = Game::restore(p.clone(), &json).unwrap();
+                assert_eq!(recovered.state, standalone.state);
+                assert_eq!(recovered.trace, standalone.trace);
             }
-            assert!(finished && saw_automatic_work && saw_decision);
+            // Alternating short and long advances exercises the cursor across
+            // both adjacent and skipped automatic boundaries in the same journal.
+            let quantum = if index % 2 == 0 { 1 } else { 8 };
+            match game.advance(Budget::new(quantum)) {
+                Advance::AwaitingDecision(request) => {
+                    saw_decision = true;
+                    let response = match request {
+                        Decision {
+                            reason: Reason::Priority,
+                            ..
+                        } => Answer::Pick {
+                            picks: vec![vec![0]],
+                        },
+                        Decision {
+                            reason: Reason::Attackers,
+                            ..
+                        } => request.attack(vec![]),
+                        _ => panic!("unexpected passive request"),
+                    };
+                    game.respond(request.player, request.id, response).unwrap();
+                }
+                Advance::Suspended { .. } => saw_automatic_work = true,
+                Advance::Finished { winner } => {
+                    assert_eq!(winner, PlayerId(0));
+                    verifier.verify(&game.snapshot().unwrap()).unwrap();
+                    finished = true;
+                    break;
+                }
+                other => panic!("unexpected {other:?}"),
+            }
         }
+        assert!(finished && saw_automatic_work && saw_decision);
     }
     #[test]
     fn queued_departures_at_same_boundary_extend_and_recover_without_repeating_inputs() {

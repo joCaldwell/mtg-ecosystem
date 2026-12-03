@@ -4,12 +4,30 @@ use mtg_observe::action::{Composer, FINISH_KEEP, FINISH_UNDO, MAXIMUM, STOP, Ste
 use mtg_sim::policy::{Policy, PolicyMemory};
 const PROFILE: &str = "commander-foundations-v1";
 
+// 256 viewer positions in four parallel shards of 64. Shard k takes seeds
+// k, k + 4, k + 8, ..., so together they cover the same leading seeds (about
+// 0..40) as one sequential pass.
 #[test]
-fn equal_permitted_history_in_distinct_sampled_worlds() {
+fn equal_permitted_history_in_distinct_sampled_worlds_shard_0() {
+    equal_permitted_history_in_distinct_sampled_worlds(0);
+}
+#[test]
+fn equal_permitted_history_in_distinct_sampled_worlds_shard_1() {
+    equal_permitted_history_in_distinct_sampled_worlds(1);
+}
+#[test]
+fn equal_permitted_history_in_distinct_sampled_worlds_shard_2() {
+    equal_permitted_history_in_distinct_sampled_worlds(2);
+}
+#[test]
+fn equal_permitted_history_in_distinct_sampled_worlds_shard_3() {
+    equal_permitted_history_in_distinct_sampled_worlds(3);
+}
+fn equal_permitted_history_in_distinct_sampled_worlds(shard: u64) {
     let source = Source::load(PROFILE, &[], None).unwrap();
     let catalog = source.catalog();
     let mut positions = 0;
-    for seed in 0..256 {
+    for seed in (shard..256).step_by(4) {
         let mut root = Lane::new(&source, seed, 0, 0).unwrap();
         let viewer = loop {
             let Advance::AwaitingDecision(d) = root.game.advance(Budget::unlimited()) else {
@@ -133,7 +151,7 @@ fn equal_permitted_history_in_distinct_sampled_worlds() {
                 };
                 world.submit_validated(receipt).unwrap();
             }
-            if positions == 256 {
+            if positions == 64 {
                 return;
             }
         }
