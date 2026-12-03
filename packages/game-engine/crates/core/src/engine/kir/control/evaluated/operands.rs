@@ -759,7 +759,7 @@ fn nested_continuous_kind(
     task: &Task,
     verb: &Verb,
 ) -> Result<Option<ResolvedEffectKind>, String> {
-    use mtg_contracts::kir::Change;
+    use mtg_contracts::kir::{Change, SubtypeFamily, SubtypeOp};
     let Verb::Continuous { what, changes, .. } = verb else {
         return Err("unexpected nested continuous effect".into());
     };
@@ -778,6 +778,28 @@ fn nested_continuous_kind(
         txn.current(*target)
             .is_ok_and(|o| o.present_on_battlefield())
     });
+    // CR 701.47a: "If it isn't a [subtype], it becomes a [subtype]". The
+    // checker admits creature-type additions alone only from amass's bound
+    // Army (`check/modify.rs`), so a member that already has every added
+    // subtype gets no effect.
+    let additions: Option<Vec<&String>> = changes
+        .iter()
+        .map(|change| match change {
+            Change::Subtypes {
+                op: SubtypeOp::Add,
+                family: SubtypeFamily::Creature,
+                subtypes,
+            } => Some(subtypes),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()
+        .map(|lists| lists.into_iter().flatten().collect());
+    if let Some(subtypes) = additions {
+        targets.retain(|target| {
+            txn.characteristics(*target)
+                .is_ok_and(|c| subtypes.iter().any(|subtype| !c.has_subtype(subtype)))
+        });
+    }
     targets.sort_unstable();
     targets.dedup();
     if targets.is_empty() {

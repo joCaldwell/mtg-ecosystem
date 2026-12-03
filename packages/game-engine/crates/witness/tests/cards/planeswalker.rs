@@ -709,7 +709,7 @@ fn cor10_each_damage_target_slot_reads_its_own_domain() {
             player: PlayerId(1),
         },
     ] {
-        let at = d.index(&target).unwrap() as u32;
+        let at = d.index(&target).unwrap();
         assert!(slots.iter().all(|slot| slot.allowed.contains(&at)));
     }
     g.respond(
