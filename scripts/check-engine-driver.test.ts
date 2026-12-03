@@ -25,12 +25,10 @@ test("one feature shape, a production-only dead-code check and no release build 
   const shape = ["--locked", "--workspace", "--features", "mtg-core/testkit"];
   const cargo = (name: keyof typeof engineCheckPlans) => engineCheckPlans[name].phases.filter(phase => phase.command === "cargo").map(phase => phase.args);
   assert.deepEqual(cargo("check"), [
-    ["fmt", "--all", "--", "--check"],
     ["check", ...shape, "--all-targets"],
     ["check", "--locked", "-p", "mtg-server", "-p", "mtg-sim"],
   ]);
   assert.deepEqual(cargo("gate"), [
-    ["fmt", "--all", "--", "--check"],
     ["clippy", ...shape, "--all-targets", "--", "-D", "warnings"],
     ["check", "--locked", "-p", "mtg-server", "-p", "mtg-sim"],
     ["test", ...shape, "--tests", "--", testThreads],
@@ -51,7 +49,7 @@ test("one feature shape, a production-only dead-code check and no release build 
   }
   const gate = engineCheckPlans.gate.phases;
   assert.deepEqual(gate.find(phase => phase.label === "archive-parser")?.args, ["--test", "packages/oracle-parser/test/engine-archive-agreement.test.ts"]);
-  assert.deepEqual(gate.find(phase => phase.label === "parser-typecheck")?.args, ["node_modules/typescript/bin/tsc", "-p", "packages/oracle-parser", "--noEmit"]);
+  assert.deepEqual(gate.find(phase => phase.label === "parser-typecheck")?.args, ["-B", "scripts/check-cached.py", "parser-typecheck"]);
   for (const plan of Object.values(engineCheckPlans)) {
     assert.ok(!plan.phases.some(phase => phase.args.includes("--release") || phase.args.includes("run")));
     assert.ok(!plan.phases.some(phase => phase.args.includes("--profile")));
@@ -67,6 +65,7 @@ test("native plans admit the cache under their lock; gate and tooling retain eve
     ["worktree-safety", "python3", ["-B", "scripts/test-engine-worktrees.py"]],
     ["structure-tests", "python3", ["-B", "scripts/test-engine-structure.py"]],
     ["cache-tests", "python3", ["-B", "scripts/test-engine-cache.py"]],
+    ["check-cached-tests", "python3", ["-B", "scripts/test-check-cached.py"]],
     ["deck-harness-tests", "python3", ["-B", "scripts/test-engine-decks.py"]],
     ["rework-sweep-tests", "python3", ["-B", "scripts/test-rework-sweep.py"]],
     ["archive-cut-tests", "python3", ["-B", "scripts/test-archive-cut.py"]],
@@ -734,7 +733,7 @@ process.exit(0);
     assert.equal(warm.res.code, 0, JSON.stringify(warm.res));
     assert.deepEqual(warm.records.filter(r => r.cache_hit === true).map(r => r.label).sort(), stampable);
     assert.equal(warm.docRuns, 1);
-    assert.equal(warm.calls.filter(c => c.cmd === "cargo" && c.args[0] === "fmt").length, 1);
+    assert.equal(warm.calls.filter(c => c.cmd === "python3" && c.args.join(" ") === "-B scripts/check-cached.py format").length, 1);
     for (const script of ["scripts/engine-structure-check.py", "scripts/check-docs.py"]) {
       assert.equal(warm.calls.filter(c => c.cmd === "python3" && c.args.includes(script)).length, 1, script);
     }
