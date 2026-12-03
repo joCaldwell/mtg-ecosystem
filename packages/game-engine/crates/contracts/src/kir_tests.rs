@@ -2648,6 +2648,11 @@ fn resolution_site_admits_through_its_scope() {
         Cond::All {
             conditions: vec![exists.clone(), creature.clone()],
         },
+        Cond::AnyPlayer {
+            var: 1,
+            players: PlayerExpr::opponents(Context::Spell),
+            condition: Box::new(exists.clone()),
+        },
     ] {
         assert_eq!(check_cond(site(&open), &cond), Ok(()), "{cond:?}");
     }
@@ -2673,8 +2678,8 @@ fn resolution_site_admits_through_its_scope() {
         },
         Cond::AnyPlayer {
             var: 1,
-            players: PlayerExpr::opponents(Context::Spell),
-            condition: Box::new(exists.clone()),
+            players: you,
+            condition: Box::new(exists),
         },
         Cond::Measured {
             measure: Measure::LifeAboveStarting {},
