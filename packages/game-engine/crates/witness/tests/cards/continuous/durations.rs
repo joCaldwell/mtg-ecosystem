@@ -32,7 +32,7 @@ fn controller(g: &Game, object: ObjectId) -> PlayerId {
 fn restored(g: &Game) {
     checked(g);
     let snapshot = g.snapshot().unwrap();
-    let restored = restore_snapshot(&g, &snapshot);
+    let restored = restore_snapshot(g, &snapshot);
     assert_eq!(restored.snapshot().unwrap(), snapshot);
 }
 

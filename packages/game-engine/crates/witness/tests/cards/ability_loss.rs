@@ -807,7 +807,7 @@ fn darksteel_mutation_keeps_its_own_grant() {
 
 /// A snapshot keeps each grant's place in the timestamp order (CR 613.7b).
 fn restored(g: &Game) -> Game {
-    restore_snapshot(&g, &g.snapshot().unwrap())
+    restore_snapshot(g, &g.snapshot().unwrap())
 }
 
 #[test]

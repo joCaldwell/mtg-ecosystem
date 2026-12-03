@@ -74,7 +74,7 @@ fn settle_stack(game: &mut Game) {
 
 fn restore(game: &Game) -> Game {
     let snapshot = game.snapshot().unwrap();
-    restore_snapshot(&game, &snapshot)
+    restore_snapshot(game, &snapshot)
 }
 
 /// The one card of the stack or the one Thelonite Hermit row the viewer

@@ -80,7 +80,7 @@ fn settle_stack(game: &mut Game) {
 
 fn restore(game: &Game) -> Game {
     let snapshot = game.snapshot().unwrap();
-    restore_snapshot(&game, &snapshot)
+    restore_snapshot(game, &snapshot)
 }
 
 /// Declare `attackers` against seat 1 and finish combat without blocks.
