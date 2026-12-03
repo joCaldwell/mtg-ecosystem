@@ -52,10 +52,13 @@ const AMARANTHINE_WALL: &str = record!("3c9fcda6-3ebc-4f9d-9f73-2bb4252d9420");
 const ONE_WITH_THE_STARS: &str = record!("0ab43fc3-53ec-4686-873d-8dbeee2634f4");
 const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
 const THRESHER_LIZARD: &str = record!("46a69558-fad1-4a04-9bb6-8f971bbbb038");
+const MOTORCYCLE: &str = record!("19e60344-57a8-41e0-8eca-87dbedf5a81a");
+const FANG_GUARDIAN: &str = record!("1e0b9767-8e51-4021-a8fb-22259e2f5347");
 
 mod affected_set;
 mod durations;
 mod keyword_grants;
+mod power_toughness;
 mod recipient;
 mod record;
 mod static_control;
