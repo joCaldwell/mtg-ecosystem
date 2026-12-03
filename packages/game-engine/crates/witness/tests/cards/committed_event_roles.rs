@@ -365,6 +365,7 @@ fn keleth_clause() -> Definition {
                     player: PlayerExpr::you(Context::Triggered),
                 },
             ]),
+            defender: None,
         }),
         program,
         modal: None,

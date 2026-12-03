@@ -58,15 +58,15 @@
     "unreachableDefinitions": true
   },
   "schema_dialect": "Draft7",
-  "schema_sha256": "e7cc07e55f6aff54ecd49670235165c35ce79bd8f3075656f1479d1b80396821",
+  "schema_sha256": "d5ce8cd459747e028b234fed001fa6373a82e78e36a73d04d00c25befe2d036b",
   "files": [
     {
       "path": "command.d.ts",
-      "sha256": "586271718cdac8fa4e2eb9ac4c7c01c902c94f7ba7687e33241366132f389af6"
+      "sha256": "6e2ba44b531fb518de4588f3182d2ac404ef7aa06a68f1a02d5ac2c30dae64aa"
     },
     {
       "path": "stream.d.ts",
-      "sha256": "0888d50e1e3abe3b59b2571a2791f1865a518b538d5a6172ab4a88c6dd92caa3"
+      "sha256": "2d5a798d934da9cdebdb11db00d673581fe44118d40948c4a99a0c1930b6da66"
     },
     {
       "path": "submission.d.ts",
@@ -78,11 +78,11 @@
     },
     {
       "path": "manifest.d.ts",
-      "sha256": "d70b5de08ebc74d803c24c7d19bda8fd30eab2fe2d83fce6e7b4886386591ff0"
+      "sha256": "9344a86f01a6daa1e3db0e46895dfef764ad20fb7ffac6a30adb2e1164aaf776"
     },
     {
       "path": "resume.d.ts",
-      "sha256": "523c8179fc1a09eba486896f97269b6c50905cb182f75b28e40e7829f00f9864"
+      "sha256": "1d7d3918d3d579fe16abb7e17eedce77b967b3c3ffb034488541ce88733ad7da"
     },
     {
       "path": "bootstrap.d.ts",
@@ -106,7 +106,7 @@
     },
     {
       "path": "validators.js",
-      "sha256": "59a95352f28d6c503b41403c6c1a9c38e1f7b7bc637446e6864c128b06c8f795"
+      "sha256": "f462e72fa3958a6a594034f10476e47313ae1391b34b2806f24dd95e3612f5c9"
     },
     {
       "path": "validators.d.ts",

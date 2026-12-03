@@ -122,6 +122,10 @@ fn collect_trigger_witness_staged(
             continue;
         }
         let you = object.controller;
+        let attached_player = match object.attached_to {
+            Some(AttachmentHost::Player { player }) => Some(player),
+            _ => None,
+        };
         let identity = |r: &Ref| match r {
             Ref::Source => Some(object.id),
             Ref::AttachedTo => object.attached_to.and_then(AttachmentHost::object),
@@ -198,17 +202,21 @@ fn collect_trigger_witness_staged(
                             holds(pred, Some(&observers.object_facts(t)), you, *turned, &identity)
                         }))
                     }
-                    EventPattern::Attacks { attacker: pred } => {
-                        matches!(&witness, TriggerEventWitness::CreatureAttacked { attacker, .. }
-                            if holds(pred, Some(&observers.frozen_event_fact(attacker)),
+                    EventPattern::Attacks {
+                        attacker: pred,
+                        defender,
+                    } => {
+                        matches!(&witness, TriggerEventWitness::CreatureAttacked { attacker, defender: destination, .. }
+                            if attack_defender_holds(defender.as_ref(), *destination, you, attached_player)
+                            && holds(pred, Some(&observers.frozen_event_fact(attacker)),
                                 you, attacker.object, &identity))
                     }
-                    EventPattern::AttachedPlayerAttacked => {
-                        matches!(&witness, TriggerEventWitness::PlayerAttacked { defender, .. }
-                            if object.attached_to == Some(AttachmentHost::Player { player: *defender }))
-                    }
-                    EventPattern::AttackDeclaration { .. } => {
-                        attack_declaration_holds(pattern, &witness, you, |attacker, pred| {
+                    EventPattern::AttackDeclaration { .. } => attack_declaration_holds(
+                        pattern,
+                        &witness,
+                        you,
+                        attached_player,
+                        |attacker, pred| {
                             holds(
                                 pred,
                                 Some(&observers.frozen_event_fact(attacker)),
@@ -216,19 +224,16 @@ fn collect_trigger_witness_staged(
                                 attacker.object,
                                 &identity,
                             )
-                        })
-                    }
+                        },
+                    ),
                     // CR 506.5, 702.83a: "attacks alone"; CR 702.149a: with a
-                    // greater-power attacker; CR 702.105a: the player with
-                    // the most life.
+                    // greater-power attacker.
                     EventPattern::AttacksAlone { attacker: pred }
-                    | EventPattern::AttacksWithGreaterPower { attacker: pred }
-                    | EventPattern::AttacksPlayerWithMostLife { attacker: pred } => {
-                        matches!(&witness, TriggerEventWitness::CreatureAttacked { attacker, alone, outpowered, most_life, .. }
+                    | EventPattern::AttacksWithGreaterPower { attacker: pred } => {
+                        matches!(&witness, TriggerEventWitness::CreatureAttacked { attacker, alone, outpowered, .. }
                             if match pattern {
                                 EventPattern::AttacksAlone { .. } => *alone,
-                                EventPattern::AttacksWithGreaterPower { .. } => *outpowered,
-                                _ => *most_life,
+                                _ => *outpowered,
                             } && holds(pred, Some(&observers.frozen_event_fact(attacker)), you, attacker.object, &identity))
                     }
                     EventPattern::Cast {
@@ -498,6 +503,23 @@ fn collect_trigger_witness_staged(
                         } else {
                             None
                         };
+                    }
+                    if pattern.attack_defender().is_some_and(|test| {
+                        test.player == Some(kir::AttackPlayerTest::AttachedPlayer)
+                    }) {
+                        match &mut matched_witness {
+                            TriggerEventWitness::CreatureAttacked {
+                                attached_player: host,
+                                ..
+                            }
+                            | TriggerEventWitness::AttackDeclared {
+                                attached_player: host,
+                                ..
+                            } => {
+                                *host = attached_player;
+                            }
+                            _ => {}
+                        }
                     }
                     if event_binding.is_none() {
                         event_binding = Some(EventBinding {

@@ -732,6 +732,7 @@ pub(super) fn kernel_event_player(role: &str) -> Option<(kir::EventPlayerRole, &
         "active-player" => Some((kir::EventPlayerRole::ActivePlayer, "phase")),
         "draws" => Some((kir::EventPlayerRole::DrawingPlayer, "draws")),
         "caster" => Some((kir::EventPlayerRole::Caster, "cast")),
+        "attacking-player" => Some((kir::EventPlayerRole::AttackingPlayer, "player-attacks")),
         "activating-player" => Some((kir::EventPlayerRole::ActivatingPlayer, "activate")),
         _ => None,
     }

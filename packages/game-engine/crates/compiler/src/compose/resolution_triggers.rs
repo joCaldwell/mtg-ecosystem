@@ -319,7 +319,7 @@ pub(super) fn lower_reflexive(
         if *pattern != EventPattern::self_enters()
             && *pattern != EventPattern::self_dies()
             && !matches!(pattern, EventPattern::Dies { object } if *object == Pred::source())
-            && !matches!(pattern, EventPattern::Attacks { attacker } if *attacker == Pred::source())
+            && !matches!(pattern, EventPattern::Attacks { attacker, defender: None } if *attacker == Pred::source())
         {
             return Err(reject("damage_source"));
         }

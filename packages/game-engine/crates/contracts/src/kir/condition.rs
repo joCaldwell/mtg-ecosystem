@@ -121,7 +121,7 @@ pub fn check_cond(site: CondSite<'_>, cond: &Cond) -> Result<(), KirError> {
 pub fn check_trigger_gate(pattern: &EventPattern, cond: &Cond) -> Result<(), KirError> {
     require(
         pattern.alternatives().all(|event| {
-            matches!(event, EventPattern::Attacks { attacker: object }
+            matches!(event, EventPattern::Attacks { attacker: object, .. }
                 | EventPattern::Blocks { blocker: object } if *object == Pred::source())
         }),
         "trigger gate event",

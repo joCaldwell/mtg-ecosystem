@@ -20,6 +20,7 @@ macro_rules! record {
 }
 
 mod annihilator_mentor;
+mod attack_destinations;
 mod combat_keywords;
 mod departed_objects;
 mod designation_reads;
