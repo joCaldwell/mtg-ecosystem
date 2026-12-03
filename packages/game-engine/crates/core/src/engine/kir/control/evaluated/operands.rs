@@ -501,13 +501,15 @@ pub(in crate::engine::kir) fn denoted_players_in_frame(
         PlayerExpr::Is {
             who: Ref::EventPlayer { role },
         } => {
-            let player = match role {
-                kir::EventPlayerRole::AttackingOpponent => entry
-                    .kind
-                    .event_player()?
-                    .filter(|player| *player != entry.controller),
-                _ => entry.kind.event_binding()?.role_player(*role),
-            };
+            // CR 603.2, 508.5: the attack on an enchanted player records
+            // the attacking player in the occurrence's binding.
+            let player = entry
+                .kind
+                .event_binding()?
+                .role_player(*role)
+                .filter(|player| {
+                    *role != kir::EventPlayerRole::AttackingOpponent || *player != entry.controller
+                });
             let Some(player) = player else {
                 return Ok(Resolved::Absent(AbsentReason::NoEventMember));
             };

@@ -1719,7 +1719,7 @@ fn a_definition_earns_the_meet_over_its_surfaces_and_execution() {
             targets: vec![],
             instructions: vec![crate::Instruction::act(
                 Verb::GainLife {
-                    player: PlayerExpr::opponents(Context::Spell),
+                    player: PlayerExpr::opponents(Context::Triggered),
                     amount: Amount::fixed(1),
                 },
                 0,
@@ -2557,11 +2557,12 @@ fn designation_reads_admit_their_players_per_site() {
     let trigger = CondSite::Trigger { pattern: &upkeep };
     let resolution = CondSite::Resolution { scope: &Scope };
     let refused = Err(KirError::Unaudited("condition:designation".into()));
-    for site in [CondSite::Static, trigger, resolution] {
-        for players in [
-            PlayerExpr::opponents(Context::Spell),
-            PlayerExpr::EachPlayer,
-        ] {
+    for (site, controller) in [
+        (CondSite::Static, PlayerExpr::static_controller()),
+        (trigger, PlayerExpr::you(Context::Triggered)),
+        (resolution, PlayerExpr::you(Context::Spell)),
+    ] {
+        for players in [PlayerExpr::opponents_of(controller), PlayerExpr::EachPlayer] {
             assert_eq!(check_cond(site, &held(players.clone())), Ok(()));
             assert_eq!(check_cond(site, &not(held(players))), Ok(()));
         }
