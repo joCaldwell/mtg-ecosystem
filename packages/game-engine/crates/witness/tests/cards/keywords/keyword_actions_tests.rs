@@ -498,7 +498,7 @@ fn proliferate_selects_permanents_and_players_and_adds_every_existing_kind() {
         scenario = add(scenario, "Island", 0, false);
         scenario = add(scenario, "Forest", 0, false);
     }
-    let mut game = Game::new(scenario.prepare());
+    let mut game = Game::with_trace(scenario.prepare(), TraceMode::Detailed);
     cast(&mut game, "Prologue to Phyresis", 0);
     pay(&mut game, 0, &["Island", "Island"]);
     Driver::pass(&mut game);
@@ -514,21 +514,22 @@ fn proliferate_selects_permanents_and_players_and_adds_every_existing_kind() {
 
     cast(&mut game, "Contentious Plan", 0);
     pay(&mut game, 0, &["Island", "Island"]);
+    let draw_before = game.state.rules.libraries[&PlayerId(0)].len();
+    let opponents = [PlayerId(1), PlayerId(2), PlayerId(3)];
+    // CR 701.34a: only the Bears with a counter is asked about; the other
+    // Bears has none and is not offered.
+    choice(&mut game, Reason::OptionalEffect);
+    let before = game.trace().records.len();
+    crate::proliferate(&mut game, 0, &[(permanent, true)], None);
+    // The player pick follows at once; the caster, who has no counter, is
+    // not offered, and choosing nobody is allowed.
     let decision = choice(&mut game, Reason::ResolveEntityChoice);
     assert_eq!(
         decision.candidates,
-        vec![
-            Candidate::Object { object: permanent },
-            Candidate::Player {
-                player: PlayerId(1)
-            },
-            Candidate::Player {
-                player: PlayerId(2)
-            },
-            Candidate::Player {
-                player: PlayerId(3)
-            },
-        ]
+        opponents
+            .iter()
+            .map(|&player| Candidate::Player { player })
+            .collect::<Vec<_>>()
     );
     decision
         .shape
@@ -536,27 +537,41 @@ fn proliferate_selects_permanents_and_players_and_adds_every_existing_kind() {
             picks: vec![vec![]],
         })
         .unwrap();
-    checked(&game);
-    let draw_before = game.state.rules.libraries[&PlayerId(0)].len();
-    pick(
-        &mut game,
-        &decision,
-        &[
-            Candidate::Object { object: permanent },
-            Candidate::Player {
-                player: PlayerId(1),
-            },
-        ],
+    // Nothing ran between the two picks: no event, no counter, no draw.
+    assert!(
+        !game
+            .trace()
+            .records
+            .iter()
+            .skip(before)
+            .any(|record| matches!(record.record, EvidenceRecord::Batch { .. })),
+        "an event between proliferate's picks"
     );
+    assert_eq!(
+        game.state.rules.objects[&permanent.card].plus_one_counters,
+        1.into()
+    );
+    assert_eq!(game.state.rules.libraries[&PlayerId(0)].len(), draw_before);
+    // Restored while the player pick is pending.
     checked(&game);
     reject(
         &game,
         |state| {
-            state["pending"]["decision"]["candidates"][0]["object"] =
-                serde_json::to_value(no_counters).unwrap();
+            state["frame"]["task"]["stage"]["candidates"]
+                .as_array_mut()
+                .unwrap()
+                .insert(0, 0.into());
         },
-        "selected candidate no longer offered",
+        "kernel choice includes an unrelated player",
     );
+    pick(
+        &mut game,
+        &decision,
+        &[Candidate::Player {
+            player: PlayerId(1),
+        }],
+    );
+    checked(&game);
     empty_stack(&mut game);
     assert_eq!(
         game.state.rules.objects[&permanent.card].plus_one_counters,
@@ -565,6 +580,10 @@ fn proliferate_selects_permanents_and_players_and_adds_every_existing_kind() {
     assert_eq!(
         game.characteristics(permanent).unwrap().power,
         Some(4.into())
+    );
+    assert_eq!(
+        game.state.rules.objects[&no_counters.card].plus_one_counters,
+        0.into()
     );
     assert_eq!(game.state.rules.players[1].poison_counters, 2.into());
     assert_eq!(game.state.rules.players[1].energy_counters, 3.into());
@@ -607,13 +626,13 @@ fn proliferating_the_tenth_poison_counter_causes_a_state_based_loss() {
     assert_eq!(game.state.rules.players[2].poison_counters, 9.into());
     cast(&mut game, "Contentious Plan", 0);
     pay(&mut game, 0, &["Island", "Island"]);
-    let decision = choice(&mut game, Reason::ResolveEntityChoice);
-    pick(
+    // Player-only: no permanent has a counter, so only the player pick is
+    // asked, and it offers every poisoned opponent.
+    crate::proliferate(
         &mut game,
-        &decision,
-        &[Candidate::Player {
-            player: PlayerId(1),
-        }],
+        0,
+        &[],
+        Some((&[PlayerId(1), PlayerId(2), PlayerId(3)], &[PlayerId(1)])),
     );
     empty_stack(&mut game);
     assert_eq!(
@@ -621,6 +640,37 @@ fn proliferating_the_tenth_poison_counter_causes_a_state_based_loss() {
         vec![PlayerId(0), PlayerId(2), PlayerId(3)]
     );
     assert_eq!(game.state.rules.players[2].poison_counters, 9.into());
+    checked(&game);
+}
+
+/// CR 701.34a, 800.4a: players who have left are not offered; the one
+/// remaining player with a counter is still asked, and choosing no player
+/// adds nothing.
+#[test]
+fn proliferate_asks_about_one_live_player_and_allows_choosing_none() {
+    let mut scenario = add(
+        board(&[PROLOGUE_TO_PHYRESIS, CONTENTIOUS_PLAN]),
+        "Prologue to Phyresis",
+        0,
+        true,
+    );
+    scenario = add(scenario, "Contentious Plan", 0, true);
+    for _ in 0..4 {
+        scenario = add(scenario, "Island", 0, false);
+    }
+    let mut game = Game::new(scenario.prepare());
+    cast(&mut game, "Prologue to Phyresis", 0);
+    pay(&mut game, 0, &["Island", "Island"]);
+    empty_stack(&mut game);
+    game.concede(PlayerId(2)).unwrap();
+    game.concede(PlayerId(3)).unwrap();
+    empty_stack(&mut game);
+    assert_eq!(game.live_players(), vec![PlayerId(0), PlayerId(1)]);
+    cast(&mut game, "Contentious Plan", 0);
+    pay(&mut game, 0, &["Island", "Island"]);
+    crate::proliferate(&mut game, 0, &[], Some((&[PlayerId(1)], &[])));
+    empty_stack(&mut game);
+    assert_eq!(game.state.rules.players[1].poison_counters, 1.into());
     checked(&game);
 }
 
@@ -709,12 +759,7 @@ fn proliferate_can_choose_an_unanimated_permanent_with_a_counter() {
         },
     );
     pay(&mut game, 0, &["Forest", "Forest", "Forest", "Forest"]);
-    let decision = choice(&mut game, Reason::ResolveEntityChoice);
-    assert_eq!(
-        decision.candidates,
-        vec![Candidate::Object { object: land }]
-    );
-    pick(&mut game, &decision, &[Candidate::Object { object: land }]);
+    crate::proliferate(&mut game, 0, &[(land, true)], None);
     empty_stack(&mut game);
     assert_eq!(game.characteristics(land).unwrap().power, None);
     assert_eq!(

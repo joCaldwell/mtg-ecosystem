@@ -341,8 +341,6 @@ class SweepTests(unittest.TestCase):
                 enum StaticRule { Cast }
                 enum Atom { Type }
                 enum Destination { Battlefield }
-                enum ChoiceSubjects { Objects }
-                enum SubjectChoiceAction { Attach }
                 enum EventPattern { Cast }
                 enum Payment { Mana }
                 enum Amount { Fixed }

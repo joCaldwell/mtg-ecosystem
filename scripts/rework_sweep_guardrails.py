@@ -225,7 +225,7 @@ def one_enum(enums, name, optional=False):
 
 
 KIR_VARIANT_ENUMS = ('Verb', 'Node', 'StaticEffect', 'StaticRule', 'Atom', 'Destination',
-                     'ChoiceSubjects', 'SubjectChoiceAction', 'EventPattern', 'Payment', 'Amount')
+                     'EventPattern', 'Payment', 'Amount')
 
 
 def single_producer_kir_variants(sources, groups):

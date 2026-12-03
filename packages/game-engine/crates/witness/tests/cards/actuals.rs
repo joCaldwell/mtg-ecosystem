@@ -727,17 +727,20 @@ fn proliferate_actuals(mode: TraceMode, include_saga: bool) -> (Game, ActualJour
     let jace = Driver::object(&g, 1);
     Driver::cast(&mut g, CardId(2));
     Driver::pay(&mut g, &[6, 7]);
+    // CR 701.34a: Jace is asked first, then the cast Saga (the newer
+    // object); no player has a counter, so no player pick follows.
+    crate::proliferate(&mut g, 0, &[(jace, true)], None);
     let choice = (0..24)
         .find_map(|_| {
             let d = Driver::request(&mut g, 1);
-            if d.reason == Reason::ResolveEntityChoice {
+            if d.reason == Reason::OptionalEffect {
                 return Some(d);
             }
             assert_eq!(d.reason, Reason::Priority);
             Driver::pass(&mut g);
             None
         })
-        .expect("Contentious Plan's proliferate choice");
+        .expect("Contentious Plan's pick for the Saga");
     assert_eq!(choice.player, P0);
     for viewer in [P1, PlayerId(2), PlayerId(3)] {
         assert!(matches!(
@@ -747,13 +750,13 @@ fn proliferate_actuals(mode: TraceMode, include_saga: bool) -> (Game, ActualJour
     }
     let spell = g.state.rules.stack.last().unwrap().id;
     open_journal(&mut g);
-    let recipients = if include_saga {
-        vec![saga, jace]
+    let flag = if include_saga {
+        Flag::Accept
     } else {
-        vec![jace]
+        Flag::Decline
     };
-    g.respond(choice.player, choice.id, choice.pick_objects(recipients))
-        .unwrap();
+    let answer = choice.pick_one(&Candidate::Flag { flag }).unwrap();
+    g.respond(choice.player, choice.id, answer).unwrap();
     assert!(matches!(
         g.advance(Budget::new(0)),
         Advance::Suspended { .. }
@@ -791,7 +794,8 @@ fn proliferate_actuals(mode: TraceMode, include_saga: bool) -> (Game, ActualJour
     assert_eq!(resumed.state_digest().unwrap(), g.state_digest().unwrap());
     let changes = counter_members(&journal);
     assert_eq!(changes.len(), if include_saga { 2 } else { 1 });
-    let (loyalty, change) = changes.last().copied().unwrap();
+    // Members follow the order the picks chose them: Jace, then the Saga.
+    let (loyalty, change) = changes[0];
     assert_eq!(
         change.holder,
         CounterHolder::Permanent {
@@ -816,7 +820,7 @@ fn proliferate_actuals(mode: TraceMode, include_saga: bool) -> (Game, ActualJour
             .is_some()
     );
     if include_saga {
-        let (lore, change) = changes[0];
+        let (lore, change) = changes[1];
         assert_eq!(
             change.holder,
             CounterHolder::Permanent {
@@ -837,8 +841,8 @@ fn proliferate_actuals(mode: TraceMode, include_saga: bool) -> (Game, ActualJour
                 path: vec![]
             })
         );
-        assert_eq!(lore.id.occurrence.path, [0]);
-        assert_eq!(loyalty.id.occurrence.path, [1]);
+        assert_eq!(loyalty.id.occurrence.path, [0]);
+        assert_eq!(lore.id.occurrence.path, [1]);
         assert_eq!(triggers_from(&g, saga), 1);
         assert!(g.state.rules.stack.iter().any(|entry| matches!(&entry.kind,
             StackKind::Triggered { witness: TriggerEventWitness::CounterChanged { member, change: retained, .. }, .. }
