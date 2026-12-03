@@ -22,10 +22,17 @@ if [ "$(node --version 2>/dev/null || true)" != "v$engine_node" ]; then
     echo 'Select existing tools with MTG_ENGINE_TOOLCHAIN_ROOT; see docs/game-engine-development.md#toolchain-setup.' >&2
     exit 1
 fi
-# Source-only tools and doctor remain available when Rust is absent. Native
-# entry points select this worktree's own target, then take that target's lock.
-if [ -f "$engine_root/scripts/engine-cache.py" ] && { [ -n "${CARGO_TARGET_DIR:-}" ] || rustc --version >/dev/null 2>&1; }; then
-    CARGO_TARGET_DIR=$(python3 "$engine_root/scripts/engine-cache.py" path)
+# Always pin CARGO_TARGET_DIR to this worktree's selected target/engine (while
+# preserving an explicit caller override through engine-cache.py path) so plain
+# `sh scripts/engine-env.sh cargo ...` never builds into a second target/debug
+# cache. Fall back to $engine_root/target/engine outside a Git checkout without
+# touching disk or requiring rustc.
+if [ -f "$engine_root/scripts/engine-cache.py" ] &&
+    engine_target=$(python3 -B "$engine_root/scripts/engine-cache.py" path 2>/dev/null); then
+    CARGO_TARGET_DIR=$engine_target
+    export CARGO_TARGET_DIR
+elif [ -z "${CARGO_TARGET_DIR:-}" ]; then
+    CARGO_TARGET_DIR="$engine_root/target/engine"
     export CARGO_TARGET_DIR
 fi
 # CARGO_INCREMENTAL stays unset unless chosen: Cargo profiles make dev/test/quick

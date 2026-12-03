@@ -97,7 +97,7 @@ fn foundations_stream_delivers_every_record_through_terminal_triggers() {
     let (catalog, config, prepared) = setup();
     let mut sink = Records::default();
     let evidence = run(
-        crate::BUILD,
+        *crate::BUILD,
         &catalog,
         config,
         Policy::Develop,
