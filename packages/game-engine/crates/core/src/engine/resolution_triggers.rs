@@ -21,7 +21,12 @@ enum CreatorProgram {
     /// The paid alternative cost supplies the trigger printed by this spell.
     PermanentCompletion,
     Activated {
-        ability: ActivatedAbilityIdentity,
+        index: u32,
+    },
+    /// CR 113.7a: a granted ability's program is on its grantor's face.
+    Granted {
+        grant: ability_layers::GrantKey,
+        face: CardFace,
     },
     Triggered {
         index: u32,
@@ -92,7 +97,17 @@ impl CreatorProgram {
             StackKind::Spell => Ok(Self::Spell {
                 mode: entry.mode_mask,
             }),
-            StackKind::Activated { ability, .. } => Ok(Self::Activated { ability }),
+            StackKind::Activated { ability, .. } => Ok(match ability {
+                ActivatedAbilityIdentity::Printed { index } => Self::Activated { index },
+                ActivatedAbilityIdentity::Granted { grant } => Self::Granted {
+                    grant,
+                    face: entry
+                        .kind
+                        .grantor()
+                        .ok_or("granted ability without its grantor")?
+                        .face,
+                },
+            }),
             StackKind::Triggered {
                 ability: EffectiveTriggerAbility::Intrinsic { index },
                 ..
@@ -107,9 +122,12 @@ impl CreatorProgram {
             Self::Spell { mode: Some(mask) } => {
                 definition.modal_spell.as_ref()?.selections.get(&mask)
             }
-            Self::Activated {
-                ability: ActivatedAbilityIdentity::Printed { index },
-            } => definition.activated.get(index as usize).map(|a| &a.program),
+            Self::Activated { index } => {
+                definition.activated.get(index as usize).map(|a| &a.program)
+            }
+            Self::Granted { grant, .. } => ability_layers::granted_activated(definition, grant)
+                .ok()
+                .map(|a| &a.program),
             Self::Triggered { index } => {
                 definition.triggered.get(index as usize).map(|a| &a.program)
             }
@@ -321,7 +339,7 @@ fn resolution_trigger_root<'a>(
     if row.creator_program == CreatorProgram::PermanentCompletion {
         return Ok(&txn.permanent_completion(row.source)?.delayed);
     }
-    let definition = txn.face_definition(row.source.card, row.source_face)?;
+    let definition = creator_definition(txn, row)?;
     let program = row
         .creator_program
         .program(definition)
@@ -336,12 +354,23 @@ fn resolution_trigger_root<'a>(
     Ok(node)
 }
 /// The creator program's instruction at `index`, whose result a capture holds.
+/// The definition holding the creator program: the grantor's face for a
+/// granted ability (CR 113.7a), otherwise the source's.
+fn creator_definition<'a>(
+    txn: &'a RulesTxn,
+    row: &ResolutionTrigger,
+) -> Result<&'a Definition, String> {
+    match row.creator_program {
+        CreatorProgram::Granted { grant, face } => txn.face_definition(grant.grantor.card, face),
+        _ => txn.face_definition(row.source.card, row.source_face),
+    }
+}
 fn resolution_trigger_producer<'a>(
     txn: &'a RulesTxn,
     row: &'a ResolutionTrigger,
     index: u32,
 ) -> Result<&'a Instruction, String> {
-    let definition = txn.face_definition(row.source.card, row.source_face)?;
+    let definition = creator_definition(txn, row)?;
     row.creator_program
         .program(definition)
         .and_then(|program| program.instructions.get(index as usize))
@@ -1065,7 +1094,9 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                         && *event == DelayedEvent::NextEndStep
                         && matches!(
                             row.creator_program,
-                            CreatorProgram::Activated { .. } | CreatorProgram::Triggered { .. }
+                            CreatorProgram::Activated { .. }
+                                | CreatorProgram::Granted { .. }
+                                | CreatorProgram::Triggered { .. }
                         )
                         && producer
                             .and_then(Instruction::token_recipe)

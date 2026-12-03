@@ -580,6 +580,18 @@ impl StaticEffect {
                 condition: None,
             } if kind == CardKind::Creature => Capability::SacrificeV1,
             Self::Continuous { changes, .. }
+                if changes.iter().any(|c| {
+                    matches!(
+                        c,
+                        Change::GrantAbility {
+                            ability: GrantedAbility::Activated(_)
+                        }
+                    )
+                }) =>
+            {
+                Capability::GrantedActivatedAbilitiesV1
+            }
+            Self::Continuous { changes, .. }
                 if changes
                     .iter()
                     .any(|c| matches!(c, Change::GrantAbility { .. })) =>
@@ -1296,18 +1308,48 @@ fn creature_scope(scope: &Scope, kind: CardKind) -> bool {
 /// filter without tapped status and no condition guards the grant or the
 /// granted ability. Riders, restrictions, mana costs and sacrifice need their
 /// own admission rows.
+/// CR 113.10a, 602.1, 613.1f: the admitted quoted activated abilities. Each
+/// recipient activates its own copy from the battlefield; the holder pays
+/// its costs and is the ability's source (CR 113.7, 602.2). Once activated
+/// the ability exists independently of the grant (CR 113.7a), so only the
+/// activation itself needs a stable grant: no condition, and a recipient
+/// filter that tapping cannot change. A restriction keyed by use rows,
+/// a cost change, X, hybrid symbols, modes and chosen or counter costs need
+/// their own admission rows.
+pub fn granted_activated_supported(
+    affects: &Scope,
+    condition: Option<&Cond>,
+    a: &crate::ActivatedAbility,
+) -> bool {
+    affects.filter().is_none_or(|filter| !untap_status(filter))
+        && condition.is_none()
+        && a.functioning_zone == crate::FunctioningZone::Battlefield
+        && a.restriction.is_none()
+        && a.cost_changes.is_empty()
+        && !a.x_mana_cost
+        && a.hybrid_mana.is_empty()
+        && a.modal.is_none()
+        && a.cost.chosen().is_none()
+        && a.cost.removed_counters().is_none()
+        && !a
+            .cost
+            .has_source_object_cost(crate::ChosenCostAction::ExileFromGraveyard)
+}
+
+/// Whether a recipient filter reads tapped status.
+fn untap_status(filter: &Pred) -> bool {
+    filter.0.iter().any(|atom| match atom {
+        Atom::Tapped | Atom::Untapped => true,
+        Atom::AnyOf { alternatives } => alternatives.iter().any(untap_status),
+        _ => false,
+    })
+}
+
 pub fn granted_mana_supported(
     affects: &Scope,
     condition: Option<&Cond>,
     a: &crate::ManaAbility,
 ) -> bool {
-    fn untap_status(filter: &Pred) -> bool {
-        filter.0.iter().any(|atom| match atom {
-            Atom::Tapped | Atom::Untapped => true,
-            Atom::AnyOf { alternatives } => alternatives.iter().any(untap_status),
-            _ => false,
-        })
-    }
     let stable = affects.filter().is_none_or(|filter| !untap_status(filter));
     stable && condition.is_none() && {
         a.costs.taps_source()
@@ -1602,6 +1644,9 @@ impl crate::StaticAbility {
                         Change::GrantAbility {
                             ability: GrantedAbility::Mana(ability),
                         } => granted_mana_supported(affects, condition.as_ref(), ability),
+                        Change::GrantAbility {
+                            ability: GrantedAbility::Activated(ability),
+                        } => granted_activated_supported(affects, condition.as_ref(), ability),
                         Change::Controller { .. } => false,
                         Change::RemoveKeywords { keywords }
                         | Change::ForbidKeywords { keywords } => {

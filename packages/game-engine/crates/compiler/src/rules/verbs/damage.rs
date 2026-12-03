@@ -94,6 +94,10 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
     // object, which the invocation validator proved; an activation's is
     // its sacrificed self.
     let source = match source.as_ref() {
+        // CR 201.5a: inside a quoted ability the card's name is the grantor.
+        ast::ObjectRef::SelfObject(_) if crate::references::in_quoted() => {
+            return Err(step("damage", "quoted:self"));
+        }
         ast::ObjectRef::SelfObject(_) => Ref::Source,
         ast::ObjectRef::This(this) if (this.noun == "spell") == (cx.context == Context::Spell) => {
             Ref::Source

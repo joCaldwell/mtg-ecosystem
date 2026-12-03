@@ -254,15 +254,22 @@ export type Action =
 export type CardFace = "front" | "back";
 /**
  * CR 602.1, 602.2: the activated ability an action activates or a stack
- * item came from: an index into its source's printed activated abilities.
+ * item came from: an index into its source's printed activated abilities,
+ * or an activated ability a battlefield static grants it, named by its
+ * grant (`VisibleObject::granted_abilities`, CR 113.10a).
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "ActivatedAbilityIdentity".
  */
-export type ActivatedAbilityIdentity = {
-  ability: "printed";
-  index: number;
-};
+export type ActivatedAbilityIdentity =
+  | {
+      ability: "printed";
+      index: number;
+    }
+  | {
+      ability: "granted";
+      grant: GrantedAbilityId;
+    };
 /**
  * Display facts. Bounds and joint constraints are carried by the shape.
  *
@@ -806,6 +813,9 @@ export type Ref =
     }
   | {
       ref: "event_stack_object";
+    }
+  | {
+      ref: "grantor";
     };
 /**
  * Whose "you" a controller reference means (CR 109.5). The role is fixed by
@@ -1678,10 +1688,15 @@ export type FaceLayout = "single" | "modal_double_faced" | "transforming" | "adv
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "GrantedAbility".
  */
-export type GrantedAbility = {
-  ability: ManaAbility;
-  kind: "mana";
-};
+export type GrantedAbility =
+  | {
+      ability: ManaAbility;
+      kind: "mana";
+    }
+  | {
+      ability: ActivatedAbility;
+      kind: "activated";
+    };
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "CostTerm".
@@ -2815,6 +2830,43 @@ export type ReflexiveWhen =
     };
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "SpellCostChange".
+ */
+export type SpellCostChange =
+  | {
+      increase: {
+        mana: ManaCost;
+      };
+    }
+  | {
+      reduce: {
+        mana: ManaCost;
+      };
+    };
+/**
+ * Mana added to the spell's total for its mode announcement (CR 601.2b,
+ * 601.2f, 702.42, 702.120).
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ModeCost".
+ */
+export type ModeCost =
+  | {
+      for: "all";
+      mana: ManaCost;
+    }
+  | {
+      for: "each_beyond_first";
+      mana: ManaCost;
+    };
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ActivationWindow".
+ */
+export type ActivationWindow =
+  ("your_turn" | "your_upkeep" | "your_turn_before_attackers") | "combat" | "end_of_combat" | "not_your_turn";
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "CreatureRestriction".
  */
 export type CreatureRestriction =
@@ -3580,6 +3632,9 @@ export interface ManaRequirement {
   hybrid_mana?: ColorHybridSymbol[];
 }
 /**
+ * This interface was referenced by `undefined`'s JSON-Schema definition
+ * via the `patternProperty` "^\d+$".
+ *
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "SpellProgram".
  */
@@ -3629,6 +3684,98 @@ export interface OptionalAdditionalManaCost {
 export interface PermanentCompletion {
   delayed: Node;
   grant_haste: boolean;
+}
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ActivatedAbility".
+ */
+export interface ActivatedAbility {
+  cost: CostTerm[];
+  /**
+   * CR 601.2f, 602.2b: "This ability costs [mana] more/less to activate",
+   * in printed order, locked into the total as the activation begins.
+   */
+  cost_changes?: ActivationCostChange[];
+  functioning_zone: FunctioningZone;
+  /**
+   * CR 107.4e-f, 602.2b: two-color hybrid and single-color Phyrexian
+   * symbols of the mana cost, in printed order, each announced as one of
+   * its alternatives before targets.
+   */
+  hybrid_mana?: ColorHybridSymbol[];
+  /**
+   * CR 602.2b, 700.2: a modal ability chooses its modes as it is
+   * activated; `program` then carries timing only.
+   */
+  modal?: ModalSpell | null;
+  program: SpellProgram;
+  restriction?: ActivationRestriction | null;
+  /**
+   * CR 107.3a, 602.2b: the mana cost begins with one `{X}`, announced as
+   * the ability is activated and added to its generic mana.
+   */
+  x_mana_cost?: boolean;
+}
+/**
+ * CR 601.2f, 602.2b (2026-09-25): one printed change to an ability's own
+ * activation cost. `multiplier` ("for each ...") and `condition` ("if ...")
+ * are read from the source as a static ability reads them, once, as the
+ * total cost is determined; increases apply before reductions, and generic
+ * mana is never reduced below zero (CR 118.7d).
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ActivationCostChange".
+ */
+export interface ActivationCostChange {
+  change: SpellCostChange;
+  condition?: Cond | null;
+  multiplier?: Amount | null;
+}
+/**
+ * CR 601.2b, 602.2b, 603.3c and 700.2a–d: one announcement or placement
+ * chooses distinct modes. Each admitted selection is an ordinary program in
+ * printed order with only its own target occurrences. Distinct selections
+ * use a bitmask. Repeating selections use one-based ordinals of sorted
+ * mode lists. Spells, activated and triggered abilities share the declaration.
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ModalSpell".
+ */
+export interface ModalSpell {
+  labels: string[];
+  max: number;
+  min: number;
+  mode_cost?: ModeCost | null;
+  repeat?: boolean;
+  selections: {
+    [k: string]: SpellProgram;
+  };
+  source_block: number;
+}
+/**
+ * CR 602.5b-d (2026-09-25): restrictions on an individual printed stack
+ * activation. Sorcery timing uses the program's existing timing field.
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ActivationRestriction".
+ */
+export interface ActivationRestriction {
+  /**
+   * CR 602.1b, 602.5: "Activate only if"; one
+   * [`kir::Cond`] read as the activation begins, admitted by
+   * [`kir::check_cond`] at the activation site.
+   */
+  condition?: Cond | null;
+  once_each_turn?: boolean;
+  /**
+   * CR 602.5b: "Activate no more than [N] times each turn", N of at
+   * least two; once is `once_each_turn`.
+   */
+  times_each_turn?: number | null;
+  window?: ActivationWindow | null;
 }
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema

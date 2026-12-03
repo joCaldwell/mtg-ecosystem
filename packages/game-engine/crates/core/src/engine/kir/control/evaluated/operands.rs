@@ -649,6 +649,17 @@ fn measured_object(
     let entry = txn.entry(frame.stack_id)?;
     match object {
         Ref::Source => txn.source_facts(entry).map(Some),
+        // CR 113.7a, 608.2h: the grantor as it is now, or as last known.
+        Ref::Grantor => {
+            let record = entry
+                .kind
+                .grantor()
+                .ok_or("grantor outside a granted ability")?;
+            Ok(Some(
+                txn.current_source_facts(record.facts.object)
+                    .unwrap_or_else(|_| record.facts.clone()),
+            ))
+        }
         Ref::CostResult {
             role: StepRole::Objects,
         } => entry
@@ -728,6 +739,15 @@ fn evaluated_object(
     let entry = txn.entry(frame.stack_id)?;
     Ok(Resolved::Present(match object {
         Ref::Source => entry.source_id()?,
+        // CR 113.7a: the incarnation that granted the ability.
+        Ref::Grantor => {
+            entry
+                .kind
+                .grantor()
+                .ok_or("grantor outside a granted ability")?
+                .facts
+                .object
+        }
         Ref::AttachedTo => match txn.source_host(entry)? {
             Some(host) => host,
             None => return Ok(Resolved::Absent(AbsentReason::Unattached)),

@@ -196,7 +196,7 @@ type ObjectCores = std::cell::RefCell<Arc<BTreeMap<ObjectId, Arc<ObjectCore>>>>;
 struct ObjectCore {
     faces: Option<VisibleFaces>,
     keywords: Vec<KeywordAbility>,
-    granted_mana: Vec<(ability_layers::GrantKey, ManaAbility)>,
+    granted: Vec<(ability_layers::GrantKey, mtg_contracts::kir::GrantedAbility)>,
     restrictions: Vec<CreatureRestriction>,
     token: Option<VisibleToken>,
     mana_ability_used: Option<bool>,
@@ -1011,7 +1011,7 @@ where
     let ObjectCore {
         faces,
         keywords,
-        granted_mana,
+        granted,
         restrictions,
         token,
         mana_ability_used,
@@ -1046,7 +1046,7 @@ where
         attached_player: object.attached_to.and_then(AttachmentHost::player),
         attachments,
         keywords,
-        granted_abilities: granted_mana
+        granted_abilities: granted
             .into_iter()
             .map(|(id, ability)| {
                 Ok(mtg_view::VisibleGrantedAbility {
@@ -1055,7 +1055,7 @@ where
                         static_ability: id.static_ability,
                         change: id.change,
                     },
-                    ability: mtg_contracts::kir::GrantedAbility::Mana(ability),
+                    ability,
                 })
             })
             .collect::<Result<_, String>>()?,
@@ -1148,8 +1148,8 @@ fn object_core(
                 name: t.definition.name.clone(),
                 keywords: t.definition.keywords.clone(),
             }),
-        granted_mana: txn
-            .granted_mana_with_sources(object.id, static_sources)?
+        granted: txn
+            .granted_abilities(object.id, static_sources)?
             .into_iter()
             .map(|(grant, ability)| (grant, ability.clone()))
             .collect(),
@@ -1237,6 +1237,7 @@ fn project_stack_entry<H: for<'a> From<&'a HandleId<b's'>>, O: for<'a> From<&'a 
         StackKind::Activated {
             ability,
             source_handles,
+            grantor,
             ..
         } => (
             None,
@@ -1253,7 +1254,14 @@ fn project_stack_entry<H: for<'a> From<&'a HandleId<b's'>>, O: for<'a> From<&'a 
                         .ok(),
                 },
                 oracle_id: txn.visible_ability_oracle_id(instance.source_id()?)?.into(),
-                ability: *ability,
+                // CR 113.7a: the grantor as announced; it may have left.
+                ability: ability.try_map_handles(|_| -> Result<O, String> {
+                    Ok(grantor
+                        .as_deref()
+                        .and_then(|record| record.handles.get(viewer.0 as usize))
+                        .ok_or("missing announced ability grantor")?
+                        .into())
+                })?,
             }),
             None,
         ),

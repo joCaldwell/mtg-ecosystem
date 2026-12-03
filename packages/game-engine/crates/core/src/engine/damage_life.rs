@@ -19,6 +19,15 @@ fn update_entry(entry: &mut StackInstance, fact: &ObjectBefore) {
     if entry.source == Some(fact.object) && entry.source_facts.is_some() {
         entry.source_facts = Some(fact.clone());
     }
+    // CR 608.2h: a granted ability's grantor is read as last known.
+    if let StackKind::Activated {
+        grantor: Some(record),
+        ..
+    } = &mut entry.kind
+        && record.facts.object == fact.object
+    {
+        record.facts = fact.clone();
+    }
 }
 /// Whether `update_entry` would write `entry` for this departure.
 fn reads_last_known(entry: &StackInstance, fact: &ObjectBefore) -> bool {
@@ -27,6 +36,10 @@ fn reads_last_known(entry: &StackInstance, fact: &ObjectBefore) -> bool {
         .iter()
         .any(|target| target.source() == fact.object)
         || (entry.source == Some(fact.object) && entry.source_facts.is_some())
+        || entry
+            .kind
+            .grantor()
+            .is_some_and(|record| record.facts.object == fact.object)
         || matches!(&entry.kind, StackKind::Triggered { witness, binding, .. }
             if binding.reads_departure(witness, fact))
 }

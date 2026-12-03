@@ -97,22 +97,40 @@ enum TriggerBody<'a> {
     ReturnFromLinkedExile,
 }
 
-/// CR 113.10a, 605.1a: a quoted ability a static grants. The admitted form
-/// is a complete mana ability with no activation instructions; its "you"
-/// and its tap cost name the recipient (the archive binds them to the
-/// quoted ability's own scope), so no card-specific source predicate
-/// applies. Any other quoted form rejects by name.
-fn quoted_ability(
-    ability: &ast::Ability,
+/// Where a static's quoted abilities lower: the static's block, its
+/// installed tree and printed line, and the block's variable ids.
+struct QuotedSite<'a> {
+    resolution: &'a resolution::Resolution,
     block: usize,
-    _kind: CardKind,
-) -> Result<QuotedAbility, Failure> {
+    tree: &'a ast::Ability,
+    line: &'a SourceLine,
+    vars: &'a VarIds,
+}
+
+/// CR 113.10a: a quoted ability a static grants, lowered inside the quoted
+/// frame (`references::quoted`): its source is the object that has it, and
+/// the card's name in it is the grantor (CR 201.5a).
+/// - A mana ability (CR 605.1a) is a complete mana ability with no
+///   activation instructions or restriction; its "you" and its tap cost name
+///   the recipient, so no card-specific source predicate applies.
+/// - Any other activated ability (CR 602.1) lowers as a printed activation
+///   does, checked against its own quoted text. Sorcery timing is its one
+///   admitted restriction (CR 602.5d); one that needs use rows or a
+///   condition rejects by name.
+///
+/// Any other quoted form rejects by name.
+fn quoted_ability(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedAbility, Failure> {
+    crate::references::quoted(|| quoted_frame(ability, site))
+}
+
+fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedAbility, Failure> {
     let quoted = || unsupported("static", "static:modifier:grant:quoted");
-    let ast::Ability::Activated(ability) = ability else {
+    let immediate = is_mana_activation(ability)?;
+    let ast::Ability::Activated(activated) = ability else {
         return Err(quoted());
     };
     let ast::AbilityActivated {
-        restriction: None,
+        restriction,
         ability_word: None,
         costs,
         effects,
@@ -122,7 +140,7 @@ fn quoted_ability(
         payment_restriction: None,
         keyword: None,
         permission: None,
-    } = ability.as_ref()
+    } = activated.as_ref()
     else {
         return Err(quoted());
     };
@@ -133,9 +151,82 @@ fn quoted_ability(
     if !peeled.is_plain() {
         return Err(quoted());
     }
-    let mana =
-        lower_mana_ability(costs, &peeled.sentences, None, block, None)?.ok_or_else(quoted)?;
-    Ok(QuotedAbility::Mana(mana))
+    if immediate {
+        if restriction.is_some() {
+            return Err(quoted());
+        }
+        let mana = lower_mana_ability(costs, &peeled.sentences, None, site.block, None)?
+            .ok_or_else(quoted)?;
+        return Ok(QuotedAbility::Mana(mana));
+    }
+    let restricted = || unsupported("static", "static:modifier:grant:quoted:restriction");
+    let (timing, restriction) =
+        activation_restrictions::lower(restriction.as_deref(), &|_| Err(restricted()))?;
+    if restriction.is_some() {
+        return Err(restricted());
+    }
+    let path = quoted_path(ability, site)?;
+    // A quoted ability records no chosen cost spans; its chosen costs reject
+    // (`kir::statics::granted_activated_supported`).
+    let printed = costs::PrintedCosts {
+        text: quoted_text(path, site)?,
+        recorded_costs: &BTreeMap::new(),
+    };
+    let lowered = activation(
+        costs,
+        &peeled.sentences,
+        timing,
+        site.block,
+        printed,
+        site.vars,
+    )?;
+    site.resolution
+        .quoted_target_slots(site.block, path, ability, &lowered.program.targets)?;
+    let ability = lowered;
+    let mut env = control_env(
+        Context::Activated,
+        ability.functioning_zone,
+        &ability.program.targets,
+        None,
+    );
+    env.granted = true;
+    control::admitted(&peeled, &ability.program.instructions, &env)?;
+    Ok(QuotedAbility::Activated(ability))
+}
+
+fn quoted_unlocated() -> Failure {
+    unsupported("static", "static:modifier:grant:quoted:unlocated")
+}
+
+/// The path of a quoted ability in the static's installed tree.
+fn quoted_path<'a>(ability: &ast::Ability, site: &QuotedSite<'a>) -> Result<&'a str, Failure> {
+    let paths = crate::resolution::AbilityPaths::new(site.tree);
+    site.line
+        .node_starts
+        .keys()
+        .find(|path| {
+            paths
+                .ability(path)
+                .is_some_and(|found| std::ptr::eq(found, ability))
+        })
+        .map(String::as_str)
+        .ok_or_else(quoted_unlocated)
+}
+
+/// CR 113.10a: a quoted ability's own printed text, between its quotation
+/// marks in the static's line.
+fn quoted_text<'a>(path: &str, site: &QuotedSite<'a>) -> Result<&'a str, Failure> {
+    let unlocated = quoted_unlocated;
+    let start = site
+        .line
+        .node_starts
+        .get(path)
+        .copied()
+        .flatten()
+        .ok_or_else(unlocated)?;
+    let rest = site.line.text.get(start..).ok_or_else(unlocated)?;
+    let rest = rest.strip_prefix('"').unwrap_or(rest);
+    Ok(&rest[..rest.find('"').ok_or_else(unlocated)?])
 }
 
 fn direct_sentences(effects: &[ast::Sentence]) -> Result<(), Failure> {
@@ -255,7 +346,7 @@ fn activation(
     effects: &[ast::Sentence],
     timing: SpellTiming,
     block: usize,
-    printed: &SourceLine,
+    printed: costs::PrintedCosts<'_>,
     vars: &VarIds,
 ) -> Result<ActivatedAbility, Failure> {
     let mut ability = activation_header(costs, timing, printed)?;
@@ -274,7 +365,7 @@ fn activation(
 fn activation_header(
     costs: &[ast::Cost],
     timing: SpellTiming,
-    printed: &SourceLine,
+    printed: costs::PrintedCosts<'_>,
 ) -> Result<ActivatedAbility, Failure> {
     costs::printed(costs, printed)?;
     let (cost, functioning_zone, hybrid_mana, x_mana_cost) = match costs::exile_source(costs)? {
@@ -518,6 +609,7 @@ fn control_env<'a>(
         event,
         announced_x: true,
         single_cost_object: false,
+        granted: false,
     }
 }
 
@@ -882,6 +974,7 @@ fn compose_face(
             // block's final tree, so none of its nodes moves or frees while
             // it answers.
             let _references = crate::references::install(&ability, refs);
+            let installed = &ability;
             printed::numbers_printed(line, &typed_blocks[block], &segments)?;
             printed::amass_printed(line, &typed_blocks[block], &segments)?;
             let (activated, triggered) = (definition.activated.len(), definition.triggered.len());
@@ -1293,7 +1386,14 @@ fn compose_face(
                         definition.characteristics.all_creature_types = true;
                         return Ok(());
                     } else {
-                        let quoted = |ability: &ast::Ability| quoted_ability(ability, block, kind);
+                        let site = QuotedSite {
+                            resolution,
+                            block,
+                            tree: installed,
+                            line: &result.lines[block],
+                            vars: &vars,
+                        };
+                        let quoted = |ability: &ast::Ability| quoted_ability(ability, &site);
                         let abilities = lower_static(effect, &StaticSite { quoted: &quoted })?;
                         labels.statics.extend(abilities.iter().map(|_| label));
                         definition.static_abilities.extend(abilities);
@@ -1535,7 +1635,7 @@ fn compose_face(
                                     sentences,
                                     timing,
                                     block,
-                                    &result.lines[block],
+                                    (&result.lines[block]).into(),
                                     &vars,
                                 )
                             },
@@ -1603,7 +1703,7 @@ fn compose_face(
                             return Err(unsupported("compose.block", "mana ability cost change"));
                         }
                         if mana.costs.chosen().is_some() {
-                            costs::printed(costs, &result.lines[block])?;
+                            costs::printed(costs, (&result.lines[block]).into())?;
                         }
                         if spell_kind
                             || timing != SpellTiming::Instant
@@ -1630,7 +1730,14 @@ fn compose_face(
                         definition.mana_abilities.push(mana);
                     } else {
                         let lower = |sentences: &[ast::Sentence]| {
-                            activation(costs, sentences, timing, block, &result.lines[block], &vars)
+                            activation(
+                                costs,
+                                sentences,
+                                timing,
+                                block,
+                                (&result.lines[block]).into(),
+                                &vars,
+                            )
                         };
                         let mut ability = lower(&peeled.sentences)?;
                         if spell_kind && ability.functioning_zone == FunctioningZone::Battlefield {
