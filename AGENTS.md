@@ -16,6 +16,7 @@ cannot be inferred) and read its manual before editing code.
 | oracle-parser | TypeScript printed grammar, AST and archive; general grammar work prioritized by concept generality | [manual](packages/oracle-parser/AGENTS.md) |
 | card-data | Generated compiled Card IR; no hand edits | [data contracts](docs/oracle_parser.md#data-contracts) |
 | game-engine | Rust compiler, deterministic rules, finite Commander simulation/search | [manual](packages/game-engine/AGENTS.md) |
+| pilot | Python Commander pilot training and evaluation | [training](packages/pilot/pilot/train.py), [environment](docs/game-engine-development.md#batched-numpy-environment) |
 | game-server | Finite local Rust host and generated TypeScript SDK | [manual](packages/game-server/AGENTS.md), [SDK manual](packages/game-server/sdk/AGENTS.md) |
 
 ## Shared constraints
