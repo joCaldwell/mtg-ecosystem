@@ -2004,8 +2004,7 @@ export type CostTerm2 =
  */
 export type ReflexiveWhen =
   | {
-      payment: ManaCost;
-      performed: "paid_mana";
+      performed: "paid";
     }
   | {
       performed: "moved";

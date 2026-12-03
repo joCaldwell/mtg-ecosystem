@@ -398,6 +398,81 @@ impl EventBinding {
     }
 }
 
+/// The payment a resolving `IfPays` made, read from its committed occurrence
+/// (CR 118.12): the mana paid, the life paid, or the object acted on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "paid", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PaidResolutionCost {
+    Mana {
+        cost: ManaCost,
+    },
+    Life {
+        amount: Quantity,
+    },
+    Object {
+        action: mtg_contracts::ChosenCostAction,
+        object: ObjectId,
+    },
+}
+
+impl PaidResolutionCost {
+    /// The payment `payer` made by `occurrence`, if it is one.
+    pub(in crate::engine) fn of(payer: PlayerId, occurrence: &OccurrenceResult) -> Option<Self> {
+        use mtg_contracts::ChosenCostAction::{Discard, Sacrifice};
+        Some(match (&occurrence.proposed, &occurrence.actual) {
+            (
+                ProposedEvent::PayManaSelected { player, .. },
+                EventFacts {
+                    player: Some(paid),
+                    mana:
+                        Some(ManaChange {
+                            cost: Some(cost), ..
+                        }),
+                    ..
+                },
+            ) if *player == payer && *paid == payer => Self::Mana { cost: cost.clone() },
+            (ProposedEvent::LoseLife { player, amount }, _) if *player == payer => Self::Life {
+                amount: amount.clone(),
+            },
+            (ProposedEvent::Sacrifice { object, player }, _) if *player == payer => Self::Object {
+                action: Sacrifice,
+                object: *object,
+            },
+            (ProposedEvent::DiscardCard { object, player }, _) if *player == payer => {
+                Self::Object {
+                    action: Discard,
+                    object: *object,
+                }
+            }
+            _ => return None,
+        })
+    }
+
+    /// Whether this pays `cost` in full (CR 118.3): the fixed mana or life
+    /// a reflexive payment's checker admits, or an object by its action.
+    /// An object's filter and controller are not re-read here: restore
+    /// replays the accepted inputs, which refuses a witness naming any
+    /// other object.
+    pub(in crate::engine) fn pays(&self, cost: &kir::ResolutionCost) -> bool {
+        use mtg_contracts::{CostTerm, ObjectCost};
+        match (self, cost) {
+            (Self::Mana { cost: paid }, CostTerm::Mana { cost }) => {
+                cost.fixed_cost().as_ref() == Some(paid)
+            }
+            (Self::Life { amount: paid }, CostTerm::PayLife { amount }) => {
+                amount.as_fixed() == Some(paid)
+            }
+            (
+                Self::Object { action: paid, .. },
+                CostTerm::Object {
+                    cost: ObjectCost::Chosen(cost),
+                },
+            ) => *paid == cost.action,
+            _ => false,
+        }
+    }
+}
+
 /// Actual trigger-event evidence, independent of whether the event has an object.
 /// Source/controller facts are frozen separately at collection (CR 603.3a).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -556,9 +631,10 @@ pub enum TriggerEventWitness {
         object: ObjectId,
         owner: PlayerId,
     },
+    /// CR 118.12, 603.12: the resolution payment an `IfPays` decision made.
     ResolutionPaid {
         player: PlayerId,
-        cost: ManaCost,
+        payment: PaidResolutionCost,
     },
     ResolutionMoved {
         movement: MoveOutcome,

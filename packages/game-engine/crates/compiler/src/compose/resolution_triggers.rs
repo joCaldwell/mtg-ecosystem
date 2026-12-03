@@ -1,7 +1,8 @@
 //! Resolution-created abilities (CR 400.7j, 603.7, 603.12).
 //! Delayed step triggers lower a one-shot body through the shared verb lowerer,
 //! or move the objects the immediately preceding creation made (CR 603.7c).
-//! Reflexive triggers bind one optional fixed mana payment to its own program.
+//! A reflexive trigger after a resolution payment is that payment's body
+//! (`control::peel`); one after an optional exile reads the exile's result.
 //! Departure-trigger returns require a captured object and are rejected until
 //! that capture and its event can be expressed in the ordinary delayed path.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
@@ -163,30 +164,25 @@ fn created_result(
     Ok(u32::try_from(producer).ok())
 }
 
-pub(super) fn reflexive<'a>(
+/// CR 603.12: "you may exile it. When you do, ..." reads the exile's actual
+/// result, not a payment decision, so the whole body lowers here.
+pub(super) fn reflexive_after_exile<'a>(
     effects: &'a [ast::Sentence],
     site: &control::Site<'_>,
     line: &str,
 ) -> Result<Option<TriggerBody<'a>>, Failure> {
-    if !effects
-        .iter()
-        .flat_map(|sentence| &sentence.steps)
-        .any(|step| matches!(step, ast::Effect::CreateReflexiveTrigger(_)))
-    {
-        return Ok(None);
-    }
     let [before, after] = effects else {
-        return Err(reject("payment_then_trigger"));
+        return Ok(None);
     };
-    let (Some(action), Some(trigger_step @ ast::Effect::CreateReflexiveTrigger(trigger))) =
-        (sole_step(before), sole_step(after))
+    let (
+        Some(action @ ast::Effect::Exile(exile)),
+        Some(trigger_step @ ast::Effect::CreateReflexiveTrigger(trigger)),
+    ) = (sole_step(before), sole_step(after))
     else {
-        return Err(reject("preceding_action"));
+        return Ok(None);
     };
     reads_only(trigger_step, &["event", "effects"])?;
-    if !matches!(trigger.event.as_ref(), ast::EffectCreateReflexiveTriggerEvent::PrecedingAction(action)
-        if action.performed && matches!(action.who.as_ref(), ast::PlayerRef::You(_)))
-    {
+    if !performed_by_you(trigger) {
         return Err(reject("preceding_action"));
     }
     let [sentence] = trigger.effects.as_slice() else {
@@ -199,45 +195,63 @@ pub(super) fn reflexive<'a>(
     {
         return Err(reject("printed_preceding_action"));
     }
-    let printed_action = certified_sentence(&segments, line, "/effects/0");
-    if let ast::Effect::Exile(exile) = action {
-        reads_only(action, &["what", "optional"])?;
-        if exile.optional.is_none()
-            || !matches!(exile.what.as_ref(), ast::ObjectRef::It(_))
-            || printed_action != Some("you may exile it.")
-        {
-            return Err(reject("optional_exile"));
-        }
-        return Ok(Some(TriggerBody::ReflexiveAfterOptionalMove(sentence)));
+    reads_only(action, &["what", "optional"])?;
+    if exile.optional.is_none()
+        || !matches!(exile.what.as_ref(), ast::ObjectRef::It(_))
+        || certified_sentence(&segments, line, "/effects/0") != Some("you may exile it.")
+    {
+        return Err(reject("optional_exile"));
     }
-    let ast::Effect::PayCost(pay) = action else {
+    Ok(Some(TriggerBody::ReflexiveAfterOptionalMove(sentence)))
+}
+
+/// "When you do": the event is the preceding action of "you".
+pub(crate) fn performed_by_you(trigger: &ast::EffectCreateReflexiveTrigger) -> bool {
+    matches!(trigger.event.as_ref(), ast::EffectCreateReflexiveTriggerEvent::PrecedingAction(action)
+        if action.performed && matches!(action.who.as_ref(), ast::PlayerRef::You(_)))
+}
+
+/// CR 603.12: "When you do, ..." after a resolution payment. `control::peel`
+/// wraps this step in that payment's `IfPays`, whose decision to pay is the
+/// event (CR 118.12). The body is its own ability with its own targets and
+/// scope, whose source is the creating ability's source (CR 603.7, 603.7e).
+pub(crate) fn paid_reflexive(
+    trigger: &ast::EffectCreateReflexiveTrigger,
+    context: Context,
+    source_block: u32,
+) -> Result<Instruction, Failure> {
+    // CR 603.7d: a spell's reflexive trigger has the spell as its source,
+    // which core's resolution triggers do not prove.
+    if context == Context::Spell {
+        return Err(reject("spell_source"));
+    }
+    if !performed_by_you(trigger) {
         return Err(reject("preceding_action"));
-    };
-    reads_only(action, &["who", "costs", "optional"])?;
-    let [ast::Cost::Mana(cost)] = pay.costs.as_slice() else {
-        return Err(reject("fixed_mana"));
-    };
-    if pay.optional.is_none()
-        || !matches!(pay.who.as_ref(), ast::PlayerRef::You(_))
-        || cost.multiplier.is_some()
-    {
-        return Err(reject("payment_then_trigger"));
     }
-    let mana = ingest::activation_mana(&cost.symbols, "effects.steps.costs")?;
-    if mana.x || !mana.hybrid.is_empty() {
-        return Err(reject("fixed_mana"));
+    if trigger.effects.is_empty() {
+        return Err(reject("body"));
     }
-    let printed_cost: String = cost
-        .symbols
-        .iter()
-        .map(|symbol| format!("{{{symbol}}}"))
-        .collect();
-    if !printed_action
-        .is_some_and(|text| text.eq_ignore_ascii_case(&format!("you may pay {printed_cost}.")))
-    {
-        return Err(reject("printed_payment_then_trigger"));
+    for sentence in &trigger.effects {
+        direct_sentence(sentence)?;
     }
-    Ok(Some(TriggerBody::Reflexive(mana.base, sentence)))
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    append_spell_effects(
+        &mut program,
+        &trigger.effects,
+        source_block as usize,
+        &mut BTreeMap::new(),
+        Scope::default(),
+        Context::Triggered,
+        // CR 603.7, 603.12: the created trigger is its own ability.
+        &VarIds::default(),
+    )?;
+    Ok(Instruction::Kernel {
+        node: Node::Reflexive {
+            when: kir::ReflexiveWhen::Paid,
+            program: Box::new(program),
+        },
+        source_block,
+    })
 }
 
 pub(super) fn lower_exile_reflexive(
@@ -308,53 +322,6 @@ fn sole_step(sentence: &ast::Sentence) -> Option<&ast::Effect> {
         return None;
     };
     Some(step)
-}
-
-pub(super) fn lower_reflexive(
-    payment: ManaCost,
-    sentence: &ast::Sentence,
-    condition: &TriggerCondition,
-    source_block: u32,
-) -> Result<Instruction, Failure> {
-    let original = sentence;
-    let mut sentence = sentence.clone();
-    if let [ast::Effect::Damage(damage)] = sentence.steps.as_mut_slice()
-        && matches!(damage.source.as_ref(), ast::ObjectRef::It(_))
-    {
-        let pattern = condition.pattern();
-        if *pattern != EventPattern::self_enters()
-            && *pattern != EventPattern::self_dies()
-            && !matches!(pattern, EventPattern::Dies { object } if *object == Pred::source())
-            && !matches!(pattern, EventPattern::Attacks { attacker, defender: None } if *attacker == Pred::source())
-        {
-            return Err(reject("damage_source"));
-        }
-        // CR 603.12, 608.2h: "it" names the parent event's source, which
-        // is also this independent ability's source.
-        *damage.source = ast::ObjectRef::SelfObject(Box::new(ast::ObjectRefSelfObject {}));
-    }
-    let sentence =
-        crate::references::copied_sentences(std::slice::from_ref(original), vec![sentence]);
-    let sentence = &sentence[0];
-    direct_sentence(sentence)?;
-    let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    append_spell_effects(
-        &mut program,
-        std::slice::from_ref(sentence),
-        source_block as usize,
-        &mut BTreeMap::new(),
-        Scope::default(),
-        Context::Triggered,
-        // CR 603.7, 603.12: the created trigger is its own ability.
-        &VarIds::default(),
-    )?;
-    Ok(Instruction::Kernel {
-        node: Node::Reflexive {
-            when: kir::ReflexiveWhen::PaidMana { payment },
-            program: Box::new(program),
-        },
-        source_block,
-    })
 }
 
 fn certified_sentence<'a>(
