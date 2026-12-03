@@ -206,6 +206,19 @@ fn explicit_recipient(who: &ast::PlayerRef, head: &[&str]) -> bool {
         TargetOpponent(player) => {
             return target_recipient(head, player.count.as_deref(), "opponent", "opponents");
         }
+        Group(group) if crate::rules::listed_player_group(group) => {
+            let [first, second] = group.members.as_slice() else {
+                return false;
+            };
+            let Some(head) = head.strip_suffix(&["each"]) else {
+                return false;
+            };
+            let Some(and) = head.iter().position(|word| *word == "and") else {
+                return false;
+            };
+            return explicit_recipient(first, &head[..and])
+                && explicit_recipient(second, &head[and + 1..]);
+        }
         ThatPlayer(_) => &["that", "player"],
         They(_) => &["they"],
         DefendingPlayer(_) => &["defending", "player"],

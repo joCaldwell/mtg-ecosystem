@@ -206,7 +206,9 @@ pub(crate) fn lower_attack_subject(what: &Subject<'_>) -> Result<Pred, Failure> 
             let controller = match filter.control {
                 None => None,
                 Some(ast::ObjectFilterControl::You) => Some(PlayerExpr::you(Context::Triggered)),
-                Some(ast::ObjectFilterControl::Opponent) => Some(PlayerExpr::EachOpponent),
+                Some(ast::ObjectFilterControl::Opponent) => {
+                    Some(PlayerExpr::opponents(Context::Triggered))
+                }
                 _ => {
                     return Err(unsupported(
                         "trigger.what.filter.control",
@@ -897,7 +899,7 @@ fn lower_filter_for(
         // CR 102.3: "your opponents control".
         Some(ast::ObjectFilterControl::Opponent | ast::ObjectFilterControl::NotYou) => {
             atoms.push(Atom::ControlledBy {
-                player: PlayerExpr::EachOpponent,
+                player: PlayerExpr::opponents_of(you.clone()),
             })
         }
         Some(other) => return Err(operand("filter", format!("control:{}", variant(other)))),
@@ -1071,16 +1073,16 @@ pub(crate) fn lower_fixed_property(property: &ast::PropertyConstraint) -> Result
 pub(crate) fn lower_player_count(
     count: &ast::AmountPlayerCount,
     context: Context,
+    vars: &crate::compose::vars::VarIds,
 ) -> Result<Amount, Failure> {
     let base = |player: &ast::PlayerRef| match player {
-        ast::PlayerRef::EachOpponent(_) => Ok(PlayerExpr::EachOpponent),
+        ast::PlayerRef::EachOpponent(_) => Ok(PlayerExpr::opponents(context)),
         ast::PlayerRef::EachPlayer(_) => Ok(PlayerExpr::EachPlayer),
         other => Err(operand("player_count", format!("base:{}", variant(other)))),
     };
     let ast::PlayerRef::Filtered(filtered) = count.of.as_ref() else {
         return Ok(Amount::CountPlayers {
             players: base(&count.of)?,
-            such_that: None,
         });
     };
     let ast::PlayerRefFiltered {
@@ -1092,16 +1094,38 @@ pub(crate) fn lower_player_count(
         return Err(operand("player_count", "random"));
     };
     let fields = player_filter_fields(filter);
+    let member = vars.bind();
+    let var = member.id();
+    let who = PlayerExpr::Is {
+        who: Ref::BoundVar { id: var },
+    };
     let (measure, comparison) = match (&filter.controls, &filter.hand_size) {
         (Some(controls), None) if fields == ["controls"] => {
-            let measure = kir::PlayerMeasure::Controls {
-                filter: lower_filter(&controls.filter, context)?,
-            };
-            (measure, controls.comparison.as_ref())
+            let mut filter = lower_filter(&controls.filter, context)?;
+            if filter
+                .0
+                .iter()
+                .any(|atom| matches!(atom, Atom::ControlledBy { .. }))
+            {
+                return Err(operand("player_count", "controls:controller"));
+            }
+            filter.0.push(Atom::ControlledBy { player: who });
+            (
+                Amount::Count {
+                    set: SetExpr::battlefield(filter),
+                },
+                controls.comparison.as_ref(),
+            )
         }
-        (None, Some(comparison)) if fields == ["handSize"] => {
-            (kir::PlayerMeasure::HandSize, comparison.as_ref())
-        }
+        (None, Some(comparison)) if fields == ["handSize"] => (
+            Amount::Count {
+                set: SetExpr::Matching {
+                    zone: kir::ZoneExpr::Hand { of: who },
+                    filter: Pred::default(),
+                },
+            },
+            comparison.as_ref(),
+        ),
         _ => {
             return Err(operand(
                 "player_count",
@@ -1109,14 +1133,6 @@ pub(crate) fn lower_player_count(
             ));
         }
     };
-    if let kir::PlayerMeasure::Controls { filter } = &measure
-        && filter
-            .0
-            .iter()
-            .any(|atom| matches!(atom, Atom::ControlledBy { .. }))
-    {
-        return Err(operand("player_count", "controls:controller"));
-    }
     let value = player_test_value(&comparison.value, context)?;
     let one = || Amount::fixed(1);
     // Integers: "more than N" is "at least N+1" (CR 107.1).
@@ -1139,12 +1155,15 @@ pub(crate) fn lower_player_count(
         ast::ComparisonOp::Eq => (Cmp::Exactly, value),
     };
     Ok(Amount::CountPlayers {
-        players: base(players)?,
-        such_that: Some(kir::PlayerTest {
-            measure,
-            cmp,
-            value: Box::new(value),
-        }),
+        players: PlayerExpr::Where {
+            players: Box::new(base(players)?),
+            var,
+            condition: Box::new(kir::Cond::Compare {
+                left: measure,
+                cmp,
+                right: value,
+            }),
+        },
     })
 }
 
@@ -2880,6 +2899,7 @@ pub(crate) fn lower_each_filter(
 pub(crate) fn lower_x_binding(
     bindings: &[ast::SentenceBindingsItem],
     context: Context,
+    vars: &crate::compose::vars::VarIds,
 ) -> Result<Option<kir::Amount>, Failure> {
     let [binding] = bindings else {
         return if bindings.is_empty() {
@@ -2906,11 +2926,10 @@ pub(crate) fn lower_x_binding(
         // CR 102.3: "the number of opponents you have".
         ast::Amount::OpponentCount(count) if matches!(*count.who, ast::PlayerRef::You(_)) => {
             Ok(Some(Amount::CountPlayers {
-                players: PlayerExpr::EachOpponent,
-                such_that: None,
+                players: PlayerExpr::opponents(context),
             }))
         }
-        ast::Amount::PlayerCount(count) => lower_player_count(count, context).map(Some),
+        ast::Amount::PlayerCount(count) => lower_player_count(count, context, vars).map(Some),
         other => Err(operand("bindings", variant(other))),
     }
 }
@@ -2976,7 +2995,7 @@ pub(crate) fn lower_player_ref(
 ) -> Result<PlayerExpr, Failure> {
     match who {
         ast::PlayerRef::You(_) => Ok(PlayerExpr::you(context)),
-        ast::PlayerRef::EachOpponent(_) => Ok(PlayerExpr::EachOpponent),
+        ast::PlayerRef::EachOpponent(_) => Ok(PlayerExpr::opponents(context)),
         ast::PlayerRef::TargetPlayer(target) => match *target {
             ast::PlayerRefTargetPlayer {
                 count: None,

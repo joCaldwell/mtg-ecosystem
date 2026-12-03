@@ -105,7 +105,7 @@ pub(super) fn lower(
                 [PlayerRef(player), ObjectRef(_)]
                     if matches!(&**player, ast::PlayerRef::EachOpponent(_)) =>
                 {
-                    Some(PlayerExpr::EachOpponent)
+                    Some(PlayerExpr::opponents(cx.context))
                 }
                 _ => None,
             };

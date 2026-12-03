@@ -87,7 +87,7 @@ pub(super) fn player(
 ) -> Result<Instruction, Failure> {
     let player = match who {
         ast::PlayerRef::You(_) => PlayerExpr::you(cx.context),
-        ast::PlayerRef::EachOpponent(_) => PlayerExpr::EachOpponent,
+        ast::PlayerRef::EachOpponent(_) => PlayerExpr::opponents(cx.context),
         _ => return Err(step("get-counters", "player")),
     };
     let counter = match counter.r#type.as_str() {

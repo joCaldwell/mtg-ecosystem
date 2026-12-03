@@ -25,10 +25,10 @@ fn battlefield_filters_preserve_atom_order_and_invocation_control() {
     let nonland = Atom::NotType {
         kind: CardKind::Land,
     };
-    let opponent = Atom::ControlledBy {
-        player: PlayerExpr::EachOpponent,
-    };
     for context in [Context::Spell, Context::Activated, Context::Triggered] {
+        let opponent = Atom::ControlledBy {
+            player: PlayerExpr::opponents(context),
+        };
         let you = Atom::ControlledBy {
             player: PlayerExpr::you(context),
         };

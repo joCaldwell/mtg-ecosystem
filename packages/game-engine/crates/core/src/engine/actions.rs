@@ -50,21 +50,6 @@ impl StackKind {
             _ => None,
         }
     }
-    pub fn event_player(&self) -> Result<Option<PlayerId>, String> {
-        match self {
-            Self::Triggered {
-                witness:
-                    witness @ (TriggerEventWitness::StepBegan { .. }
-                    | TriggerEventWitness::SpellCast { .. }
-                    | TriggerEventWitness::CardDrawn { .. }
-                    | TriggerEventWitness::CreatureAttacked { .. }
-                    | TriggerEventWitness::AttackerUnblocked { .. }
-                    | TriggerEventWitness::BecameBlocked { .. }),
-                ..
-            } => Ok(witness.event_player()),
-            _ => Err("unbound event-player recipient".into()),
-        }
-    }
     pub fn is_spell(&self) -> bool {
         matches!(self, Self::Spell)
     }

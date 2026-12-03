@@ -35,7 +35,12 @@ fn player_names(player: &PlayerExpr, named: Ref) -> bool {
         PlayerExpr::Is { who }
         | PlayerExpr::ControllerOf { object: who }
         | PlayerExpr::OwnerOf { object: who } => *who == named,
-        PlayerExpr::EachOpponent | PlayerExpr::EachPlayer => false,
+        PlayerExpr::OpponentsOf { player }
+        | PlayerExpr::Where {
+            players: player, ..
+        } => player_names(player, named),
+        PlayerExpr::Union { members } => members.iter().any(|player| player_names(player, named)),
+        PlayerExpr::EachPlayer => false,
     }
 }
 

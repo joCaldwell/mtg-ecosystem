@@ -281,9 +281,7 @@ pub(super) fn departed_result(
     let Some(Verb::Sacrifice { player, count, .. }) = previous.verb() else {
         return Ok(None);
     };
-    if matches!(player, PlayerExpr::EachOpponent | PlayerExpr::EachPlayer)
-        || count.as_ref().and_then(Amount::as_fixed) != Some(&Quantity::from(1))
-    {
+    if player.is_group() || count.as_ref().and_then(Amount::as_fixed) != Some(&Quantity::from(1)) {
         return Err(operand("result", "movement_cardinality"));
     }
     if cx.result_from.is_some_and(|prior| prior != index) {
