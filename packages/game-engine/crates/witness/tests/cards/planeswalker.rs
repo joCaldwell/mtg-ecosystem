@@ -631,3 +631,105 @@ fn zero_loyalty_cost_stamps_the_use_without_a_counter_change() {
     checked(&g);
     assert_recoverable((&g).into());
 }
+
+/// COR-10: each damage target slot is legal by its own domain (CR 115.1,
+/// 601.2c). "Synthetic Twin Spike" is a test definition: Lava Spike's frozen
+/// record with a second "target player or planeswalker" dealt 3 damage,
+/// since no two-target damage card lowers on the pinned cut. Admission
+/// keeps one entity domain per program (`kir/tiers/executes.rs`), so both
+/// slots exclude the creature and admit the planeswalker and the players.
+#[test]
+fn cor10_each_damage_target_slot_reads_its_own_domain() {
+    use mtg_contracts::Instruction;
+    use mtg_contracts::kir::{DamageTo, Node, Ref, Verb};
+    let spike = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/cards/2837888c-bfa8-4955-9334-0605ad409f7e.json"
+    ));
+    let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(spike)
+    else {
+        panic!("Lava Spike must lower");
+    };
+    let mut twin = *definition;
+    twin.oracle_id = "7d2e3f40-5b6c-4d7e-8f90-1a2b3c4d5e6f".into();
+    twin.name = "Synthetic Twin Spike".into();
+    let spell = twin.spell.as_mut().unwrap();
+    let mut second = spell.targets[0].clone();
+    second.slot = 1;
+    second.selection_id = format!("{}:second", second.selection_id);
+    spell.targets.push(second);
+    let mut damage = spell.instructions[0].clone();
+    let Instruction::Kernel {
+        node: Node::Do(Verb::Damage { to, .. }),
+        ..
+    } = &mut damage
+    else {
+        panic!("Lava Spike's damage changed shape");
+    };
+    *to = DamageTo::Ref {
+        who: Ref::Target { slot: 1 },
+    };
+    spell.instructions.push(damage);
+    twin.capabilities = twin.requirements();
+    twin.validate().unwrap();
+    mtg_contracts::kir::definition_tiers(&twin).unwrap();
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let mtg_compiler::CompileResult::Lowered { definition: jace } =
+        mtg_witness::compile_pinned(JACE)
+    else {
+        panic!("Jace Beleren must lower");
+    };
+    catalog.definitions.extend([twin, *jace]);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let mut board = Board::new(catalog, "planeswalker-witness")
+        .step(TurnStep::PrecombatMain)
+        .seats(2);
+    for (name, seat, zone) in [
+        ("Jace Beleren", 1, Zone::Battlefield),
+        ("Grizzly Bears", 1, Zone::Battlefield),
+        ("Synthetic Twin Spike", 0, Zone::Hand { owner: PlayerId(0) }),
+        ("Mountain", 0, Zone::Battlefield),
+    ] {
+        board = board.card(name, seat, seat, zone);
+    }
+    let mut g = Game::new(board.libraries("Island", 8).prepare());
+    let (jace, bears) = (Driver::object(&g, 0), Driver::object(&g, 1));
+    Driver::cast(&mut g, CardId(2));
+    let d = Driver::request(&mut g, u64::MAX);
+    let Shape::Pick { slots, .. } = &d.shape else {
+        panic!("expected a target pick");
+    };
+    assert_eq!(slots.len(), 2);
+    assert!(d.index(&Candidate::Object { object: bears }).is_none());
+    for target in [
+        Candidate::Object { object: jace },
+        Candidate::Player {
+            player: PlayerId(1),
+        },
+    ] {
+        let at = d.index(&target).unwrap();
+        assert!(slots.iter().all(|slot| slot.allowed.contains(&at)));
+    }
+    g.respond(
+        d.player,
+        d.id,
+        d.entity_targets(vec![
+            TargetEntity::Object { object: jace },
+            TargetEntity::Player {
+                player: PlayerId(1),
+            },
+        ]),
+    )
+    .unwrap();
+    Driver::pay(&mut g, &[3]);
+    resolve(&mut g);
+    assert_eq!(
+        g.current(Driver::object(&g, 0)).unwrap().zone,
+        Zone::Graveyard { owner: PlayerId(1) }
+    );
+    assert_eq!(g.state.rules.players[1].life, Quantity::from(37));
+    checked(&g);
+    assert_recoverable((&g).into());
+}

@@ -265,3 +265,40 @@ fn sampled_mana_preserves_exact_payment_permissions() {
         });
     }
 }
+
+/// A sampled root publishes a granted mana ability under the sample's own
+/// grantor handle, which the root map renames to the captured one.
+#[test]
+fn sampled_granted_mana_names_the_mapped_grantor() {
+    let mut game = board(
+        record!("043f869d-b11c-4c0d-9591-2bf0df7bde55"),
+        "Cryptolith Rite",
+        false,
+    );
+    let rite = oracle_id(&game.prepared.catalog, "Cryptolith Rite").to_owned();
+    let bear = oracle_id(&game.prepared.catalog, "Grizzly Bears").to_owned();
+    witness_root(&mut game, |root| {
+        let find = |oracle: &str| {
+            root.view
+                .objects
+                .iter()
+                .find(|o| o.oracle_id == oracle)
+                .unwrap()
+        };
+        let (grantor, host) = (find(&rite), find(&bear));
+        let [granted] = &host.granted_abilities[..] else {
+            panic!("one granted ability: {:?}", host.granted_abilities);
+        };
+        assert_eq!(granted.id.grantor, grantor.handle);
+        let action = Action::ActivateMana {
+            object: host.handle.clone(),
+        };
+        assert!(
+            root.decision
+                .as_ref()
+                .unwrap()
+                .candidates
+                .contains(&Candidate::Action { action })
+        );
+    });
+}

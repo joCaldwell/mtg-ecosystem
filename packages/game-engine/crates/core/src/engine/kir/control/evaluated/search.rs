@@ -603,10 +603,7 @@ fn settle_found_cards(
         return txn.complete_evaluated(
             task,
             None,
-            [InstructionOutcome::SetMoved {
-                movements: vec![],
-                destroyed_creatures: 0,
-            }],
+            [InstructionOutcome::SetMoved { movements: vec![] }],
         );
     }
     let cause = txn.search_cause(task)?;
@@ -673,14 +670,7 @@ fn settle_found_cards(
             txn.remember_revealed_hand(player, &revealed)?;
         }
     }
-    txn.complete_evaluated(
-        task,
-        None,
-        [InstructionOutcome::SetMoved {
-            movements,
-            destroyed_creatures: 0,
-        }],
-    )
+    txn.complete_evaluated(task, None, [InstructionOutcome::SetMoved { movements }])
 }
 fn search_entry_question(
     txn: &RulesTxn,

@@ -590,6 +590,7 @@ fn validate_trigger_branch(
             let mut distinct = BTreeSet::new();
             for attacker in attackers {
                 txn.validate_fact_identity(attacker)?;
+                // CR 508.1a: each declared attacker is a creature its player controls.
                 if attacker.zone != Zone::Battlefield
                     || attacker.controller != *player
                     || !attacker.characteristics.has_type(CardKind::Creature)
@@ -625,6 +626,7 @@ fn validate_trigger_branch(
                 return Err("snapshot invalid self-attack trigger controller".into());
             }
             txn.validate_fact_identity(attacker)?;
+            // CR 508.3a: an attacks trigger names a creature declared as an attacker.
             attacker.zone == Zone::Battlefield
                 && !attacker.tapped
                 && (attacker.attack_ready || attacker.keywords.contains(&KeywordAbility::Haste))
@@ -696,6 +698,7 @@ fn validate_trigger_branch(
             controller_at_match,
         } => {
             txn.validate_fact_identity(attacker)?;
+            // CR 509.1h: an attacking creature with no blockers becomes unblocked.
             *controller_at_match == controller
                 && attacker.zone == Zone::Battlefield
                 && attacker.characteristics.has_type(CardKind::Creature)
@@ -804,6 +807,7 @@ fn validate_trigger_branch(
                 } if !blocker_side => (attacker, blocker, pred, other),
                 _ => return Err("snapshot blocking pair witness mismatch".into()),
             };
+            // CR 509.1g-h: a blocker and the attacker it blocks are creatures.
             let seated = |facts: &ObjectBefore| {
                 facts.zone == Zone::Battlefield
                     && facts.characteristics.has_type(CardKind::Creature)
@@ -874,6 +878,7 @@ fn validate_trigger_branch(
                     TriggerEventWitness::BecameBlocked { .. },
                     EventPattern::BecomesBlocked { attacker: pred },
                 ) => {
+                    // CR 509.3a, 509.3c: block triggers name creatures.
                     facts.characteristics.has_type(CardKind::Creature)
                         && holds(
                             pred,

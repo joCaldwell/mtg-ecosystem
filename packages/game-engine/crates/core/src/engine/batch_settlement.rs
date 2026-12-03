@@ -96,26 +96,13 @@ impl BatchCompletion {
             }
             Self::Instruction { frame } => {
                 let mut movements = vec![];
-                let mut destroyed_creatures = 0;
                 for occurrence in occurrences {
                     let Some(movement) = &occurrence.actual.movement else {
                         continue;
                     };
-                    if occurrence.before.objects.iter().any(|o| {
-                        o.object == movement.previous
-                            && o.characteristics.has_type(CardKind::Creature)
-                    }) {
-                        destroyed_creatures += 1;
-                    }
                     movements.push(movement.clone());
                 }
-                return game.finish_instruction(
-                    frame,
-                    InstructionOutcome::SetMoved {
-                        movements,
-                        destroyed_creatures,
-                    },
-                );
+                return game.finish_instruction(frame, InstructionOutcome::SetMoved { movements });
             }
             Self::Combat { .. } => game.grant_turn_priority()?,
             Self::Fight { frame } => {

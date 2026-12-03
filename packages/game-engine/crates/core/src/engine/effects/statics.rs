@@ -267,14 +267,15 @@ impl RulesTxn {
         static_changes_by_source(self, target, layer, sources)
     }
 
-    /// [`Self::static_changes_by_source`] naming each generating ability.
+    /// [`Self::static_changes_by_source`] naming each generating ability
+    /// and the change's index among that ability's changes.
     #[inline]
     pub(in crate::engine) fn static_changes_keyed<'a>(
         &'a self,
         target: ObjectId,
         layer: Layer,
         sources: Option<&'a [CardId]>,
-    ) -> Result<Vec<(u64, ability_layers::StaticKey, &'a Change)>, String> {
+    ) -> Result<Vec<(u64, ability_layers::StaticKey, u32, &'a Change)>, String> {
         static_changes_keyed(self, target, layer, sources)
     }
 
@@ -286,7 +287,7 @@ impl RulesTxn {
         target: ObjectId,
         layer: Layer,
         sources: Option<&'a [CardId]>,
-    ) -> Result<Vec<StaticChange<'a, ability_layers::StaticKey>>, String> {
+    ) -> Result<Vec<StaticChange<'a, (ability_layers::StaticKey, u32)>>, String> {
         static_changes_bound(self, target, layer, sources)
     }
 
@@ -893,7 +894,7 @@ fn static_changes_by_source<'a>(
     Ok(txn
         .static_changes_bound(target, layer, sources)?
         .into_iter()
-        .map(|(time, key, change, member)| (time, key.source, change, member))
+        .map(|(time, (key, _), change, member)| (time, key.source, change, member))
         .collect())
 }
 
@@ -902,11 +903,11 @@ fn static_changes_keyed<'a>(
     target: ObjectId,
     layer: Layer,
     sources: Option<&'a [CardId]>,
-) -> Result<Vec<(u64, ability_layers::StaticKey, &'a Change)>, String> {
+) -> Result<Vec<(u64, ability_layers::StaticKey, u32, &'a Change)>, String> {
     Ok(txn
         .static_changes_bound(target, layer, sources)?
         .into_iter()
-        .map(|(time, key, change, _)| (time, key, change))
+        .map(|(time, (key, index), change, _)| (time, key, index, change))
         .collect())
 }
 
@@ -915,7 +916,7 @@ fn static_changes_bound<'a>(
     target: ObjectId,
     layer: Layer,
     sources: Option<&'a [CardId]>,
-) -> Result<Vec<StaticChange<'a, ability_layers::StaticKey>>, String> {
+) -> Result<Vec<StaticChange<'a, (ability_layers::StaticKey, u32)>>, String> {
     let Ok(target) = txn.current(target) else {
         return Ok(Vec::new());
     };
@@ -972,17 +973,22 @@ fn static_changes_bound<'a>(
             }
         };
         if member {
-            matching.extend(changes.iter().filter(|c| c.layer() == layer).map(|change| {
-                (
-                    source.keyword_timestamp.unwrap_or(0),
-                    key,
-                    change,
-                    affects.member(),
-                )
-            }));
+            matching.extend(
+                (0u32..)
+                    .zip(changes)
+                    .filter(|(_, c)| c.layer() == layer)
+                    .map(|(index, change)| {
+                        (
+                            source.keyword_timestamp.unwrap_or(0),
+                            (key, index),
+                            change,
+                            affects.member(),
+                        )
+                    }),
+            );
         }
     }
-    matching.sort_by_key(|(timestamp, key, _, _)| (*timestamp, txn.source_rank(key.source)));
+    matching.sort_by_key(|(timestamp, (key, _), _, _)| (*timestamp, txn.source_rank(key.source)));
     Ok(matching)
 }
 

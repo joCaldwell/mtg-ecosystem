@@ -449,7 +449,7 @@ fn survivors_and_public_reversal_memories_are_owner_scoped() {
             attached_player: None,
             attachments: vec![],
             keywords: vec![],
-            granted_mana: vec![],
+            granted_abilities: vec![],
             restrictions: vec![],
             token: None,
             plus_one_counters: Quantity::zero(),

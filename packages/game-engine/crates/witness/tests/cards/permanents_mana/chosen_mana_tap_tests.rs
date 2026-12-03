@@ -323,6 +323,8 @@ fn relic_of_legends_taps_a_legendary_creature_with_the_source_already_tapped() {
                 .is_none()
         );
         if nested {
+            forged_relic_receipts_reject(&game, helper);
+
             Driver::answer(
                 &mut game,
                 u64::MAX,
@@ -344,6 +346,51 @@ fn relic_of_legends_taps_a_legendary_creature_with_the_source_already_tapped() {
         }
         assert_recoverable((&game).into());
     }
+}
+
+/// CR 602.2b, 605.3a: the open Relic receipt names its ability and the
+/// legendary creature its written tap used. A receipt whose paying
+/// permanent is a nonlegendary creature, or which names the Relic's other
+/// ability (which has no written tap), fails state validation and restore.
+fn forged_relic_receipts_reject(game: &Game, helper: ObjectId) {
+    let edit = |forge: &dyn Fn(&mut mtg_core::PermanentManaUndo), board: &dyn Fn(&mut Game)| {
+        let mut forged = game.fork();
+        let (Frame::Mana { cast } | Frame::Payment { cast, .. }) = &mut forged.state.rules.frame
+        else {
+            panic!("an open payment");
+        };
+        let receipt = cast
+            .mana_activations
+            .iter_mut()
+            .find_map(|a| a.permanent.as_mut())
+            .expect("the Relic's receipt");
+        assert_eq!(receipt.tapped_other, Some(helper));
+        forge(receipt);
+        board(&mut forged);
+        let err = forged.validate_state().unwrap_err();
+        let mut snapshot: serde_json::Value =
+            serde_json::from_str(&forged.snapshot().unwrap()).unwrap();
+        snapshot["state_sha256"] = mtg_contracts::digest(&snapshot["state"]).unwrap().into();
+        let restored = Game::restore(forged.prepared.as_ref().clone(), &snapshot.to_string());
+        assert_eq!(restored.err(), Some(err.clone()));
+        err
+    };
+    // Grizzly Bears, tapped as if the written tap had used it.
+    let bears = Driver::object(game, 4);
+    let before = game.object_before(bears).unwrap();
+    let err = edit(
+        &|receipt| {
+            receipt.tapped_other = Some(bears);
+            receipt.tapped_other_before = Some(Box::new(before.clone()));
+        },
+        &|g| {
+            g.state.rules.objects.get_mut(&CardId(4)).unwrap().tapped = true;
+            g.state.rules.objects.get_mut(&helper.card).unwrap().tapped = false;
+        },
+    );
+    assert_eq!(err, "mana receipt ability evidence");
+    let err = edit(&|receipt| receipt.slot = Default::default(), &|_| {});
+    assert_eq!(err, "mana receipt ability evidence");
 }
 
 #[test]

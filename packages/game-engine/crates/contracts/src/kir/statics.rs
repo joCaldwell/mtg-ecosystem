@@ -582,7 +582,7 @@ impl StaticEffect {
             Self::Continuous { changes, .. }
                 if changes
                     .iter()
-                    .any(|c| matches!(c, Change::AddManaAbilities { .. })) =>
+                    .any(|c| matches!(c, Change::GrantAbility { .. })) =>
             {
                 Capability::GrantedManaAbilitiesV1
             }
@@ -1281,23 +1281,10 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
 fn creature_scope(scope: &Scope, kind: CardKind) -> bool {
     match scope {
         Scope::Source => kind == CardKind::Creature,
-        Scope::Matching { filter, .. } | Scope::Attachment { filter, .. } => only_creatures(filter),
-    }
-}
-
-/// Whether every object `filter` admits is a creature: it names the
-/// creature type or a creature subtype, or each alternative of a printed
-/// union does ("Skeletons you control and other Zombies you control").
-fn only_creatures(filter: &Pred) -> bool {
-    filter.0.iter().any(|atom| match atom {
-        Atom::Type { kind } => *kind == CardKind::Creature,
-        // CR 205.3d,m: admitted definitions have no kindred card type.
-        Atom::Subtype { subtype } => is_creature_subtype(subtype),
-        Atom::AnyOf { alternatives } => {
-            !alternatives.is_empty() && alternatives.iter().all(only_creatures)
+        Scope::Matching { filter, .. } | Scope::Attachment { filter, .. } => {
+            filter.only_creatures()
         }
-        _ => false,
-    })
+    }
 }
 
 /// CR 113.10a, 605.1a, 613.1f: the admitted quoted mana abilities. A
@@ -1312,7 +1299,7 @@ fn only_creatures(filter: &Pred) -> bool {
 pub fn granted_mana_supported(
     affects: &Scope,
     condition: Option<&Cond>,
-    abilities: &[crate::ManaAbility],
+    a: &crate::ManaAbility,
 ) -> bool {
     fn untap_status(filter: &Pred) -> bool {
         filter.0.iter().any(|atom| match atom {
@@ -1322,11 +1309,8 @@ pub fn granted_mana_supported(
         })
     }
     let stable = affects.filter().is_none_or(|filter| !untap_status(filter));
-    stable
-        && condition.is_none()
-        && !abilities.is_empty()
-        && abilities.iter().all(|a| {
-            a.costs.taps_source()
+    stable && condition.is_none() && {
+        a.costs.taps_source()
                 && a.costs.chosen().is_none()
                 && !a.costs.has_source_object_cost(crate::ChosenCostAction::Sacrifice)
                 && a.costs.mana().is_none()
@@ -1341,7 +1325,7 @@ pub fn granted_mana_supported(
                 && a.spend_restriction.is_none()
                 && !a.production.reads_source_chosen()
                 && super::tiers::mana_production_supported(&a.production)
-        })
+    }
 }
 
 impl crate::StaticAbility {
@@ -1615,9 +1599,9 @@ impl crate::StaticAbility {
                                     }
                                 })
                         }
-                        Change::AddManaAbilities { abilities } => {
-                            granted_mana_supported(affects, condition.as_ref(), abilities)
-                        }
+                        Change::GrantAbility {
+                            ability: GrantedAbility::Mana(ability),
+                        } => granted_mana_supported(affects, condition.as_ref(), ability),
                         Change::Controller { .. } => false,
                         Change::RemoveKeywords { keywords }
                         | Change::ForbidKeywords { keywords } => {
@@ -1627,7 +1611,7 @@ impl crate::StaticAbility {
                             let grants = changes.iter().any(|c| {
                                 matches!(
                                     c,
-                                    Change::AddKeywords { .. } | Change::AddManaAbilities { .. }
+                                    Change::AddKeywords { .. } | Change::GrantAbility { .. }
                                 )
                             });
                             *except_own_grants == grants

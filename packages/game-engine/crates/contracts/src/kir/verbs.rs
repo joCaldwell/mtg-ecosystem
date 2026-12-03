@@ -296,6 +296,19 @@ pub enum Layer {
     PowerToughnessModify,
 }
 
+/// A quoted ability a layer-6 effect grants (CR 113.10, 613.1f).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    tag = "kind",
+    content = "ability",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum GrantedAbility {
+    /// CR 113.10a, 605.1a: a mana ability.
+    Mana(crate::ManaAbility),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Change {
@@ -323,10 +336,10 @@ pub enum Change {
     /// Layer 6 (CR 613.1f): the recipient can't have the listed keywords,
     /// whenever they would be granted.
     ForbidKeywords { keywords: Vec<KeywordAbility> },
-    /// Layer 6 (CR 113.10, 113.10a, 613.1f): quoted mana abilities the
-    /// recipients have. Each belongs to the object that has it: that object
+    /// Layer 6 (CR 113.10, 113.10a, 613.1f): a quoted ability the
+    /// recipients have. It belongs to the object that has it: that object
     /// pays its costs and "you" is whoever activates it (CR 109.5).
-    AddManaAbilities { abilities: Vec<crate::ManaAbility> },
+    GrantAbility { ability: GrantedAbility },
     /// Layer 5.
     SetColors { colors: Vec<Color> },
     /// Layer 4.
@@ -365,7 +378,7 @@ impl Change {
             | Self::RemoveKeywords { .. }
             | Self::RemoveAllAbilities { .. }
             | Self::ForbidKeywords { .. }
-            | Self::AddManaAbilities { .. } => Layer::Ability,
+            | Self::GrantAbility { .. } => Layer::Ability,
             Self::SetColors { .. } => Layer::Color,
             Self::AddTypes { .. }
             | Self::Subtypes { .. }

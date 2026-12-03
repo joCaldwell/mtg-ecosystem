@@ -9,6 +9,17 @@ use mtg_contracts::{
 use mtg_core::{ManaAbilityIdentity, PermittedView, query};
 use std::collections::BTreeSet;
 
+/// CR 113.10a, 613.1f: each mana ability statics grant `o`, with its grant.
+pub(super) fn granted_mana(
+    o: &mtg_core::VisibleObject,
+) -> impl Iterator<Item = (&mtg_core::GrantedAbilityId, &ManaAbility)> {
+    o.granted_abilities
+        .iter()
+        .map(|granted| match &granted.ability {
+            mtg_contracts::kir::GrantedAbility::Mana(ability) => (&granted.id, ability),
+        })
+}
+
 #[derive(Clone)]
 pub(super) struct PlannedMana {
     pub source: ObjectHandle,
@@ -291,7 +302,7 @@ impl Planner<'_> {
             }
             self.plan.push(PlannedMana {
                 source: source.handle.clone(),
-                ability: Some(source.ability),
+                ability: Some(source.ability.clone()),
                 tap_other: tap_other.map(|index| self.view.objects[index].handle.clone()),
                 color,
                 bundle: source.choose_bundle.then(|| symbols.to_vec()),
@@ -622,7 +633,8 @@ fn could_produce_table(
             .filter_map(|s| basic_land_color(s))
             .collect();
         // CR 106.7, 113.10a: granted abilities are abilities the land has.
-        for ability in d.mana_abilities.iter().chain(&o.granted_mana) {
+        let granted = granted_mana(o).map(|(_, a)| a);
+        for ability in d.mana_abilities.iter().chain(granted) {
             match &ability.production {
                 ManaProduction::LandsCouldProduce {
                     controller,
@@ -752,7 +764,7 @@ pub(super) fn plan_with_reservations(
         let d = match (&o.token, definition(catalog, &o.oracle_id)) {
             (None, Ok(d)) => Some(d),
             (None, Err(_)) => continue,
-            (Some(_), _) if o.granted_mana.is_empty() => continue,
+            (Some(_), _) if o.granted_abilities.is_empty() => continue,
             (Some(_), _) => None,
         };
         let Some(c) = o.characteristics.as_ref().or(d.map(|d| &d.characteristics)) else {
@@ -776,14 +788,8 @@ pub(super) fn plan_with_reservations(
                     a,
                 )
             });
-        let granted = o.granted_mana.iter().enumerate().map(|(index, a)| {
-            (
-                ManaAbilityIdentity::Granted {
-                    index: index as u32,
-                },
-                a,
-            )
-        });
+        let granted =
+            granted_mana(o).map(|(id, a)| (ManaAbilityIdentity::Granted { grant: id.clone() }, a));
         for (identity, ability) in printed.chain(granted) {
             if ability
                 .spend_restriction
@@ -815,7 +821,7 @@ pub(super) fn plan_with_reservations(
                 for (cost, hybrid) in hybrid_costs(ability) {
                     sources.push(Source {
                         object_index,
-                        ability: identity,
+                        ability: identity.clone(),
                         handle: &o.handle,
                         amount: match &production {
                             ManaProduction::Choose { amount, .. } => amount.clone(),
@@ -979,7 +985,7 @@ mod tests {
             attached_player: None,
             attachments: vec![],
             keywords: vec![],
-            granted_mana: vec![],
+            granted_abilities: vec![],
             restrictions: vec![],
             token: None,
             loyalty_counters: 0.into(),
@@ -998,25 +1004,60 @@ mod tests {
         }
     }
 
+    /// Cryptolith Rite (CR 113.10a, 613.1f): its catalog definition and the
+    /// grant id of the mana ability its first static gives.
+    fn cryptolith_rite(c: &mut Catalog) -> (u32, u32, mtg_contracts::kir::GrantedAbility) {
+        let mtg_compiler::CompileResult::Lowered { definition } = compile_fixture(
+            mtg_compiler::fixtures::CURRENT_HEADER,
+            include_str!(
+                "../../../../tests/fixtures/cards/043f869d-b11c-4c0d-9591-2bf0df7bde55.json"
+            ),
+        ) else {
+            panic!("frozen Cryptolith Rite lowers");
+        };
+        let grant = definition
+            .static_abilities
+            .iter()
+            .enumerate()
+            .find_map(|(s, a)| match &a.effect {
+                mtg_contracts::StaticEffect::Continuous { changes, .. } => changes
+                    .iter()
+                    .enumerate()
+                    .find_map(|(i, change)| match change {
+                        mtg_contracts::kir::Change::GrantAbility { ability } => {
+                            Some((s as u32, i as u32, ability.clone()))
+                        }
+                        _ => None,
+                    }),
+                _ => None,
+            })
+            .expect("Cryptolith Rite grants a mana ability");
+        c.definitions.push(*definition);
+        grant
+    }
+
     /// CR 113.10a, 106.7: a Forest that has a granted any-color ability is
     /// planned through that ability for blue, and its controller's other
-    /// "could produce" reads see blue too.
+    /// "could produce" reads see blue too. The view names the grant and
+    /// carries the granted ability.
     #[test]
     fn granted_any_color_land_is_planned_by_its_granted_identity() {
-        let c = mtg_compiler::catalog::embedded_catalog("match").unwrap();
+        let mut c = mtg_compiler::catalog::embedded_catalog("match").unwrap();
+        let (static_ability, change, ability) = cryptolith_rite(&mut c);
         let mut v = view();
+        let rite = land(&c, "Cryptolith Rite", 3);
+        let grant = mtg_core::GrantedAbilityId {
+            grantor: rite.handle.clone(),
+            static_ability,
+            change,
+        };
         let mut forest = land(&c, "Forest", 3);
-        forest.granted_mana = vec![ManaAbility {
-            restriction: None,
-            condition: None,
-            costs: mtg_contracts::ActivationCost(vec![mtg_contracts::CostTerm::TapSource]),
-            hybrid_mana: vec![],
-            production: ManaProduction::AnyColor,
-            spend_restriction: None,
-            riders: vec![],
-            source_block: 0,
+        forest.granted_abilities = vec![mtg_core::VisibleGrantedAbility {
+            id: grant.clone(),
+            ability,
         }];
         v.objects.push(forest);
+        v.objects.push(rite);
         let cost = ManaCost {
             generic: 0.into(),
             colored: vec![Color::U],
@@ -1025,13 +1066,26 @@ mod tests {
         assert_eq!(plan.len(), 1);
         assert_eq!(
             plan[0].ability,
-            Some(ManaAbilityIdentity::Granted { index: 0 })
+            Some(ManaAbilityIdentity::Granted {
+                grant: grant.clone()
+            })
         );
         let table = could_produce_table(&c, &v);
         assert!(table.values().any(|(_, colors)| colors.contains(&Color::U)));
-        let granted = v.objects[0].granted_mana.clone();
-        v.objects[0].granted_mana.clear();
+        let granted = v.objects[0].granted_abilities.clone();
+        v.objects[0].granted_abilities.clear();
         assert!(plan_for(&c, &v, &cost, None).is_none());
+
+        // A grantor with no catalog Oracle ID (a token copy, CR 707.2)
+        // still grants: the view carries the ability.
+        v.objects[0].granted_abilities = granted.clone();
+        v.objects[1].oracle_id.clear();
+        v.objects[1].token = Some(mtg_core::VisibleToken {
+            name: "Cryptolith Rite".into(),
+            keywords: vec![],
+        });
+        assert!(plan_for(&c, &v, &cost, None).is_some());
+        v.objects[0].granted_abilities.clear();
 
         // A token with no catalog definition (a creature token under
         // Cryptolith Rite) plans only its granted ability.
@@ -1046,11 +1100,11 @@ mod tests {
             colored: vec![Color::G],
         };
         assert!(plan_for(&c, &v, &green, None).is_none());
-        v.objects[0].granted_mana = granted;
+        v.objects[0].granted_abilities = granted;
         let plan = plan_for(&c, &v, &cost, None).expect("granted token blue");
         assert_eq!(
             plan[0].ability,
-            Some(ManaAbilityIdentity::Granted { index: 0 })
+            Some(ManaAbilityIdentity::Granted { grant })
         );
     }
 

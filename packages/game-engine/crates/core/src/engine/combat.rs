@@ -122,6 +122,7 @@ impl RulesTxn {
         is_battlefield_planeswalker(self, object)
     }
 
+    // CR 120.1a: damage can be dealt only to a battle, creature or planeswalker.
     #[inline]
     pub(super) fn is_permanent_damage_recipient(&self, object: ObjectId) -> Result<bool, String> {
         is_permanent_damage_recipient(self, object)
@@ -209,6 +210,7 @@ impl RulesTxn {
         remove_from_combat(self, object)
     }
 
+    // CR 506.4: a blocking creature that stops being a creature is removed from combat.
     #[inline]
     pub(crate) fn is_blocking_creature(&self, object: ObjectId) -> Result<bool, String> {
         is_blocking_creature(self, object)
@@ -362,6 +364,7 @@ fn combat_decision_player(txn: &RulesTxn) -> Option<PlayerId> {
 fn creatures(txn: &RulesTxn, player: PlayerId, attacking: bool) -> Result<Vec<ObjectId>, String> {
     let mut creatures = Vec::new();
     for object in txn.state.rules.objects.values() {
+        // CR 508.1a, 509.1a: only untapped creatures can be declared as attackers or blockers.
         if object.controller != player
             || object.tapped
             || !object.present_on_battlefield()
@@ -1670,6 +1673,7 @@ fn creature_sba_reason_with_sources(
         return Ok(None);
     }
     let characteristics = txn.characteristics_with_sources(object, sources)?;
+    // CR 704.5f-h: the toughness, damage and deathtouch SBAs apply only to creatures.
     if !characteristics.has_type(CardKind::Creature) {
         return Ok(None);
     }
