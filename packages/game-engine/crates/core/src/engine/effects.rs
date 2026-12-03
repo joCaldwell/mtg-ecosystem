@@ -1488,9 +1488,16 @@ impl RulesTxn {
                 t.subtract(&minus);
             }
         }
-        for (_, source, change, member) in
+        // CR 208.3, 613.4c: a static P/T modification applies to an object
+        // only while it is a creature. A creature that stops being one but
+        // keeps its abilities (a type change without CR 305.7's ability loss)
+        // still generates the change, which then applies to nothing.
+        let modifications = if c.has_type(CardKind::Creature) {
             self.static_changes_by_source(object, Layer::PowerToughnessModify, sources)?
-        {
+        } else {
+            Vec::new()
+        };
+        for (_, source, change, member) in modifications {
             if let Change::PowerToughness { power, toughness } = change {
                 // CR 608.2h, 611.3a, 613.4c: a counted modification ("+1/+1
                 // for each ...") is recounted whenever the stat is read. Its
@@ -2904,6 +2911,7 @@ impl RulesTxn {
         })
     }
 
+    // CR 110.4: a permanent capture admits printed permanent types only.
     fn valid_permanent_capture(&self, effect: &ResolvedEffect, targets: &[ObjectId]) -> bool {
         self.valid_set_effect_targets(effect, targets, |printed| {
             matches!(
@@ -3508,6 +3516,8 @@ impl RulesTxn {
     /// Structural lower bound for witnesses that retain only an identity.
     /// The replay journal authenticates the exact layer-4 history.
     pub(super) fn historical_creature_possible(&self, printed: &Characteristics) -> bool {
+        // CR 110.4, 613.1d: only a layer-4 effect makes a noncreature a creature;
+        // instants and sorceries never become permanents.
         printed.has_type(CardKind::Creature)
             || (!matches!(printed.kind, CardKind::Instant | CardKind::Sorcery)
                 && self.continuous_change_vocabulary().any(|change| {
@@ -3582,6 +3592,8 @@ impl RulesTxn {
         } else {
             face.characteristics.clone()
         };
+        // CR 208.3: on the battlefield only a creature has power and toughness;
+        // elsewhere an object has its printed values.
         let has_stats =
             c.has_type(CardKind::Creature) || (zone != Zone::Battlefield && base.power.is_some());
         if has_stats != c.power.is_some() || c.power.is_some() != c.toughness.is_some() {
@@ -3666,6 +3678,7 @@ impl RulesTxn {
             return Err("historical type or color outside admitted static changes".into());
         }
         if base.subtypes != c.subtypes {
+            // CR 205.3d: an object has creature types only while it is a creature.
             if !c.has_type(CardKind::Creature)
                 || c.subtypes.iter().any(|s| {
                     !base.subtypes.contains(s)
@@ -3894,6 +3907,7 @@ impl RulesTxn {
             {
                 return Err("prepared damage source changed consumed facts".into());
             }
+            // CR 510.1a: combat damage is dealt only by attacking and blocking creatures.
             if tx.kind == DamageKind::Combat
                 && (!battlefield_creature || d.source.controller != d.controller)
             {
@@ -3943,10 +3957,12 @@ impl RulesTxn {
                     self.validate_source_appearance(d, &qualification.damage_source)?;
                     // Replay proves the already-consumed recipient and damage-time
                     // colors even when either object or its color provider left.
+                    // CR 702.16e: protection prevents damage to any permanent,
+                    // so the protector need not be a creature, matching the
+                    // producer (`intrinsic_protection_keys`).
                     if d.recipient != (DamageRecipient::Permanent { object: *source })
                         || protector.object != *source
                         || protector.zone != Zone::Battlefield
-                        || !protector.characteristics.has_type(CardKind::Creature)
                         || protector.controller.0 >= 4
                         || protector.default_controller.0 >= 4
                         || protector.marked_damage.is_negative()

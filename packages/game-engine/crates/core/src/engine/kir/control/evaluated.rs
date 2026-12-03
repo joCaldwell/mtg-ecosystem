@@ -735,7 +735,7 @@ impl RulesTxn {
         task: &Task,
         verb: &Verb,
     ) -> Result<Option<ResolvedEffectKind>, String> {
-        use mtg_contracts::kir::{Change, SubtypeFamily, SubtypeOp};
+        use mtg_contracts::kir::Change;
         let Verb::Continuous { what, changes, .. } = verb else {
             return Err("unexpected nested continuous effect".into());
         };

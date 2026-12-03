@@ -134,6 +134,7 @@ impl RulesTxn {
             } if turn.step == TurnStep::End && *active == monarch && *owner == monarch => {
                 Some(RuleTriggeredAbility::DrawAtDesignatedEndStep)
             }
+            // CR 725.2: "Whenever a creature deals combat damage to the monarch, ..."
             TriggerEventWitness::DamageDealt {
                 kind: DamageKind::Combat,
                 damage,

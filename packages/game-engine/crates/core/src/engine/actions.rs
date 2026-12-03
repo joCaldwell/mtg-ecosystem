@@ -228,7 +228,8 @@ impl RulesTxn {
             entry
                 .entity_targets
                 .iter()
-                .map(|t| self.entity_target_legal(*t, entry))
+                .enumerate()
+                .map(|(slot, t)| self.entity_target_legal(*t, entry, slot))
                 .collect()
         } else if !entry.stack_targets.is_empty() {
             let program = self.program_for(entry)?;

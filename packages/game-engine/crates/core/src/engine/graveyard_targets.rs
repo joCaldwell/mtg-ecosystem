@@ -34,6 +34,7 @@ impl RulesTxn {
         self.player_graveyard_card(object, player)
             && match domain {
                 TargetDomain::OwnGraveyardCard => true,
+                // CR 109.2a: a creature card in that graveyard.
                 TargetDomain::OwnGraveyardCreatureCard => self
                     .definition(object.id.card)
                     .is_ok_and(|d| d.characteristics.has_type(CardKind::Creature)),

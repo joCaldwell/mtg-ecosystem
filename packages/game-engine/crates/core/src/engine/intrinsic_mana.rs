@@ -42,6 +42,7 @@ impl RulesTxn {
             || !o.present_on_battlefield()
             || o.controller != player
             || o.tapped
+            // CR 302.6: a creature's {T} ability needs control since its controller's turn began.
             || (self.characteristics(source)?.has_type(CardKind::Creature)
                 && !o.attack_ready
                 && !self.has_keyword(source, KeywordAbility::Haste)?)

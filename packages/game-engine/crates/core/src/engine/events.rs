@@ -2588,6 +2588,7 @@ impl RulesTxn {
                 let prior = entry_state.unwrap_or(self);
                 let effect = matches!(authority, BatchAuthority::PlaceCounters);
                 let controller = prior.current(*object)?.controller;
+                // `creature` answers the printed recipient noun (replacement::applies).
                 let creature = prior.is_battlefield_creature(*object)?;
                 let mut placed = vec![];
                 for c in counters {
@@ -3138,6 +3139,7 @@ impl RulesTxn {
                     .toughness
                     .as_ref()
                     .ok_or("missing SBA toughness")?;
+                // CR 704.5f-h: these state-based actions apply only to creatures.
                 if !o.present_on_battlefield()
                     || facts.zone != Zone::Battlefield
                     || !facts.characteristics.has_type(CardKind::Creature)
@@ -3357,6 +3359,7 @@ impl RulesTxn {
                         replacement::QuantityMember::Counters {
                             holder: *object,
                             controller,
+                            // `creature` answers the printed recipient noun (replacement::applies).
                             creature: face_up.is_battlefield_creature(*object)?,
                             counter: &mtg_contracts::kir::CounterKind::PlusOnePlusOne,
                             shown: Some(*object),

@@ -436,7 +436,6 @@ impl RulesTxn {
                 None,
                 [InstructionOutcome::SetMoved {
                     movements: vec![],
-                    destroyed_creatures: 0,
                 }],
             );
         }
@@ -509,7 +508,6 @@ impl RulesTxn {
             None,
             [InstructionOutcome::SetMoved {
                 movements,
-                destroyed_creatures: 0,
             }],
         )
     }

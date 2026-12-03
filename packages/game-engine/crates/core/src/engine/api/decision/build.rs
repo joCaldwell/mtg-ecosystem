@@ -499,10 +499,10 @@ impl RulesTxn {
         } else {
             &program.targets
         };
-        for spec in specs {
+        for (slot, spec) in specs.iter().enumerate() {
             let allowed = match spec.domain {
                 TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => self
-                    .eligible_entities()?
+                    .eligible_entities(slot)?
                     .into_iter()
                     .map(|entity| {
                         let target = match entity {

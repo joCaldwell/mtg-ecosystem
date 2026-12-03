@@ -106,6 +106,7 @@ impl RulesTxn {
                 self.is_battlefield_planeswalker(object)
                     && self.targetable_by(object, controller)?
             }
+            // CR 109.2: "creature you control" means a creature permanent on the battlefield.
             TargetDomain::ControlledBattlefieldCreature => {
                 self.is_battlefield_creature(object)?
                     && self
@@ -126,6 +127,7 @@ impl RulesTxn {
             TargetDomain::BlockingBattlefieldCreature => {
                 self.is_blocking_creature(object)? && self.targetable_by(object, controller)?
             }
+            // CR 109.2: "target creature" means a creature permanent on the battlefield.
             _ => self.is_battlefield_creature(object)? && self.targetable_by(object, controller)?,
         })
     }

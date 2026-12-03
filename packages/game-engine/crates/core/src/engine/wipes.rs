@@ -186,7 +186,6 @@ impl RulesTxn {
             frame,
             InstructionOutcome::SetMoved {
                 movements,
-                destroyed_creatures: 0,
             },
         )
     }

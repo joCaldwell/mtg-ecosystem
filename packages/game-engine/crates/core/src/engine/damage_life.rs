@@ -238,7 +238,8 @@ impl RulesTxn {
             TargetEntity::Object { object } => self.is_permanent_damage_recipient(object),
         }
     }
-    pub(super) fn eligible_entities(&self) -> Result<Vec<TargetEntity>, String> {
+    /// The players and objects legal for one damage-target `slot`.
+    pub(super) fn eligible_entities(&self, slot: usize) -> Result<Vec<TargetEntity>, String> {
         let mut out: Vec<TargetEntity> = self
             .live_players()
             .into_iter()
@@ -247,7 +248,7 @@ impl RulesTxn {
         if let Ok(entry) = self.top() {
             for o in self.state.rules.objects.values() {
                 let target = TargetEntity::Object { object: o.id };
-                if self.entity_target_legal(target, entry)? {
+                if self.entity_target_legal(target, entry, slot)? {
                     out.push(target);
                 }
             }
@@ -263,8 +264,8 @@ impl RulesTxn {
         let program = self.program()?;
 
         let mut legal = true;
-        for target in entities {
-            legal &= self.entity_target_legal(*target, top)?;
+        for (slot, target) in entities.iter().enumerate() {
+            legal &= self.entity_target_legal(*target, top, slot)?;
         }
         if player != top.controller
             || entities.len() != program.targets.len()

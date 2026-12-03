@@ -339,6 +339,8 @@ fn applies(rule: &LiveRule<'_>, member: &QuantityMember<'_>, produced_by_effect:
         ) => {
             *controller == rule.controller
                 && counter.as_ref().is_none_or(|c| c == *kind)
+                // CR 614.1a: the replacement modifies only the event it describes; `creature`
+                // says whether this member fits a printed "creature you control" recipient.
                 && (*recipients == CounterRecipients::Permanents || *creature)
                 && origin(o)
         }

@@ -568,6 +568,7 @@ impl RulesTxn {
                 return Err("snapshot missing source tap payment".into());
             };
             if source.before.object != entry.source_id()?
+                // CR 302.6: only a creature source's {T} needs summoning-sickness readiness.
                 || source.before.characteristics.has_type(CardKind::Creature)
                     && !source.before.attack_ready
                     && !source.before.keywords.contains(&KeywordAbility::Haste)

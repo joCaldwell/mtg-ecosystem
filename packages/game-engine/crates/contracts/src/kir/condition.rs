@@ -274,7 +274,9 @@ impl Checker<'_> {
                 Amount::Count { set } => self.set(set),
                 // CR 119.1: a player's life total.
                 Amount::LifeOf { player } => self.player(player),
-                // CR 208.1: the total power of matching permanents.
+                // CR 208.1, 208.3: the total power of matching creatures. Only
+                // a creature has power, so the filter must admit only
+                // creatures; a noncreature member would have none to add.
                 Amount::Total {
                     set:
                         SetExpr::Matching {
@@ -282,9 +284,12 @@ impl Checker<'_> {
                             filter,
                         },
                     stat: Stat::Power,
+                } => {
+                    require(filter.only_creatures(), "total_power_of_noncreatures")?;
+                    self.board(filter)
                 }
-                // CR 202.3: the greatest mana value among them.
-                | Amount::Greatest {
+                // CR 202.3: the greatest mana value among matching permanents.
+                Amount::Greatest {
                     set:
                         SetExpr::Matching {
                             zone: ZoneExpr::Battlefield,

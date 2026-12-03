@@ -102,6 +102,7 @@ pub(in crate::engine) fn apply_resolved_type_change(
     printed: &Characteristics,
     rules_text_removed: &mut bool,
 ) {
+    // CR 208.3, 301.7b: a permanent that becomes a creature has its printed power and toughness.
     let had_creature = facts.has_type(CardKind::Creature);
     apply_type_change(facts, change, printed, rules_text_removed);
     if !had_creature && facts.has_type(CardKind::Creature) && facts.power.is_none() {

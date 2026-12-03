@@ -75,6 +75,7 @@ impl RulesTxn {
     ) -> Result<Vec<ObjectId>, String> {
         let mut creatures = Vec::new();
         for object in self.state.rules.objects.values() {
+            // CR 508.1a, 509.1a: only untapped creatures can be declared as attackers or blockers.
             if object.controller != player
                 || object.tapped
                 || !object.present_on_battlefield()
@@ -253,6 +254,7 @@ impl RulesTxn {
                 .is_ok_and(|c| c.has_type(CardKind::Planeswalker))
     }
 
+    // CR 120.1a: damage can be dealt only to a battle, creature or planeswalker.
     pub(super) fn is_permanent_damage_recipient(&self, object: ObjectId) -> Result<bool, String> {
         Ok(self.is_battlefield_creature(object)? || self.is_battlefield_planeswalker(object))
     }
@@ -780,6 +782,7 @@ impl RulesTxn {
         self.rules_mut().damage_choices.remove(&object);
         self.rules_mut().defender_damage_choices.remove(&object);
     }
+    // CR 506.4: a blocking creature that stops being a creature is removed from combat.
     pub(crate) fn is_blocking_creature(&self, object: ObjectId) -> Result<bool, String> {
         Ok(self.state.rules.blocking_creatures.contains(&object)
             && self.is_battlefield_creature(object)?)
@@ -1429,6 +1432,7 @@ impl RulesTxn {
             return Ok(None);
         }
         let characteristics = self.characteristics_with_sources(object, sources)?;
+        // CR 704.5f-h: the toughness, damage and deathtouch SBAs apply only to creatures.
         if !characteristics.has_type(CardKind::Creature) {
             return Ok(None);
         }

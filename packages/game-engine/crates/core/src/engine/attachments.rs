@@ -95,6 +95,8 @@ impl RulesTxn {
     ) -> Result<bool, String> {
         let definition = self.copiable_definition(source)?;
         let target_characteristics = self.structural_characteristics(target)?;
+        // CR 301.5, 301.5c: Equipment attaches only to a creature, and an Equipment
+        // that's also a creature can't equip.
         if definition.characteristics.subtypes == ["Equipment"] {
             return Ok(!self
                 .structural_characteristics(source)?
@@ -333,10 +335,14 @@ impl RulesTxn {
         Ok(!keywords.contains(&KeywordAbility::Shroud)
             && (o.controller == controller || !keywords.contains(&KeywordAbility::Hexproof)))
     }
+    /// CR 115.1, 601.2c: each target slot is legal by its own domain, so
+    /// "target player or planeswalker" beside "any target" restricts only
+    /// its own slot.
     pub(super) fn entity_target_legal(
         &self,
         target: TargetEntity,
         entry: &StackInstance,
+        slot: usize,
     ) -> Result<bool, String> {
         self.damage_target_legal(
             target,
@@ -344,7 +350,7 @@ impl RulesTxn {
             !self.program_for(entry).is_ok_and(|program| {
                 program
                     .targets
-                    .first()
+                    .get(slot)
                     .is_none_or(|spec| spec.domain != TargetDomain::PlayerOrPlaneswalker)
             }),
             || self.targeting_characteristics(entry),

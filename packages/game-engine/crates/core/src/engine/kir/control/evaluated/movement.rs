@@ -655,7 +655,6 @@ impl RulesTxn {
             },
             _ => InstructionOutcome::SetMoved {
                 movements,
-                destroyed_creatures: 0,
             },
         };
         self.complete_evaluated(task, Some(result), [outcome])
