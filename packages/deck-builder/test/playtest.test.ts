@@ -5,11 +5,12 @@ import type { PlaytestAction, PlaytestView } from "../src/playtest/service.ts";
 import { OWNER } from "./actors.ts";
 import { add, newDeck, testDb } from "./helpers.ts";
 
-function table() {
+function table(extra: string[] = []) {
   const db = testDb(), deck = newDeck(db);
   add(db, deck, "id-atraxa", { role: "commander" });
   add(db, deck, "id-forest", { quantity: 20 });
   add(db, deck, "id-solring");
+  for (const oracle of extra) add(db, deck, oracle);
   let view = startPlaytest(db, OWNER, deck, { mode: "practice" });
   const act = (action: PlaytestAction) => {
     view = changePlaytest(db, OWNER, deck, { session_id: view.session.id, expected_version: view.session.version, action });
@@ -137,15 +138,15 @@ test("commander tax counts casts, not resolution or putting onto the battlefield
   const t = table();
   const commander = t.view.session.frame.zones.command[0];
   const casts = () => t.view.session.frame.objects[commander].cast_count;
-  t.act({ type: "move", ids: [commander], zone: "stack" }); // cast
+  t.act({ type: "move", ids: [commander], zone: "stack", intent: "cast" });
   assert.equal(casts(), 1);
-  t.act({ type: "move", ids: [commander], zone: "battlefield" }); // resolve
+  t.act({ type: "move", ids: [commander], zone: "battlefield", intent: "resolve" });
   assert.equal(casts(), 1);
   t.act({ type: "move", ids: [commander], zone: "command" });
   t.act({ type: "move", ids: [commander], zone: "battlefield" }); // put
   assert.equal(casts(), 1);
   t.act({ type: "move", ids: [commander], zone: "command" });
-  t.act({ type: "move", ids: [commander], zone: "battlefield", cast: true }); // cast without the stack
+  t.act({ type: "move", ids: [commander], zone: "battlefield", intent: "cast" }); // cast without the stack
   assert.equal(casts(), 2);
   t.act({ type: "undo" });
   assert.equal(casts(), 1);
@@ -242,7 +243,7 @@ test("looking at the top cards places each one in a single undo step", () => {
   const lib = [...ids(t).library];
   const [a, b, c, d, e] = lib;
   const steps = t.view.session.past.length;
-  t.act({ type: "arrange-top", top: [c, a], bottom: [d], hand: [b], graveyard: [e], exile: [] });
+  t.act({ type: "arrange-top", looked: [a, b, c, d, e], top: [c, a], bottom: [d], hand: [b], graveyard: [e], exile: [] });
   const f = t.view.session.frame;
   assert.deepEqual(f.zones.library, [c, a, ...lib.slice(5), d]);
   assert.ok(f.zones.hand.at(-1) === b && f.zones.graveyard.at(-1) === e);
@@ -253,11 +254,15 @@ test("looking at the top cards places each one in a single undo step", () => {
   t.act({ type: "undo" });
   assert.deepEqual(ids(t).library, lib);
   // Every looked-at card once, and only the actual top cards.
-  assert.throws(() => t.act({ type: "arrange-top", top: [a, a], bottom: [], hand: [], graveyard: [], exile: [] }), /once/);
-  assert.throws(() => t.act({ type: "arrange-top", top: [b], bottom: [], hand: [], graveyard: [], exile: [] }), /look again/);
+  assert.throws(() => t.act({ type: "arrange-top", looked: [a, b], top: [a, a], bottom: [], hand: [], graveyard: [], exile: [] }), /once/);
+  assert.throws(() => t.act({ type: "arrange-top", looked: [b], top: [b], bottom: [], hand: [], graveyard: [], exile: [] }), /look again/);
+  // The same cards in another order are a changed library too.
+  assert.throws(() => t.act({ type: "arrange-top", looked: [b, a], top: [b, a], bottom: [], hand: [], graveyard: [], exile: [] }), /look again/);
+  t.act({ type: "move", ids: [b], zone: "library", index: 0 }); // b, a, c, ...
+  assert.throws(() => t.act({ type: "arrange-top", looked: [a, b], top: [a, b], bottom: [], hand: [], graveyard: [], exile: [] }), /look again/);
 });
 
-test("face-down permanents: battlefield only, logged privately, revealed as they leave", () => {
+test("face-down permanents: battlefield only, a 2/2 in the creature row, revealed as they leave", () => {
   const t = table();
   const [a, b] = ids(t).hand;
   assert.throws(() => t.act({ type: "face-down", ids: [a], face_down: true }), /battlefield/);
@@ -265,12 +270,15 @@ test("face-down permanents: battlefield only, logged privately, revealed as they
   t.act({ type: "face-down", ids: [a, b], face_down: true });
   const f = t.view.session.frame;
   assert.deepEqual([f.objects[a].face_down, f.objects[b].face_down], [true, true]);
+  assert.deepEqual([f.objects[a].row, f.objects[b].row], ["creatures", "creatures"]);
   t.act({ type: "counter", id: a, name: "+1/+1", delta: 1 });
   t.act({ type: "face-down", ids: [b], face_down: false });
   t.act({ type: "move", ids: [a], zone: "graveyard" });
   assert.equal(t.view.session.frame.objects[a].face_down, false);
   const log = shown(t).slice(-4);
-  assert.deepEqual(log.map((e) => [e.kind, e.private ?? false]), [["face-down", true], ["counter", true], ["face-up", false], ["move", false]]);
+  // Turning a face-up permanent down is public; what happens to it while
+  // face down is not; it is revealed as it leaves (CR 708.9).
+  assert.deepEqual(log.map((e) => [e.kind, e.private ?? false]), [["face-down", false], ["counter", true], ["face-up", false], ["move", false]]);
   t.act({ type: "undo" });
   assert.equal(t.view.session.frame.objects[a].face_down, true);
 });
@@ -295,11 +303,11 @@ test("the log names lands played and spells cast, turn by turn, and undo keeps i
   act({ type: "move", ids: [ring], zone: "library", index: 0 });
   act({ type: "move", ids: [forest], zone: "library", index: 0 });
   act({ type: "draw", count: 2 });
-  act({ type: "move", ids: [forest], zone: "battlefield" });
-  act({ type: "move", ids: [ring], zone: "battlefield" });
+  act({ type: "move", ids: [forest], zone: "battlefield", intent: "land" });
+  act({ type: "move", ids: [ring], zone: "battlefield", intent: "cast" });
   act({ type: "next-turn" });
   const commander = view.session.frame.zones.command[0];
-  act({ type: "move", ids: [commander], zone: "stack", cast: true });
+  act({ type: "move", ids: [commander], zone: "stack", intent: "cast" });
   act({ type: "life", value: 37 });
   assert.deepEqual(log().map((e) => [e.turn, e.kind]), [
     [0, "mulligan"], [0, "keep"], [1, "move"], [1, "move"], [1, "draw"], [1, "land"], [1, "cast"], [2, "cast"], [2, "life"],
@@ -327,4 +335,170 @@ test("day/night is a designation with undo and redo", () => {
   t.act({ type: "redo" });
   assert.equal(t.view.session.frame.day_night, "night");
   assert.deepEqual(shown(t).map((e) => e.state), ["day", "night"]);
+});
+
+const reload = (t: ReturnType<typeof table>) => getPlaytest(t.db, OWNER, t.deck)!.session;
+const oracle = (t: ReturnType<typeof table>, id: string) => t.view.session.frame.objects[id].oracle_id;
+const find = (t: ReturnType<typeof table>, zone: keyof PlaytestView["session"]["frame"]["zones"], card: string) => {
+  const id = ids(t)[zone].find((x) => oracle(t, x) === card);
+  if (id) return id;
+  // Fetch it from the library onto the hand first.
+  const lib = ids(t).library.find((x) => oracle(t, x) === card)!;
+  t.act({ type: "move", ids: [lib], zone });
+  return lib;
+};
+
+test("a life total that swings across the whole range saves, reloads and undoes", () => {
+  const t = table();
+  t.act({ type: "life", value: 1000000 });
+  t.act({ type: "life", value: -1000000 });
+  assert.equal(shown(t).at(-1)!.delta, -2000000);
+  const read = reload(t);
+  assert.equal(read.frame.life, -1000000);
+  t.act({ type: "undo" });
+  assert.equal(t.view.session.frame.life, 1000000);
+  assert.equal(reload(t).frame.life, 1000000);
+});
+
+test("casting, resolving, playing a land and putting are distinct moves", () => {
+  const t = table(["id-counterspell", "id-rampant"]);
+  const spell = find(t, "hand", "id-counterspell"), ring = find(t, "hand", "id-solring");
+  const land = find(t, "hand", "id-forest"), sorcery = find(t, "hand", "id-rampant");
+  const stats = () => { const { drawn, lands, spells } = t.view.session.frame.stats; return { drawn, lands, spells }; };
+  const before = stats();
+  // An instant or sorcery is cast onto the stack, never onto the battlefield.
+  assert.throws(() => t.act({ type: "move", ids: [spell], zone: "battlefield", intent: "cast" }), /stack/);
+  assert.throws(() => t.act({ type: "move", ids: [ring], zone: "battlefield", intent: "land" }), /land/);
+  t.act({ type: "move", ids: [spell], zone: "stack", intent: "cast" });
+  t.act({ type: "move", ids: [spell], zone: "graveyard", intent: "resolve" }); // CR 608.2n
+  t.act({ type: "move", ids: [ring], zone: "battlefield", intent: "cast" });
+  t.act({ type: "move", ids: [land], zone: "battlefield", intent: "land" });
+  // Put onto the battlefield on purpose, and cast again from exile.
+  t.act({ type: "move", ids: [sorcery], zone: "battlefield" });
+  t.act({ type: "move", ids: [sorcery], zone: "exile" });
+  t.act({ type: "move", ids: [sorcery], zone: "stack", intent: "cast" });
+  assert.deepEqual(shown(t).slice(-7).map((e) => [e.kind, e.from, e.to]), [
+    ["cast", "hand", "stack"], ["resolve", "stack", "graveyard"], ["cast", "hand", "battlefield"],
+    ["land", "hand", "battlefield"], ["move", "hand", "battlefield"], ["move", "battlefield", "exile"], ["cast", "exile", "stack"],
+  ]);
+  assert.deepEqual(stats(), { ...before, lands: before.lands + 1, spells: before.spells + 3 });
+  assert.equal(ids(t).graveyard.at(-1), spell);
+  // A double-click over mixed cards is one batch of moves: one undo step.
+  t.act({ type: "undo" });
+  t.act({ type: "undo" });
+  t.act({ type: "undo" });
+  t.act({ type: "undo" });
+  t.act({ type: "undo" });
+  const step = t.view.session.frame.step;
+  t.act({ type: "batch", actions: [
+    { type: "move", ids: [land], zone: "battlefield", intent: "land" },
+    { type: "move", ids: [sorcery], zone: "stack", intent: "cast" },
+  ] });
+  assert.equal(t.view.session.frame.step, step + 1);
+  assert.deepEqual(stats(), { ...before, lands: before.lands + 1, spells: before.spells + 2 });
+  assert.throws(() => t.act({ type: "batch", actions: [{ type: "move", ids: [ring], zone: "graveyard", face_down: true }] }), /face down/);
+  t.act({ type: "undo" });
+  assert.deepEqual(stats(), { ...before, spells: before.spells + 1 });
+});
+
+test("a one-off reveal belongs to that card and the next action retires it", () => {
+  const t = table();
+  const [a, b] = ids(t).library;
+  t.act({ type: "reveal" });
+  assert.equal(t.view.session.frame.revealed, a);
+  t.act({ type: "undo" });
+  t.act({ type: "mill", count: 1 });
+  assert.equal(t.view.session.frame.revealed, null, "the next card is not shown in its place");
+  assert.equal(ids(t).library[0], b);
+  // A revealed card drawn is public; the card under it is not.
+  t.act({ type: "reveal" });
+  t.act({ type: "draw", count: 2 });
+  assert.equal(t.view.session.frame.revealed, null);
+  assert.deepEqual(shown(t).slice(-2).map((e) => [e.kind, e.cards, e.private ?? false]), [
+    ["draw", [oracle(t, b)], false], ["draw", [oracle(t, ids(t).hand.at(-1)!)], true],
+  ]);
+  // With the top revealed, every card drawn from the top was seen.
+  t.act({ type: "top-revealed", value: true });
+  t.act({ type: "draw", count: 2 });
+  assert.deepEqual(shown(t).slice(-1).map((e) => [e.count, e.private ?? false]), [[2, false]]);
+  t.act({ type: "draw", count: 1, bottom: true });
+  assert.deepEqual(shown(t).slice(-1).map((e) => [e.position, e.private ?? false]), [["bottom", true]]);
+  // Revealing, then drawing the last card, leaves nothing revealed; an
+  // empty library has nothing to reveal.
+  t.act({ type: "reveal" });
+  t.act({ type: "draw", count: 1000 });
+  assert.equal(t.view.session.frame.revealed, null);
+  assert.throws(() => t.act({ type: "reveal" }), /empty/);
+});
+
+test("a token copy of a face-down permanent is a nameless face-up 2/2", () => {
+  const t = table();
+  const land = find(t, "hand", "id-forest");
+  t.act({ type: "move", ids: [land], zone: "battlefield", intent: "land" });
+  t.act({ type: "face-down", ids: [land], face_down: true });
+  t.act({ type: "token", copy_id: land });
+  const token = ids(t).battlefield.at(-1)!;
+  const copy = () => t.view.session.frame.objects[token];
+  const card = t.view.session.cards[copy().oracle_id];
+  assert.deepEqual([card.name, card.type_line, card.power, card.toughness, card.faces.length], ["", "Creature", "2", "2", 0]);
+  assert.deepEqual([copy().face_down, copy().row], [false, "creatures"]);
+  assert.deepEqual(shown(t).at(-1)!.cards, [copy().oracle_id], "the log does not name the original");
+  // The original turning up or the copy moving leaves the copy nameless.
+  t.act({ type: "face-down", ids: [land], face_down: false });
+  t.act({ type: "move", ids: [token], zone: "graveyard" });
+  assert.equal(copy().oracle_id, card.oracle_id);
+  assert.equal(reload(t).cards[card.oracle_id].name, "", "the session keeps the copy's card");
+});
+
+test("game totals live in the frames: undo, redo, log trimming and older sessions", () => {
+  const t = table();
+  t.act({ type: "draw", count: 2 });
+  t.act({ type: "move", ids: [find(t, "hand", "id-forest")], zone: "battlefield", intent: "land" });
+  assert.deepEqual(t.view.session.frame.stats, { drawn: 2, lands: 1, spells: 0, since_turn: null });
+  t.act({ type: "undo" });
+  assert.equal(t.view.session.frame.stats.lands, 0);
+  t.act({ type: "redo" });
+  assert.equal(t.view.session.frame.stats.lands, 1);
+  // Over ten thousand entries trims the oldest without changing the totals.
+  store(t, (stored) => {
+    const step = stored.frame.step;
+    while (stored.log.length < 10000) stored.log.push({ step, turn: 1, seat: 0, kind: "shuffle" });
+  });
+  for (const life of [39, 38, 37]) t.act({ type: "life", value: life });
+  assert.equal(t.view.session.log.length, 10000);
+  assert.ok(!t.view.session.log.some((e) => e.kind === "draw"));
+  assert.deepEqual(t.view.session.frame.stats, { drawn: 2, lands: 1, spells: 0, since_turn: null });
+  // A session saved before the totals counts from the turn it was read.
+  t.act({ type: "next-turn" });
+  t.act({ type: "next-turn" });
+  store(t, (stored) => { for (const f of [stored.frame, ...stored.past]) delete f.stats; });
+  const read = reload(t);
+  assert.deepEqual(read.frame.stats, { drawn: 0, lands: 0, spells: 0, since_turn: 3 });
+  assert.equal(read.past.at(-1)!.stats.since_turn, 2);
+});
+
+test("log entries state what actually happened", () => {
+  const t = table();
+  const [a, b, c] = ids(t).hand;
+  // Asked for 99th, a card lands under the last library card.
+  const library = ids(t).library.length;
+  t.act({ type: "move", ids: [a], zone: "library", index: 98 });
+  assert.equal(shown(t).at(-1)!.position, library + 1);
+  assert.equal(ids(t).library.at(-1), a);
+  // Counters stop at zero, so the logged change is the change made.
+  t.act({ type: "move", ids: [b, c], zone: "battlefield" });
+  t.act({ type: "counter", id: b, name: "charge", delta: 1 });
+  t.act({ type: "counter", id: c, name: "charge", delta: 5 });
+  t.act({ type: "counter", ids: [b, c], name: "charge", delta: -3 });
+  assert.deepEqual(shown(t).slice(-2).map((e) => [e.delta, e.cards]), [[-1, [oracle(t, b)]], [-3, [oracle(t, c)]]]);
+  // A proliferate that only reaches the player says so.
+  t.act({ type: "player-counter", name: "poison", delta: 1 });
+  t.act({ type: "proliferate", ids: [b], player: true });
+  assert.deepEqual(shown(t).at(-1), { ...shown(t).at(-1)!, kind: "proliferate", count: 0, on: true });
+  assert.equal(shown(t).at(-1)!.cards, undefined);
+  // A selection mixing face-up and face-down permanents logs each card by
+  // what other players can see.
+  t.act({ type: "face-down", ids: [c], face_down: true });
+  t.act({ type: "counter", ids: [b, c], name: "+1/+1", delta: 1 });
+  assert.deepEqual(shown(t).slice(-2).map((e) => [e.cards, e.private ?? false]), [[[oracle(t, b)], false], [[oracle(t, c)], true]]);
 });

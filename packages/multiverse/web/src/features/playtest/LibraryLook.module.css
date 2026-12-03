@@ -1,100 +1,213 @@
-.body {
-  --viewer-card-w: 8rem;
-  flex: 0 1 auto;
-  min-height: 0;
-  overflow: auto;
+/* One strip docked above the hand: Top │ Bottom │ drop piles. PlayTable sets
+   its height; cards size to it and shrink to fit the width, never scroll. */
+.look {
+  position: relative;
+  block-size: 100%;
+  container-type: size;
+  background: var(--overlay);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-pop);
+  user-select: none;
+}
+.strip {
+  /* Card width from the strip height: label, padding and the tool row. */
+  --cw: min(9.5rem, calc((100cqb - 4.25rem) / 1.396));
+  display: flex;
+  gap: var(--s-5);
+  block-size: 100%;
+  padding: var(--s-4) var(--s-6) var(--s-4) var(--s-5);
+}
+.group {
   display: flex;
   flex-direction: column;
-  gap: var(--s-4);
-  padding: var(--s-6);
+  gap: var(--s-2);
+  min-inline-size: 0;
 }
-.body > * { flex-shrink: 0; }
-.row {
+.group[data-place='top'] { flex: 0 1 auto; }
+/* Bottom is always a drop target, even empty; a rule separates it from Top. */
+.group[data-place='bottom'] {
+  flex: 0 1 auto;
+  min-inline-size: calc(var(--cw) * .7);
+  padding-inline-start: var(--s-5);
+  border-inline-start: 1px solid var(--line);
+}
+.label {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-5);
-  min-block-size: calc(var(--viewer-card-w) * .5);
+  gap: var(--s-2);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: .02em;
+}
+.row {
+  flex: 1;
+  display: flex;
+  gap: var(--s-3);
+  min-inline-size: 0;
   margin: 0;
-  padding: var(--s-2);
+  padding: 0;
   list-style: none;
   border-radius: var(--r-md);
   outline: 1px dashed transparent;
+  outline-offset: 2px;
 }
-.row[data-place='bottom']:empty { outline-color: var(--line); min-block-size: 3rem; }
+.group[data-place='bottom'] .row:empty { outline-color: var(--line); }
 .row[data-over] { outline-color: var(--line-hover); background: var(--hover); }
 .cell {
-  display: grid;
+  position: relative;
+  /* A real width, not only a basis: the row's intrinsic width comes from it. */
+  flex: 0 1 auto;
+  inline-size: var(--cw);
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
   gap: var(--s-2);
-  inline-size: var(--viewer-card-w);
   border-radius: var(--r-md);
   cursor: grab;
+  transition: margin-inline-start 120ms ease;
 }
 .cell:focus-visible { outline: var(--focus-width) solid var(--sel); outline-offset: 2px; }
-.cell[data-dragging] { opacity: .4; }
-/* The insertion point: the dragged card lands before this one. */
-.cell[data-over] { box-shadow: -.5rem 0 0 -.25rem var(--text-soft); }
+.cell[data-dragging] { opacity: .35; }
+/* The insertion point opens a card-wide gap where the card will land. */
+.cell[data-over] { margin-inline-start: calc(var(--cw) + var(--s-3)); }
 .card {
-  --game-w: var(--viewer-card-w);
+  --game-w: var(--cw);
   --game-text-w: 8rem;
   position: relative;
   display: block;
-  inline-size: var(--viewer-card-w);
-  block-size: calc(var(--viewer-card-w) * 1.396);
-  border-radius: calc(var(--viewer-card-w) * .048);
+  inline-size: 100%;
+  aspect-ratio: 1 / 1.396;
+  border-radius: calc(var(--cw) * .048);
+  overflow: hidden;
 }
+.cell[data-selected] .card { box-shadow: 0 0 0 2px var(--sel); }
+/* The selected card's tools can be wider than a narrow card: keep them above its neighbours. */
+.cell[data-selected] { z-index: 1; }
+/* A notch on the card's corner, clear of its name line. */
 .position {
   position: absolute;
-  inset-block-start: var(--s-2);
-  inset-inline-start: var(--s-2);
-  min-inline-size: 1.5rem;
+  inset-block-start: calc(var(--s-2) * -1);
+  inset-inline-start: calc(var(--s-2) * -1);
+  min-inline-size: 1.25rem;
+  padding: 0 var(--s-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--overlay);
+  color: var(--text);
+  font: 600 var(--text-xs) var(--font-mono);
+  text-align: center;
+}
+.mark {
+  position: absolute;
+  inset-block-end: var(--s-2);
+  inset-inline: var(--s-2);
+  overflow: hidden;
   padding: 0 var(--s-2);
   border-radius: var(--r-sm);
   background: var(--scrim);
   color: var(--text);
-  font: var(--text-xs) var(--font-mono);
+  font-size: var(--text-xs);
   text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.places {
+.tools {
+  position: relative;
   display: flex;
+  justify-content: center;
   gap: var(--s-1);
 }
-.place {
-  flex: 1;
+.tool {
   display: inline-grid;
   place-items: center;
-  block-size: var(--tap-control-size);
+  inline-size: 1.75rem;
+  block-size: 1.5rem;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-sm);
   color: var(--text-soft);
-  font: var(--text-xs) var(--font-mono);
 }
-.place:hover { background: var(--hover); border-color: var(--line-hover); }
-.place[aria-pressed='true'] { background: var(--sel-bg); border-color: var(--sel-line); color: var(--text); }
-.divider {
+.tool:hover:not(:disabled) { background: var(--hover); border-color: var(--line-hover); color: var(--text); }
+.tool:disabled { opacity: .35; }
+.flip { transform: scaleX(-1); }
+.menu {
+  position: absolute;
+  inset-block-end: calc(100% + var(--s-2));
+  inset-inline-start: 50%;
+  z-index: 2;
+  translate: -50% 0;
+  display: grid;
+  min-inline-size: 11rem;
+  padding: var(--s-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--overlay);
+  box-shadow: var(--shadow-pop);
+}
+.menuItem {
   display: flex;
-  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font-size: var(--text-sm);
+  text-align: start;
+}
+.menuItem:hover, .menuItem:focus-visible { background: var(--hover); }
+.menuItem kbd { color: var(--muted); font: var(--text-xs) var(--font-mono); }
+/* Hand, graveyard and exile: compact drop piles whose cards drag back. */
+.piles {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-rows: repeat(3, minmax(0, 1fr)) auto;
   gap: var(--s-2);
-  color: var(--muted);
-  font-size: var(--text-xs);
-  border-top: 1px solid var(--line);
-  padding-top: var(--s-3);
+  inline-size: 13rem;
+  margin-inline-start: auto;
+  padding-inline-start: var(--s-5);
+  border-inline-start: 1px solid var(--line);
 }
-.away {
+.pile {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-5);
-  border-top: 1px solid var(--line);
-  padding-top: var(--s-3);
+  flex-direction: column;
+  gap: var(--s-1);
+  min-block-size: 0;
+  padding: var(--s-2) var(--s-3);
+  border: 1px dashed var(--line);
+  border-radius: var(--r-md);
 }
-.awayGroup { display: grid; gap: var(--s-2); align-content: start; }
-.awayLabel { color: var(--muted); font-size: var(--text-xs); }
-.row[data-compact] { --viewer-card-w: 5rem; }
-.row[data-compact] .places { display: none; }
-.footer {
+.pile[data-over] { border-color: var(--line-hover); background: var(--hover); }
+.pileCount { color: var(--text-soft); font-variant-numeric: tabular-nums; }
+.pileCards {
+  flex: 1;
+  display: flex;
+  min-block-size: 0;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mini {
+  --game-w: 2.5rem;
+  position: relative;
+  flex: 0 1 2.5rem;
+  min-inline-size: .75rem;
+  max-block-size: 100%;
+  aspect-ratio: 1 / 1.396;
+  overflow: hidden;
+  border-radius: .1875rem;
+  cursor: grab;
+}
+.mini:focus-visible { outline: var(--focus-width) solid var(--sel); outline-offset: 1px; }
+.mini[data-dragging] { opacity: .35; }
+.actions {
   display: flex;
   justify-content: flex-end;
-  gap: var(--s-4);
-  padding: var(--s-4) var(--s-6);
-  border-top: 1px solid var(--line);
-  flex-shrink: 0;
+  gap: var(--s-3);
 }
+.close {
+  position: absolute;
+  inset-block-start: var(--s-2);
+  inset-inline-end: var(--s-2);
+}
+.piles { padding-block-start: var(--s-7, 1.75rem); }

@@ -35,6 +35,8 @@ export type {
   PlayerCounter,
   CounterKind,
   DayNight,
+  GameStats,
+  MoveIntent,
   PlaytestLogEntry,
   PlaytestLogKind,
 } from "./model.ts";
@@ -200,6 +202,8 @@ export function startPlaytest(
       life: 40,
       player: { counters: {}, monarch: false, initiative: false, top_revealed: false },
       day_night: "neither",
+      revealed: null,
+      stats: { drawn: 0, lands: 0, spells: 0, since_turn: null },
       turn: 0,
       opening: {
         stage: "choosing",

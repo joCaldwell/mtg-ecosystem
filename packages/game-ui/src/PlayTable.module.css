@@ -3,6 +3,9 @@
 .table:focus { outline: none; }
 .table {
   position: relative;
+  /* Dragging and clicking cards never selects page text. */
+  -webkit-user-select: none;
+  user-select: none;
   container-type: size;
   block-size: 100%;
   min-block-size: 28rem;
@@ -28,7 +31,8 @@
   grid-template-areas: 'field rail' 'hand rail';
   column-gap: .75rem;
   row-gap: .5rem;
-  padding: .75rem .75rem .5rem;
+  /* The bottom matches FIT.inset: the hand sits clear of the table's edge. */
+  padding: .75rem .75rem 1rem;
   transition: inset var(--game-fast) ease-out;
 }
 
@@ -224,6 +228,34 @@
   box-shadow: 0 2px 6px rgb(0 0 0 / .5);
 }
 .pileLabel { color: var(--game-muted); font: 600 .75rem/1 var(--game-sans); }
+/* A revealed library top: the back stays, the card peeks out above it with an
+   eye, unlike a graveyard's face-up top. */
+.peek {
+  --game-w: calc(var(--game-pile-w) * .86);
+  position: absolute;
+  inset-block-start: -10%;
+  inset-inline-start: 7%;
+  inline-size: 86%;
+  aspect-ratio: 488 / 680;
+  overflow: hidden;
+  border-radius: calc(var(--game-pile-w) * .048);
+  box-shadow: 0 .25rem .75rem rgb(0 0 0 / .6), 0 0 0 1px rgb(255 255 255 / .2);
+  clip-path: inset(0 0 52% 0 round calc(var(--game-pile-w) * .048));
+}
+.eye {
+  position: absolute;
+  inset-block-start: 40%;
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  z-index: 2;
+  display: inline-flex;
+  padding: .1875rem .375rem;
+  border-radius: 999px;
+  background: rgb(10 10 10 / .85);
+  border: 1px solid rgb(255 255 255 / .22);
+  color: var(--game-text);
+}
+.eye svg { inline-size: .875rem; block-size: .875rem; }
 
 .scrim {
   grid-column: 1;
@@ -244,6 +276,9 @@
 /* The overlay caps its height with max-height only, so a percentage would not
    resolve: children inherit the cap. */
 .overlay > * { pointer-events: auto; max-inline-size: 100%; max-block-size: inherit; }
+/* Docked: one strip across the board above the hand, its height set inline. */
+.overlay[data-dock] { align-items: stretch; justify-content: stretch; }
+.overlay[data-dock] > * { flex: 1; min-inline-size: 0; block-size: 100%; }
 .drawer {
   --game-drawer-w: min(18.75rem, calc(100% - 2rem));
   position: absolute;

@@ -9,16 +9,17 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
   ] },
   { title: "Table", keys: [
     ["D", "Draw"], ["Shift D", "Draw several"], ["M", "Mill"], ["Shift M", "Mill several"],
-    ["S", "Look at the top cards"], ["N", "Next turn"], ["U", "Untap all"], ["Ctrl S", "Shuffle library"],
+    ["S", "Look at the top N cards"], ["N", "Next turn"], ["U", "Untap all"], ["Ctrl S", "Shuffle library"],
     ["Z", "Undo"], ["Shift Z", "Redo"], ["R", "Random number"], ["Shift N", "New game"], ["Shift", "Hold to see the other face"],
     ["Esc", "Close the viewer or clear the selection"], ["?", "This list"],
   ] },
   { title: "Mouse", keys: [
-    ["Click", "Tap or untap (setting)"], ["Ctrl click", "Add to selection"], ["Drag", "Move, or box-select on the battlefield"],
+    ["Click", "Tap or untap (setting)"], ["Double-click", "Play or cast from hand; resolve from the stack"],
+    ["Ctrl click", "Add to selection"], ["Drag", "Move, or box-select on the battlefield"],
     ["Right click", "Card or library menu"],
   ] },
   { title: "Looking at the top cards", keys: [
-    ["T / B", "To the top or bottom"], ["H / G / E", "To hand, graveyard or exile"], ["← / →", "Move left or right"],
+    ["T / B", "To the top or bottom"], ["H / G / E", "To hand, graveyard or exile"], ["← / →", "Earlier or later"],
     ["Esc", "Close without changes"],
   ] },
 ];

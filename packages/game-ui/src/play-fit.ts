@@ -44,7 +44,7 @@ export const FIT = {
   overlapShown: .38, // the least of each overlapped battlefield card shown
   handMin: 64,
   pad: 12, // .layout padding and column gap
-  inset: 8, // space under the hand
+  inset: 16, // space under the hand
   rail: 150,
   fieldTop: 16, // room above the top row for counter buttons and attachments
   rowGap: 8, // between field rows, and between the field and the hand

@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import { attachmentTree, type PlayCard } from './play-model.ts';
 import { PlayBadgeView, PlayFaceView } from './PlayCard.tsx';
+import { PlayIcon } from './PlayIcon.tsx';
 import styles from './PlayPreview.module.css';
 
 /** The preview's widest face, in px (PlayPreview.module.css). */
@@ -30,18 +31,30 @@ export function PlayPreview({ card, dock, alternate, textOnly }: {
   alternate: boolean;
   textOnly: boolean;
 }) {
-  // A face-down card shows its real face to a viewer allowed to see it.
-  const shown = card.faceDown && card.hiddenFace ? card.hiddenFace : card.face;
+  const shown = card.face;
   const face = alternate && card.otherFace ? card.otherFace : shown;
   const counters = card.counters ?? [], marks = card.marks ?? [], attached = attachmentTree(card);
   const stats = card.liveStats ?? card.manualStats;
   return <div className={styles.preview} aria-hidden="true" data-thumbs={dock.thumbs}
     style={{ left: dock.left, top: dock.top, '--game-preview-w': `${dock.width}px` } as CSSProperties}>
     <div className={styles.frame}>
-      <div className={styles.card} data-tapped={card.tapped || undefined}>
+      {/* A face-down card leads with what every player sees: its back, marked,
+          with its 2/2 state. A viewer allowed to see the real face (CR 708.5)
+          gets it beside the back. */}
+      {card.faceDown ? <div className={styles.down}>
+        <div className={styles.card} data-tapped={card.tapped || undefined}>
+          <span className={styles.back} />
+          <span className={styles.downMark}><PlayIcon name="eye" />{card.face.name}</span>
+          {stats && <span className={styles.stats}>{stats}</span>}
+        </div>
+        {card.hiddenFace && <div className={styles.secret}>
+          <span className={styles.card}><PlayFaceView face={card.hiddenFace} textOnly={textOnly || !card.hiddenFace.image} className={styles.face} /></span>
+          <span className={styles.secretName}>{card.hiddenFace.name}</span>
+        </div>}
+      </div> : <div className={styles.card} data-tapped={card.tapped || undefined}>
         <PlayFaceView face={face} textOnly={textOnly || !face.image} className={styles.face} />
         {stats && face === shown && <span className={styles.stats}>{stats}</span>}
-      </div>
+      </div>}
       {(counters.length > 0 || marks.length > 0) && <div className={styles.state}>
         {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
         {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}

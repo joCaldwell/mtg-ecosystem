@@ -31,7 +31,6 @@
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }
-.number { width: var(--playtest-number-w); }
 .search { flex: 0 1 var(--text-card-w); min-width: 0; }
 .grid {
   flex: 0 1 auto;
@@ -76,7 +75,6 @@
   padding: var(--s-6) 0;
   color: var(--faint);
 }
-.lookEmpty { margin: 0; padding: var(--s-6); color: var(--faint); }
 .footer {
   display: flex;
   flex-wrap: wrap;

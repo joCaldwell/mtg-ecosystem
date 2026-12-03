@@ -1,12 +1,20 @@
 import type { PlayAdapter, PlayMenuItem, PlayPlace } from "@multiverse/game-ui";
 import type { PlaytestAction, PlaytestView, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
-import { COUNTER_LABELS, counterBadge, counterLabel, hasCompanion, isPlaneswalker, type CounterKind, type PlayerCounterKey } from "./playModel.ts";
+import { COUNTER_LABELS, counterBadge, counterLabel, hasCompanion, isPlaneswalker, publicNames, type CounterKind, type PlayerCounterKey } from "./playModel.ts";
 
 /** Counter rows every card's panel offers; other known kinds are suggested by name. */
 const COMMON_COUNTERS: readonly string[] = ["p1p1", "m1m1", "loyalty"];
 
 export type Destination = Zone | "library-bottom";
+type Move = Extract<PlaytestAction, { type: "move" }>;
+export type MoveIntent = NonNullable<Move["intent"]>;
+type Route = Omit<Move, "type" | "ids">;
+/** How a card enters play: a land is played; an instant or sorcery is cast
+ * onto the stack and later resolves to the graveyard (CR 608.2n); any other
+ * card is a permanent spell. Read from the face it shows. */
+type CardKind = "land" | "spell" | "permanent";
+export type DayNight = "neither" | "day" | "night";
 
 const DESTINATIONS: { to: Destination; label: string; hint?: string }[] = [
   { to: "hand", label: "Hand", hint: "H" },
@@ -31,8 +39,8 @@ export type LateAction = (latest: PlaytestView) => PlaytestAction | null;
 export interface TableHost {
   /** Opens a zone's viewer; the library opens on its top cards unless `search`. */
   openViewer(zone: Zone, search?: boolean): void;
-  /** Asks how many cards to draw or mill. */
-  askCount(kind: "draw" | "mill"): void;
+  /** Asks how many cards to draw, mill or look at. */
+  askCount(kind: "draw" | "mill" | "look"): void;
 }
 
 export function playtestActions(view: PlaytestView, act: (action: PlaytestAction | LateAction) => void, host: TableHost) {
@@ -42,17 +50,68 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   const required = view.computed.bottom_required;
   const zoneOf = (id: string) => TABLE_ZONES.find((zone) => f.zones[zone].includes(id));
   const exists = (id: string) => !!f.objects[id];
-  const name = (id: string) => faceOf(s.cards[f.objects[id].oracle_id], f.objects[id].face).name;
+  // Names other players may see: face-down permanents are numbered, not named.
+  const name = publicNames(view);
+  const kindOf = (id: string): CardKind => {
+    const obj = f.objects[id], type = faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? "";
+    return /\bLand\b/.test(type) ? "land" : /\b(Instant|Sorcery)\b/.test(type) ? "spell" : "permanent";
+  };
   const order = TABLE_ZONES.flatMap((zone) => f.zones[zone]);
   const inTableOrder = (ids: readonly string[]) => ids.filter(exists).sort((a, b) => order.indexOf(a) - order.indexOf(b));
   const companion = hasCompanion(view);
   const reachable = (to: Destination) => to !== "companion" || companion;
 
-  function moveTo(ids: readonly string[], to: Destination, row?: TableRow, index?: number, cast?: boolean) {
+  /** Puts cards somewhere. Without an intent it is only a move: nothing is
+   * cast or played, so no total or commander tax counts it. */
+  function moveTo(ids: readonly string[], to: Destination, row?: TableRow, index?: number, intent?: MoveIntent, faceDown?: boolean) {
     const live = inTableOrder(ids);
     if (!live.length || !playing || !reachable(to)) return;
     if (to === "library-bottom") act({ type: "move", ids: live, zone: "library" });
-    else act({ type: "move", ids: live, zone: to, row, index: to === "library" && index === undefined ? 0 : index, cast });
+    else act({ type: "move", ids: live, zone: to, row, index: to === "library" && index === undefined ? 0 : index,
+      ...(intent ? { intent } : {}), ...(faceDown ? { face_down: true } : {}) });
+  }
+  /** Moves each card by its own route, as one undo step: one move when they
+   * all share it, otherwise a batch of moves. */
+  function routed(ids: readonly string[], route: (id: string) => Route | null) {
+    const groups: Move[] = [];
+    for (const id of inTableOrder(ids)) {
+      const r = route(id);
+      if (!r) continue;
+      const same = groups.find((m) => JSON.stringify({ ...m, type: undefined, ids: undefined }) === JSON.stringify({ ...r, type: undefined, ids: undefined }));
+      if (same) same.ids.push(id);
+      else groups.push({ type: "move", ids: [id], ...r });
+    }
+    if (groups.length === 1) act(groups[0]!);
+    else if (groups.length) act({ type: "batch", actions: groups });
+  }
+  /** Double-click or Play/Cast: a land from the hand is played; an instant or
+   * sorcery goes onto the stack; another card is cast onto the battlefield. */
+  function cast(ids: readonly string[]) {
+    if (!playing) return;
+    routed(ids, (id) => {
+      const kind = kindOf(id), from = zoneOf(id);
+      if (from === "stack" || from === "battlefield") return null;
+      if (kind === "land") return from === "hand" ? { zone: "battlefield", intent: "land" } : { zone: "battlefield" };
+      return kind === "spell" ? { zone: "stack", intent: "cast" } : { zone: "battlefield", intent: "cast" };
+    });
+  }
+  /** A spell on the stack resolves: an instant or sorcery to its owner's
+   * graveyard (CR 608.2n), a permanent spell onto the battlefield (CR 608.3). */
+  function resolve(ids: readonly string[]) {
+    if (!playing) return;
+    routed(ids, (id) => zoneOf(id) !== "stack" ? null
+      : { zone: kindOf(id) === "spell" ? "graveyard" : "battlefield", intent: "resolve" });
+  }
+  /** What a drag means: off the stack to where the spell resolves is a
+   * resolve; onto the stack a cast; a land or permanent from the hand onto
+   * the battlefield is played or cast. Any other drag only moves the card. */
+  function dragIntent(id: string, to: Zone): MoveIntent | undefined {
+    const from = zoneOf(id), kind = kindOf(id);
+    if (from === to) return undefined;
+    if (from === "stack") return (to === "battlefield" && kind !== "spell") || (to === "graveyard" && kind === "spell") ? "resolve" : undefined;
+    if (to === "stack") return "cast";
+    if (from === "hand" && to === "battlefield") return kind === "land" ? "land" : kind === "permanent" ? "cast" : undefined;
+    return undefined;
   }
   /** One undo step for any number of per-object edits. */
   function batch(actions: Extract<PlaytestAction, { type: "batch" }>["actions"]) {
@@ -66,10 +125,11 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       return field.length ? { type: "tap", ids: field, tapped: !field.every((id) => lf.objects[id].tapped) } : null;
     });
   }
-  /** Turns every multi-face target to its next face, as one step. */
+  /** Turns every multi-face target to its next face, as one step. A
+   * face-down permanent has no face to turn to until it is turned up. */
   function flip(ids: readonly string[]) {
     later((lf, latest) => {
-      const edits = ids.filter((id) => lf.objects[id]).flatMap((id) => {
+      const edits = ids.filter((id) => lf.objects[id] && !(lf.objects[id].face_down && lf.zones.battlefield.includes(id))).flatMap((id) => {
         const obj = lf.objects[id], faces = latest.session.cards[obj.oracle_id].faces.length;
         return faces > 1 ? [{ type: "edit" as const, id, face: (obj.face + 1) % faces }] : [];
       });
@@ -91,12 +151,13 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       return bottom.length < latest.computed.bottom_required ? { type: "bottom", ids: [...bottom, id] } : null;
     });
   }
+  // A face-down permanent is a 2/2 creature whatever its real face (CR 708.2a).
   const primaryCounter = (id: string): CounterKind => {
     const obj = f.objects[id];
-    return isPlaneswalker(s.cards[obj.oracle_id], obj.face) ? "loyalty" : "p1p1";
+    return !obj.face_down && isPlaneswalker(s.cards[obj.oracle_id], obj.face) ? "loyalty" : "p1p1";
   };
-  /** +/- on cards: loyalty on each planeswalker, otherwise +1/+1, as one
-   * step. Removing skips cards without that counter. */
+  /** +/- on cards: loyalty on each face-up planeswalker, otherwise +1/+1, as
+   * one step. Removing skips cards without that counter. */
   function stepCounter(ids: readonly string[], delta: number) {
     const field = ids.filter((id) => exists(id) && f.zones.battlefield.includes(id));
     if (!playing) return;
@@ -158,16 +219,18 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       const tapped = objs.every((o) => o.tapped);
       items.push({ id: "tap", label: tapped ? "Untap" : "Tap", hint: "T", onSelect: () => toggleTap(ids) });
     }
-    if (zone === "hand") items.push(
-      { id: "play", label: "Play to battlefield", hint: "B", onSelect: () => moveTo(ids, "battlefield") },
-      { id: "cast", label: "Cast to stack", onSelect: () => moveTo(ids, "stack") },
-    );
-    // Only a cast counts toward commander tax (CR 903.8).
-    if (zone === "command") items.push(
-      { id: "cast", label: "Cast to stack", onSelect: () => moveTo(ids, "stack", undefined, undefined, true) },
-      { id: "play", label: "Put onto battlefield", hint: "B", onSelect: () => moveTo(ids, "battlefield", undefined, undefined, false) },
-    );
-    if (zone === "stack") items.push({ id: "resolve", label: "Resolve to battlefield", hint: "B", onSelect: () => moveTo(ids, "battlefield") });
+    const kinds = new Set(ids.map(kindOf));
+    const castLabel = kinds.size === 1 && kinds.has("land") ? (zone === "hand" ? "Play land" : "Put onto battlefield")
+      : kinds.has("land") ? "Play and cast" : "Cast";
+    // Only a cast counts toward commander tax (CR 903.8) and the spells total.
+    if (zone === "hand" || zone === "command" || zone === "graveyard" || zone === "exile") {
+      items.push({ id: "cast", label: castLabel, onSelect: () => cast(ids) });
+      if (kinds.has("permanent") && !kinds.has("land")) items.push({ id: "cast-stack", label: "Cast onto the stack", onSelect: () => moveTo(ids, "stack", undefined, undefined, "cast") });
+      if (zone === "hand" || zone === "command") items.push({ id: "put", label: "Put onto battlefield", hint: "B", onSelect: () => moveTo(ids, "battlefield") });
+      if (zone === "hand") items.push({ id: "put-down", label: "Put onto battlefield face down", onSelect: () => moveTo(ids, "battlefield", undefined, undefined, undefined, true) });
+    }
+    if (zone === "stack") items.push({ id: "resolve", label: kinds.size === 1 && kinds.has("spell") ? "Resolve to graveyard" : kinds.has("spell") ? "Resolve" : "Resolve to battlefield",
+      onSelect: () => resolve(ids) });
     if (onField) {
       // One home for counter editing: the table's stepper panel.
       items.push({ id: "counters", label: "Counters…", opens: "counters" });
@@ -193,9 +256,9 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       const hosts = f.zones.battlefield.filter((id) => id !== single.id && f.objects[id].attached_to !== single.id);
       const seen = new Map<string, number>();
       items.push({ id: "attach", label: "Attach to", disabled: !hosts.length, items: hosts.map((id) => {
-        const n = (seen.get(name(id)) ?? 0) + 1;
-        seen.set(name(id), n);
-        return { id: `host-${id}`, label: n > 1 ? `${name(id)} (${n})` : name(id), detail: single.attached_to === id ? "Attached" : undefined,
+        const label = name(id), n = (seen.get(label) ?? 0) + 1;
+        seen.set(label, n);
+        return { id: `host-${id}`, label: n > 1 ? `${label} (${n})` : label, detail: single.attached_to === id ? "Attached" : undefined,
           disabled: single.attached_to === id, onSelect: () => act({ type: "attach", id: single.id, host: id }) };
       }) });
       if (single.attached_to) items.push({ id: "detach", label: "Detach", onSelect: () => act({ type: "attach", id: single.id, host: null }) });
@@ -243,11 +306,13 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
           }
           return gesture === "double";
         }
-        if (gesture === "double") { moveTo([id], "battlefield"); return true; }
+        if (gesture === "double") { cast([id]); return true; }
         return false;
       }
       if (gesture !== "double" || !playing) return false;
-      moveTo([id], zone === "command" || zone === "companion" || zone === "stack" ? "battlefield" : "hand");
+      if (zone === "stack") resolve([id]);
+      else if (zone === "command") cast([id]);
+      else moveTo([id], zone === "companion" ? "battlefield" : "hand");
       return true;
     },
     menu(target) {
@@ -280,10 +345,16 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       const index = indexBefore(zone, place.before, moving);
       if (index === "same") return;
       const row = zone === "battlefield" && place.lane ? place.lane as TableRow : undefined;
-      moveTo(moving, zone, row, zone === "library" ? 0 : index);
+      const at = zone === "library" ? 0 : index;
+      routed(moving, (id) => {
+        const intent = dragIntent(id, zone);
+        return { zone, ...(row ? { row } : {}), ...(at !== undefined ? { index: at } : {}), ...(intent ? { intent } : {}) };
+      });
     },
     openPile(id) {
-      host.openViewer(id as Zone);
+      // While playing, the library opens on a look at its top cards.
+      if (id === "library" && playing) host.askCount("look");
+      else host.openViewer(id as Zone);
     },
     pileMenu(id) {
       if (id !== "library" || !playing) return [];
@@ -294,7 +365,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         { id: "draw-bottom", label: "Draw from the bottom", disabled: empty, onSelect: () => act({ type: "draw", count: 1, bottom: true }) },
         { id: "mill", label: "Mill one", hint: "M", disabled: empty, separated: true, onSelect: () => act({ type: "mill", count: 1 }) },
         { id: "mill-several", label: "Mill several…", hint: "Shift+M", disabled: empty, onSelect: () => host.askCount("mill") },
-        { id: "look", label: "Look at the top…", hint: "S", disabled: empty, separated: true, onSelect: () => host.openViewer("library") },
+        { id: "look", label: "Look at the top…", hint: "S", disabled: empty, separated: true, onSelect: () => host.askCount("look") },
         { id: "reveal", label: "Reveal the top card", disabled: empty, onSelect: () => act({ type: "reveal" }) },
         { id: "top-revealed", label: f.player?.top_revealed ? "Stop revealing the top card" : "Play with the top card revealed",
           onSelect: () => later((lf) => ({ type: "top-revealed", value: !lf.player?.top_revealed })) },
@@ -324,8 +395,6 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       },
       toggleDesignation(key: string) {
         if (key === "monarch" || key === "initiative") later((lf) => ({ type: "designation", name: key, value: !lf.player?.[key] }));
-        // Day and night replace each other; turning the active one off leaves neither.
-        if (key === "day" || key === "night") later((lf) => ({ type: "day-night", value: (lf.day_night ?? "neither") === key ? "neither" : key }));
       },
       // The panel asks for an absolute total; repeated steps add up.
       setLife(value: number) {
@@ -334,5 +403,9 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       },
     } : {}),
   };
-  return { adapter, moveTo, toggleTap, flip, faceDown, stepCounter, tokenCopy, exists, zoneOf };
+  /** Day and night belong to the game, not a player (CR 731.1). */
+  function setDayNight(value: DayNight) {
+    if (playing) later((lf) => (lf.day_night ?? "neither") === value ? null : { type: "day-night", value });
+  }
+  return { adapter, moveTo, cast, resolve, toggleTap, flip, faceDown, stepCounter, tokenCopy, setDayNight, exists, zoneOf };
 }

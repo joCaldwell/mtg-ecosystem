@@ -33,6 +33,10 @@ export interface PlayTableProps {
   overlay?: ReactNode;
   /** The pile the overlay belongs to: it opens beside that pile. */
   overlayAnchor?: string | null | undefined;
+  /** `dock` lays the overlay across the board just above the hand, without
+   * dimming the board, at most `dockHeight` px tall. */
+  overlayPlacement?: 'pile' | 'dock' | undefined;
+  dockHeight?: number | undefined;
   drawer?: PlayDrawer | null | undefined;
 }
 
@@ -47,7 +51,7 @@ interface MenuState {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model, adapter, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', prompt, overlay, overlayAnchor, drawer }: PlayTableProps) {
+  label = 'Table', prompt, overlay, overlayAnchor, overlayPlacement = 'pile', dockHeight = 320, drawer }: PlayTableProps) {
   const [dragging, setDragging] = useState<readonly string[] | null>(null);
   const [over, setOver] = useState<string | null>(null);
   useEffect(() => { if (!dragging) setOver(null); }, [dragging]);
@@ -238,12 +242,21 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
     // It stays on the board, above the hand.
     const hand = frame.querySelector('[data-play-hand]')?.getBoundingClientRect();
     const bottom = Math.max(pile ? outer.bottom - pile.bottom : FIT.inset, hand ? outer.bottom - hand.top + FIT.rowGap : FIT.inset);
+    if (overlayPlacement === 'dock') {
+      const handTop = hand ? outer.bottom - hand.top + FIT.rowGap : FIT.inset;
+      const docked: CSSProperties = {
+        insetInlineStart: FIT.pad, insetInlineEnd: right, insetBlockEnd: handTop,
+        blockSize: Math.max(0, Math.min(dockHeight, outer.height - handTop - gap)),
+      };
+      setOverlayBox((prev) => prev && JSON.stringify(prev) === JSON.stringify(docked) ? prev : docked);
+      return;
+    }
     const next: CSSProperties = {
       insetInlineEnd: right, insetBlockEnd: bottom,
       maxInlineSize: Math.max(0, outer.width - right - gap), maxBlockSize: Math.max(0, outer.height - bottom - gap),
     };
     setOverlayBox((prev) => prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
-  }, [overlay, overlayAnchor, box, model]);
+  }, [overlay, overlayAnchor, overlayPlacement, dockHeight, box, model]);
 
   const live = shown ? cards.get(shown.card.id) ?? shown.card : null;
   const menuLabel = menu?.pile ? model.piles.find((pile) => pile.id === menu.pile)?.label ?? menu.pile
@@ -278,8 +291,9 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
           <PlayerPanel player={model.player} />
           <div className={styles.piles}>{model.piles.map((pile) => <PileView key={pile.id} pile={pile} />)}</div>
         </aside>
-        {overlay && <div className={styles.scrim} aria-hidden="true" />}
-        {overlay && <div className={styles.overlay} style={overlayBox ?? { visibility: 'hidden' }}>{overlay}</div>}
+        {overlay && overlayPlacement !== 'dock' && <div className={styles.scrim} aria-hidden="true" />}
+        {overlay && <div className={styles.overlay} data-dock={overlayPlacement === 'dock' || undefined}
+          style={overlayBox ?? { visibility: 'hidden' }}>{overlay}</div>}
       </div>
       {drawer?.open && <aside className={styles.drawer} aria-label={drawer.title}>
         <header className={styles.drawerHead}>
@@ -464,7 +478,7 @@ function PileView({ pile }: { pile: PlayPile }) {
   const hasMenu = (play.adapter.pileMenu?.(pile.id).length ?? 0) > 0;
   return <div ref={drop.ref} className={styles.pile} data-play-pile={pile.id} data-empty={empty || undefined} {...drop.state} {...drop.handlers}>
     <button type="button" className={styles.pileCard} data-play-id={top?.id}
-      aria-label={`${pile.label}, ${pile.count} ${pile.count === 1 ? 'card' : 'cards'}${top ? `, top card ${top.face.name}` : ''}. Open`}
+      aria-label={`${pile.label}, ${pile.count} ${pile.count === 1 ? 'card' : 'cards'}${top ? `, ${pile.revealed ? 'revealed' : ''} top card ${top.face.name}`.replace(',  ', ', ') : ''}. Open`}
       disabled={!play.adapter.openPile}
       draggable={Boolean(pile.dragId)}
       onClick={() => { play.hover(null, null); play.adapter.openPile?.(pile.id); }}
@@ -491,6 +505,11 @@ function PileView({ pile }: { pile: PlayPile }) {
       }}
       onDragEnd={() => play.setDragging(null)}>
       {empty ? <span aria-hidden="true">{pile.label}</span>
+        : top && pile.revealed ? <>
+          <span className={styles.back} aria-hidden="true" />
+          <span className={styles.peek}><PlayFaceView face={top.face} textOnly={text} /></span>
+          <span className={styles.eye} aria-hidden="true"><PlayIcon name="eye" /></span>
+        </>
         : top ? <PlayFaceView face={top.face} textOnly={text} /> : <span className={styles.back} aria-hidden="true" />}
       <span className={styles.pileBadge} aria-hidden="true">{pile.count}</span>
     </button>

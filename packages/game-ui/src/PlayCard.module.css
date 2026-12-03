@@ -138,9 +138,10 @@
 .badges {
   position: absolute;
   inset-inline-start: .25rem;
-  inset-block-end: calc(var(--game-h) * .1);
+  inset-block-end: calc(var(--game-h) * .03);
   display: flex;
-  flex-direction: column;
+  /* The first badge sits lowest. */
+  flex-direction: column-reverse;
   align-items: flex-start;
   gap: .1875rem;
   max-inline-size: calc(100% - .5rem);
@@ -193,6 +194,9 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .corner:hover, .corner[aria-expanded='true'] { background: var(--game-accent); color: var(--game-ink); border-color: transparent; }
 .slot[data-tapped] > .corner { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 - 1.25rem); }
 .slot[data-corner='inside'] > .corner { inset-block-start: .25rem; inset-inline: .25rem auto; }
+/* A face-down card has no name line to keep clear: the button sits inside its corner. */
+.slot[data-face-down] > .corner { inset-block-start: .25rem; inset-inline-end: .25rem; }
+.slot[data-face-down][data-tapped] > .corner { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + .25rem); }
 .slot[data-corner='inside'][data-tapped] > .corner { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + .25rem); }
 /* Only the innermost slot: a host's button stays hidden while its attachment is pointed at. */
 .slot:hover:not(:has(.slot:hover)) > .corner, .slot:focus-within:not(:has(.slot:focus-within)) > .corner,
@@ -302,7 +306,10 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   font-weight: 650;
 }
 .mark .badgeBody { padding: .125rem .4375rem; }
-.mark.count { background: var(--game-accent); border-color: transparent; color: var(--game-ink); font: 750 .75rem/1 var(--game-sans); font-variant-numeric: tabular-nums; }
+.mark[data-identity] { gap: .25rem; }
+.mark[data-identity]:has(> .count) { padding-inline-start: .125rem; }
+.mark[data-identity]:not(:has(> :not(.count))) { padding: 0; border-color: transparent; background: none; }
+.count { padding: .125rem .375rem; border-radius: 999px; background: var(--game-accent); color: var(--game-ink); font: 750 .75rem/1 var(--game-sans); font-variant-numeric: tabular-nums; }
 .hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 @media (prefers-reduced-motion: reduce) {

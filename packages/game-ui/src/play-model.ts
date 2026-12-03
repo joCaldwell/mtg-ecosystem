@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
  * whatever it is allowed to show; the table reads no card text for meaning and
  * decides nothing about legality. Ids are opaque handles. */
 
-export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield' | 'link' | 'day' | 'night';
+export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield' | 'link' | 'day' | 'night' | 'eye';
 
 /** A counter, mark or player counter: a short label and an optional value. */
 export interface PlayBadge {
@@ -70,6 +70,9 @@ export interface PlayPile {
   readonly count: number;
   /** Shown face up when present; otherwise the pile shows a card back. */
   readonly top?: PlayCard | null;
+  /** The top card is revealed in place, as a library's can be: the pile
+   * keeps its back and the card peeks out from it. */
+  readonly revealed?: boolean;
   /** The handle a drag from the pile moves, if the host allows it. */
   readonly dragId?: string | null;
 }

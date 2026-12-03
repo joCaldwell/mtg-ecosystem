@@ -167,6 +167,7 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
     play.hover(card, element);
   }
   return <div className={styles.slot} data-size={size} data-tapped={card.tapped || undefined} data-stacked={ids.length > 1 || undefined}
+    data-face-down={card.faceDown || undefined}
     data-corner={inside ? 'inside' : undefined} data-play-slot="" data-play-ids={encodeHandles(ids)} data-play-first={ids[0]}
     style={tucked.length ? { ...style, '--game-tucked': tucked.length } as CSSProperties : style}>
     {tucked.map((attached, index) => <PlayCardView key={attached.id} card={attached} zone={zone} size="tucked"
@@ -203,11 +204,14 @@ export function PlayCardView({ card, zone, size = 'field', group, style, childre
     {tucked.length > 0 && <span className={styles.chain} title={`${tucked.length} attached`} aria-hidden="true">
       <PlayIcon name="link" />{tucked.length}
     </span>}
-    {/* Stack count, token and marks, then counters, in one column low on the
-        card's left edge. The counter pills open the counter panel. */}
+    {/* One column from the card's lower-left corner, over the printed footer
+        before the rules text: stack count and token in one pill, then marks,
+        then counters. The counter pills open the counter panel. */}
     {(ids.length > 1 || card.token || marks.length > 0 || counters.length > 0) && <div className={styles.badges}>
-      {ids.length > 1 && <span className={`${styles.mark} ${styles.count}`} aria-hidden="true">×{ids.length}</span>}
-      {card.token && <span className={styles.mark}>Token</span>}
+      {(ids.length > 1 || card.token) && <span className={styles.mark} data-identity="">
+        {ids.length > 1 && <span className={styles.count} aria-hidden="true">×{ids.length}</span>}
+        {card.token && <span>Token</span>}
+      </span>}
       {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} className={styles.mark} />)}
       {counters.length > 0 && (counterButton
         ? <button type="button" className={styles.counters} aria-haspopup="dialog" aria-expanded={counting} tabIndex={-1}

@@ -1,9 +1,8 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 import { PlayCardView, type PlayCard } from "@multiverse/game-ui";
-import type { PlaytestAction, Zone } from "../../api/client.ts";
+import type { Zone } from "../../api/client.ts";
 import { ZONE_LABELS } from "../../domain/table.ts";
-import { Button, Icon, IconButton, Segmented, TextField, useLocalStorage } from "../../ui/index.ts";
-import { LibraryLook } from "./LibraryLook.tsx";
+import { Button, Icon, IconButton, TextField } from "../../ui/index.ts";
 import type { Destination } from "./playAdapter.ts";
 import styles from "./ZoneViewer.module.css";
 
@@ -17,67 +16,35 @@ const TARGETS: { to: Destination; label: string }[] = [
 ];
 
 /** A zone's cards in a panel beside its pile, sized to them up to a cap.
- * Cards select, drag and open their menu like any table card. During play the
- * library opens on a look at its top cards, placed together with Done. */
-export function ZoneViewer({ zone, order, card, selected, playing, initialKind = "top", onSelect, onMove, onArrange, onClose }: {
+ * Cards select, drag and open their menu like any table card. The library
+ * opens here only to search it; looking at its top cards is LibraryLook. */
+export function ZoneViewer({ zone, order, card, selected, playing, onSelect, onMove, onClose }: {
   zone: Zone;
   order: readonly string[];
   card: (id: string) => PlayCard;
   selected: readonly string[];
   playing: boolean;
-  initialKind?: "top" | "all";
   onSelect: (ids: string[]) => void;
   onMove: (ids: string[], to: Destination, index?: number) => void;
-  onArrange: (action: Extract<PlaytestAction, { type: "arrange-top" }>) => void;
   onClose: () => void;
 }) {
-  // How many top cards to show is remembered between looks.
-  const [top, setTop] = useLocalStorage("playtest.top", (raw) => raw ?? "7", (value) => value);
-  const [query, setQuery] = useState(""),
-    [kind, setKind] = useState<"top" | "all">(initialKind);
+  const [query, setQuery] = useState("");
   const library = zone === "library";
-  // The look owns the keyboard (aria-modal stops the table's hotkeys), so
-  // Escape discards it wherever focus is.
-  const look = library && kind === "top" && playing;
-  useEffect(() => {
-    if (!look) return;
-    const escape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      e.preventDefault();
-      onClose();
-    };
-    document.addEventListener("keydown", escape);
-    return () => document.removeEventListener("keydown", escape);
-  }, [look, onClose]);
-  const count = Math.max(1, Math.min(1000, Number(top) || 1));
   const needle = query.trim().toLocaleLowerCase();
-  // "Top N" searches within those N cards.
-  const visible = (library && kind === "top" ? order.slice(0, count) : order)
-    .filter((id) => look || !needle || card(id).face.name.toLocaleLowerCase().includes(needle));
+  const visible = order.filter((id) => !needle || card(id).face.name.toLocaleLowerCase().includes(needle));
   // Graveyard and exile read newest first.
   const shown = library ? visible : [...visible].reverse();
   const chosen = order.filter((id) => selected.includes(id));
   return (
     <section className={styles.viewer} aria-label={`${ZONE_LABELS[zone]} viewer`}
-      role={look ? "dialog" : undefined} aria-modal={look || undefined}
       style={{ "--cols": Math.min(Math.max(shown.length, 1), 5) } as CSSProperties}
-      onKeyDown={(e) => { if (!look && e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); onClose(); } }}>
+      onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); onClose(); } }}>
       <header className={styles.header}>
         <h2>{ZONE_LABELS[zone]} <span className={styles.count}>{order.length}</span></h2>
-        {library && (
-          <Segmented label="Library view" value={kind} onChange={(value) => setKind(value)}
-            options={[{ value: "top", label: playing ? "Look at top" : "Top cards" }, { value: "all", label: "Whole library" }]} />
-        )}
-        {library && kind === "top" && (
-          <TextField type="number" min={1} max={1000} aria-label="Top cards to show" className={styles.number}
-            value={top} onChange={(e) => setTop(e.target.value)} />
-        )}
-        {!look && <TextField aria-label={`Search ${ZONE_LABELS[zone]}`} placeholder="Find by name" className={styles.search}
-          value={query} onChange={(e) => setQuery(e.target.value)} />}
+        <TextField aria-label={`Search ${ZONE_LABELS[zone]}`} placeholder="Find by name" className={styles.search}
+          value={query} onChange={(e) => setQuery(e.target.value)} />
         <IconButton label="Close" onClick={onClose}><Icon name="close" /></IconButton>
       </header>
-      {look ? (shown.length ? <LibraryLook looked={shown} card={card} playing={playing} onDone={onArrange} />
-        : <p className={styles.lookEmpty}>Library is empty.</p>) : <>
       <ol className={styles.grid}>
         {shown.map((id) => {
           const position = order.indexOf(id);
@@ -104,7 +71,6 @@ export function ZoneViewer({ zone, order, card, selected, playing, initialKind =
           <Button key={to} size="sm" disabled={!chosen.length || !playing} onClick={() => onMove(chosen, to)}>{label}</Button>
         ))}
       </footer>
-      </>}
     </section>
   );
 }
