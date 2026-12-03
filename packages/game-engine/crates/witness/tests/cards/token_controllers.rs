@@ -454,6 +454,22 @@ fn a_stolen_entering_sources_trigger_keeps_its_controller() {
         assert_eq!(entry.controller, P0);
         assert_eq!(entry.source_facts.as_ref().unwrap().controller, P1);
         checked(&g);
+        // A snapshot that hands the trigger to the thief agrees with the
+        // refreshed source facts, so no stored fact can refute it. Restore
+        // replays the accepted inputs, which fix the controller at trigger
+        // time, and rejects the forged state as unreachable.
+        let forge = |controller: u8| {
+            let mut forged: serde_json::Value =
+                serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+            forged["state"]["stack"][0]["controller"] = controller.into();
+            forged["state_sha256"] = mtg_contracts::digest(&forged["state"]).unwrap().into();
+            Game::restore(g.prepared.as_ref().clone(), &forged.to_string()).map(|_| ())
+        };
+        assert_eq!(forge(0), Ok(()));
+        assert_eq!(
+            forge(1),
+            Err("snapshot is not reachable from this scenario's accepted inputs".into())
+        );
         let hand = |g: &Game, seat| {
             g.state
                 .rules
