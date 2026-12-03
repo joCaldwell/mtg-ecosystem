@@ -2765,8 +2765,7 @@ export type VariableTargetCount = "any" | "exactly_x" | "up_to_x";
  */
 export type ReflexiveWhen =
   | {
-      payment: ManaCost;
-      performed: "paid_mana";
+      performed: "paid";
     }
   | {
       performed: "moved";

@@ -809,9 +809,15 @@ fn object_payment_candidates(
 ) -> Result<Vec<ObjectId>, String> {
     let cost = RulesTxn::resolution_object_cost(node).ok_or("missing resolution object cost")?;
     match cost.action {
-        // CR 701.21a: the checker admits a resolution sacrifice only of
-        // "a creature" (`kir/check/mod.rs`, `IfPays`).
-        ChosenCostAction::Sacrifice => return txn.controlled_creatures(player),
+        // CR 701.21a, 109.5: a permanent the payer controls that the cost
+        // names, of any type; "another" excludes the resolving source.
+        ChosenCostAction::Sacrifice => {
+            let source = cost
+                .another
+                .then(|| txn.entry(txn.kernel_root()?.stack_id)?.source_id())
+                .transpose()?;
+            return Ok(txn.sacrifice_cost_candidates(player, &cost.filter, source));
+        }
         ChosenCostAction::Discard => {}
         _ => return Err("unsupported resolution object cost".into()),
     }
