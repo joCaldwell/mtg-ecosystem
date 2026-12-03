@@ -1,6 +1,7 @@
-//! Engine build-identity file selection. Dependency-free so the mtg-sim and
-//! mtg-server build scripts include this exact file (`#[path]`) while the native
-//! source-closure verifier calls it through `mtg_contracts::engine_build_input`.
+//! Engine build-identity file selection. Dependency-free so the `mtg-build-id`
+//! build script includes this exact file (`#[path]`, through
+//! `crates/build_identity.rs`) while the native source-closure verifier calls it
+//! through `mtg_contracts::engine_build_input`.
 
 /// Engine build identity covers production engine source only. It excludes
 /// card/profile data, hosting code and test-only sources (`tests/`,

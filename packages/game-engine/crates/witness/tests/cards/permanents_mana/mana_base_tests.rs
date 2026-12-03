@@ -81,10 +81,7 @@ fn pool(g: &Game, seat: u8) -> BTreeMap<Color, Quantity> {
 
 /// State validation and an exact snapshot round trip at a boundary.
 fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    let snapshot = g.snapshot().unwrap();
-    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
-    assert_eq!(restored.snapshot().unwrap(), snapshot);
+    assert_restorable(g);
 }
 
 fn activate(g: &mut Game, card: u32) {
@@ -1062,11 +1059,7 @@ fn activation_only_mana_is_visible_to_every_seat_and_reverses_with_its_receipt()
             assert_eq!(row.globals[19 + mtg_observe::color(Color::C)], 1);
         }
         checked(&branch);
-        let restored = Game::restore(
-            branch.prepared.as_ref().clone(),
-            &branch.snapshot().unwrap(),
-        )
-        .unwrap();
+        let restored = restore_snapshot(&branch, &branch.snapshot().unwrap());
         for seat in 0..branch.state.rules.players.len() as u8 {
             assert_eq!(observed(&restored, seat), observed(&branch, seat));
         }

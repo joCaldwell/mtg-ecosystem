@@ -568,8 +568,7 @@ fn counter_regeneration_shield_clears_damage_and_taps_only_its_recipient() {
     assert_eq!(game.current(target).unwrap().marked_damage, 3.into());
     cast_on(&mut game, 2, &[5], target);
     resolve(&mut game);
-    let restored =
-        Game::restore(game.prepared.as_ref().clone(), &game.snapshot().unwrap()).unwrap();
+    let restored = restore_snapshot(&game, &game.snapshot().unwrap());
     assert_eq!(
         restored.state_digest().unwrap(),
         game.state_digest().unwrap()
@@ -623,8 +622,7 @@ fn counter_regeneration_shield_clears_damage_and_taps_only_its_recipient() {
         },
         "event batch producer mismatch",
     );
-    let mut departed =
-        Game::restore(game.prepared.as_ref().clone(), &game.snapshot().unwrap()).unwrap();
+    let mut departed = restore_snapshot(&game, &game.snapshot().unwrap());
     departed.concede(P1).unwrap();
     assert_recoverable((&departed).into());
     assert_eq!(Driver::request(&mut departed, Q).reason, Reason::Priority);
@@ -691,7 +689,7 @@ fn counter_regeneration_lethal_damage_batch_resumes_after_concession() {
     assert_eq!(game.current(target).unwrap().marked_damage, 3.into());
     assert_recoverable((&game).into());
 
-    let mut departed = Game::restore(game.prepared.as_ref().clone(), &snapshot).unwrap();
+    let mut departed = restore_snapshot(&game, &snapshot);
     departed.concede(P1).unwrap();
     assert_eq!(Driver::request(&mut departed, Q).reason, Reason::Priority);
     assert_eq!(departed.zone(target), None);
@@ -886,7 +884,7 @@ fn priority_mana(game: &mut Game, card: u32) {
 fn round_trip(game: &Game) -> Game {
     game.validate_state().unwrap();
     let raw = game.snapshot().unwrap();
-    let restored = Game::restore(game.prepared.as_ref().clone(), &raw).unwrap();
+    let restored = restore_snapshot(game, &raw);
     assert_eq!(restored.snapshot().unwrap(), raw);
     restored
 }

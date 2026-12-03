@@ -447,7 +447,7 @@ fn announcing_activation_above_a_paid_one_keeps_both_valid() {
     Driver::action(&mut g, activate(run, 0));
     let d = expect(&mut g, 0, Reason::AnnounceX);
     assert_eq!(g.state.rules.stack.len(), 2);
-    let restored = Game::restore(g.prepared.as_ref().clone(), &g.snapshot().unwrap()).unwrap();
+    let restored = restore_snapshot(&g, &g.snapshot().unwrap());
     restored.validate_state().unwrap();
     g.respond(d.player, d.id, Answer::Number { value: 1.into() })
         .unwrap();

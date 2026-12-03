@@ -64,10 +64,7 @@ fn game(board: Board) -> Game {
 }
 
 fn valid(g: &Game) {
-    g.validate_state().unwrap();
-    let snapshot = g.snapshot().unwrap();
-    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
-    assert_eq!(restored.snapshot().unwrap(), snapshot);
+    assert_restorable(g);
 }
 
 /// A checkpoint inside the scenario; see `assert_recoverable_pending`.

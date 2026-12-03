@@ -10,6 +10,7 @@ rand_chacha = { version = "=0.10.0", default-features = false }
 rand_core = { version = "=0.10.0", default-features = false }
 core_affinity = "=0.8.3"
 mtg-contracts.workspace = true
+mtg-build-id.workspace = true
 mtg-compiler.workspace = true
 mtg-core.workspace = true
 serde.workspace = true
@@ -21,9 +22,6 @@ testkit = []
 
 [dev-dependencies]
 mtg-compiler = { workspace = true, features = ["frozen-witness"] }
-
-[build-dependencies]
-sha2.workspace = true
 
 [lints]
 workspace = true

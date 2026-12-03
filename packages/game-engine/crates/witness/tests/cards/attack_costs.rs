@@ -55,10 +55,7 @@ fn board_with(definitions: Vec<Definition>) -> Board {
 }
 
 fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    let snapshot = g.snapshot().unwrap();
-    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
-    assert_eq!(restored.snapshot().unwrap(), snapshot);
+    assert_restorable(g);
     assert_recoverable(g.into());
 }
 

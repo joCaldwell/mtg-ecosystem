@@ -392,7 +392,9 @@ mod tests {
             limit: 1,
         }
     }
-    #[tokio::test]
+    // The paused clock jumps over the slow call's sleep; every Instant below
+    // reads that same virtual clock.
+    #[tokio::test(start_paused = true)]
     async fn slow_clock_completion_services_queued_read_before_another_tick() {
         let broker = idle();
         let _receiver = broker.enqueue(page_request()).unwrap();

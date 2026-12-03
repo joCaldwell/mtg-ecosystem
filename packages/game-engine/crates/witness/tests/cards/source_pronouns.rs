@@ -81,10 +81,7 @@ fn game(records: &[&str], cards: &[(&str, u8, bool)]) -> Game {
 }
 
 fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    let snapshot = g.snapshot().unwrap();
-    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
-    assert_eq!(restored.snapshot().unwrap(), snapshot);
+    assert_restorable(g);
     assert_recoverable(g.into());
 }
 

@@ -163,15 +163,7 @@ fn game(extra: &[(&str, &str)], cards: &[(&str, u8, bool)]) -> Game {
 }
 
 fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    let snapshot = g.snapshot().unwrap();
-    assert_eq!(
-        Game::restore((*g.prepared).clone(), &snapshot)
-            .unwrap()
-            .snapshot()
-            .unwrap(),
-        snapshot
-    );
+    assert_restorable(g);
     assert_recoverable(g.into());
 }
 
@@ -298,7 +290,7 @@ fn cor4_a_departed_aura_pumps_its_last_known_noncreature_host() {
     )));
     checked(&g);
     let snapshot = g.snapshot().unwrap();
-    let mut restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
+    let mut restored = restore_snapshot(&g, &snapshot);
     animate(&mut restored, &[10, 11, 12]);
     assert_eq!(pt(&restored, ring), (6.into(), 5.into()));
     checked(&restored);

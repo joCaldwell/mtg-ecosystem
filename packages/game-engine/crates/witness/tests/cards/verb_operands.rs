@@ -479,8 +479,7 @@ fn verb_operands_deluge_recovers_with_opponents_creatures_tapped() {
         |stage| matches!(stage, Frame::Resolve { frame } if frame.cursor == 1),
     );
     assert_recoverable((&game).into());
-    let mut restored =
-        Game::restore(game.prepared.as_ref().clone(), &game.snapshot().unwrap()).unwrap();
+    let mut restored = restore_snapshot(&game, &game.snapshot().unwrap());
     resolve(&mut restored);
     assert!(restored.state.rules.objects[&CardId(1)].tapped);
     assert!(!restored.state.rules.objects[&CardId(2)].tapped);

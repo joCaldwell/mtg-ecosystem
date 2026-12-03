@@ -960,7 +960,7 @@ mod tests {
         let mut options =
             Options::parse(&["--games", "4", "--threads", "1"].map(String::from)).unwrap();
         options.analytics_out = Some(directory.clone());
-        let error = run(crate::BUILD, PodSource::Embedded(&profile), &options).unwrap_err();
+        let error = run(*crate::BUILD, PodSource::Embedded(&profile), &options).unwrap_err();
         assert!(error.contains("headless-qualified"), "{error}");
         assert!(!directory.exists());
     }
@@ -968,49 +968,64 @@ mod tests {
     #[test]
     fn paired_rotation_and_capped_replay_are_schedule_independent() {
         let profile = mtg_core::match_profile("commander-foundations-v1").unwrap();
-        let mut options = Options::parse(
-            &[
-                "--games",
-                "4",
-                "--rotate-seats",
-                "--decision-limit",
-                "8",
-                "--threads",
-                "1",
-            ]
-            .map(String::from),
-        )
-        .unwrap();
+        let options = |threads: &str| {
+            Options::parse(
+                &[
+                    "--games",
+                    "4",
+                    "--rotate-seats",
+                    "--decision-limit",
+                    "8",
+                    "--threads",
+                    threads,
+                ]
+                .map(String::from),
+            )
+            .unwrap()
+        };
+        let serial_options = options("1");
         for index in 0..4 {
-            let case = options.case(index);
+            let case = serial_options.case(index);
             let config = case.config(&profile.name).unwrap();
             assert_eq!(
                 config.seed,
-                options.case(0).config(&profile.name).unwrap().seed
+                serial_options.case(0).config(&profile.name).unwrap().seed
             );
             assert_eq!(config.starting_player, PlayerId(0));
             for seat in 0..4 {
                 assert_eq!(config.decks[seat], profile.decks[case.deck_slot(seat)]);
             }
         }
-        let (serial, verified) = run(crate::BUILD, PodSource::Embedded(profile), &options).unwrap();
+        let directory = test_output("capped");
+        let mut instrumented_options = options("4");
+        instrumented_options.analytics_out = Some(directory.clone());
+        // The three runs are independent; running them side by side keeps the
+        // test's wall time to its slowest (serial) run.
+        let pods = |options: &Options| run(*crate::BUILD, PodSource::Embedded(profile), options);
+        let (
+            (serial, verified),
+            (parallel, parallel_verified),
+            (instrumented, instrumented_verified),
+        ) = std::thread::scope(|scope| {
+            let serial = scope.spawn(|| pods(&serial_options));
+            let parallel = scope.spawn(|| pods(&options("4")));
+            let instrumented = pods(&instrumented_options).unwrap();
+            (
+                serial.join().unwrap().unwrap(),
+                parallel.join().unwrap().unwrap(),
+                instrumented,
+            )
+        });
         assert!(verified, "{}", serial["proofs"]);
-        options.threads = 4;
-        let (parallel, verified) =
-            run(crate::BUILD, PodSource::Embedded(profile), &options).unwrap();
-        assert!(verified, "{}", parallel["proofs"]);
+        assert!(parallel_verified, "{}", parallel["proofs"]);
         assert_eq!(parallel["budget_capped"], 4);
         assert_eq!(parallel["rows"], serial["rows"]);
         assert_eq!(parallel["proofs"], serial["proofs"]);
 
-        let directory = test_output("capped");
-        options.analytics_out = Some(directory.clone());
-        let (instrumented, verified) =
-            run(crate::BUILD, PodSource::Embedded(profile), &options).unwrap();
         let analytics: serde_json::Value =
             serde_json::from_slice(&fs::read(directory.join("analytics.json")).unwrap()).unwrap();
         fs::remove_dir_all(&directory).unwrap();
-        assert!(verified);
+        assert!(instrumented_verified);
         assert_eq!(instrumented["rows"], parallel["rows"]);
         assert_eq!(instrumented["proofs"], parallel["proofs"]);
         assert!(instrumented["analytics_wall_ns"].is_number());
@@ -1046,7 +1061,7 @@ mod tests {
         };
         let directory = test_output("terminal");
         options.analytics_out = Some(directory.clone());
-        let (enabled, verified) = run(crate::BUILD, source, &options).unwrap();
+        let (enabled, verified) = run(*crate::BUILD, source, &options).unwrap();
         let analytics: serde_json::Value =
             serde_json::from_slice(&fs::read(directory.join("analytics.json")).unwrap()).unwrap();
         let markdown = fs::read_to_string(directory.join("summary.md")).unwrap();

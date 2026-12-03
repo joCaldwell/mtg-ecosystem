@@ -1,4 +1,6 @@
 //! Executable Card IR contracts. No rules execution or parser dependency.
+// Doctests belong to mtg-core alone; rustdoc's collection pass skips this crate.
+#![cfg(not(doctest))]
 mod activation_cost;
 pub use activation_cost::{
     ActivationCost, ChosenCostAction, ChosenObjectCost, CostTerm, ObjectCost,

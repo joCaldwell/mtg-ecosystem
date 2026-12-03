@@ -1,0 +1,4 @@
+# rustfmt defaults. rustfmt uses the nearest config above each file and falls
+# back to ancestors of the repository and the home directory; this file ends
+# that lookup here, so formatting and scripts/check-cached.py's key depend only
+# on repository content.

@@ -141,10 +141,7 @@ fn pick(game: &mut Game, decision: &Decision<Rules>, candidates: &[Candidate<Rul
 }
 
 fn checked(game: &Game) {
-    game.validate_state().unwrap();
-    let raw = game.snapshot().unwrap();
-    let restored = Game::restore(game.prepared.as_ref().clone(), &raw).unwrap();
-    assert_eq!(restored.snapshot().unwrap(), raw);
+    assert_restorable(game);
 }
 
 fn reject(game: &Game, tamper: impl FnOnce(&mut serde_json::Value), expected: &str) {

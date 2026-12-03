@@ -196,7 +196,7 @@ fn modal_double_faced_entry_payment_uses_the_chosen_land() {
         assert_recoverable((&game).into());
         let before_restore = [view(&game, 0), view(&game, 1)];
         let snapshot = game.snapshot().unwrap();
-        game = Game::restore(game.prepared.as_ref().clone(), &snapshot).unwrap();
+        game = restore_snapshot(&game, &snapshot);
         let owner = view(&game, 0);
         let opponent = view(&game, 1);
         assert_eq!(owner, before_restore[0]);

@@ -43,15 +43,7 @@ fn game_with(cards: &[(&str, u8, bool)], adapt: impl FnOnce(&mut Catalog)) -> Ga
 }
 
 fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    let snapshot = g.snapshot().unwrap();
-    assert_eq!(
-        Game::restore((*g.prepared).clone(), &snapshot)
-            .unwrap()
-            .snapshot()
-            .unwrap(),
-        snapshot
-    );
+    assert_restorable(g);
     assert_recoverable(g.into());
 }
 

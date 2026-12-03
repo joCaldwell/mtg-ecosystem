@@ -38,13 +38,17 @@ fi
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 cd "$root"
 # engine-env selects the target and its lock; only commands sharing that target
-# wait. Descriptor 9 holds the lock through admission and the exec'd Cargo;
-# engine-cache.py verifies that descriptor before evicting an over-budget target.
+# wait. Descriptor 9 holds the lock through admission, Cargo and the post-build
+# prune; engine-cache.py verifies that descriptor before deleting anything.
+# Prune never changes Cargo's exit status.
 exec sh scripts/engine-env.sh sh -ec '
     lock=$(python3 -B scripts/engine-cache.py lock)
     mkdir -p "$(dirname -- "$lock")"
     exec 9>>"$lock"
     flock 9
     MTG_ENGINE_LOCK_FD=9 python3 -B scripts/engine-cache.py check >&2
-    exec cargo "$@"
+    status=0
+    cargo "$@" || status=$?
+    MTG_ENGINE_LOCK_FD=9 python3 -B scripts/engine-cache.py prune >/dev/null || :
+    exit "$status"
 ' engine-dev "$action" --locked "$@"
