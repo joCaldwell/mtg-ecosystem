@@ -1,7 +1,10 @@
 import type { PlayAdapter, PlayMenuItem, PlayPlace } from "@multiverse/game-ui";
 import type { PlaytestAction, PlaytestView, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
-import { COUNTER_LABELS, counterBadge, counterLabel, hasCompanion, isPlaneswalker, publicNames, type CounterKind, type PlayerCounterKey } from "./playModel.ts";
+import {
+  COUNTER_LABELS, DAMAGE_KEY, counterBadge, counterLabel, hasCompanion, isPlaneswalker, opponentsOf, publicNames, seatOf,
+  type CounterKind, type PlayerCounterKey,
+} from "./playModel.ts";
 
 /** Counter rows every card's panel offers; other known kinds are suggested by name. */
 const COMMON_COUNTERS: readonly string[] = ["p1p1", "m1m1", "loyalty"];
@@ -41,6 +44,11 @@ export interface TableHost {
   openViewer(zone: Zone, search?: boolean): void;
   /** Asks how many cards to draw, mill or look at. */
   askCount(kind: "draw" | "mill" | "look"): void;
+  /** Opens the token search for a seat (0 is you). */
+  openToken?(seat: number): void;
+  /** Asks how many of a dropped stack attack a seat; the host declares that
+   * many of `ids`, from the end, through `attack`. */
+  askAttack?(ids: readonly string[], seat: number): void;
 }
 
 export function playtestActions(view: PlaytestView, act: (action: PlaytestAction | LateAction) => void, host: TableHost) {
@@ -60,6 +68,41 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   const inTableOrder = (ids: readonly string[]) => ids.filter(exists).sort((a, b) => order.indexOf(a) - order.indexOf(b));
   const companion = hasCompanion(view);
   const reachable = (to: Destination) => to !== "companion" || companion;
+  // Seats still in the game, numbered from 1; you are seat 0.
+  const seats = opponentsOf(view).flatMap((o, i) => o.defeated_turn === null ? [{ seat: i + 1, name: o.name }] : []);
+  const live = (seat: number) => seats.some((x) => x.seat === seat);
+  const onBattlefield = (id: string) => f.zones.battlefield.includes(id);
+  /** What may attack: a creature you control on the battlefield, untapped
+   * unless it already attacks (CR 508.1a). A face-down permanent is a
+   * creature (CR 708.2a); a permanent in the creatures lane was made one. */
+  const canAttack = (id: string) => {
+    const obj = f.objects[id];
+    if (!obj || !onBattlefield(id) || obj.controller !== 0 || (obj.tapped && !obj.attacking)) return false;
+    return obj.face_down || obj.row === "creatures" || /\bCreature\b/.test(faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? "");
+  };
+  /** Declares attackers against a seat, or removes them from combat (null). */
+  function attack(ids: readonly string[], seat: number | null) {
+    if (!playing) return;
+    const field = inTableOrder(ids).filter((id) => seat === null ? f.objects[id].attacking !== null : canAttack(id) && f.objects[id].attacking !== seat);
+    if (field.length && (seat === null || live(seat))) act({ type: "attack", ids: field, defender: seat });
+  }
+  /** Each attacker deals its current power to the player it attacks. */
+  function combatDamage() {
+    if (playing) later((lf) => lf.zones.battlefield.some((id) => lf.objects[id].attacking !== null) ? { type: "combat-damage" } : null);
+  }
+  /** Gives control of permanents to a seat, or takes it back (seat 0). */
+  function giveControl(ids: readonly string[], seat: number) {
+    if (!playing || (seat !== 0 && !live(seat))) return;
+    const field = inTableOrder(ids).filter((id) => onBattlefield(id) && f.objects[id].controller !== seat);
+    if (field.length) act({ type: "control", ids: field, seat });
+  }
+  /** Always sent: the same count seats no one but is still the choice the
+   * next game starts with. */
+  function setOpponents(count: number) {
+    later(() => ({ type: "opponents", count }));
+  }
+  /** The seat a panel acts on: you, or an opponent's handle. */
+  const seatNumber = (handle?: string) => handle === undefined ? 0 : seatOf(handle);
 
   /** Puts cards somewhere. Without an intent it is only a move: nothing is
    * cast or played, so no total or commander tax counts it. */
@@ -253,6 +296,19 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     if (flipping) items.push(flipping);
     if (onField) items.push({ id: "face-down", label: objs.every((o) => o.face_down) ? "Turn face up" : "Turn face down", hint: "Shift+F",
       onSelect: () => faceDown(ids) });
+    if (onField && seats.length) {
+      const attacking = objs.some((o) => o.attacking !== null);
+      if (ids.every(canAttack) || attacking) items.push({ id: "attack", label: "Attack", items: [
+        ...seats.map(({ seat, name: who }): PlayMenuItem => ({ id: `attack-${seat}`, label: who,
+          detail: objs.every((o) => o.attacking === seat) ? "Attacking" : undefined,
+          disabled: !ids.every(canAttack) || objs.every((o) => o.attacking === seat), onSelect: () => attack(ids, seat) })),
+        ...(attacking ? [{ id: "attack-none", label: "Remove from combat", separated: true, onSelect: () => attack(ids, null) }] : []),
+      ] });
+      const others = seats.filter(({ seat }) => objs.some((o) => o.controller !== seat));
+      if (objs.some((o) => o.controller === 0) && others.length) items.push({ id: "control", label: "Give control to", items: others.map(({ seat, name: who }) => ({
+        id: `control-${seat}`, label: who, onSelect: () => giveControl(ids, seat) })) });
+      if (objs.some((o) => o.controller !== 0)) items.push({ id: "take-control", label: "Take control", onSelect: () => giveControl(ids, 0) });
+    }
     if (onField && single) {
       const hosts = f.zones.battlefield.filter((id) => id !== single.id && f.objects[id].attached_to !== single.id);
       const seen = new Map<string, number>();
@@ -332,11 +388,48 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       const moving = dropping(ids, place);
       if (!moving.length) return false;
       if (!playing) return place.zone === "hand" && moving.every((id) => f.zones.hand.includes(id));
-      return TABLE_ZONES.includes(place.zone as Zone) && reachable(place.zone as Zone);
+      // A drag onto an opponent's seat declares those creatures as its attackers.
+      const seat = seatOf(place.zone);
+      if (seat !== null) return live(seat) && moving.every(canAttack) && moving.some((id) => f.objects[id].attacking !== seat);
+      if (!TABLE_ZONES.includes(place.zone as Zone) || !reachable(place.zone as Zone)) return false;
+      // A pile or zone without an order is no destination for cards already in it.
+      const zone = place.zone as Zone;
+      return zone === "battlefield" || zone === "hand" || !moving.every((id) => f.zones[zone].includes(id));
     },
+    ...(playing && seats.length ? {
+      seatMenu(handle: string): PlayMenuItem[] {
+        const seat = seatOf(handle);
+        if (seat === null || !live(seat)) return [];
+        const ready = f.zones.battlefield.filter((id) => canAttack(id) && !f.objects[id].tapped && f.objects[id].attacking !== seat);
+        const on = f.zones.battlefield.filter((id) => f.objects[id].attacking === seat);
+        return [
+          { id: "attack-all", label: "Attack with all untapped creatures", disabled: !ready.length, onSelect: () => attack(ready, seat) },
+          ...(on.length ? [{ id: "attack-clear", label: "Remove its attackers from combat", onSelect: () => attack(on, null) }] : []),
+        ];
+      },
+    } : {}),
+    ...(playing && seats.length && host.openToken ? {
+      addToSeat(handle: string) {
+        const seat = seatOf(handle);
+        if (seat !== null && live(seat)) host.openToken!(seat);
+      },
+    } : {}),
     move(ids, place: PlayPlace) {
       if (!adapter.canDrop!(ids, place)) return;
       const moving = dropping(ids, place);
+      const seat = seatOf(place.zone);
+      if (seat !== null) {
+        // A whole stack may split between seats: the host asks how many.
+        const ready = inTableOrder(moving).filter((id) => canAttack(id) && f.objects[id].attacking !== seat);
+        if (place.stack && ready.length > 1 && host.askAttack) host.askAttack(ready, seat);
+        else attack(moving, seat);
+        return;
+      }
+      // An opponent's permanent dragged onto your battlefield comes under your control.
+      if (playing && place.zone === "battlefield" && moving.some((id) => onBattlefield(id) && f.objects[id].controller !== 0)) {
+        giveControl(moving, 0);
+        return;
+      }
       if (!playing) {
         const index = indexBefore("hand", place.before, moving);
         if (index !== "same") act({ type: "move", ids: moving, zone: "hand", index });
@@ -391,16 +484,28 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         const live = ids.filter((id) => exists(id) && (delta > 0 || Object.hasOwn(f.objects[id].counters, key)));
         if (live.length) act({ type: "counter", ids: live, name: key, delta });
       },
-      adjustPlayer(key: string, delta: number) {
-        act({ type: "player-counter", name: key as PlayerCounterKey, delta });
+      adjustPlayer(key: string, delta: number, handle?: string) {
+        const seat = seatNumber(handle);
+        if (seat === null) return;
+        // An opponent's commander damage is a tally of its own, apart from life (CR 903.10a).
+        if (key.startsWith(DAMAGE_KEY)) { if (seat) act({ type: "commander-damage", seat, id: key.slice(DAMAGE_KEY.length), delta }); }
+        else act({ type: "player-counter", name: key as PlayerCounterKey, delta, ...(seat ? { seat } : {}) });
       },
-      toggleDesignation(key: string) {
-        if (key === "monarch" || key === "initiative") later((lf) => ({ type: "designation", name: key, value: !lf.player?.[key] }));
+      toggleDesignation(key: string, handle?: string) {
+        const seat = seatNumber(handle);
+        if (seat === null || (key !== "monarch" && key !== "initiative")) return;
+        later((lf) => ({ type: "designation", name: key, value: !(seat ? lf.opponents?.[seat - 1]?.[key] : lf.player?.[key]), ...(seat ? { seat } : {}) }));
       },
       // The panel asks for an absolute total; repeated steps add up.
-      setLife(value: number) {
-        const delta = value - f.life;
-        later((lf) => ({ type: "life", value: lf.life + delta }));
+      setLife(value: number, handle?: string) {
+        const seat = seatNumber(handle);
+        if (seat === null) return;
+        const lifeOf = (frame: Frame) => seat ? frame.opponents?.[seat - 1]?.life : frame.life;
+        const delta = value - (lifeOf(f) ?? 0);
+        later((lf) => {
+          const now = lifeOf(lf);
+          return now === undefined ? null : { type: "life", value: now + delta, ...(seat ? { seat } : {}) };
+        });
       },
     } : {}),
   };
@@ -408,5 +513,6 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   function setDayNight(value: DayNight) {
     if (playing) later((lf) => (lf.day_night ?? "neither") === value ? null : { type: "day-night", value });
   }
-  return { adapter, moveTo, cast, resolve, toggleTap, flip, faceDown, stepCounter, tokenCopy, setDayNight, exists, zoneOf };
+  return { adapter, moveTo, cast, resolve, toggleTap, flip, faceDown, stepCounter, tokenCopy, setDayNight, attack, combatDamage, giveControl,
+    setOpponents, exists, zoneOf };
 }

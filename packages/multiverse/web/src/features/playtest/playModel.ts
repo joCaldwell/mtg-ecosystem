@@ -1,4 +1,4 @@
-import type { PlayBadge, PlayCard, PlayFace, PlayIconName, PlayLane, PlayTableModel } from "@multiverse/game-ui";
+import type { PlayBadge, PlayCard, PlayFace, PlayIconName, PlayLane, PlaySeat, PlayTableModel } from "@multiverse/game-ui";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, ZONE_LABELS, faceOf } from "../../domain/table.ts";
 
@@ -177,18 +177,22 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       otherFace: otherIndex === null ? null : playFace(tc, otherIndex),
       tapped: onField && obj.tapped,
       token: obj.token,
+      // Each seat has its colour; an attacker wears its seat's number in it.
+      attack: onField && obj.attacking ? { seat: seatId(obj.attacking), short: `→ ${obj.attacking}`,
+        label: `Attacking ${seatName(view, obj.attacking)}`, tone: obj.attacking } : null,
       counters,
       marks,
       manualStats: manual,
       liveStats: stats,
       facts,
       faceDown: down,
-      // Identical permanents group; anything attached, a commander, a card
+      // Identical permanents group, attackers apart from the rest whichever
+      // seat each attacks (the stack's badge counts each); anything attached, a commander, a card
       // with set power/toughness or a face-down card (a group would tell the
       // cards are the same) stays on its own. The key is a structured tuple,
       // so no free-text name can collide with another field.
       stackKey: onField && !host && !tucked.length && obj.role === "card" && !manual && !down
-        ? JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, obj.tapped, obj.controller, obj.owner, obj.summoning_sick,
+        ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, obj.tapped, obj.controller, obj.owner, obj.summoning_sick, obj.attacking !== null,
           Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
       attachments: tucked.map(card),
@@ -197,13 +201,99 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
   return card;
 }
 
+/** The players other than you, in seat order: seat N is `opponents[N - 1]`.
+ * Sessions saved before opponents have none. */
+export function opponentsOf(view: PlaytestView): PlaytestView["session"]["frame"]["opponents"] {
+  return view.session.frame.opponents ?? [];
+}
+/** A seat's name: you are seat 0. A seat removed since keeps its number. */
+export function seatName(view: PlaytestView, seat: number): string {
+  return seat === 0 ? "You" : opponentsOf(view)[seat - 1]?.name ?? `Opponent ${seat}`;
+}
+/** The seat handle the table uses for an opponent: drops arrive as this zone. */
+export const seatId = (seat: number) => `opponent:${seat}`;
+export function seatOf(id: string): number | null {
+  const match = /^opponent:([1-9]\d*)$/.exec(id);
+  return match ? Number(match[1]) : null;
+}
+/** Your commanders, by object id: the sources of commander damage (CR 903.10a). */
+export function commandersOf(view: PlaytestView): string[] {
+  const f = view.session.frame;
+  return Object.keys(f.objects).filter((id) => f.objects[id].role === "commander" && f.objects[id].owner === 0);
+}
+/** What dealing combat damage now would do to a seat, as the server worked
+ * it out by dealing it to a copy of the table (so it never disagrees with
+ * the result): the life left, the damage dealt and the commander damage
+ * added; or why combat damage would be refused. Null when nothing attacks
+ * this seat. */
+export function combatPreview(view: PlaytestView, seat: number):
+  { life: number; damage: number; commander: { id: string; value: number }[] } | { refused: string } | null {
+  const f = view.session.frame, o = opponentsOf(view)[seat - 1], outcome = view.computed.combat;
+  if (!o || !outcome || !f.zones.battlefield.some((id) => f.objects[id].attacking === seat)) return null;
+  if ("refused" in outcome) return { refused: outcome.refused };
+  const after = outcome.opponents[seat - 1];
+  if (!after) return null;
+  const commander = Object.entries(after.commander_damage).flatMap(([id, value]) => {
+    const added = value - (o.commander_damage[id] ?? 0);
+    return added > 0 ? [{ id, value: added }] : [];
+  });
+  return { life: after.life, damage: o.life - after.life, commander };
+}
+/** A seat's name in a pill: "Opponent 3" reads "Opp 3". */
+const pillName = (name: string) => name.replace(/^Opponent\b/, "Opp");
+/** A commander's name for a narrow badge: the part before a comma. */
+const shortName = (name: string) => name.split(",")[0]!.trim();
+export const DAMAGE_KEY = "damage:";
+
 export function buildModel(view: PlaytestView, options: ModelOptions): PlayTableModel {
   const f = view.session.frame, card = cardMaker(view, options);
   const attachedOnField = (id: string) => {
     const host = f.objects[id].attached_to;
     return !!host && f.zones.battlefield.includes(host);
   };
-  const fieldIds = f.zones.battlefield.filter((id) => !attachedOnField(id));
+  // Each player's lanes hold what they control; an attachment rides with its host.
+  const roots = f.zones.battlefield.filter((id) => !attachedOnField(id));
+  const fieldIds = roots.filter((id) => f.objects[id].controller === 0);
+  const commanders = commandersOf(view);
+  // A face-down commander is still that commander for its damage tally, but
+  // other players see only its public label until it turns face up (CR 708.5).
+  const shown = publicNames(view);
+  const commanderName = (id: string) => f.objects[id].face_down && f.zones.battlefield.includes(id)
+    ? shown(id) : faceOf(view.session.cards[f.objects[id].oracle_id], 0).name;
+  const opponents: PlaySeat[] = opponentsOf(view).map((o, i) => {
+    const seat = i + 1, live = options.playing && o.defeated_turn === null;
+    const preview = options.playing ? combatPreview(view, seat) : null;
+    return {
+      id: seatId(seat),
+      name: o.name,
+      tone: seat,
+      life: o.life,
+      counters: PLAYER_COUNTERS.map(({ key, label, icon }) => ({
+        key, label: `${label} counters`, short: label, icon: icon as PlayIconName, value: o.counters[key] ?? 0, adjustable: live,
+        tone: key === "poison" && (o.counters[key] ?? 0) > 0 ? "bad" as const : "neutral" as const,
+      })),
+      // Each of your commanders counts on its own: partners never add up (CR 903.10a, 702.124).
+      damage: commanders.map((id) => {
+        const name = commanderName(id), value = o.commander_damage[id] ?? 0;
+        return { key: `${DAMAGE_KEY}${id}`, short: shortName(name), label: `Commander damage from ${name}`, value, adjustable: live,
+          tone: value >= 15 ? "bad" as const : "accent" as const };
+      }),
+      designations: [
+        { key: "monarch", short: "Monarch", label: `${o.name} is the monarch`, icon: "monarch", active: o.monarch },
+        { key: "initiative", short: "Initiative", label: `${o.name} has the initiative`, icon: "initiative", active: o.initiative },
+      ],
+      cards: options.playing ? roots.filter((id) => f.objects[id].controller === seat).map(card) : [],
+      attackers: f.zones.battlefield.filter((id) => f.objects[id].attacking === seat).length,
+      incoming: preview && ("refused" in preview ? preview : {
+        life: preview.life,
+        damage: preview.damage,
+        commander: preview.commander.map(({ id, value }) => ({ key: `${DAMAGE_KEY}${id}`, short: shortName(commanderName(id)), value,
+          label: `${value} commander damage from ${commanderName(id)} on combat damage`, tone: "bad" as const })),
+      }),
+      out: o.defeated_turn === null ? null
+        : { label: `${o.name}, defeated turn ${o.defeated_turn}`, short: `${pillName(o.name)} · Defeated T${o.defeated_turn}` },
+    };
+  });
   const battlefield: PlayLane[][] = options.playing
     ? LANES.map((rows) => rows.map((row) => ({
       id: row,
@@ -240,6 +330,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
         .filter((zone) => zone === "command" || hasCompanion(view))
         .map((zone) => ({ id: zone, label: zone === "command" ? "Command" : "Companion", cards: f.zones[zone].map(card) })),
     },
+    opponents,
     battlefield,
     hand: { id: "hand", label: "Hand", cards: f.zones.hand.map(card) },
     piles: [

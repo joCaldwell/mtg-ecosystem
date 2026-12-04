@@ -8,7 +8,7 @@ import { HotkeySheet } from "./HotkeySheet.tsx";
 import { LibraryLook, type LookPlaces } from "./LibraryLook.tsx";
 import { NewGameDialog } from "./NewGameDialog.tsx";
 import { playtestActions, type DayNight, type Destination } from "./playAdapter.ts";
-import { buildModel, cardMaker, type ModelOptions } from "./playModel.ts";
+import { buildModel, cardMaker, opponentsOf, seatId, type ModelOptions } from "./playModel.ts";
 import { PlaytestHeader } from "./PlaytestHeader.tsx";
 import { PlaytestLog } from "./PlaytestLog.tsx";
 import { PlaytestNotes } from "./PlaytestNotes.tsx";
@@ -56,7 +56,11 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     // The side drawer: notes or the log, or closed.
     [drawer, setDrawer] = useState<"notes" | "log" | null>(null),
     // The cards out for a look at the top of the library, top first.
-    [look, setLookState] = useState<string[] | null>(null);
+    [look, setLookState] = useState<string[] | null>(null),
+    // The seat a token is made for, from a seat's add slot (0 is you).
+    [tokenSeat, setTokenSeat] = useState(0),
+    // A stack dropped on a seat: how many of it attack.
+    [splitting, setSplitting] = useState<{ ids: readonly string[]; seat: number; value: string } | null>(null);
   // The look's placements so far: they outlive the strip while another panel,
   // such as a count prompt, takes its place, and go with the look.
   const staged = useRef<LookPlaces | null>(null);
@@ -160,7 +164,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     lookOpener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     setDialog(kind);
   };
-  const play = playtestActions(v, act, { openViewer, askCount });
+  const openToken = (seat: number) => { setTokenSeat(seat); setDialog("token"); };
+  const askAttack = (ids: readonly string[], seat: number) => { setDialog(null); setSplitting({ ids, seat, value: String(ids.length) }); };
+  const play = playtestActions(v, act, { openViewer, askCount, openToken, askAttack });
   const closeLook = useCallback(() => {
     setLook(null);
     returnFocus();
@@ -270,6 +276,10 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     }
   }
   const dayNight = (f.day_night ?? "neither") as DayNight;
+  // With every opponent out, the game is won on the turn the last one fell.
+  const seats = opponentsOf(v);
+  const won = playing && seats.length && seats.every((o) => o.defeated_turn !== null)
+    ? Math.max(...seats.map((o) => o.defeated_turn!)) : null;
   // The look's strip: cards about 200px wide on a 1080px-tall window.
   const lookHeight = Math.round(Math.min(410, Math.max(300, innerHeight * .38)));
   return (
@@ -277,6 +287,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
       <PlaytestHeader deckId={s.deck_id} title={s.deck_name}
         status={<span className={styles.status}>
           <span className={styles.turn}>{playing ? `Turn ${f.turn}` : "Opening hand"}</span>
+          {won !== null && <span className={styles.won}>Won on turn {won}</span>}
           {/* Day and night are the game's, not a player's (CR 731.1). */}
           {playing && <Menu ariaLabel={`Day and night: ${DAY_NIGHT.find((x) => x.value === dayNight)!.label}`} size="sm" variant="ghost"
             label={<span className={styles.dayNight} data-state={dayNight}>
@@ -287,10 +298,11 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
         actions={
           <SessionControls view={v} busy={busy} status={c.status} settings={settings} drawer={drawer}
             onAction={act} onSettings={setSettings}
-            onDrawSeveral={() => askCount("draw")} onCreateToken={() => setDialog("token")}
+            onDrawSeveral={() => askCount("draw")} onCreateToken={() => openToken(0)}
             onProliferate={() => setDialog("proliferate")} onRandomNumber={() => setDialog("roll")}
             onRestart={() => setDialog("restart")} onNotes={() => setDrawer(drawer === "notes" ? null : "notes")}
-            onLog={() => setDrawer(drawer === "log" ? null : "log")} onHotkeys={() => setDialog("hotkeys")} />
+            onLog={() => setDrawer(drawer === "log" ? null : "log")} onHotkeys={() => setDialog("hotkeys")}
+            onOpponents={play.setOpponents} />
         } />
       {deck.deck.revision !== s.deck_revision && (
         <Banner tone="warn">
@@ -315,10 +327,16 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onHoverChange={(id) => { hovered.current = id; }}
           alternate={alternate}
           prompt={prompt}
-          overlayAnchor={look || counting ? "library" : viewer}
-          overlayPlacement={look ? "dock" : counting ? "popover" : "pile"}
+          overlayAnchor={splitting ? seatId(splitting.seat) : look || counting ? "library" : viewer}
+          overlayPlacement={look && !splitting ? "dock" : counting || splitting ? "popover" : "pile"}
           dockHeight={lookHeight}
-          overlay={counting ? (
+          overlay={splitting ? (
+            <CountPrompt key={`attack ${splitting.seat}`} title={`Attack ${seats[splitting.seat - 1]?.name ?? "this player"}`} verb="Attack"
+              field="Number of creatures that attack" max={splitting.ids.length} value={splitting.value} disabled={busy || !playing}
+              onChange={(value) => setSplitting({ ...splitting, value })}
+              onSubmit={(n) => { setSplitting(null); play.attack(splitting.ids.slice(-n), splitting.seat); }}
+              onClose={() => setSplitting(null)} />
+          ) : counting ? (
             <CountPrompt key={counting} title={COUNT_TITLES[counting]} verb={COUNT_VERBS[counting]} value={countValue}
               disabled={busy || !playing} onChange={counting === "look" ? setLookCount : setDrawCount} onSubmit={submitCount}
               onClose={(escaped) => { setDialog(null); if (escaped) returnFocus(); else lookOpener.current = null; }} />
@@ -355,7 +373,10 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onClose={() => setDialog(null)} />
       )}
       {dialog === "token" && (
-        <TokenDialog onClose={() => setDialog(null)} onCreate={(oracle_id) => { setDialog(null); act({ type: "token", oracle_id }); }} />
+        <TokenDialog seats={opponentsOf(v).flatMap((o, i) => o.defeated_turn === null ? [{ seat: i + 1, name: o.name }] : [])}
+          initialSeat={tokenSeat}
+          onClose={() => setDialog(null)}
+          onCreate={(oracle_id, seat) => { setDialog(null); act({ type: "token", oracle_id, ...(seat ? { for: seat } : {}) }); }} />
       )}
       {dialog === "proliferate" && (
         <ProliferateDialog view={v} onClose={() => setDialog(null)} onApply={(action) => { setDialog(null); act(action); }} />

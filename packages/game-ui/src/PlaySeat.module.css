@@ -1,0 +1,205 @@
+/* One seat in the band above the battlefield. Collapsed it is a 3.5rem strip
+   (FIT.seatStrip); expanded, its lane follows. Seats fill the band's width;
+   PlayTable sets each one's from play-fit.ts, which mirrors these lengths. */
+.seat {
+  flex: 1 1 17rem; /* FIT.seatHead; measured, the band's share */
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 .3125rem; /* FIT.seatInline with the border */
+  border: 1px solid rgb(255 255 255 / .09);
+  border-block-start: 2px solid color-mix(in srgb, var(--game-seat) 55%, transparent);
+  border-radius: .75rem;
+  background: rgb(8 8 8 / .72);
+  transition: border-color var(--game-fast), background var(--game-fast), box-shadow var(--game-fast);
+}
+.seat[data-open] { padding-block-end: .3125rem; } /* FIT.seatFoot */
+/* A drag shows the seat as a target only when the host accepts the drop;
+   the one under the pointer is plainly stronger. */
+.seat[data-eligible] { border-color: color-mix(in srgb, var(--game-seat) 60%, transparent); border-style: dashed; }
+.seat[data-target] {
+  border-color: var(--game-seat);
+  border-style: solid;
+  background: color-mix(in srgb, var(--game-seat) 14%, rgb(8 8 8 / .72));
+  box-shadow: 0 0 0 2px var(--game-seat);
+}
+/* A pointed-at attacker lights the seat it attacks. */
+.seat[data-lit] { border-color: var(--game-seat); box-shadow: 0 0 0 2px var(--game-seat); }
+/* A seat that left the game: a small pill, with its colour as a dot, that
+   gives its width away and opens the seat's final totals. */
+.out { flex: none; inline-size: 10.5rem; /* FIT.seatPill */ min-inline-size: 0; }
+.pill {
+  display: block;
+  inline-size: 100%;
+  block-size: 1.75rem; /* FIT.seatPillHeight */
+  overflow: hidden;
+  padding: .25rem .625rem;
+  border: 1px solid rgb(255 255 255 / .12);
+  border-radius: 999px;
+  background: rgb(8 8 8 / .6);
+  color: var(--game-muted);
+  font: 600 .75rem/1.2 var(--game-sans);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pill:hover, .pill[aria-expanded='true'] { border-color: rgb(255 255 255 / .28); color: var(--game-soft); }
+.head {
+  display: grid;
+  align-content: center;
+  gap: .125rem;
+  block-size: calc(3.5rem - 3px); /* with the 2px and 1px borders, FIT.seatStrip */
+  min-inline-size: 0;
+}
+.top { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; block-size: 1.5rem; }
+/* Life, what combat would leave, counters, and the seat's actions in a
+   column of their own, so the counters never run under them. */
+.vitals {
+  display: grid;
+  grid-template-columns: auto minmax(0, max-content) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .25rem;
+  min-inline-size: 0;
+  block-size: 1.5rem;
+}
+.vitals > .life { grid-column: 1; }
+.vitals > .after { grid-column: 2; }
+.vitals > .chips { grid-column: 3; }
+.vitals > .more { grid-column: 4; }
+.name {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  margin-inline-end: auto; /* the seat's marks sit at the end of the line */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--game-soft);
+  font: 600 .75rem/1.2 var(--game-sans);
+}
+.pill::before, .name::before {
+  content: '';
+  display: inline-block;
+  inline-size: .5rem;
+  block-size: .5rem;
+  margin-inline-end: .375rem;
+  border-radius: 999px;
+  background: var(--game-seat);
+  vertical-align: .0625rem;
+}
+.count, .pending {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: .1875rem;
+  padding: .125rem .375rem;
+  border-radius: 999px;
+  font: 700 .6875rem/1 var(--game-sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.count { background: rgb(255 255 255 / .06); color: var(--game-muted); }
+.pending { border: 1px dashed var(--game-bad); color: #ffb4b4; }
+/* What combat damage would do, after the life total: "→ 37 · 3 damage" and
+   the commander damage it adds; or why it would be refused. */
+.after { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; overflow: hidden; }
+.outcome {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: #ffb4b4;
+  font: 700 .75rem/1 var(--game-sans);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.after[data-refused] .outcome { color: var(--game-muted); font-weight: 600; }
+.toggle, .step, .more, .add {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 1.375rem;
+  block-size: 1.375rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--game-soft);
+  cursor: pointer;
+}
+.add { border-radius: .3125rem; }
+.toggle svg { transition: rotate var(--game-fast); rotate: -90deg; }
+.seat[data-open] .toggle svg { rotate: 0deg; }
+.step, .more { border-color: rgb(255 255 255 / .16); }
+.toggle:hover, .step:hover:not(:disabled), .more:hover, .add:hover { color: var(--game-text); background: rgb(255 255 255 / .08); }
+.more[aria-expanded='true'] { color: var(--game-text); background: rgb(255 255 255 / .12); }
+.step:disabled { opacity: .4; cursor: default; }
+.life { display: flex; align-items: center; gap: .125rem; flex: none; }
+.lifeValue, .lifeInput {
+  inline-size: 2.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: .3125rem;
+  background: transparent;
+  color: var(--game-text);
+  font: 700 1.125rem/1.2 var(--game-sans);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.lifeValue:not(:disabled) { cursor: text; }
+.lifeValue:not(:disabled):hover { background: rgb(255 255 255 / .06); }
+.lifeValue:disabled { color: var(--game-text); opacity: 1; cursor: default; }
+.lifeInput { background: #050505; outline: 1px solid var(--game-accent); font-size: 1rem; }
+/* A chip that does not fit wraps whole onto a hidden second line rather
+   than showing a sliver; the empty first item holds the line's height. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: center;
+  gap: 1.5rem .1875rem;
+  block-size: 1.5rem;
+  min-inline-size: 0;
+  overflow: hidden;
+}
+.chips::before { content: ''; flex: none; block-size: 1.5rem; margin-inline-end: -.1875rem; }
+.chip { flex: none; box-shadow: none; background: rgb(255 255 255 / .04); border-color: rgb(255 255 255 / .14); }
+.designation {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 1.375rem;
+  block-size: 1.375rem;
+  border: 1px solid #b8953a;
+  border-radius: 999px;
+  background: rgb(184 149 58 / .16);
+  color: #f5d77a;
+}
+.hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* The lane: cards sized to the seat's width, each named underneath,
+   overlapping only when the seat overflows, with room above for attachments. */
+.lane {
+  display: flex;
+  align-items: flex-start;
+  gap: .5rem;
+  min-inline-size: 0;
+  min-block-size: calc(var(--game-card-w, 3rem) * 1.396 + 1rem);
+  padding: .3125rem;
+  border-radius: .5rem;
+  background: rgb(255 255 255 / .018);
+}
+.lane > [data-play-slot] { align-self: flex-end; }
+.lane[data-overlap] > [data-play-slot] ~ [data-play-slot] { margin-inline-start: var(--game-lane-shift); }
+@media (prefers-reduced-motion: reduce) {
+  .seat, .toggle svg { transition: none; }
+}
