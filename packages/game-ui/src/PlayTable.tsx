@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, PlayContext, usePlay, type PlayContextValue } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import { attachmentTree, decodeHandles, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
+import { attachmentTree, decodeHandles, seatOpen, type SeatChoice, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayerPanel } from './PlayerPanel.tsx';
@@ -190,10 +190,10 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
   // Seats start collapsed while they control nothing and open once they
   // do; a seat the player toggles keeps that until it gains its first
   // permanent or loses its last.
-  const [toggled, setToggled] = useState<ReadonlyMap<string, { open: boolean; empty: boolean }>>(new Map());
+  const [toggled, setToggled] = useState<ReadonlyMap<string, SeatChoice>>(new Map());
   const seats = useMemo(() => (opening ? [] : model.opponents ?? []).map((seat) => {
-    const empty = seat.cards.length === 0, choice = toggled.get(seat.id);
-    return { seat, groups: groupCards(seat.cards), open: choice && choice.empty === empty ? choice.open : !empty };
+    const empty = seat.cards.length === 0;
+    return { seat, groups: groupCards(seat.cards), open: seatOpen(empty, toggled.get(seat.id)) };
   }), [model, opening, toggled]);
   const toggleSeat = useCallback((id: string, open: boolean, empty: boolean) => {
     setToggled((prev) => new Map(prev).set(id, { open: !open, empty }));

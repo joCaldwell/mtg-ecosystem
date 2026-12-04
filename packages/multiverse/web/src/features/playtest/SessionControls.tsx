@@ -9,7 +9,7 @@ export interface TableSettings {
 
 export function SessionControls({
   view, busy, status, settings, drawer, onAction, onSettings, onDrawSeveral, onCreateToken, onProliferate, onRandomNumber,
-  onRestart, onNotes, onLog, onHotkeys,
+  onRestart, onNotes, onLog, onHotkeys, onOpponents,
 }: {
   view: PlaytestView;
   busy: boolean;
@@ -27,8 +27,10 @@ export function SessionControls({
   onNotes: () => void;
   onLog: () => void;
   onHotkeys: () => void;
+  onOpponents: () => void;
 }) {
-  const playing = view.session.frame.opening.stage === "playing";
+  const f = view.session.frame, playing = f.opening.stage === "playing";
+  const attacking = f.zones.battlefield.some((id) => f.objects[id]?.attacking != null);
   const saving = busy || status === "saving";
   return (
     <section className={styles.controls} aria-label="Session controls">
@@ -40,6 +42,8 @@ export function SessionControls({
             onClick={() => onAction({ type: "next-turn" })}>Next turn</Button>
           <Button kbd="U" disabled={busy}
             onClick={() => onAction({ type: "untap-all" })}>Untap all</Button>
+          {attacking && <Button variant="primary" disabled={busy}
+            onClick={() => onAction({ type: "combat-damage" })}>Combat damage</Button>}
         </div>
       )}
       <div className={styles.group}>
@@ -59,6 +63,7 @@ export function SessionControls({
           { id: "token", label: "Create token…", disabled: !playing || busy, onSelect: onCreateToken },
           { id: "proliferate", label: "Proliferate…", disabled: !playing || busy, onSelect: onProliferate },
           { id: "random", label: "Random number…", onSelect: onRandomNumber },
+          { id: "opponents", label: "Opponents…", disabled: busy, onSelect: onOpponents },
           { id: "text", label: settings.textCards ? "Show card images" : "Show text cards", separated: true,
             onSelect: () => onSettings({ ...settings, textCards: !settings.textCards }) },
           { id: "activation", label: settings.activation === "click" ? "Tap with a double-click" : "Tap with a single click",

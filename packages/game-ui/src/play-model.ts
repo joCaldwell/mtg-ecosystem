@@ -112,6 +112,15 @@ export interface PlaySeat {
   readonly out?: string | null;
 }
 
+/** A seat the player opened or closed, and whether it was empty then. */
+export interface SeatChoice { readonly open: boolean; readonly empty: boolean }
+/** Whether a seat shows its lane: an empty seat starts collapsed and a seat
+ * with permanents open; the player's choice holds until the seat gains its
+ * first permanent or loses its last. */
+export function seatOpen(empty: boolean, choice: SeatChoice | undefined): boolean {
+  return choice && choice.empty === empty ? choice.open : !empty;
+}
+
 export interface PlayTableModel {
   readonly player: PlayPlayer;
   /** Other players, in seat order, in a band above the battlefield. */

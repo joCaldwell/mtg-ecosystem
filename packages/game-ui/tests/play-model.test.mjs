@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachmentTree, decodeHandles, encodeHandles } from "../src/play-model.ts";
+import { attachmentTree, decodeHandles, encodeHandles, seatOpen } from "../src/play-model.ts";
 
 const card = (id, attachments = []) => ({ id, face: { name: id }, attachments });
 
@@ -14,4 +14,17 @@ test("slot handles survive spaces and other separators", () => {
   const ids = ["plain", "with space", "a%20b", "ü"];
   assert.deepEqual(decodeHandles(encodeHandles(ids)), ids);
   assert.deepEqual(decodeHandles(undefined), []);
+});
+
+test("a seat collapses while empty and opens with permanents until the player chooses", () => {
+  assert.equal(seatOpen(true, undefined), false);
+  assert.equal(seatOpen(false, undefined), true);
+  // Expanded by hand while empty, then given a permanent: back to the default.
+  assert.equal(seatOpen(true, { open: true, empty: true }), true);
+  assert.equal(seatOpen(false, { open: true, empty: true }), true);
+  // Collapsed by hand with permanents stays collapsed while it has some…
+  assert.equal(seatOpen(false, { open: false, empty: false }), false);
+  // …and the choice lapses once it loses its last.
+  assert.equal(seatOpen(true, { open: false, empty: false }), false);
+  assert.equal(seatOpen(true, { open: true, empty: false }), false);
 });

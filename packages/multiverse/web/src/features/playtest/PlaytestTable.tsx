@@ -2,13 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GameSurface, PlayIcon, PlayTable, TablePrompt } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { faceOf } from "../../domain/table.ts";
-import { Banner, Button, Menu, Segmented, Tabs, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
+import { Banner, Button, Dialog, Menu, Segmented, Tabs, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
 import { CountPrompt } from "./CountPrompt.tsx";
 import { HotkeySheet } from "./HotkeySheet.tsx";
 import { LibraryLook, type LookPlaces } from "./LibraryLook.tsx";
 import { NewGameDialog } from "./NewGameDialog.tsx";
 import { playtestActions, type DayNight, type Destination } from "./playAdapter.ts";
-import { buildModel, cardMaker, type ModelOptions } from "./playModel.ts";
+import { buildModel, cardMaker, opponentsOf, type ModelOptions } from "./playModel.ts";
 import { PlaytestHeader } from "./PlaytestHeader.tsx";
 import { PlaytestLog } from "./PlaytestLog.tsx";
 import { PlaytestNotes } from "./PlaytestNotes.tsx";
@@ -26,7 +26,8 @@ const COUNT_VERBS = { draw: "Draw", mill: "Mill", look: "Look" } as const;
 const DRAWN_MARK_MS = 3000;
 const DEFAULT_SETTINGS: TableSettings = { textCards: false, activation: "click" };
 type Build = (latest: PlaytestView) => PlaytestAction | null;
-type Dialogs = "restart" | "token" | "draw" | "mill" | "look" | "roll" | "proliferate" | "hotkeys" | null;
+type Dialogs = "restart" | "token" | "draw" | "mill" | "look" | "roll" | "proliferate" | "hotkeys" | "opponents" | null;
+const SEAT_COUNTS = ["0", "1", "2", "3", "4", "5"] as const;
 const DAY_NIGHT: { value: DayNight; label: string }[] = [
   { value: "neither", label: "Neither" },
   { value: "day", label: "Day" },
@@ -290,7 +291,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
             onDrawSeveral={() => askCount("draw")} onCreateToken={() => setDialog("token")}
             onProliferate={() => setDialog("proliferate")} onRandomNumber={() => setDialog("roll")}
             onRestart={() => setDialog("restart")} onNotes={() => setDrawer(drawer === "notes" ? null : "notes")}
-            onLog={() => setDrawer(drawer === "log" ? null : "log")} onHotkeys={() => setDialog("hotkeys")} />
+            onLog={() => setDrawer(drawer === "log" ? null : "log")} onHotkeys={() => setDialog("hotkeys")}
+            onOpponents={() => setDialog("opponents")} />
         } />
       {deck.deck.revision !== s.deck_revision && (
         <Banner tone="warn">
@@ -355,12 +357,21 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onClose={() => setDialog(null)} />
       )}
       {dialog === "token" && (
-        <TokenDialog onClose={() => setDialog(null)} onCreate={(oracle_id) => { setDialog(null); act({ type: "token", oracle_id }); }} />
+        <TokenDialog seats={opponentsOf(v).flatMap((o, i) => o.defeated_turn === null ? [{ seat: i + 1, name: o.name }] : [])}
+          onClose={() => setDialog(null)}
+          onCreate={(oracle_id, seat) => { setDialog(null); act({ type: "token", oracle_id, ...(seat ? { for: seat } : {}) }); }} />
       )}
       {dialog === "proliferate" && (
         <ProliferateDialog view={v} onClose={() => setDialog(null)} onApply={(action) => { setDialog(null); act(action); }} />
       )}
       {dialog === "hotkeys" && <HotkeySheet onClose={() => setDialog(null)} />}
+      {dialog === "opponents" && (
+        <Dialog title="Opponents" onClose={() => setDialog(null)}>
+          <Segmented label="Opponents" value={String(opponentsOf(v).length) as (typeof SEAT_COUNTS)[number]}
+            disabled={busy} options={SEAT_COUNTS.map((n) => ({ value: n, label: n }))}
+            onChange={(n) => { setDialog(null); play.setOpponents(Number(n)); }} />
+        </Dialog>
+      )}
     </GameSurface>
   );
 }

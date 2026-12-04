@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { usePlay } from "@multiverse/game-ui";
 import type { PlaytestView } from "../../api/client.ts";
 import { logTurns, type LogPart, type TurnCounts } from "./playLog.ts";
-import { printedCard } from "./playModel.ts";
+import { opponentsOf, printedCard } from "./playModel.ts";
 import styles from "./PlaytestLog.module.css";
 
 const COUNTS = [["drawn", "drawn"], ["lands", "land", "lands"], ["spells", "spell", "spells"]] as const;
@@ -38,6 +38,10 @@ export function PlaytestLog({ view }: { view: PlaytestView }) {
   }, [size]);
   // Sessions saved before game totals count from the turn they were opened in.
   const since = stats.since_turn;
+  // The turn each opponent was defeated; the kill turn once all of them are.
+  const opponents = opponentsOf(view);
+  const defeated = opponents.filter((o) => o.defeated_turn !== null);
+  const kill = opponents.length && defeated.length === opponents.length ? Math.max(...defeated.map((o) => o.defeated_turn!)) : null;
   return (
     <div className={styles.panel}>
       <div className={styles.totalsBox}>
@@ -46,8 +50,12 @@ export function PlaytestLog({ view }: { view: PlaytestView }) {
         {([["Drawn", "drawn"], ["Lands", "lands"], ["Spells", "spells"]] as const).map(([label, key]) => (
           <div key={key}><dt>{label}</dt><dd>{stats[key]}</dd></div>
         ))}
+        {kill !== null && <div><dt>Kill turn</dt><dd>{kill}</dd></div>}
         {since !== null && <span className={styles.since} title={`Counted since turn ${since}`}>since T{since}</span>}
       </dl>
+      {defeated.length > 0 && <dl className={`${styles.totals} ${styles.defeats}`} aria-label="Defeated">
+        {defeated.map((o) => <div key={o.name}><dt>{o.name}</dt><dd>T{o.defeated_turn}</dd></div>)}
+      </dl>}
       </div>
       <div ref={log} className={styles.log} aria-label="Action log">
         {turns.map((turn) => (

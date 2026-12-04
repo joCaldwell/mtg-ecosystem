@@ -92,9 +92,20 @@ function into(entry: LogEntry): string {
 }
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** One entry as a sentence that leads with a verb, from its public view. */
+/** A seat's name; a seat removed since keeps its number. */
+const seatName = (session: Session, seat: number) => session.frame.opponents?.[seat - 1]?.name ?? `Opponent ${seat}`;
+const LOSSES: Record<string, string> = { life: "at 0 life or less", poison: "to 10 poison counters", commander: "to 21 commander damage" };
+
+/** One entry as a sentence that leads with a verb (or, for another player,
+ * with their name), from its public view. */
 export function describe(session: Session, raw: LogEntry): LogPart[] {
   const entry = publicEntry(raw);
+  const who = entry.target ? seatName(session, entry.target) : null;
+  /** The entry's cards as a plain list: "A, B". */
+  const names = (): LogPart[] => {
+    const { inline, list, listed } = subject(session, entry);
+    return listed ? list : [...inline, ...list];
+  };
   const n = entry.count ?? entry.cards?.length ?? 0;
   const from = entry.from && entry.from !== entry.to ? ` from ${the(entry.from)}` : "";
   const line = (before: string, after = "", bare = false): LogPart[] => {
@@ -115,7 +126,7 @@ export function describe(session: Session, raw: LogEntry): LogPart[] {
       if (entry.to === "exile") return line("Exiled ", from);
       if (entry.to === "hand" && entry.from && entry.from !== "library") return line("Returned ", ` to your hand${from}`);
       return line("Put ", ` ${into(entry)}${from}`);
-    case "token": return line("Created ");
+    case "token": return line("Created ", who ? ` for ${who}` : "");
     case "shuffle": return ["Shuffled the library"];
     case "face-down": return line("Turned ", " face down");
     case "face-up": return line("Turned ", " face up");
@@ -130,16 +141,39 @@ export function describe(session: Session, raw: LogEntry): LogPart[] {
     case "player-counter": {
       const label = (PLAYER_COUNTERS.find((c) => c.key === entry.name)?.label ?? entry.name ?? "").toLowerCase();
       const d = entry.delta ?? 0;
-      return [d >= 0 ? `Got ${d} ${label}` : `Lost ${-d} ${label}`];
+      const text = d >= 0 ? `got ${d} ${label}` : `lost ${-d} ${label}`;
+      return [who ? `${who} ${text}` : text[0]!.toUpperCase() + text.slice(1)];
     }
     case "life": {
       const d = entry.delta ?? 0;
-      return [`${d >= 0 ? "Gained" : "Lost"} ${Math.abs(d)} life (${entry.value})`];
+      const text = `${d >= 0 ? "gained" : "lost"} ${Math.abs(d)} life (${entry.value})`;
+      return [who ? `${who} ${text}` : text[0]!.toUpperCase() + text.slice(1)];
     }
-    case "designation":
-      return [entry.name === "initiative"
-        ? (entry.on ? "Took the initiative" : "Lost the initiative")
-        : (entry.on ? "Became the monarch" : "Stopped being the monarch")];
+    case "designation": {
+      const text = entry.name === "initiative"
+        ? (entry.on ? "took the initiative" : "lost the initiative")
+        : (entry.on ? "became the monarch" : "stopped being the monarch");
+      return [who ? `${who} ${text}` : text[0]!.toUpperCase() + text.slice(1)];
+    }
+    case "opponents": return [`Set the table to ${plural(entry.value ?? 0, "opponent")}`];
+    case "attack": return who ? [`Attacked ${who} with `, ...names()] : ["Removed ", ...names(), " from combat"];
+    case "combat-damage": {
+      const parts: LogPart[] = [`Dealt ${entry.value ?? 0} combat damage to ${who ?? "a player"}`];
+      const amounts = entry.amounts ?? [], cards = entry.cards ?? [];
+      // Each commander's part, unless a face-down commander keeps it private.
+      if (cards.length && cards.length === amounts.length) {
+        parts.push(", commander damage: ");
+        cards.forEach((oracle, i) => parts.push(...(i ? [", "] : []), { oracle, name: session.cards[oracle]?.name || "a commander" }, ` ${amounts[i]}`));
+      } else if (amounts.length) parts.push(`, ${amounts.reduce((a, b) => a + b, 0)} of it commander damage`);
+      return parts;
+    }
+    case "commander-damage": {
+      const d = entry.delta ?? 0;
+      return d >= 0 ? [`Added ${d} commander damage from `, ...names(), ` to ${who}`]
+        : [`Removed ${-d} commander damage from `, ...names(), ` on ${who}`];
+    }
+    case "control": return who ? line("Gave control of ", ` to ${who}`) : line("Took control of ");
+    case "defeat": return [`${who} lost the game ${LOSSES[entry.name ?? ""] ?? ""}`.trimEnd()];
     case "day-night": return [entry.state === "neither" ? "Cleared day and night" : `Made it ${entry.state}`];
     // Older sessions logged only the mulligan number.
     case "mulligan": return [entry.count ? `Mulliganed to ${entry.count}` : "Mulliganed"];
