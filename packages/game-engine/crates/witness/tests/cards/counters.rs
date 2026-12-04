@@ -555,7 +555,7 @@ fn tranquilize_stun_counters_replace_each_untap() {
     let journal = g.actual_journal.take().unwrap();
     let untaps = journal.actuals.iter().filter(|member| {
         matches!(member.facet(FacetKind::TapStatus),
-            Some(Facet::TapStatus { object, tapped: false }) if *object == bears)
+            Some(Facet::TapStatus { object, tapped: false, .. }) if *object == bears)
     });
     assert_eq!(untaps.count(), 1);
     assert_recoverable((&g).into());
@@ -1044,7 +1044,7 @@ fn mana_undo_receipt_counter_kinds_are_admitted() {
         };
         cast.mana_activations
             .iter()
-            .position(|a| a.permanent.is_some())
+            .position(|a| matches!(a.ability, ManaAbilityIdentity::Printed { .. }))
     };
     let index = receipt(&mut g).expect("Sol Ring's undo receipt");
     g.validate_state().unwrap();
@@ -1058,7 +1058,7 @@ fn mana_undo_receipt_counter_kinds_are_admitted() {
         };
         let mut forged = g.fork();
         if let Frame::Mana { cast } | Frame::Payment { cast, .. } = &mut forged.state.rules.frame {
-            let p = cast.mana_activations[index].permanent.as_mut().unwrap();
+            let p = &mut cast.mana_activations[index];
             p.source.counters = vec![stack];
         }
         let err = forged.validate_state().unwrap_err();
@@ -1066,10 +1066,10 @@ fn mana_undo_receipt_counter_kinds_are_admitted() {
         let err = restore_rejection(&forged, |_| {});
         assert!(err.contains("counter kind admission"), "{kind:?}: {err}");
     }
-    // Stale incarnation mismatch: inner receipt source differs from outer activation object.
+    // Stale incarnation mismatch: the saved source did not reach that incarnation.
     let mut forged = g.fork();
     if let Frame::Mana { cast } | Frame::Payment { cast, .. } = &mut forged.state.rules.frame {
-        let p = cast.mana_activations[index].permanent.as_mut().unwrap();
+        let p = &mut cast.mana_activations[index];
         p.source.object.incarnation += 1;
     }
     let err = forged.validate_state().unwrap_err();
@@ -1079,10 +1079,7 @@ fn mana_undo_receipt_counter_kinds_are_admitted() {
     // Matching stale incarnation on a retained physical definition still validates identity.
     let mut forged = g.fork();
     if let Frame::Mana { cast } | Frame::Payment { cast, .. } = &mut forged.state.rules.frame {
-        let entry = &mut cast.mana_activations[index];
-        entry.object.incarnation += 1;
-        let p = entry.permanent.as_mut().unwrap();
-        p.source.object.incarnation += 1;
+        let p = &mut cast.mana_activations[index];
         p.source.characteristics.kind = CardKind::Instant;
     }
     let err = forged.validate_state().unwrap_err();

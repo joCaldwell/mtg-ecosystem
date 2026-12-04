@@ -100,7 +100,13 @@ pub enum EventPattern {
     /// before the event, including a source that dies at the same time.
     Dies { object: Pred },
     /// CR 701.26a: a permanent actually changes from untapped to tapped.
-    BecomesTapped { object: Pred },
+    BecomesTapped {
+        object: Pred,
+        /// CR 106.12, 106.12a: qualify the tap by the mana it produced
+        /// as its own ability's cost. Match at production, after the tap.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        activator: Option<PlayerExpr>,
+    },
     /// CR 702.37e, 708.8: a face-down permanent is turned face up. It is
     /// matched on its face-up characteristics.
     TurnedFaceUp { object: Pred },
@@ -295,6 +301,9 @@ impl EventPattern {
             Self::CountersPlaced { .. } => "counters_placed",
             Self::Enters { .. } => "enters",
             Self::Dies { .. } => "dies",
+            Self::BecomesTapped {
+                activator: Some(_), ..
+            } => "taps_for_mana",
             Self::BecomesTapped { .. } => "becomes_tapped",
             Self::TurnedFaceUp { .. } => "turned_face_up",
             Self::Attacks { .. } => "attacks",
@@ -321,6 +330,27 @@ impl EventPattern {
         }
     }
 
+    /// CR 106.12a, 605.1b: observes an ability's own tap when it produces mana.
+    pub fn taps_for_mana(&self) -> bool {
+        matches!(
+            self,
+            Self::BecomesTapped {
+                activator: Some(_),
+                ..
+            }
+        )
+    }
+
+    /// A match-time gate reads the event the source observed (CR 603.2).
+    pub fn supports_trigger_gate(&self) -> bool {
+        self.alternatives().all(|event| {
+            event.taps_for_mana()
+                || matches!(event,
+                Self::Attacks { attacker: object, .. } | Self::Blocks { blocker: object }
+                if *object == Pred::source())
+        })
+    }
+
     /// CR 603.2: the filter matching a particular object role in one leaf.
     /// A zone-change successor is proved by the move, not a second filter.
     pub fn object_role_predicate(&self, role: EventObjectRole) -> Option<&Pred> {
@@ -333,6 +363,13 @@ impl EventPattern {
             | (Self::DealsDamage { source: object, .. }, Role::DealtDamage)
             | (Self::IsDealtDamage { object, .. }, Role::Damaged)
             | (Self::Cast { spell: object, .. }, Role::CastSpell)
+            | (
+                Self::BecomesTapped {
+                    object,
+                    activator: Some(_),
+                },
+                Role::ManaProducer,
+            )
             | (
                 Self::Attacks {
                     attacker: object, ..
@@ -395,7 +432,7 @@ impl EventPattern {
             Role::ControllerOfEventObject if at_match => matches!(event, Self::Enters { .. }),
             _ if at_match => false,
             Role::Caster => matches!(event, Self::Cast { .. }),
-            Role::ActivatingPlayer => false,
+            Role::ActivatingPlayer => event.taps_for_mana(),
             Role::DamagedPlayer => matches!(
                 event,
                 Self::DealsDamage {
@@ -430,6 +467,10 @@ impl EventPattern {
             Role::ControllerOfEventObject => matches!(
                 event,
                 Self::Enters { .. }
+                    | Self::BecomesTapped {
+                        activator: Some(_),
+                        ..
+                    }
                     | Self::Dies { .. }
                     | Self::LeavesBattlefield { .. }
                     | Self::Sacrifices { .. }
@@ -482,7 +523,7 @@ impl EventPattern {
             | Self::CounterThreshold { object, .. }
             | Self::CountersPlaced { object, .. }
             | Self::Dies { object }
-            | Self::BecomesTapped { object }
+            | Self::BecomesTapped { object, .. }
             | Self::TurnedFaceUp { object }
             | Self::BecomesTarget { object, .. }
             | Self::Sacrifices { object, .. }
@@ -576,12 +617,6 @@ impl EventPattern {
     /// "When this permanent is turned face up" (CR 702.37e, 708.8).
     pub fn self_turned_face_up() -> Self {
         Self::TurnedFaceUp {
-            object: Pred::source(),
-        }
-    }
-    /// "Whenever this permanent becomes tapped" (CR 701.26a).
-    pub fn self_becomes_tapped() -> Self {
-        Self::BecomesTapped {
             object: Pred::source(),
         }
     }
@@ -823,6 +858,11 @@ fn check_event_branches(
             return Err(KirError::Unaudited("counter placement kind".into()));
         }
         // Spending a unit names an independent ability slot (CR 106.6).
+        event if event.taps_for_mana() && depth > 0 => {
+            return Err(KirError::Scope(
+                "tap for mana requires its own event".into(),
+            ));
+        }
         EventPattern::ManaSpent { .. } if depth > 0 => {
             return Err(KirError::Scope(
                 "event requires its own ability slot".into(),
@@ -832,6 +872,10 @@ fn check_event_branches(
     }
     let players: &[&PlayerExpr] = match pattern {
         EventPattern::Cast { caster, .. } => &[caster],
+        EventPattern::BecomesTapped {
+            activator: Some(player),
+            ..
+        } => &[player],
         EventPattern::StepBegins { active, .. } => &[active],
         EventPattern::Draws { player, .. }
         | EventPattern::AttackDeclaration { player, .. }
@@ -1027,7 +1071,14 @@ fn check_event_branches(
             return Err(KirError::Unaudited("discarded card atom".into()));
         }
         // CR 701.26a: the collector observes only the source's own tap.
-        if matches!(pattern, EventPattern::BecomesTapped { .. }) && *object != Pred::source() {
+        if matches!(
+            pattern,
+            EventPattern::BecomesTapped {
+                activator: None,
+                ..
+            }
+        ) && *object != Pred::source()
+        {
             return Err(KirError::Unaudited("becomes-tapped object".into()));
         }
         // CR 702.37e: the collector observes only the source turning face up.

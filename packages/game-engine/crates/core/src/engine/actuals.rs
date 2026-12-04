@@ -40,6 +40,7 @@ pub enum FacetKind {
     Counters,
     Life,
     TapStatus,
+    ManaProduced,
     ZoneAction,
     Mill,
     DrawInstruction,
@@ -262,6 +263,12 @@ pub enum Facet {
     TapStatus {
         object: ObjectId,
         tapped: bool,
+        before: Box<ObjectBefore>,
+    },
+    /// CR 106.3, 106.12: the entire positive bundle is one member.
+    ManaProduced {
+        recipient: PlayerId,
+        production: Box<ManaProductionFacts>,
     },
     ZoneAction(ZoneAction),
     Mill {
@@ -296,6 +303,7 @@ impl Facet {
             Self::Counters(_) => FacetKind::Counters,
             Self::Life(_) => FacetKind::Life,
             Self::TapStatus { .. } => FacetKind::TapStatus,
+            Self::ManaProduced { .. } => FacetKind::ManaProduced,
             Self::ZoneAction(_) => FacetKind::ZoneAction,
             Self::Mill { .. } => FacetKind::Mill,
             Self::DrawInstruction { .. } => FacetKind::DrawInstruction,
@@ -479,7 +487,7 @@ impl Origin {
             C::Setup | C::Departure { .. } | C::ControlReconciliation | C::Fixture => {
                 (Root::Rule, None)
             }
-            C::LinkedReturn => (Root::Effect, None),
+            C::LinkedReturn | C::TriggeredMana { .. } => (Root::Effect, None),
         };
         let step = match cause {
             C::Instruction {
@@ -900,6 +908,7 @@ fn occurrence_actuals(
             members.push(vec![Facet::TapStatus {
                 object: *object,
                 tapped: *tapped,
+                before: Box::new(before.object_before(*object)?),
             }]);
         }
         EventFacts {
@@ -911,6 +920,7 @@ fn occurrence_actuals(
             members.push(vec![Facet::TapStatus {
                 object: *object,
                 tapped: true,
+                before: Box::new(before.object_before(*object)?),
             }]);
         }
         EventFacts { attacks, .. } if !attacks.is_empty() => {
@@ -922,9 +932,24 @@ fn occurrence_actuals(
                     members.push(vec![Facet::TapStatus {
                         object: *object,
                         tapped: true,
+                        before: Box::new(before.object_before(*object)?),
                     }]);
                 }
             }
+        }
+        EventFacts {
+            player: Some(recipient),
+            mana:
+                Some(ManaChange {
+                    production: Some(production),
+                    ..
+                }),
+            ..
+        } => {
+            members.push(vec![Facet::ManaProduced {
+                recipient: *recipient,
+                production: Box::new(production.clone()),
+            }]);
         }
         EventFacts {
             life: Some(change), ..

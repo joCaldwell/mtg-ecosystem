@@ -17,7 +17,7 @@ pub struct ResolutionPayment {
     pub payer: PlayerId,
     cost: ManaCost,
     pub(super) stage: ResolutionPaymentStage,
-    pub(super) receipts: Vec<ManaActivationUndo>,
+    pub(super) receipts: Vec<ManaActivationReceipt>,
 }
 
 impl RulesTxn {

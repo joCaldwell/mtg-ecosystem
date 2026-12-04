@@ -111,11 +111,15 @@ fn source_tap_witness(
             .object_triggered_abilities(object)?
             .into_iter()
             .any(|(_, ability)| {
-                ability
-                    .condition
-                    .pattern()
-                    .alternatives()
-                    .any(|pattern| matches!(pattern, EventPattern::BecomesTapped { .. }))
+                ability.condition.pattern().alternatives().any(|pattern| {
+                    matches!(
+                        pattern,
+                        EventPattern::BecomesTapped {
+                            activator: None,
+                            ..
+                        }
+                    )
+                })
             }))
     .then_some(TriggerEventWitness::Tapped {
         object,
@@ -184,6 +188,7 @@ fn collect_triggers(
                 Some(Facet::TapStatus {
                     object,
                     tapped: true,
+                    ..
                 }) => Some(*object),
                 _ => None,
             })
@@ -473,6 +478,18 @@ fn collect_triggers(
             }
         }
         for member in members {
+            if let Some(Facet::ManaProduced {
+                recipient,
+                production,
+            }) = member.facet(FacetKind::ManaProduced)
+                && production.producer_at_tap.is_some()
+            {
+                witnesses.push(TriggerEventWitness::ManaProduced {
+                    member: member.id.clone(),
+                    recipient: *recipient,
+                    production: production.clone(),
+                });
+            }
             if let Some(change) = member.counters()
                 && let CounterHolder::Permanent { object, .. } = change.holder
                 && change.current != change.previous
@@ -502,6 +519,7 @@ fn collect_triggers(
                         | TriggerEventWitness::AttackerUnblocked { .. }
                         | TriggerEventWitness::DamageDealt { .. }
                         | TriggerEventWitness::Tapped { .. }
+                        | TriggerEventWitness::ManaProduced { .. }
                         | TriggerEventWitness::TurnedFaceUp { .. }
                         | TriggerEventWitness::LifeGained { .. }
                         | TriggerEventWitness::Discarded { .. }

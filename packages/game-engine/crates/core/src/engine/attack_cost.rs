@@ -37,7 +37,7 @@ pub struct AttackPayment {
     pub cost: ManaCost,
     pub stage: AttackPaymentStage,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) receipts: Vec<ManaActivationUndo>,
+    pub(super) receipts: Vec<ManaActivationReceipt>,
 }
 
 /// CR 106.6, 508.1j: a cost to attack is paid by no spell or ability, so it

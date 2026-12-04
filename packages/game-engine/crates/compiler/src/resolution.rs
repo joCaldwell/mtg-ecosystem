@@ -818,6 +818,7 @@ pub(crate) fn object_role_label(role: kir::EventObjectRole) -> &'static str {
         Role::DealtDamage => "deals-damage",
         Role::Damaged => "is-dealt-damage",
         Role::CastSpell => "cast",
+        Role::ManaProducer => "taps-for-mana",
         Role::Attacked => "attacks",
         Role::CombatCounterpart => "combat-counterpart",
         Role::Sacrificed => "sacrifices",

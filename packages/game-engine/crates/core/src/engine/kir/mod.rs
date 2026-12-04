@@ -219,23 +219,10 @@ fn execute_kernel(
                 txn.kernel_amount(&frame, count)
             })?;
             let cause = txn.instruction_cause(&frame, source_block)?;
-            let mut actuals =
-                txn.credit_mana_production(player, source, spend_restriction, cause, units)?;
-            let outcome = if actuals.len() <= 1 {
-                InstructionOutcome::Effect {
-                    actual: actuals.pop(),
-                }
-            } else {
-                InstructionOutcome::Kernel {
-                    outcomes: actuals
-                        .into_iter()
-                        .map(|actual| InstructionOutcome::Effect {
-                            actual: Some(actual),
-                        })
-                        .collect(),
-                }
-            };
-            txn.finish_instruction(frame, outcome)
+            let actual = txn
+                .credit_mana_production(player, source, spend_restriction, cause, units, None)?
+                .map(|row| row.actual);
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual })
         }
         Verb::Move {
             what: SetExpr::One {

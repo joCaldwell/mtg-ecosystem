@@ -1025,6 +1025,9 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
 }
 
 fn admitted_trigger(trigger: &ast::Trigger) -> bool {
+    if matches!(trigger, ast::Trigger::TapsForMana(_)) {
+        return true;
+    }
     use ast::Trigger as T;
     match trigger {
         T::Variant25(change) => {
@@ -1682,6 +1685,7 @@ fn trigger_object_mentions(trigger: &ast::Trigger, at: &str) -> Vec<(String, Eve
         T::Leaves(_) => &[("what", Role::LeftBattlefield)],
         T::Sacrifices(_) => &[("what", Role::Sacrificed)],
         T::Cast(_) => &[("what", Role::CastSpell)],
+        T::TapsForMana(_) => &[("what", Role::ManaProducer)],
         T::Attacks(_) => &[("what", Role::Attacked)],
         T::PlayerAttacks(attack)
             if attack.per == ast::TriggerPlayerAttacksPer::Attacker && attack.with.is_some() =>
@@ -1722,6 +1726,9 @@ fn trigger_player_mentions(
         return trigger_player_mentions(paths, &gated.event, &format!("{at}/event"));
     }
     let participant = match trigger {
+        Trigger::TapsForMana(tap) if tap.who.as_deref().is_some_and(named) => {
+            Some(("who", Role::ActivatingPlayer))
+        }
         Trigger::Cast(cast) if named(&cast.who) => Some(("who", Role::Caster)),
         Trigger::Draws(draws) if named(&draws.who) => Some(("who", Role::DrawingPlayer)),
         Trigger::PlayerAttacks(attack) if named(&attack.who) => {

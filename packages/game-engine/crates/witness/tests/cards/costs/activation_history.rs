@@ -551,7 +551,6 @@ fn held_turn_history(g: &Game) -> Vec<mtg_core::HistoryRecord> {
     };
     cast.mana_activations
         .iter()
-        .filter_map(|r| r.permanent.as_ref())
         .flat_map(|p| p.ledger.records.clone())
         .collect()
 }
@@ -995,7 +994,7 @@ fn restore_rejects_forged_mana_receipt_source_rows() {
             let receipt = cast
                 .mana_activations
                 .iter_mut()
-                .find_map(|r| r.permanent.as_mut())
+                .find(|r| r.sacrificed)
                 .unwrap();
             forge(&mut receipt.source, clock);
             assert_eq!(

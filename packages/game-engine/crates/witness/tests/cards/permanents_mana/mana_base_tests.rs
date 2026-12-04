@@ -522,19 +522,22 @@ fn spell_only_mana_cannot_pay_a_nested_activation() {
     let forest = Driver::object(&g, 1);
     g.apply_occurrence(&ProposedEvent::AddMana {
         player: PlayerId(0),
-        color: Color::C,
-        amount: 1.into(),
         source: forest,
-        restriction: Some(ManaUnitRule::new(
-            vec![ManaSpendPermit::Spell {
-                filter: mtg_contracts::kir::Pred(
-                    [Color::W, Color::U, Color::B, Color::R, Color::G]
-                        .map(|color| mtg_contracts::kir::Atom::NotColor { color })
-                        .into(),
-                ),
-            }],
-            None,
-        )),
+        buckets: vec![ManaBucket {
+            color: Color::C,
+            amount: 1.into(),
+            restriction: Some(ManaUnitRule::new(
+                vec![ManaSpendPermit::Spell {
+                    filter: mtg_contracts::kir::Pred(
+                        [Color::W, Color::U, Color::B, Color::R, Color::G]
+                            .map(|color| mtg_contracts::kir::Atom::NotColor { color })
+                            .into(),
+                    ),
+                }],
+                None,
+            )),
+        }],
+        activation: None,
     })
     .unwrap();
     activate(&mut g, 0);
