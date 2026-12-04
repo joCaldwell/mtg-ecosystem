@@ -772,6 +772,7 @@ pub(super) fn condition_set(set: &SetExpr) -> bool {
         | SetExpr::Result { .. }
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
+        | SetExpr::EventMembers { .. }
         | SetExpr::Revealed { .. } => false,
     }
 }

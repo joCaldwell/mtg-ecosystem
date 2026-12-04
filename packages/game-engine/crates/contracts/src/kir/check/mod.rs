@@ -922,6 +922,13 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     fn set(&mut self, set: &SetExpr) -> Result<(), KirError> {
         match set {
+            SetExpr::EventMembers { role } if !self.scan => self.event_members(*role),
+            SetExpr::EventMembers { .. } => {
+                if let Some(found) = &mut self.event_subject {
+                    *found = true;
+                }
+                Ok(())
+            }
             SetExpr::Captured {} if self.capture || self.scan => Ok(()),
             SetExpr::Captured {} => scope("captured objects outside a delayed ability"),
             SetExpr::One { object } => self
@@ -1039,6 +1046,18 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Self::library_card_filter(filter)
             }
+        }
+    }
+
+    fn event_members(&self, role: EventObjectRole) -> Result<(), KirError> {
+        if self
+            .env
+            .event
+            .is_some_and(|event| event.pattern().supplies_battlefield_members(role))
+        {
+            Ok(())
+        } else {
+            scope("event has no grouped battlefield members in this role")
         }
     }
 

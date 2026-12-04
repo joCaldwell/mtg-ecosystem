@@ -446,6 +446,9 @@ pub(super) fn verify(
                 ResolvedRef::EventObject(_)
                 | ResolvedRef::Source(_)
                 | ResolvedRef::AttachedTo(_) => {}
+                // CR 122.1, 603.2c: the counter operand reads the
+                // accounted group of permanents without announcing targets.
+                ResolvedRef::EventMembers(_) => {}
                 // A proved local object result supplies the operand.
                 ResolvedRef::StepResult(result) if paths.step_result(path, result) => {}
                 // A member of a bound set has no last-known facts yet.

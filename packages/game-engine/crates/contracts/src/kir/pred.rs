@@ -246,6 +246,9 @@ pub enum SetExpr {
     /// CR 115.3, 608.2b: the still-legal announced objects, acted on
     /// together. A variable occurrence's sole slot supplies every member.
     Targets { slots: Vec<u32> },
+    /// CR 400.7, 603.2c, 608.2c: the matched members in this event role,
+    /// restricted to their original incarnations still on the battlefield.
+    EventMembers { role: EventObjectRole },
     /// CR 400.7, 603.7c: the incarnations captured when this ability was
     /// created, restricted to members still in the producer's expected zone.
     Captured {},

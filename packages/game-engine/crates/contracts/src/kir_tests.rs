@@ -3040,6 +3040,59 @@ fn unqualified_damage_groups_supply_amount_without_a_recipient_or_object() {
 }
 
 #[test]
+fn grouped_members_require_a_battlefield_role_in_the_checked_event() {
+    let hit = |combat| EventPattern::DealsDamage {
+        source: Pred::default(),
+        combat,
+        recipient: Some(PlayerExpr::EachPlayer),
+        permanent_recipient: None,
+    };
+    let grouped = |by, pattern| EventPattern::Grouped {
+        by,
+        pattern: Box::new(pattern),
+    };
+    let counters = |on| {
+        Node::Do(Verb::PutCounters {
+            on,
+            counter: CounterKind::PlusOnePlusOne,
+            amount: Amount::fixed(1),
+        })
+    };
+    let dealt = EventObjectRole::DealtDamage;
+    let entries = grouped(EventGroupBy::Event, EventPattern::self_enters());
+    let hits = grouped(EventGroupBy::Recipient, hit(true));
+    let member_set = SetExpr::EventMembers { role: dealt };
+    assert!(check(&counters(member_set.clone()), &spell(&[])).is_err());
+    for (pattern, role, scoped) in [
+        (hits.clone(), dealt, true),
+        (entries.clone(), EventObjectRole::Entered, true),
+        (entries, EventObjectRole::ZoneChangeSuccessor, false),
+        (hit(true), dealt, false),
+        (grouped(EventGroupBy::Recipient, hit(false)), dealt, false),
+        (hits.clone(), EventObjectRole::Damaged, false),
+    ] {
+        let event = TriggerCondition::on(pattern);
+        let env = Env {
+            context: Context::Triggered,
+            source_zone: crate::FunctioningZone::Battlefield,
+            event: Some(&event),
+            ..spell(&[])
+        };
+        assert_eq!(
+            check(&counters(SetExpr::EventMembers { role }), &env).is_ok(),
+            scoped,
+            "{event:?}, {role:?}"
+        );
+        if scoped {
+            // The same genuine group cannot be read as a singleton.
+            assert!(
+                check(&counters(SetExpr::One { object: Ref::EventObject { role } }), &env).is_err()
+            );
+        }
+    }
+}
+
+#[test]
 fn permanent_damage_roles_require_an_ordinary_hit_with_one_recipient_selector() {
     let hit = |recipient| EventPattern::DealsDamage {
         source: Pred::source(),

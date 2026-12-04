@@ -416,6 +416,28 @@ impl EventPattern {
         })
     }
 
+    /// CR 110.1, 510.1a, 603.2c: each leaf of a real group supplies a
+    /// battlefield appearance in this role. Combat damage comes from
+    /// creatures. Noncombat damage may instead come from a spell.
+    pub(super) fn supplies_battlefield_members(&self, role: EventObjectRole) -> bool {
+        use EventObjectRole as Role;
+        self.alternatives().all(|event| {
+            let Self::Grouped { pattern, .. } = event else {
+                return false;
+            };
+            pattern.alternatives().all(|member| {
+                // A zone-change successor needs a move receipt. An entry
+                // witness for a newly created token has no such receipt.
+                member.object_role_predicate(role).is_some_and(|pred| {
+                    role != Role::CastSpell
+                        && (role != Role::DealtDamage
+                            || matches!(member, Self::DealsDamage { combat: true, .. })
+                            || pred.only_creatures())
+                })
+            })
+        })
+    }
+
     /// CR 603.2, 608.2h: whether every alternative supplies the named player.
     pub fn supplies_player(&self, role: EventPlayerRole) -> bool {
         self.supplies_player_at(role, false)
