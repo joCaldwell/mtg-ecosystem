@@ -1807,6 +1807,9 @@ export type ManaProduction =
       mana: "lands_could_produce";
     }
   | {
+      mana: "event_produced_type";
+    }
+  | {
       condition: ManaReplacementCondition;
       mana: "instead";
       original: ManaProduction;
