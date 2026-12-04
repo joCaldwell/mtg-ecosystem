@@ -3,7 +3,7 @@
   --viewer-card-w: 11.25rem;
   inline-size: calc(var(--cols, 4) * var(--viewer-card-w) + (var(--cols, 4) - 1) * var(--s-5) + 2 * var(--s-6) + 1rem);
   min-inline-size: min(100%, 28rem);
-  max-block-size: 100%;
+  max-block-size: inherit;
   display: flex;
   flex-direction: column;
   background: var(--overlay);
@@ -31,7 +31,6 @@
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }
-.number { width: var(--playtest-number-w); }
 .search { flex: 0 1 var(--text-card-w); min-width: 0; }
 .grid {
   flex: 0 1 auto;

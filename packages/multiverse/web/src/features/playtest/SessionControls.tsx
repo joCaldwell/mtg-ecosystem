@@ -8,14 +8,15 @@ export interface TableSettings {
 }
 
 export function SessionControls({
-  view, busy, status, settings, notesOpen, onAction, onSettings, onDrawSeveral, onCreateToken, onProliferate, onRandomNumber,
-  onRestart, onNotes, onHotkeys,
+  view, busy, status, settings, drawer, onAction, onSettings, onDrawSeveral, onCreateToken, onProliferate, onRandomNumber,
+  onRestart, onNotes, onLog, onHotkeys,
 }: {
   view: PlaytestView;
   busy: boolean;
   status: "saved" | "saving" | "failed";
   settings: TableSettings;
-  notesOpen: boolean;
+  /** Which drawer tab is open, if any. */
+  drawer: "notes" | "log" | null;
   onAction: (action: PlaytestAction) => void;
   onSettings: (settings: TableSettings) => void;
   onDrawSeveral: () => void;
@@ -24,6 +25,7 @@ export function SessionControls({
   onRandomNumber: () => void;
   onRestart: () => void;
   onNotes: () => void;
+  onLog: () => void;
   onHotkeys: () => void;
 }) {
   const playing = view.session.frame.opening.stage === "playing";
@@ -45,8 +47,11 @@ export function SessionControls({
           onClick={() => onAction({ type: "undo" })}><Icon name="undo" /></IconButton>
         <IconButton label="Redo (Shift+Z)" disabled={busy || !view.computed.can_redo}
           onClick={() => onAction({ type: "redo" })}><Icon name="redo" /></IconButton>
-        <Button variant={notesOpen ? "default" : "ghost"} aria-pressed={notesOpen} onClick={onNotes}>
+        <Button variant={drawer === "notes" ? "default" : "ghost"} aria-pressed={drawer === "notes"} onClick={onNotes}>
           <Icon name="memories" />Notes
+        </Button>
+        <Button variant={drawer === "log" ? "default" : "ghost"} aria-pressed={drawer === "log"} onClick={onLog}>
+          <Icon name="log" />Log
         </Button>
         <Menu label="More" variant="ghost" align="end" items={[
           { id: "draw", label: "Draw several…", disabled: !playing || busy || !view.computed.counts.library, onSelect: onDrawSeveral },

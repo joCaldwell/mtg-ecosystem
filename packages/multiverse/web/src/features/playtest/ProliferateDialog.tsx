@@ -1,8 +1,7 @@
 import { useState } from "react";
 import type { PlaytestAction, PlaytestView } from "../../api/client.ts";
-import { faceOf } from "../../domain/table.ts";
 import { Button, Checkbox, Dialog } from "../../ui/index.ts";
-import { PLAYER_COUNTERS, counterLabel } from "./playModel.ts";
+import { PLAYER_COUNTERS, counterLabel, publicNames } from "./playModel.ts";
 import styles from "./PlaytestTable.module.css";
 
 /** CR 701.34a (2026-09-25): choose any permanents and players with counters;
@@ -13,7 +12,7 @@ export function ProliferateDialog({ view, onApply, onClose }: {
   onApply: (action: Extract<PlaytestAction, { type: "proliferate" }>) => void;
   onClose: () => void;
 }) {
-  const s = view.session, f = s.frame;
+  const f = view.session.frame, name = publicNames(view);
   const permanents = f.zones.battlefield.filter((id) => Object.keys(f.objects[id].counters).length);
   const kinds = PLAYER_COUNTERS.filter(({ key }) => (f.player?.counters[key] ?? 0) > 0);
   const [ids, setIds] = useState(() => new Set(permanents.filter((id) => !Object.hasOwn(f.objects[id].counters, "m1m1"))));
@@ -34,7 +33,7 @@ export function ProliferateDialog({ view, onApply, onClose }: {
         {!permanents.length && !kinds.length && <p>Nothing on the table has counters.</p>}
         {permanents.map((id) => (
           <Checkbox key={id} checked={ids.has(id)} onChange={(on) => setIds(toggle(ids, id, on))}
-            label={<>{faceOf(s.cards[f.objects[id].oracle_id], f.objects[id].face).name} <span className={styles.choiceDetail}>{counters(id)}</span></>} />
+            label={<>{name(id)} <span className={styles.choiceDetail}>{counters(id)}</span></>} />
         ))}
         {kinds.length > 0 && (
           <Checkbox checked={mine} onChange={setMine} label={<>You <span className={styles.choiceDetail}>
