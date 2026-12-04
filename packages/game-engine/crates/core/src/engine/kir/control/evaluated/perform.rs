@@ -750,16 +750,25 @@ fn validate_evaluated_damage(
         return Err("invalid kernel damage transaction".into());
     }
     let invocation = txn.entry(frame.stack_id)?;
-    let (source_id, controller) = if matches!(source, Ref::Source) {
-        (invocation.source, Some(invocation.controller))
-    } else {
-        (
+    let (source_id, controller) = match source {
+        Ref::Source => (invocation.source, Some(invocation.controller)),
+        // CR 608.2h: a departed participant can still deal the damage.
+        // Check its original identity through the same read used to deal it.
+        Ref::EventObject { role } => (
+            invocation
+                .kind
+                .event_binding()?
+                .measured_object(txn, *role)
+                .map(|facts| facts.object),
+            None,
+        ),
+        _ => (
             match txn.evaluated_object(task, source)? {
                 Resolved::Present(object) => Some(object),
                 Resolved::Absent(_) => None,
             },
             None,
-        )
+        ),
     };
     for (n, (entry, recipient)) in tx.entries.iter().zip(recipients).enumerate() {
         if entry.id != DamageId(n as u32)

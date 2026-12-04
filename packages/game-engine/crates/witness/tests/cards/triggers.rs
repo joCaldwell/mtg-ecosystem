@@ -944,7 +944,7 @@ fn lane_d_wellspring_uses_one_ability_for_entry_and_death() {
         object: source,
         controller: PlayerId(0),
     };
-    assert_forgery_rejected(&g, forged, "snapshot trigger event witness invariant");
+    assert_forgery_rejected(&g, forged, "invalid triggered event binding");
 
     let mut forged: Snapshot = strict_read(&g.snapshot().unwrap()).unwrap();
     let StackKind::Triggered {
