@@ -450,6 +450,47 @@ fn an_unearthed_commander_reaches_exile_under_either_replacement_order() {
 }
 
 #[test]
+fn cleanup_discard_keeps_its_actor_when_rest_in_peace_exiles_the_card() {
+    for mode in MODES {
+        for quantum in [1, u64::MAX] {
+            let mut setup =
+                board(&[RIP])
+                    .step(TurnStep::End)
+                    .permanent_or_hand("Rest in Peace", 1, 1, false);
+            for _ in 0..8 {
+                setup = setup.permanent_or_hand("Sol Ring", 0, 0, true);
+            }
+            let mut g = Game::with_trace(setup.libraries("Island", 5).prepare(), mode);
+            for _ in g.live_players() {
+                Driver::pass(&mut g);
+            }
+            let discard = Driver::request(&mut g, quantum);
+            assert_eq!(discard.reason, Reason::Discard);
+            assert_eq!(discard.player, P0);
+            assert_recoverable((&g).into());
+            let ring = Driver::object(&g, 1);
+            g.actual_journal = Some(Box::default());
+            Driver::pick_object(&mut g, ring);
+            Driver::request(&mut g, quantum);
+            let journal = g.actual_journal.take().unwrap();
+            assert!(journal.actuals.iter().any(|member| {
+                matches!(
+                    member.facet(FacetKind::ZoneAction),
+                    Some(Facet::ZoneAction(ZoneAction::Discard {
+                        player: P0,
+                        cycled: false
+                    }))
+                ) && member.zone_change().is_some_and(|movement| {
+                    movement.previous == ring && movement.destination == Zone::Exile
+                })
+            }));
+            assert_eq!(g.zone(Driver::object(&g, 1)), Some(Zone::Exile));
+            assert_recoverable((&g).into());
+        }
+    }
+}
+
+#[test]
 fn two_printed_filters_apply_to_different_parts_of_one_wave() {
     let mut g = Game::new(
         board(&[DRYAD, SAMURAI])

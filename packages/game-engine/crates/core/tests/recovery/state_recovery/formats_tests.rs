@@ -37,7 +37,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "6f6db40518186dcce915409ac9704f6f7c357c67f05ec1166f0d89b958a8237c",
+    "8df6cb740ba44fb92a4d9333a707e35529625f0e0e22a22510c1e94387ffa156",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -551,7 +551,7 @@ fn library_entry_shapes() -> Vec<String> {
         )
     };
     let search_entry = search(serde_json::json!({
-        "phase": "entry", "found": [object], "choices": [[object, false]],
+        "phase": "entry", "found": [object],
         "answers": {
             "hosts": [[object, object]],
             "paid": [[object, true]],
@@ -586,17 +586,16 @@ fn library_entry_shapes() -> Vec<String> {
         "select_captured",
         serde_json::json!({"phase": "order", "selected": [object]}),
     );
-    let commander = capture(
+    let selected_move = capture(
         "select_captured",
         serde_json::json!({
-            "phase": "redirect",
+            "phase": "settle",
             "selected": [object],
             "ordered": [],
-            "choices": [[object, false]],
         }),
     );
-    let found_commander = search(serde_json::json!({
-        "phase": "redirect", "found": [object], "choices": [[object, false]],
+    let found_move = search(serde_json::json!({
+        "phase": "settle", "found": [object],
     }));
     let mut bottomed = completed.clone();
     bottomed["state"]["frame"]["frame"]["outcomes"][0] =
@@ -641,8 +640,8 @@ fn library_entry_shapes() -> Vec<String> {
         grouped,
         look,
         order,
-        commander,
-        found_commander,
+        selected_move,
+        found_move,
         bottomed,
         partition_select,
         partition_top,

@@ -125,14 +125,14 @@ function candidateFallback(c: Candidate): string {
       return `Order ${c.order.map((index) => index + 1).join(' → ')}`;
     case 'stack':
       return 'Stack item';
-    case 'object':
-    case 'trigger':
     case 'replacement':
       if (c.choice.kind === 'move') {
         const destination = c.choice.destination.zone;
         return c.choice.grants_play ? `Move to ${destination} with play permission` : `Move to ${destination}`;
       }
       return 'Replacement';
+    case 'object':
+    case 'trigger':
     case 'mana_ability':
     case 'additional_cost':
     case 'hybrid_payment':

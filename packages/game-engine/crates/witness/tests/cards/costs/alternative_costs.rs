@@ -721,10 +721,7 @@ fn regeneration_replaces_destruction_before_unearth_redirects_the_move() {
                 &mut g,
                 zombie,
                 Zone::Graveyard { owner },
-                MoveReplacementKey::Static {
-                    source: zombie,
-                    ability: 0,
-                },
+                MoveReplacementKey::ExileOnLeave,
             );
         }
         assert_recoverable((&g).into());
