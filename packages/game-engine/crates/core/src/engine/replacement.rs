@@ -233,6 +233,12 @@ pub(super) enum QuantityMember<'a> {
     Tokens {
         controller: PlayerId,
     },
+    /// A positive bucket from a proved own-tap mana activation (CR 106.12).
+    Mana {
+        source: ObjectId,
+        activator: PlayerId,
+        recipient: PlayerId,
+    },
 }
 
 /// A pending CR 616.1 choice: which of `offered` applies next to `holder`'s
@@ -344,6 +350,9 @@ fn applies(rule: &LiveRule<'_>, member: &QuantityMember<'_>, produced_by_effect:
         }
         (QuantityEvent::CreateTokens { origin: o }, QuantityMember::Tokens { controller }) => {
             *controller == rule.controller && origin(o)
+        }
+        (QuantityEvent::ProduceMana, QuantityMember::Mana { activator, .. }) => {
+            *activator == rule.controller
         }
         (
             QuantityEvent::PutCounters {
@@ -630,6 +639,9 @@ fn replace_quantity(
         QuantityMember::DrawCards { player, .. }
         | QuantityMember::DrawFromEmptyLibrary { player } => (None, None, Some(player)),
         QuantityMember::GainLife { player, source } => (source, None, Some(player)),
+        QuantityMember::Mana {
+            source, recipient, ..
+        } => (Some(source), None, Some(recipient)),
     };
     Ok(QuantityApplication {
         holder,
@@ -748,7 +760,9 @@ fn distinct_sources(offered: &[ReplacementKey]) -> Result<Vec<ObjectId>, String>
     Ok(sources)
 }
 fn record_quantity(txn: &mut RulesTxn, application: QuantityApplication) {
-    if !application.applied.is_empty() {
+    // Counter settlement checks the committed amount even if no quantity
+    // replacement applied. The trace still projects replacement lineage.
+    if application.counter.is_some() || !application.applied.is_empty() {
         txn.quantity_log.push(application);
     }
 }

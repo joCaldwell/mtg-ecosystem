@@ -1330,8 +1330,8 @@ fn apply_leaf(
         {
             return Err("mana production activation changed".into());
         }
-        // CR 106.12a: a {T} cost on this activation. An intrinsic tap is the
-        // preceding committed member, not a source that was already tapped.
+        // CR 106.12a–b: the permanent's own mana ability has a {T} cost on
+        // this activation. An intrinsic tap is the preceding committed member.
         match (authority, evidence.ability) {
             (BatchAuthority::ActivateMana(None), ManaAbilityIdentity::Intrinsic { .. })
                 if evidence.tap.as_ref().is_some_and(|tap| {
@@ -1370,8 +1370,43 @@ fn apply_leaf(
     } else {
         None
     };
-    let mut actual =
-        txn.apply_occurrence_with_entry_state(proposed, Some(&before), authority, common)?;
+    let replaced = if producer.is_some()
+        && let ProposedEvent::AddMana {
+            player,
+            source,
+            buckets,
+            activation: Some(evidence),
+        } = proposed
+    {
+        // CR 614.15, 616.1f: printed self-replacement has already selected
+        // the base bundle. Every external multiplier applies once per bucket.
+        let mut buckets = buckets.clone();
+        let member = replacement::QuantityMember::Mana {
+            source: *source,
+            activator: evidence.activator,
+            recipient: *player,
+        };
+        for bucket in &mut buckets {
+            let application = txn.replace_quantity(member, &bucket.amount, false);
+            let application = txn.defer_replacement(application)?;
+            bucket.amount = application.amount.clone();
+            txn.record_quantity(application);
+        }
+        Some(ProposedEvent::AddMana {
+            player: *player,
+            source: *source,
+            buckets,
+            activation: Some(evidence.clone()),
+        })
+    } else {
+        None
+    };
+    let mut actual = txn.apply_occurrence_with_entry_state(
+        replaced.as_ref().unwrap_or(proposed),
+        Some(&before),
+        authority,
+        common,
+    )?;
     if let Some(production) = actual
         .mana
         .as_mut()
@@ -1406,12 +1441,14 @@ fn apply_leaf(
             ActivatedAbilityIdentity::Granted { .. } => false,
         };
     }
-    let quantities = std::mem::take(&mut txn.quantity_log);
+    let mut quantities = std::mem::take(&mut txn.quantity_log);
     let id = OccurrenceId {
         batch,
         path: path.to_vec(),
     };
-    let counter_changes = txn.committed_counter_changes(prior, &id, cause, proposed, &actual)?;
+    let counter_changes =
+        txn.committed_counter_changes(prior, &id, cause, proposed, &actual, &quantities)?;
+    quantities.retain(|row| !row.applied.is_empty());
     out.push(OccurrenceResult {
         id,
         before,

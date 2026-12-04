@@ -445,103 +445,100 @@ fn project_sampled_world(
         })
         .collect();
     let mut combats = BTreeMap::new();
-    let history = rules
-        .history
-        .records
-        .iter()
-        .enumerate()
-        .map(|(i, row)| {
-            let project = |fact: &HistoryAppearance, kind: &str| {
-                let handle = fact.object.and_then(|id| known_objects.get(&id));
-                // CR 400.2, 708.5: preserve only facts exposed in the
-                // appearance's own zone. A departed incarnation never
-                // links a historical public card to a hidden assignment.
-                let public_zone = matches!(
-                    fact.zone,
-                    Zone::Battlefield | Zone::Stack | Zone::Graveyard { .. } | Zone::Command { .. }
-                );
-                if fact.face_down || fact.transforms != 0 || !(public_zone || handle.is_some()) {
-                    return Err(history_rejection(format!(
-                        "history.records[{i}].{kind}.appearance (turn {})",
-                        row.turn
-                    )));
-                }
-                Ok(Box::new(ProjectedAppearance {
-                    object: handle.map(|handle| (*handle).clone()),
-                    controller: fact.controller,
-                    zone: fact.zone,
-                    characteristics: fact.characteristics.clone(),
-                }))
-            };
-            let fact = match &row.fact {
-                HistoryFact::Cast { cast } => ProjectedHistoryFact::Cast {
-                    spell: project(&cast.spell, "cast")?,
-                    from: cast.from,
-                    step: cast.step,
-                    active: cast.active,
-                    mana_value: cast.mana_value.clone(),
-                    spent: cast.spent.clone(),
-                    paid_costs: cast.paid_costs.clone(),
-                },
-                HistoryFact::Life { gain, amount } => ProjectedHistoryFact::Life {
-                    gain: *gain,
-                    amount: amount.clone(),
-                },
-                HistoryFact::Drew {} => ProjectedHistoryFact::Drew {},
-                HistoryFact::Discarded { cycled } => {
-                    ProjectedHistoryFact::Discarded { cycled: *cycled }
-                }
-                HistoryFact::CreatedToken {} => ProjectedHistoryFact::CreatedToken {},
-                HistoryFact::Activated { from } => ProjectedHistoryFact::Activated { from: *from },
-                HistoryFact::Moved {
-                    from,
-                    to,
-                    appearance,
-                    completing_spell,
-                    ..
-                } => ProjectedHistoryFact::Moved {
-                    from: *from,
-                    to: *to,
-                    appearance: project(appearance, "move")?,
-                    completing_x: completing_spell.as_ref().map(|spell| spell.x.clone()),
-                },
-                HistoryFact::Declared {
-                    role,
-                    participant,
-                    defender,
-                    counterparts,
-                } => ProjectedHistoryFact::Declared {
-                    role: *role,
-                    participant: project(participant, "declaration")?,
-                    defender: *defender,
-                    counterparts: counterparts
-                        .iter()
-                        .map(|appearance| {
-                            project(appearance, "declaration.counterparts").map(|facts| *facts)
-                        })
-                        .collect::<Result<_, _>>()?,
-                },
-                HistoryFact::Damaged {
-                    source,
-                    combat,
-                    amount,
-                } => ProjectedHistoryFact::Damaged {
-                    source: project(source, "damage")?,
-                    combat: *combat,
-                    amount: amount.clone(),
-                },
-            };
-            let next_combat = combats.len() as u64;
-            Ok(ProjectedHistoryRow {
-                turn: row.turn,
-                player: row.player,
-                combat: row
-                    .combat
-                    .map(|batch| *combats.entry(batch).or_insert(next_combat)),
-                fact,
-            })
-        })
-        .collect::<Result<_, SearchRejection>>()?;
+    let mut history = Vec::new();
+    for (i, row) in rules.history.records.iter().enumerate() {
+        let project = |fact: &HistoryAppearance, kind: &str| {
+            let handle = fact.object.and_then(|id| known_objects.get(&id));
+            // CR 400.2, 708.5: preserve only facts exposed in the
+            // appearance's own zone. A departed incarnation never
+            // links a historical public card to a hidden assignment.
+            let public_zone = matches!(
+                fact.zone,
+                Zone::Battlefield | Zone::Stack | Zone::Graveyard { .. } | Zone::Command { .. }
+            );
+            if fact.face_down || fact.transforms != 0 || !(public_zone || handle.is_some()) {
+                return Err(history_rejection(format!(
+                    "history.records[{i}].{kind}.appearance (turn {})",
+                    row.turn
+                )));
+            }
+            Ok(Box::new(ProjectedAppearance {
+                object: handle.map(|handle| (*handle).clone()),
+                controller: fact.controller,
+                zone: fact.zone,
+                characteristics: fact.characteristics.clone(),
+            }))
+        };
+        let fact = match &row.fact {
+            HistoryFact::Cast { cast } => ProjectedHistoryFact::Cast {
+                spell: project(&cast.spell, "cast")?,
+                from: cast.from,
+                step: cast.step,
+                active: cast.active,
+                mana_value: cast.mana_value.clone(),
+                spent: cast.spent.clone(),
+                paid_costs: cast.paid_costs.clone(),
+            },
+            HistoryFact::Life { gain, amount } => ProjectedHistoryFact::Life {
+                gain: *gain,
+                amount: amount.clone(),
+            },
+            HistoryFact::Drew {} => ProjectedHistoryFact::Drew {},
+            HistoryFact::Discarded { cycled } => {
+                ProjectedHistoryFact::Discarded { cycled: *cycled }
+            }
+            HistoryFact::CreatedToken {} => ProjectedHistoryFact::CreatedToken {},
+            // Sampled worlds have no live triggers to restore from these receipts.
+            HistoryFact::CountersPlaced { .. } => continue,
+            HistoryFact::Activated { from } => ProjectedHistoryFact::Activated { from: *from },
+            HistoryFact::Moved {
+                from,
+                to,
+                appearance,
+                completing_spell,
+                ..
+            } => ProjectedHistoryFact::Moved {
+                from: *from,
+                to: *to,
+                appearance: project(appearance, "move")?,
+                completing_x: completing_spell.as_ref().map(|spell| spell.x.clone()),
+            },
+            HistoryFact::Declared {
+                role,
+                participant,
+                defender,
+                counterparts,
+            } => ProjectedHistoryFact::Declared {
+                role: *role,
+                participant: project(participant, "declaration")?,
+                defender: *defender,
+                counterparts: counterparts
+                    .iter()
+                    .map(|appearance| {
+                        project(appearance, "declaration.counterparts").map(|facts| *facts)
+                    })
+                    .collect::<Result<_, _>>()?,
+            },
+            HistoryFact::Damaged {
+                source,
+                combat,
+                amount,
+            } => ProjectedHistoryFact::Damaged {
+                source: project(source, "damage")?,
+                combat: *combat,
+                amount: amount.clone(),
+            },
+        };
+        let next_combat = combats.len() as u64;
+        history.push(ProjectedHistoryRow {
+            turn: row.turn,
+            player: row.player,
+            combat: row
+                .combat
+                .map(|batch| *combats.entry(batch).or_insert(next_combat)),
+            fact,
+        });
+    }
     Ok(SampledWorldProjection {
         battlefield,
         players,

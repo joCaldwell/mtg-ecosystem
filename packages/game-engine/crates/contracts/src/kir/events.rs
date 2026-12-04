@@ -84,6 +84,14 @@ pub enum EventPattern {
         threshold: u32,
         increasing: bool,
     },
+    /// CR 122.6, 603.2c: each permanent receiving a positive amount of
+    /// this kind supplies one occurrence, including placement on entry.
+    CountersPlaced {
+        object: Pred,
+        counter: CounterKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        placer: Option<PlayerExpr>,
+    },
     /// CR 603.6a: a permanent enters the battlefield. Its object is matched
     /// on the battlefield the event results in.
     Enters { object: Pred },
@@ -290,6 +298,7 @@ impl EventPattern {
     pub fn reporting_key(&self) -> &'static str {
         match self {
             Self::CounterThreshold { .. } => "counter_threshold",
+            Self::CountersPlaced { .. } => "counters_placed",
             Self::Enters { .. } => "enters",
             Self::Dies { .. } => "dies",
             Self::BecomesTapped {
@@ -480,19 +489,22 @@ impl EventPattern {
     }
 
     /// CR 603.2, 608.2h: whether every alternative records a scalar quantity.
-    pub fn supplies_amount(&self) -> bool {
-        self.alternatives().all(|event| {
-            matches!(
-                event,
-                Self::DealsDamage { .. }
-                    | Self::Grouped {
-                        by: EventGroupBy::Source,
-                        ..
-                    }
-                    | Self::IsDealtDamage { .. }
-                    | Self::GainsLife { .. }
-            )
-        })
+    pub fn supplies_amount(&self, role: EventAmountRole) -> bool {
+        match role {
+            EventAmountRole::Occurrence => self.alternatives().all(|event| {
+                matches!(
+                    event,
+                    Self::DealsDamage { .. }
+                        | Self::Grouped {
+                            by: EventGroupBy::Source,
+                            ..
+                        }
+                        | Self::IsDealtDamage { .. }
+                        | Self::GainsLife { .. }
+                        | Self::CountersPlaced { .. }
+                )
+            }),
+        }
     }
 
     pub fn attack_defender(&self) -> Option<&AttackDefenderTest> {
@@ -509,6 +521,7 @@ impl EventPattern {
         match self {
             Self::Enters { object }
             | Self::CounterThreshold { object, .. }
+            | Self::CountersPlaced { object, .. }
             | Self::Dies { object }
             | Self::BecomesTapped { object, .. }
             | Self::TurnedFaceUp { object }
@@ -841,6 +854,13 @@ fn check_event_branches(
         } if *threshold == 0 || !counter.admitted() => {
             return Err(KirError::Unaudited("counter threshold".into()));
         }
+        // CR 606.4: positive loyalty costs also place counters. Their kind
+        // is authorized by the loyalty path, outside ordinary counter verbs.
+        EventPattern::CountersPlaced { counter, .. }
+            if !counter.admitted() && *counter != CounterKind::Loyalty =>
+        {
+            return Err(KirError::Unaudited("counter placement kind".into()));
+        }
         // Spending a unit names an independent ability slot (CR 106.6).
         event if event.taps_for_mana() && depth > 0 => {
             return Err(KirError::Scope(
@@ -867,6 +887,10 @@ fn check_event_branches(
         | EventPattern::Sacrifices { player, .. }
         | EventPattern::Discards { player, .. } => &[player],
         EventPattern::BecomesTarget { by, .. } => &[by],
+        EventPattern::CountersPlaced {
+            placer: Some(placer),
+            ..
+        } => &[placer],
         EventPattern::DealsDamage {
             recipient: Some(recipient),
             ..

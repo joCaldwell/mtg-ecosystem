@@ -108,6 +108,14 @@ impl EventPlayerRole {
     ];
 }
 
+/// CR 603.2, 608.2c: the scalar quantity of the matched occurrence.
+/// Ref::EventAmount names this role without a field in the public KIR.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventAmountRole {
+    Occurrence,
+}
+
 /// What an earlier step of the same node produced.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,

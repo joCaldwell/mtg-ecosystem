@@ -325,6 +325,75 @@ fn path_of_ancestry_scries_only_for_a_creature_spell_sharing_a_commander_type() 
     }
 }
 
+/// CR 106.6a: each additional unit carries the spend effect, and only the
+/// units spent on the matching spell generate delayed triggers.
+#[test]
+fn mana_events_multiplied_path_of_ancestry_triggers_per_spent_unit() {
+    const VISIONARY: &str = r7!("c6a3a882-a127-4590-93d7-679ef4313efe");
+    for q in [1, u64::MAX] {
+        for (spell, spent) in [("Llanowar Elves", 1), ("Elvish Visionary", 2)] {
+            let mut game = Game::new(
+                command(
+                    board_with(&[
+                        PATH_OF_ANCESTRY,
+                        EZURI,
+                        VISIONARY,
+                        super::mana_production::MANA_REFLECTION,
+                    ]),
+                    "Ezuri, Renegade Leader",
+                )
+                .commander(CardId(0))
+                .permanent_or_hand("Path of Ancestry", 0, 0, false)
+                .permanent_or_hand("Mana Reflection", 0, 0, false)
+                .permanent_or_hand(spell, 0, 0, true)
+                .libraries("Forest", 5)
+                .prepare(),
+            );
+            let path = Driver::object(&game, 1);
+            tap(&mut game, q, 1, Color::G);
+            let [unit] = game.state.rules.players[0].restricted_mana.as_slice() else {
+                panic!("one pooled spend-trigger bucket");
+            };
+            assert_eq!(unit.amount, 2.into());
+            assert_recoverable((&game).into());
+
+            let mut payment = unit.clone();
+            payment.amount = (spent as i64).into();
+            Driver::cast(&mut game, CardId(3));
+            Driver::answer(
+                &mut game,
+                q,
+                Answer::Pay {
+                    pay: PayAnswer::Finish {
+                        undo_on_failure: true,
+                    },
+                },
+            );
+            Driver::answer(
+                &mut game,
+                q,
+                Answer::Pay {
+                    pay: PayAnswer::SpendRestricted {
+                        unrestricted: BTreeMap::new(),
+                        restricted: vec![payment],
+                    },
+                },
+            );
+            Driver::request(&mut game, q);
+            let pool = &game.state.rules.players[0].restricted_mana;
+            if spent == 1 {
+                assert_eq!(pool.len(), 1);
+                assert_eq!(pool[0].amount, 1.into());
+            } else {
+                assert!(pool.is_empty());
+            }
+            assert_eq!(triggers_from(&game, path), spent);
+            assert_recoverable((&game).into());
+            assert_eq!(settle(&mut game), vec![1; spent]);
+        }
+    }
+}
+
 /// CR 601.2g, 605.3b, 603.7a: an immediate activation during payment
 /// carries its restricted unit through a suspension and into the cast.
 #[test]
