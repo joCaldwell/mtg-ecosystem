@@ -518,6 +518,7 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
             assert_eq!(Driver::request(&mut game, q).player, P0);
             assert_eq!(mana(&game, Color::G), 2.into());
             assert_eq!(game.state.rules.pending_triggers.len(), 1);
+            let manabarbs = game.state.rules.pending_triggers[0].id;
             Driver::pay(&mut game, &[]);
             assert_eq!(Driver::request(&mut game, q).player, P0);
             assert_eq!(mana(&game, Color::G), 0.into());
@@ -540,6 +541,12 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
             assert_eq!(game.current(Driver::object(&game, 3)).unwrap().tapped, kept);
             assert_eq!(game.mana_ability_used(Driver::object(&game, 3)), kept);
             assert_eq!(game.state.rules.stack.len(), usize::from(kept));
+            if kept {
+                assert!(matches!(
+                    &game.state.rules.stack[0].kind,
+                    StackKind::Triggered { trigger_id, .. } if *trigger_id == manabarbs
+                ));
+            }
             assert_recoverable((&game).into());
 
             let signet = Driver::object(&game, 3);

@@ -2487,9 +2487,10 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
             caps.push(Capability::SelfDiesV1);
             Capability::CreatureDiesV1
         }
-        E::BecomesTapped { .. } if *pattern == E::self_becomes_tapped() => {
-            Capability::SourceTapTriggerV1
-        }
+        E::BecomesTapped {
+            object,
+            activator: None,
+        } if *object == Pred::source() => Capability::SourceTapTriggerV1,
         E::Attacks { .. }
         | E::AttackDeclaration { .. }
         | E::AttacksAlone { .. }

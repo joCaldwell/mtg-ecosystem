@@ -40,13 +40,14 @@ impl RulesTxn {
     }
 
     #[inline]
+    #[inline]
     pub(in crate::engine) fn commit_activated_mana(
         &mut self,
         cause: BatchCause,
         group: EventGroup,
         paid: Option<&ManaActivationReceipt>,
     ) -> Result<CommittedBatch, String> {
-        self.commit_batch_inner(cause, group, false, &[], None, BoundBatch::Mana(paid))
+        commit_activated_mana(self, cause, group, paid)
     }
 
     /// Only a checked retained batch can authorize a transformed occurrence.
@@ -178,6 +179,16 @@ impl RulesTxn {
     ) -> Result<MoveOutcome, String> {
         move_object(self, object, destination)
     }
+}
+
+#[inline]
+fn commit_activated_mana(
+    txn: &mut RulesTxn,
+    cause: BatchCause,
+    group: EventGroup,
+    paid: Option<&ManaActivationReceipt>,
+) -> Result<CommittedBatch, String> {
+    txn.commit_batch_inner(cause, group, false, &[], None, BoundBatch::Mana(paid))
 }
 
 fn control_before(txn: &RulesTxn) -> Result<Option<Box<ControlBefore>>, String> {

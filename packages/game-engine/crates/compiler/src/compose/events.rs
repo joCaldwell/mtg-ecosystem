@@ -775,7 +775,10 @@ pub(super) fn pattern(
         }
         T::Variant25(tapped) => {
             let attached = match object(&tapped.what) {
-                Some(Subject::Source) => Some(EventPattern::self_becomes_tapped()),
+                Some(Subject::Source) => Some(EventPattern::BecomesTapped {
+                    object: Pred::source(),
+                    activator: None,
+                }),
                 _ => None,
             };
             tiers(attached, Err(unbound()), &none)

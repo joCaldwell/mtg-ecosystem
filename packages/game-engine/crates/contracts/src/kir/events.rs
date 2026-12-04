@@ -543,13 +543,6 @@ impl EventPattern {
             object: Pred::source(),
         }
     }
-    /// "Whenever this permanent becomes tapped" (CR 701.26a).
-    pub fn self_becomes_tapped() -> Self {
-        Self::BecomesTapped {
-            object: Pred::source(),
-            activator: None,
-        }
-    }
 }
 
 impl Pred {
