@@ -2460,6 +2460,17 @@ fn attachment_host_is_the_duration_recipient() {
         }]),
     };
     assert!(check_cond(duration(Some(0)), &own).is_err());
+    // CR 611.2b: the recipient names only an attachment host. Its own
+    // facts ("for as long as it has a feather counter on it") stay unread.
+    let counted = Cond::Satisfies {
+        object: Ref::Target { slot: 0 },
+        filter: Pred(vec![Atom::Counters {
+            counter: None,
+            cmp: Cmp::AtLeast,
+            value: crate::Quantity::from(1),
+        }]),
+    };
+    assert!(code(duration(Some(0)), &counted).contains("satisfies"));
 }
 
 /// CR 611.2b: a duration bound reads the source incarnation and the
