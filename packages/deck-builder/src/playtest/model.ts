@@ -431,11 +431,13 @@ export const actionSchema = z.discriminatedUnion("type", [
   moveAction,
   tapAction,
   counterAction,
-  // CR 701.34a: choose permanents and/or players; the solo player is one choice.
+  // CR 701.34a: choose permanents and/or players: you (`player`) and any
+  // opponents by seat.
   z.object({
     type: z.literal("proliferate"),
     ids: z.array(z.string()).max(1000).refine((a) => new Set(a).size === a.length, "Choose each permanent once"),
     player: z.boolean(),
+    seats: z.array(z.number().int().min(1).max(MAX_OPPONENTS)).max(MAX_OPPONENTS).refine((a) => new Set(a).size === a.length, "Choose each player once").optional(),
   }),
   z.object({ type: z.literal("player-counter"), name: z.enum(PLAYER_COUNTERS), delta: integer, seat: seat.optional() }),
   z.object({ type: z.literal("designation"), name: z.enum(["monarch", "initiative"]), value: z.boolean(), seat: seat.optional() }),
@@ -698,6 +700,12 @@ function vanish(frame: Frame, ids: readonly string[]) {
   for (const id of ids) delete frame.objects[id];
   for (const other of Object.values(frame.objects))
     if (other.attached_to && ids.includes(other.attached_to)) other.attached_to = null;
+  // Nothing else names a gone object: a commander's damage tally and a
+  // chosen bottom card go with it.
+  for (const p of [frame.player, ...frame.opponents])
+    for (const id of ids) delete p.commander_damage[id];
+  for (const o of [frame.opening, ...frame.opponents.map((p) => p.opening)])
+    if (o) o.bottom = o.bottom.filter((id) => !ids.includes(id));
 }
 /** An opponent still in the game, by seat. */
 function liveOpponent(frame: Frame, seat: number): Opponent {
@@ -1112,10 +1120,20 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
             player = true;
           }
       // The entry names what actually got counters: permanents, the player, or nothing.
+      // A chosen opponent's counters, each kind it has, as its own entries.
+      const theirs: LogDraft[] = [];
+      for (const s of action.seats ?? []) {
+        const counters = livePlayer(f, s).counters;
+        for (const name of PLAYER_COUNTERS)
+          if (counterValue(counters, name) > 0) {
+            addCounter(counters, name, 1);
+            theirs.push({ kind: "player-counter", name, delta: 1, target: s });
+          }
+      }
       const entries = byVisibility(f, hit, unknown, { kind: "proliferate" });
-      if (!entries.length) entries.push({ kind: "proliferate", count: 0 });
-      entries[0]!.on = player;
-      log.push(...entries);
+      if (!entries.length && (player || !theirs.length)) entries.push({ kind: "proliferate", count: 0 });
+      if (entries.length) entries[0]!.on = player;
+      log.push(...entries, ...theirs);
       break;
     }
     case "player-counter": {
@@ -1149,8 +1167,6 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       // A removed seat's turn passes back to you.
       if (f.active > action.count) f.active = 0;
       for (let seat = had + 1; seat <= action.count; seat++) f.opponents.push(makeOpponent(seat));
-      for (const o of [f.player, ...f.opponents])
-        for (const id of Object.keys(o.commander_damage)) if (!f.objects[id]) delete o.commander_damage[id];
       log.push({ kind: "opponents", value: action.count });
       break;
     }
@@ -1355,12 +1371,23 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       const { opening } = playing(f, seat);
       if (action.type === "mulligan" && !openingState(f, opening).can_mulligan)
         throw new ServiceError("The mulligan limit is reached; keep this hand");
-      move(f, owned(f, "hand", seat), "library");
-      shuffleLibrary(f, seat);
-      if (action.type === "mode") f.opening.mode = action.mode;
-      opening.mulligans = action.type === "mode" ? 0 : opening.mulligans + 1;
-      opening.bottom = [];
-      move(f, owned(f, "library", seat).slice(0, 7), "hand");
+      /** A fresh seven for a seat still choosing. */
+      const redeal = (s: number, o: Opening, mulligans: number) => {
+        move(f, owned(f, "hand", s), "library");
+        shuffleLibrary(f, s);
+        o.mulligans = mulligans;
+        o.bottom = [];
+        move(f, owned(f, "library", s).slice(0, 7), "hand");
+      };
+      if (action.type === "mode") {
+        // The mode is the table's: every seat still choosing starts over
+        // under it, so no hand is left with a count the new mode refuses.
+        f.opening.mode = action.mode;
+        for (let s = 0; s <= f.opponents.length; s++) {
+          const o = openingOf(f, s);
+          if (o?.stage === "choosing") redeal(s, o, 0);
+        }
+      } else redeal(seat, opening, opening.mulligans + 1);
       // The entry keeps the mulligan number and the hand it goes to once its
       // bottom cards are chosen.
       if (action.type === "mulligan")
@@ -1373,8 +1400,6 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       // The cards the seat owns leave with its deck (CR 400.3); tokens
       // created for it stay.
       vanish(f, Object.values(f.objects).filter((obj) => obj.owner === action.seat && !obj.token).map((obj) => obj.id));
-      for (const p of [f.player, ...f.opponents])
-        for (const id of Object.keys(p.commander_damage)) if (!f.objects[id]) delete p.commander_damage[id];
       Object.assign(o, { deck: null, opening: null, top_revealed: false });
       if (deck) {
         for (const { card } of deck.cards) session.cards[card.oracle_id] = card;

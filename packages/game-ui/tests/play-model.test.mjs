@@ -100,8 +100,27 @@ test("a hand the viewer may not act for shows only as many backs", () => {
   assert.equal(view.model.hand.cards.length, 2);
   assert.ok(view.model.hand.cards.every((c) => c.faceDown && c.seat === "opponent:1"));
   assert.doesNotMatch(JSON.stringify(view.model.hand), /Secret Tutor|Sol Ring|secret-/);
+  assert.ok(view.model.hand.cards.every((c) => !view.actable(c.id)), "a back is not actable");
   // In a playtest every seat is the player's: the hand shows whole.
   assert.equal(viewerModel({ ...host, canAct: () => true }, { ...tableOf([], []), hand }).model.hand.cards[0].face.name, "Secret Tutor");
+  // A card's own seat decides, even in a hand that names none.
+  const mixed = zone("hand", [{ id: "mine", face: { name: "Forest" } }, { id: "theirs", face: { name: "Secret Tutor" }, seat: "opponent:1" }]);
+  const seen = viewerModel(host, { ...tableOf([], []), hand: mixed });
+  assert.equal(seen.model.hand.cards[0].face.name, "Forest");
+  assert.ok(seen.actable("mine"));
+  assert.doesNotMatch(JSON.stringify(seen.model.hand.cards[1]), /Secret Tutor|theirs/);
+  assert.equal(seen.actable(seen.model.hand.cards[1].id), false);
+});
+
+test("a pile of a seat the viewer may not act for keeps no drag handle", () => {
+  const host = { ...hostAdapter([]), canAct: (id) => id !== "opponent:1" };
+  const library = { id: "library", label: "Library", count: 3, dragId: "top-card" };
+  const theirs = viewerModel(host, { ...tableOf([], []), piles: [{ ...library, seat: "opponent:1" }] });
+  assert.equal(theirs.model.piles[0].dragId, null);
+  assert.equal(theirs.actable("top-card"), false);
+  const mine = viewerModel(host, { ...tableOf([], []), piles: [library] });
+  assert.equal(mine.model.piles[0].dragId, "top-card");
+  assert.ok(mine.actable("top-card"));
 });
 
 test("visibility and permission follow each card's own seat, never its host's", () => {

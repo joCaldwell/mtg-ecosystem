@@ -594,6 +594,8 @@ test("a seat playing a deck shows its own side: hand, piles, panel and library a
   const theirs = buildModel(view, { ...options, side: 1 });
   assert.deepEqual(theirs.hand.cards.map((c) => c.id), ["h1"]);
   assert.equal(theirs.piles.find((p) => p.id === "library")!.count, 2);
+  // Its piles name the seat, so a viewer who may not act for it cannot drag them.
+  assert.ok(theirs.piles.every((p) => p.seat === "opponent:1"));
   assert.deepEqual([theirs.player.id, theirs.player.name, theirs.player.tone, theirs.player.active], ["opponent:1", "Opponent 1", 1, true]);
   assert.deepEqual(theirs.player.zones[0]!.cards.map((c) => c.id), ["c1"]);
   // You sit in the band; the seat's commander counts on every other player.
@@ -602,6 +604,7 @@ test("a seat playing a deck shows its own side: hand, piles, panel and library a
   const yours = buildModel(view, options);
   assert.deepEqual(yours.hand.cards.map((c) => c.id), ["h0"]);
   assert.equal(yours.piles.find((p) => p.id === "library")!.count, 1);
+  assert.ok(yours.piles.every((p) => p.seat === undefined));
   assert.equal(yours.player.active, undefined);
   assert.equal(yours.opponents![0]!.active, true);
   assert.ok(!yours.opponents![0]!.damage.some((badge) => badge.key === "damage:c1"), "never its own commander under its own control");
@@ -610,10 +613,12 @@ test("a seat playing a deck shows its own side: hand, piles, panel and library a
   play.adapter.pileMenu!("library").find((item) => item.id === "draw")!.onSelect!();
   play.adapter.adjustPlayer!("poison", 1);
   play.adapter.menu({ id: "bear", ids: ["bear"], group: ["bear"], zone: "battlefield" }).find((item) => item.id === "take-control")!.onSelect!();
+  play.tokenCopy(["bear"]);
   assert.deepEqual(sent, [
     { type: "draw", count: 1, seat: 1 },
     { type: "player-counter", name: "poison", delta: 1, seat: 1 },
     { type: "control", ids: ["bear"], seat: 1 },
+    { type: "token", copy_id: "bear", for: 1 },
   ]);
   // Any opponent may take a deck or go back to its board.
   assert.deepEqual(recorder(view).play.adapter.seatMenu!("opponent:1").map((item) => item.id), ["attack-all", "deck", "board-only", "out"]);

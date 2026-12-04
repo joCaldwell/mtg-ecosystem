@@ -243,7 +243,9 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     });
   }
   function tokenCopy(ids: readonly string[]) {
-    if (playing) batch(ids.filter((id) => exists(id) && f.zones.battlefield.includes(id)).map((id) => ({ type: "token" as const, copy_id: id })));
+    // The copy is the shown player's: the seat whose board or side is shown.
+    if (playing) batch(ids.filter((id) => exists(id) && f.zones.battlefield.includes(id))
+      .map((id) => ({ type: "token" as const, copy_id: id, ...(shown ? { for: shown } : {}) })));
   }
   /** The position before `before` once the moving cards are lifted out. */
   function indexBefore(zone: Zone, before: string | null | undefined, moving: readonly string[]): number | undefined | "same" {

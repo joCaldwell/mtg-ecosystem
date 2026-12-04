@@ -97,6 +97,8 @@ export interface PlayPile {
   readonly revealed?: boolean;
   /** The handle a drag from the pile moves, if the host allows it. */
   readonly dragId?: string | null;
+  /** The seat the pile belongs to, when it is not the viewer's own. */
+  readonly seat?: string;
 }
 
 export interface PlayZone {
@@ -334,16 +336,28 @@ export function viewerModel(adapter: PlayAdapter, model: PlayTableModel): {
     return { ...(may(seat) ? card : open), ...(seat !== undefined ? { seat } : {}), ...(attachments ? { attachments } : {}) };
   };
   const zone = (z: PlayZone, area?: string): PlayZone => ({ ...z, cards: z.cards.map(see(area)) });
-  // Another player's hand: as many backs as cards, never their faces or ids.
-  const backs = (z: PlayZone): PlayZone => ({ ...z, cards: z.cards.map((_, i) => ({ id: `${z.id}:${i}`, face: { name: '' }, faceDown: true, ...(z.seat !== undefined ? { seat: z.seat } : {}) })) });
+  // A hand card of a player the viewer may not act for is a back: never its
+  // face or id, and nothing acts on it.
+  const hand = (z: PlayZone): PlayZone => ({ ...z, cards: z.cards.map((card, i) => {
+    const seat = card.seat ?? z.seat;
+    if (may(seat)) return see(z.seat)(card);
+    const id = `${z.id}:${i}`;
+    seats.set(id, seat);
+    return { id, face: { name: '' }, faceDown: true, ...(seat !== undefined ? { seat } : {}) };
+  }) });
+  // A pile's drag handle is its seat's to use.
+  const pile = (p: PlayPile): PlayPile => {
+    if (p.dragId) seats.set(p.dragId, p.seat);
+    return { ...p, ...(p.top ? { top: see(p.seat)(p.top) } : {}), ...(p.dragId && !may(p.seat) ? { dragId: null } : {}) };
+  };
   const rows = (lanes: readonly (readonly PlayLane[])[], area?: string) =>
     lanes.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(see(area)) })));
   const seen: PlayTableModel = {
     ...model,
     player: { ...model.player, zones: model.player.zones.map((z) => zone(z)) },
     battlefield: rows(model.battlefield),
-    hand: model.hand.seat === undefined || may(model.hand.seat) ? zone(model.hand) : backs(model.hand),
-    piles: model.piles.map((pile) => pile.top ? { ...pile, top: see(undefined)(pile.top) } : pile),
+    hand: hand(model.hand),
+    piles: model.piles.map(pile),
     ...(model.stack ? { stack: zone(model.stack) } : {}),
     ...(model.opponents ? { opponents: model.opponents.map((seat) => ({
       ...seat, cards: seat.cards.map(see(seat.id)), ...(seat.battlefield ? { battlefield: rows(seat.battlefield, seat.id) } : {}),

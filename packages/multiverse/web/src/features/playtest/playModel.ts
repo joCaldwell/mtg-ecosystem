@@ -1,4 +1,4 @@
-import type { PlayBadge, PlayCard, PlayFace, PlayIconName, PlayLane, PlaySeat, PlayTableModel } from "@multiverse/game-ui";
+import type { PlayBadge, PlayCard, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel } from "@multiverse/game-ui";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, ZONE_LABELS, faceOf } from "../../domain/table.ts";
 
@@ -425,14 +425,14 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     battlefield,
     // Another seat's hand names its seat: a viewer who may not act for it sees backs.
     hand: { id: "hand", label: "Hand", cards: mine("hand").map(card), ...(side ? { seat: seatId(side) } : {}) },
-    piles: [
+    piles: ([
       // Graveyard and exile above the library, which sits nearest the hand.
       { id: "graveyard", label: "Graveyard", count: mine("graveyard").length, top: top("graveyard") },
       { id: "exile", label: "Exile", count: mine("exile").length, top: top("exile") },
       { id: "library", label: "Library", count: library.length,
         top: revealed ? card(library[0]!) : null, revealed,
         dragId: options.playing && !options.looking ? library[0] ?? null : null },
-    ],
+    ] satisfies PlayPile[]).map((pile) => (side ? { ...pile, seat: seatId(side) } : pile)),
     stack: options.playing ? { id: "stack", label: "Stack", cards: f.zones.stack.map(card) } : null,
     handReveal: options.playing ? "peek" : "full",
   };

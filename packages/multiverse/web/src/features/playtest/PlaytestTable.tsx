@@ -178,7 +178,10 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     };
   }, []);
 
-  const selectedIds = c.ui.selected.filter((id) => !!f.objects[id]);
+  // The selection is what the shown side can act on: the shared zones and its
+  // own cards, never a hand or pile of a seat no longer shown.
+  const selectedIds = c.ui.selected.filter((id) =>
+    !!f.objects[id] && (f.objects[id]!.owner === side || f.zones.battlefield.includes(id) || f.zones.stack.includes(id)));
   const selected = useMemo(() => new Set(selectedIds), [selectedIds.join(" ")]); // eslint-disable-line react-hooks/exhaustive-deps
   const pinned = c.ui.pinned && f.objects[c.ui.pinned] ? c.ui.pinned : null;
   const looking = look !== null;
@@ -223,10 +226,12 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   }
   // A look belongs to the cards it took: once the library top changes under
   // it (an undo, a draw from the board), it closes.
+  // Until the effect closes it, a stale look is not drawn: its cards may be gone.
   const libraryKey = library.slice(0, look?.length ?? 0).join(" ");
+  const lookStale = look !== null && (!live || look.join(" ") !== libraryKey);
   useEffect(() => {
-    if (look && (!live || look.join(" ") !== libraryKey)) closeLook();
-  }, [look, libraryKey, live, closeLook]);
+    if (lookStale) closeLook();
+  }, [lookStale, closeLook]);
 
   const setSelection = (ids: Iterable<string>) => {
     const list = [...ids];
@@ -401,7 +406,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
             <CountPrompt key={counting} title={COUNT_TITLES[counting]} verb={COUNT_VERBS[counting]} value={countValue}
               disabled={busy || !live} onChange={counting === "look" ? setLookCount : setDrawCount} onSubmit={submitCount}
               onClose={(escaped) => { setDialog(null); if (escaped) returnFocus(); else lookOpener.current = null; }} />
-          ) : look ? (
+          ) : look && !lookStale ? (
             <LibraryLook key={look.join(" ")} looked={look} staged={staged.current} card={card} playing={live} height={lookHeight}
               onStage={(places) => { staged.current = places; }}
               onDone={(action) => { closeLook(); act({ ...action, ...mine }); }} onClose={closeLook} />
@@ -440,7 +445,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onCreate={(oracle_id, seat) => { setDialog(null); act({ type: "token", oracle_id, ...(seat ? { for: seat } : {}) }); }} />
       )}
       {dialog === "proliferate" && (
-        <ProliferateDialog view={v} onClose={() => setDialog(null)} onApply={(action) => { setDialog(null); act(action); }} />
+        <ProliferateDialog view={v} side={side} onClose={() => setDialog(null)} onApply={(action) => { setDialog(null); act(action); }} />
       )}
       {dialog === "hotkeys" && <HotkeySheet onClose={() => setDialog(null)} />}
       {deckSeat !== null && (

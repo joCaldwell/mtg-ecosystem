@@ -1250,6 +1250,54 @@ test("a seat's deck is one of yours: clearing it takes its cards and keeps its t
   assert.throws(() => t.act({ type: "seat-deck", seat: 2, deck_id: t.deck }), /not at this table/);
 });
 
+test("a deck seat marked out takes its commander's damage tally with it, and the session still reads, undoes and redoes", () => {
+  const t = table([], 1);
+  t.act({ type: "seat-deck", seat: 1, deck_id: t.deck });
+  t.act({ type: "keep", seat: 1 });
+  const commander = seatZone(t.view, "command", 1)[0]!;
+  t.act({ type: "move", ids: [commander], zone: "battlefield" });
+  t.act({ type: "attack", ids: [commander], defender: 0 });
+  t.act({ type: "combat-damage" });
+  assert.ok(t.view.session.frame.player.commander_damage[commander]);
+  t.act({ type: "out", seat: 1 });
+  assert.deepEqual(t.view.session.frame.player.commander_damage, {});
+  assert.deepEqual(getPlaytest(t.db, OWNER, t.deck)!.session.frame.player.commander_damage, {});
+  t.act({ type: "undo" });
+  assert.ok(getPlaytest(t.db, OWNER, t.deck)!.session.frame.player.commander_damage[commander]);
+  t.act({ type: "redo" });
+  assert.equal(getPlaytest(t.db, OWNER, t.deck)!.session.frame.opponents[0]!.defeated_turn, t.view.session.frame.turn);
+});
+
+test("a mulligan mode change starts every seat still choosing over, so none is left unable to keep", () => {
+  const db = testDb(), deck = newDeck(db);
+  add(db, deck, "id-atraxa", { role: "commander" });
+  add(db, deck, "id-forest", { quantity: 20 });
+  let view = startPlaytest(db, OWNER, deck, { mode: "practice" });
+  const act = (action: PlaytestAction) =>
+    (view = changePlaytest(db, OWNER, deck, { session_id: view.session.id, expected_version: view.session.version, action }));
+  act({ type: "opponents", count: 1 });
+  act({ type: "seat-deck", seat: 1, deck_id: deck });
+  for (let i = 0; i < 9; i++) act({ type: "mulligan", seat: 1 });
+  act({ type: "mode", mode: "commander" });
+  assert.deepEqual(view.session.frame.opponents[0]!.opening, { stage: "choosing", mulligans: 0, bottom: [] });
+  assert.deepEqual(view.computed.seats, [{ bottom_required: 0, can_keep: true, can_mulligan: true }]);
+  act({ type: "keep", seat: 1 });
+  act({ type: "keep" });
+});
+
+test("proliferate reaches each chosen opponent's player counters, by seat", () => {
+  const t = table([], 2);
+  t.act({ type: "player-counter", name: "poison", delta: 2, seat: 1 });
+  t.act({ type: "player-counter", name: "energy", delta: 1, seat: 2 });
+  t.act({ type: "proliferate", ids: [], player: false, seats: [1] });
+  const [one, two] = t.view.session.frame.opponents;
+  assert.deepEqual([one!.counters, two!.counters], [{ poison: 3 }, { energy: 1 }]);
+  assert.deepEqual(t.view.session.log.at(-1), { ...t.view.session.log.at(-1), kind: "player-counter", name: "poison", delta: 1, target: 1 });
+  assert.throws(() => t.act({ type: "proliferate", ids: [], player: false, seats: [0] } as PlaytestAction));
+  t.act({ type: "out", seat: 2 });
+  assert.throws(() => t.act({ type: "proliferate", ids: [], player: false, seats: [2] }), /left the game/);
+});
+
 test("a session saved before seat decks loads with board-only seats; a board-only seat owning a card is refused", () => {
   const t = table([], 1);
   t.act({ type: "draw", count: 1 });
