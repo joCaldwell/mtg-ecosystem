@@ -40,7 +40,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    #[inline]
     pub(in crate::engine) fn commit_activated_mana(
         &mut self,
         cause: BatchCause,
