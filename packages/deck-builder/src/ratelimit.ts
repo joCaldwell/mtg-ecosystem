@@ -9,6 +9,7 @@ export const LIMITS = {
   claim: { count: 5, window: 60_000 }, // unknown invite/owner-code attempts
   token: { count: 240, window: 60_000 }, // per OAuth client, shared connector egress
   ui: { count: 240, window: 60_000 }, // one human's UI/API
+  card_image: { count: 600, window: 60_000 }, // one human's own-origin card art; a table shows ~100 cards
   mcp: { count: 240, window: 60_000 }, // one verified personal/OAuth credential
   search: { count: 60, window: 60_000 }, // expensive search
   anonymous_search: { count: 30, window: 60_000 }, // the same, per IP (/64), without an account (§18.6)

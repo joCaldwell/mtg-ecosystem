@@ -98,8 +98,19 @@ test('live table model uses permitted data, exact totals and keeps private hand 
   assert.equal(graveyard.top?.face.image, null);
   assert.ok(table.player.zones[0]!.cards[0]?.face.image);
   // An own-origin route shows every permitted zone, the hand included.
-  const own = livePlayModel(changed, metadata, url => `/own${new URL(url).pathname}`)!;
-  assert.ok(own.hand.cards.every(card => card.face.image?.startsWith('/own/')));
+  const { ownOriginImages } = await import('../web/src/presentation/live-play.ts');
+  const route = ownOriginImages('/api/card-images');
+  const own = livePlayModel(changed, metadata, route)!;
+  assert.ok(own.hand.cards.length > 0 && own.hand.cards.every(card => card.face.image?.startsWith('/api/card-images/normal/front/')));
+  assert.ok(![...own.hand.cards, ...own.player.zones.flatMap(zone => zone.cards)].some(card => card.face.image?.includes('scryfall')));
+  const id = '09ac862f-0a51-44dd-b86f-9412b8218b13';
+  assert.equal(route(`https://cards.scryfall.io/normal/front/0/9/${id}.jpg?1791578423`, 'hand'), `/api/card-images/normal/front/0/9/${id}.jpg?1791578423`);
+  for (const other of [`https://cards.scryfall.io/png/front/0/9/${id}.png`, `https://evil.example/normal/front/0/9/${id}.jpg`, `https://cards.scryfall.io/normal/front/0/9/${id}.jpg?x=1`])
+    assert.equal(route(other, 'battlefield'), null, other);
+  // Only a same-origin, root-relative route: anything else shows text.
+  const image = `https://cards.scryfall.io/normal/front/0/9/${id}.jpg`;
+  for (const bad of ['https://evil.example/api', '//evil.example/api', '/\\evil.example', 'api/card-images', '/api/card-images/', '/api/../x', '/api?x', '/api#x', ''])
+    assert.equal(ownOriginImages(bad)(image, 'hand'), null, bad);
   assert.equal(livePlayModel({ ...changed, state: { status: 'pending' } }, metadata), null);
   assert.ok(livePlayModel(changed, null)!.hand.cards.every(value => value.face.name === 'Unidentified card' && !value.face.image));
 });
