@@ -3458,7 +3458,7 @@ fn delayed_move_of_a_created_token_captures_its_creation() {
         else {
             panic!("expected creation then capture: {program:?}");
         };
-        assert!(create.token_recipe().is_some());
+        assert!(create.token_recipe_at(&[]).is_some());
         assert_eq!(
             *event,
             kir::DelayedEvent::step(

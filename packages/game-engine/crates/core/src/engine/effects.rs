@@ -82,6 +82,11 @@ pub struct EffectOrigin {
     pub controller: PlayerId,
     pub source_handles: Vec<publish::StoredObjectHandle>,
     pub cursor: u32,
+    /// CR 611.2: the node address of the creating step in the instruction
+    /// at `cursor` ([`mtg_contracts::kir::Node::performed_once_at`]);
+    /// empty for a top-level instruction.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<u32>,
     pub source_block: u32,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -296,33 +301,6 @@ fn latest_setter<T: PartialEq>(
         return Err("simultaneous continuous setters require timestamp order".into());
     }
     Ok(Some(value))
-}
-
-/// A node of `node`'s own kernel instruction, at any address a kernel task
-/// can reach (not a delayed or reflexive program's).
-fn local_node(node: &Node, found: &impl Fn(&Node) -> bool) -> bool {
-    found(node)
-        || match node {
-            Node::Seq(nodes) => nodes.iter().any(|node| local_node(node, found)),
-            Node::If {
-                then, otherwise, ..
-            } => {
-                local_node(then, found)
-                    || otherwise.as_deref().is_some_and(|n| local_node(n, found))
-            }
-            Node::Choose {
-                domain: mtg_contracts::kir::ChoiceDomain::Instructions { options },
-                body,
-                ..
-            } => options.iter().any(|n| local_node(n, found)) || local_node(body, found),
-            Node::ForEach { body, .. }
-            | Node::Choose { body, .. }
-            | Node::RevealTop { body, .. }
-            | Node::Optional { node: body, .. }
-            | Node::UnlessPays { node: body, .. }
-            | Node::IfPays { node: body, .. } => local_node(body, found),
-            _ => false,
-        }
 }
 
 /// The duration a resolving instruction gives the effect it creates: its

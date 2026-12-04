@@ -352,9 +352,10 @@ impl RulesTxn {
     pub(super) fn resolution_trigger_created_token(
         &self,
         source: ObjectId,
+        origin: Option<&TokenOrigin>,
         needle: &TokenTemplate,
     ) -> Result<bool, String> {
-        resolution_trigger_created_token(self, source, needle)
+        resolution_trigger_created_token(self, source, origin, needle)
     }
 
     #[inline]
@@ -627,7 +628,10 @@ fn execute_delayed_trigger(
             .instructions
             .get(producer as usize)
             .ok_or("missing delayed capture instruction")?;
-        let capture = if let Some(recipe) = instruction.token_recipe() {
+        // The checker admits only a direct `Do(CreateTokens)` producer
+        // (`kir::tiers::is_controller_token_creation`): its recipe and the
+        // created tokens' origin are at the empty path.
+        let capture = if let Some(recipe) = instruction.token_recipe_at(&[]) {
             let created = match outcome {
                 InstructionOutcome::Effect {
                     actual:
@@ -642,10 +646,11 @@ fn execute_delayed_trigger(
             let origin = TokenOrigin {
                 stack_id: frame.stack_id,
                 instruction: producer,
+                path: Vec::new(),
             };
             if !created_members_match(
                 txn,
-                origin,
+                &origin,
                 entry.source_id()?,
                 entry.controller,
                 recipe,
@@ -986,26 +991,30 @@ fn fire_resolution_trigger(
 fn resolution_trigger_created_token(
     txn: &RulesTxn,
     source: ObjectId,
+    origin: Option<&TokenOrigin>,
     needle: &TokenTemplate,
 ) -> Result<bool, String> {
+    let Some(origin) = origin else {
+        return Ok(false);
+    };
     for (&creator, row) in txn.state.rules.resolution_triggers.iter() {
         if row.source != source || row.firing.is_none() {
             continue;
         }
         let program = txn.resolution_trigger_program(creator)?;
-        if program.instructions.iter().any(|instruction| {
-            match (super::tokens::creating_token_recipe(instruction), needle) {
-                (
-                    Some(mtg_contracts::kir::TokenSpec::Creature { spec }),
-                    TokenTemplate::Created(wanted),
-                ) => spec == wanted,
-                (
-                    Some(mtg_contracts::kir::TokenSpec::Predefined { kind }),
-                    TokenTemplate::Predefined { kind: wanted },
-                ) => kind == wanted,
-                _ => false,
-            }
-        }) {
+        // CR 111.1: the recipe at the token's origin address.
+        let matches = match (super::tokens::origin_recipe(program, origin), needle) {
+            (
+                Some(mtg_contracts::kir::TokenSpec::Creature { spec }),
+                TokenTemplate::Created(wanted),
+            ) => spec == wanted,
+            (
+                Some(mtg_contracts::kir::TokenSpec::Predefined { kind }),
+                TokenTemplate::Predefined { kind: wanted },
+            ) => kind == wanted,
+            _ => false,
+        };
+        if matches {
             return Ok(true);
         }
     }
@@ -1054,7 +1063,7 @@ fn resolution_capture_members(txn: &RulesTxn, frame: &Resolving) -> Result<Vec<O
 /// instruction. Identity rows remain available after any members cease to exist.
 fn created_members_match(
     txn: &RulesTxn,
-    origin: TokenOrigin,
+    origin: &TokenOrigin,
     source: ObjectId,
     controller: PlayerId,
     recipe: &mtg_contracts::kir::TokenSpec,
@@ -1065,7 +1074,7 @@ fn created_members_match(
     rules
         .tokens
         .iter()
-        .filter(|(_, identity)| identity.origin == Some(origin))
+        .filter(|(_, identity)| identity.origin.as_ref() == Some(origin))
         .map(|(&card, identity)| {
             let recipe_matches = match (&identity.spec, recipe) {
                 (TokenTemplate::Created(made), TokenSpec::Creature { spec }) => made == spec,
@@ -1298,14 +1307,18 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 } else if matches!(row.capture, Some(Capture::Exiled { .. })) {
                     return Err("resolution trigger has no exiling instruction".into());
                 } else if let Some(Capture::Created { created }) = &row.capture {
+                    // The checker admits only a direct `Do(CreateTokens)`
+                    // producer (`kir::tiers::is_controller_token_creation`),
+                    // so its recipe and origin are at the empty path.
                     let holds = capture_from
-                        .zip(producer.and_then(|(instruction, _)| instruction.token_recipe()))
+                        .zip(producer.and_then(|(instruction, _)| instruction.token_recipe_at(&[])))
                         .is_some_and(|(instruction, recipe)| {
                             created_members_match(
                                 txn,
-                                TokenOrigin {
+                                &TokenOrigin {
                                     stack_id: creator,
                                     instruction,
+                                    path: Vec::new(),
                                 },
                                 row.source,
                                 row.controller,
@@ -1333,7 +1346,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                                 })
                             && capture_target == row.source
                             && row.source_facts.owner == row.controller
-                            && producer.is_some_and(|(i, _)| i.token_recipe().is_none())
+                            && producer.is_some_and(|(i, _)| i.token_recipe_at(&[]).is_none())
                     };
                     if !bound
                         || movement.previous != capture_target
