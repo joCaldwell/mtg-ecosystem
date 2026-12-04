@@ -647,7 +647,9 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                             || change.placed_by != Some(record.player)
                             || change.previous.is_negative()
                             || change.current <= change.previous
-                            || change.timestamp.is_some_and(|t| t >= rules.next_batch_id)
+                            || change
+                                .timestamp
+                                .is_some_and(|t| !rules.timestamps.contains(t))
                             || (change.with_entry.is_some()
                                 != (*route == CounterPlacementRoute::Entry))
                             || change.with_entry.as_ref().is_some_and(|entry| {
