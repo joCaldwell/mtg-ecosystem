@@ -1,0 +1,122 @@
+/* One seat in the band above the battlefield. Collapsed it is a 3.5rem strip
+   (FIT.seatStrip); expanded, its lane follows. play-fit.ts mirrors these lengths. */
+.seat {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 .3125rem; /* FIT.seatInline with the border */
+  border: 1px solid rgb(255 255 255 / .09);
+  border-radius: .75rem;
+  background: rgb(8 8 8 / .72);
+  transition: border-color var(--game-fast), background var(--game-fast);
+}
+.seat[data-open] { padding-block-end: .3125rem; } /* FIT.seatFoot */
+.seat[data-eligible] { border-color: rgb(255 255 255 / .32); border-style: dashed; }
+.seat[data-target] { border-color: var(--game-accent); border-style: solid; background: var(--game-selection); }
+.seat[data-out] { opacity: .62; }
+.head {
+  display: grid;
+  align-content: center;
+  gap: .125rem;
+  block-size: 3.375rem; /* with the border, FIT.seatStrip */
+  min-inline-size: 0;
+}
+.line { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; block-size: 1.5rem; }
+.name {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--game-soft);
+  font: 600 .75rem/1.2 var(--game-sans);
+}
+.out, .count, .attackers {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: .1875rem;
+  padding: .125rem .375rem;
+  border-radius: 999px;
+  font: 700 .6875rem/1 var(--game-sans);
+  font-variant-numeric: tabular-nums;
+}
+.out { margin-inline-start: auto; background: rgb(214 92 92 / .16); color: #f0a3a3; border: 1px solid rgb(214 92 92 / .5); }
+.count { margin-inline-start: auto; background: rgb(255 255 255 / .06); color: var(--game-muted); }
+.attackers { margin-inline-start: auto; background: rgb(214 92 92 / .2); color: #ffb4b4; border: 1px solid rgb(214 92 92 / .55); }
+.attackers + .count { margin-inline-start: 0; }
+.attackers svg { inline-size: .75rem; block-size: .75rem; }
+.toggle, .step, .more {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 1.375rem;
+  block-size: 1.375rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--game-soft);
+  cursor: pointer;
+}
+.toggle svg { transition: rotate var(--game-fast); rotate: -90deg; }
+.seat[data-open] .toggle svg { rotate: 0deg; }
+.step, .more { border-color: rgb(255 255 255 / .16); }
+.toggle:hover, .step:hover:not(:disabled), .more:hover { color: var(--game-text); background: rgb(255 255 255 / .08); }
+.step:disabled { opacity: .4; cursor: default; }
+.life { display: flex; align-items: center; gap: .125rem; flex: none; }
+.lifeValue, .lifeInput {
+  inline-size: 2.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: .3125rem;
+  background: transparent;
+  color: var(--game-text);
+  font: 700 1.125rem/1.2 var(--game-sans);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.lifeValue:not(:disabled) { cursor: text; }
+.lifeValue:not(:disabled):hover { background: rgb(255 255 255 / .06); }
+.lifeValue:disabled { color: var(--game-text); opacity: 1; cursor: default; }
+.lifeInput { background: #050505; outline: 1px solid var(--game-accent); font-size: 1rem; }
+.chips { display: flex; align-items: center; gap: .1875rem; flex: 1 1 auto; min-inline-size: 0; overflow: hidden; }
+.chip { flex: none; box-shadow: none; background: rgb(255 255 255 / .04); border-color: rgb(255 255 255 / .14); }
+.designation {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 1.375rem;
+  block-size: 1.375rem;
+  border: 1px solid #b8953a;
+  border-radius: 999px;
+  background: rgb(184 149 58 / .16);
+  color: #f5d77a;
+}
+.hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* The lane: smaller cards, overlapping when the seat is narrow, with room
+   above for attachments. */
+.lane {
+  display: flex;
+  align-items: flex-end;
+  gap: .5rem;
+  min-inline-size: 0;
+  min-block-size: calc(var(--game-card-w, 3rem) * 1.396);
+  padding: .3125rem;
+  border-radius: .5rem;
+  background: rgb(255 255 255 / .018);
+}
+.lane[data-overlap] > [data-play-slot] ~ [data-play-slot] { margin-inline-start: var(--game-lane-shift); }
+@media (prefers-reduced-motion: reduce) {
+  .seat, .toggle svg { transition: none; }
+}

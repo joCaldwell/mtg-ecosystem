@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
  * whatever it is allowed to show; the table reads no card text for meaning and
  * decides nothing about legality. Ids are opaque handles. */
 
-export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield' | 'link' | 'day' | 'night' | 'eye';
+export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield' | 'link' | 'day' | 'night' | 'eye' | 'attack' | 'chevron';
 
 /** A counter, mark or player counter: a short label and an optional value. */
 export interface PlayBadge {
@@ -92,8 +92,30 @@ export interface PlayPlayer {
   readonly zones: readonly PlayZone[];
 }
 
+/** Another player at the table, shown in the band above the battlefield:
+ * life, counters, designations, damage taken from each of the viewer's
+ * commanders and the permanents they control. */
+export interface PlaySeat {
+  /** The seat's handle: drops on the seat arrive as `{ zone: id }`. */
+  readonly id: string;
+  readonly name: string;
+  readonly life: number;
+  readonly counters: readonly PlayBadge[];
+  /** Commander damage taken, one badge per commander. */
+  readonly damage: readonly PlayBadge[];
+  readonly designations: readonly (PlayBadge & { readonly active: boolean })[];
+  /** Battlefield permanents this player controls; their zone is `battlefield`. */
+  readonly cards: readonly PlayCard[];
+  /** How many creatures attack this player now. */
+  readonly attackers?: number;
+  /** Set once the player has left the game, such as "Defeated turn 6". */
+  readonly out?: string | null;
+}
+
 export interface PlayTableModel {
   readonly player: PlayPlayer;
+  /** Other players, in seat order, in a band above the battlefield. */
+  readonly opponents?: readonly PlaySeat[];
   /** Battlefield rows, front (toward the middle) first; lanes in a row sit side by side. */
   readonly battlefield: readonly (readonly PlayLane[])[];
   readonly hand: PlayZone;
@@ -161,9 +183,10 @@ export interface PlayAdapter {
   readonly otherCounters?: readonly { readonly key: string; readonly label: string }[];
   /** Steps a counter on each card; removing skips cards without it. */
   adjustCounter?(ids: readonly string[], key: string, delta: number): void;
-  adjustPlayer?(key: string, delta: number): void;
-  toggleDesignation?(key: string): void;
-  setLife?(value: number): void;
+  /** Player edits. `seat` names another player's seat; absent is the viewer. */
+  adjustPlayer?(key: string, delta: number, seat?: string): void;
+  toggleDesignation?(key: string, seat?: string): void;
+  setLife?(value: number, seat?: string): void;
   openPile?(id: string): void;
   /** A pile's menu, such as library actions, opened by right-click or the menu key. */
   pileMenu?(id: string): readonly PlayMenuItem[];

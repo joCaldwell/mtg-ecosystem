@@ -36,6 +36,17 @@
   transition: inset var(--game-fast) ease-out;
 }
 
+/* Opponents sit in a band above the battlefield, side by side. The band is
+   as tall as its tallest seat; the player's rows then keep only the height
+   their cards need, near the hand, and the spare height lies between. */
+.layout[data-seats] {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: 'seats rail' 'field rail' 'hand rail';
+}
+.seats { grid-area: seats; display: flex; align-items: flex-start; gap: .5rem; min-inline-size: 0; }
+.layout[data-seats] .row { flex: 0 0 auto; }
+.layout[data-seats] .row:first-child { margin-block-start: auto; }
+
 .field {
   grid-area: field;
   position: relative;

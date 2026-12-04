@@ -50,3 +50,23 @@ test("the opening hand fills the board's width in one row, fits with its choice 
     assert.equal(opening.handStep, opening.hand + FIT.openingGap);
   }
 });
+
+test("the opponent band takes only height the player's lanes do not need", () => {
+  const empty = { lane: lane(0), open: false };
+  const open = (slots) => ({ lane: lane(slots), open: true });
+  for (const box of [at1280, at1440, at1920]) {
+    // Collapsed seats cost one strip; seat cards then stay at their largest.
+    const strips = fitCards({ ...box, rows: small, seats: [empty, empty, empty] });
+    assert.equal(strips.seatCard, Math.round(baseCard(box.width) * FIT.seatShare));
+    // A small board leaves room: seat cards at their largest, the player's at most a little smaller.
+    const sparse = fitCards({ ...box, rows: [[lane(2)], [], [lane(4)]], seats: [open(2), empty, open(1)] });
+    assert.equal(sparse.seatCard, Math.round(baseCard(box.width) * FIT.seatShare), `${box.width}`);
+    // A crowded board keeps the player's cards as large as the smallest seat cards allow.
+    const busy = fitCards({ ...box, rows: crowded, seats: [open(4), open(3), open(5)] });
+    const least = fitCards({ ...box, rows: crowded, seats: [] });
+    assert.ok(busy.seatCard >= FIT.seatMin && busy.card <= least.card, `${box.width}: ${busy.seatCard} ${busy.card}`);
+  }
+  // Five narrow seats overlap a long lane instead of growing the band.
+  const five = fitCards({ ...at1280, rows: small, seats: [open(9), empty, empty, empty, empty] });
+  assert.ok(five.seatGaps[0] < 0 && five.seatGaps.slice(1).every((gap) => gap === FIT.slotGap), `${five.seatGaps}`);
+});

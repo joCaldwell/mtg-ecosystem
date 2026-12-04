@@ -5,6 +5,7 @@ import { attachmentTree, decodeHandles, type PlayAdapter, type PlayCard, type Pl
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayerPanel } from './PlayerPanel.tsx';
+import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import { PlayPreview, PREVIEW_CHIPS, PREVIEW_MIN, PREVIEW_W, type PreviewDock } from './PlayPreview.tsx';
@@ -186,6 +187,17 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
     return () => observer.disconnect();
   }, []);
   const opening = model.handReveal === 'full';
+  // Seats start collapsed while they control nothing and open once they
+  // do; a seat the player toggles keeps that until it gains its first
+  // permanent or loses its last.
+  const [toggled, setToggled] = useState<ReadonlyMap<string, { open: boolean; empty: boolean }>>(new Map());
+  const seats = useMemo(() => (opening ? [] : model.opponents ?? []).map((seat) => {
+    const empty = seat.cards.length === 0, choice = toggled.get(seat.id);
+    return { seat, groups: groupCards(seat.cards), open: choice && choice.empty === empty ? choice.open : !empty };
+  }), [model, opening, toggled]);
+  const toggleSeat = useCallback((id: string, open: boolean, empty: boolean) => {
+    setToggled((prev) => new Map(prev).set(id, { open: !open, empty }));
+  }, []);
   const fit = useMemo(() => {
     if (!box) return null;
     const lane = (zone: PlayZone): FitLane => {
@@ -199,8 +211,9 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
     };
     const rows = model.battlefield.map((row) => row.map(lane));
     if (model.stack?.cards.length) rows[0] = [...(rows[0] ?? []), lane(model.stack)];
-    return fitCards({ ...box, rows, hand: model.hand.cards.length, opening });
-  }, [box, model, opening]);
+    return fitCards({ ...box, rows, hand: model.hand.cards.length, opening,
+      seats: seats.map(({ seat, open }) => ({ open, lane: lane({ id: seat.id, label: seat.name, cards: seat.cards }) })) });
+  }, [box, model, opening, seats]);
   const sizing = (fit ? {
     '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px`,
   } : {}) as CSSProperties;
@@ -284,7 +297,11 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
         if (e.key === 'Escape' && selected.size && !e.defaultPrevented) select([], 'replace');
         else if (!e.defaultPrevented && moveFocus(e.currentTarget, e.target as HTMLElement, e.key)) e.preventDefault();
       }}>
-      <div ref={layout} className={styles.layout} style={sizing} data-reveal={model.handReveal ?? 'peek'}>
+      <div ref={layout} className={styles.layout} style={sizing} data-reveal={model.handReveal ?? 'peek'} data-seats={seats.length > 0 || undefined}>
+        {seats.length > 0 && <div className={styles.seats} role="group" aria-label="Opponents">
+          {seats.map(({ seat, groups, open }, i) => <PlaySeatView key={seat.id} seat={seat} groups={groups} open={open}
+            onToggle={() => toggleSeat(seat.id, open, seat.cards.length === 0)} card={fit?.seatCard} gap={fit?.seatGaps[i]} />)}
+        </div>}
         {opening ? <div className={styles.opening}>
           {hand}
           {prompt && <div className={styles.openingPrompt}>{prompt}</div>}
@@ -379,6 +396,7 @@ function indexCards(model: PlayTableModel): Map<string, PlayCard> {
   model.hand.cards.forEach(add);
   model.stack?.cards.forEach(add);
   for (const zone of model.player.zones) zone.cards.forEach(add);
+  for (const seat of model.opponents ?? []) seat.cards.forEach(add);
   for (const pile of model.piles) if (pile.top) add(pile.top);
   return map;
 }
