@@ -58,12 +58,12 @@ export interface TableObject {
   toughness: string | null;
   attached_to: string | null;
   cast_count: number;
-  /** The opponent seat this creature is attacking, or null (CR 508.1b). */
+  /** The player this creature attacks, 0 for you, or null (CR 508.1b). */
   attacking: number | null;
   /** The seats that control effects still in force gave this permanent,
    * oldest first, each seat once at its latest timestamp (CR 613.7). The
    * controller is the last, or the owner when none is left; a seat leaving
-   * the game takes only its own effects with it (CR 800.4a). */
+   * the game takes only its own effects with it. */
   control: number[];
 }
 /** The most dummy opponents a table seats. */
@@ -77,9 +77,9 @@ export interface Opponent {
   counters: Partial<Record<PlayerCounter, number>>;
   monarch: boolean;
   initiative: boolean;
-  /** Combat damage taken from each of your commanders, by object id (CR 903.10a). */
+  /** Combat damage taken from each commander, by object id (CR 903.10a). */
   commander_damage: Record<string, number>;
-  /** The turn this player lost and left the game, or null while playing. */
+  /** The turn this player was marked out of the game, or null while playing. */
   defeated_turn: number | null;
 }
 /** Counter kinds with canonical keys. Their labels are what a player types. */
@@ -102,6 +102,9 @@ export interface PlayerState {
   initiative: boolean;
   /** Playing with the top card of the library revealed. */
   top_revealed: boolean;
+  /** Combat damage you took from each commander, such as your own under a
+   * dummy's control, by object id (CR 903.10a). */
+  commander_damage: Record<string, number>;
 }
 /** The game's day/night designation (CR 731.1). */
 export const DAY_NIGHT = ["neither", "day", "night"] as const;
@@ -222,7 +225,8 @@ export interface PlaytestLogEntry {
   /** Combat damage: each commander's part, in `cards` order. */
   amounts?: number[];
 }
-type LogDraft = Omit<PlaytestLogEntry, "step" | "turn" | "seat">;
+/** An entry is the acting seat's: you (0) unless it names another. */
+type LogDraft = Omit<PlaytestLogEntry, "step" | "turn" | "seat"> & { seat?: number };
 /** The longest log a session keeps; the oldest entries go first. */
 const LOG_LIMIT = 10000;
 export interface PlaytestSession {
@@ -258,7 +262,7 @@ export interface PlaytestView {
   };
 }
 export type CombatOutcome =
-  | { opponents: { life: number; commander_damage: Record<string, number> }[] }
+  | { life: number; commander_damage: Record<string, number>; opponents: { life: number; commander_damage: Record<string, number> }[] }
   | { refused: string };
 const ids = z
   .array(z.string().min(1))
@@ -270,6 +274,7 @@ const integer = z.number().int().min(-1000000).max(1000000);
 const seat = z.number().int().min(0).max(MAX_OPPONENTS);
 const opponentSeat = seat.min(1);
 const COUNTER_LIMIT = 1000000;
+const PAST_BOUND = "That would take a value past what the table can track";
 // "__proto__" is the one name a JSON object cannot keep as a plain key.
 const counterName = z.string().trim().min(1).max(60).refine((name) => name !== "__proto__", "Choose another counter name");
 const moveObject = z.object({
@@ -344,12 +349,15 @@ const tokenAction = z
     (a) => !!a.oracle_id !== !!a.copy_id,
     "Choose a card or an object to copy",
   );
+/** Control of battlefield permanents passes to a player (CR 108.4). */
+const controlAction = z.object({ type: z.literal("control"), ids, seat });
 /** Several table edits as one undo step, such as a hotkey over a mixed
  * selection, or a double-click over cards that go to different zones. */
 const batchAction = z.object({
   type: z.literal("batch"),
   actions: z
-    .array(z.discriminatedUnion("type", [tapAction, counterAction, editAction, attachAction, tokenAction, moveObject]))
+    // A card put onto another player's board is a move, then control.
+    .array(z.discriminatedUnion("type", [tapAction, counterAction, editAction, attachAction, tokenAction, moveObject, controlAction]))
     .min(1)
     .max(1000)
     .refine((a) => a.every((x) => x.type !== "token" || !!x.copy_id), "A batch copies objects; it cannot add cards")
@@ -402,10 +410,12 @@ export const actionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("life"), value: integer, seat: seat.optional() }),
   z.object({ type: z.literal("opponents"), count: z.number().int().min(0).max(MAX_OPPONENTS) }),
   // CR 508.1b: each attacker attacks one player; null removes it from combat.
-  z.object({ type: z.literal("attack"), ids, defender: opponentSeat.nullable() }),
+  z.object({ type: z.literal("attack"), ids, defender: seat.nullable() }),
   z.object({ type: z.literal("combat-damage") }),
-  z.object({ type: z.literal("commander-damage"), seat: opponentSeat, id: z.string().min(1), delta: integer }),
-  z.object({ type: z.literal("control"), ids, seat }),
+  z.object({ type: z.literal("commander-damage"), seat, id: z.string().min(1), delta: integer }),
+  // Marks a seat out of the game by hand: the table enforces no losses.
+  z.object({ type: z.literal("out"), seat: opponentSeat }),
+  controlAction,
   editAction,
   attachAction,
   tokenAction,
@@ -521,7 +531,7 @@ function combatOutcome(session: PlaytestSession): CombatOutcome | null {
     if (error instanceof ServiceError) return { refused: error.message };
     throw error;
   }
-  return { opponents: trial.frame.opponents.map((o) => ({ life: o.life, commander_damage: o.commander_damage })) };
+  return { life: trial.frame.life, commander_damage: trial.frame.player.commander_damage, opponents: trial.frame.opponents.map((o) => ({ life: o.life, commander_damage: o.commander_damage })) };
 }
 export function zoneOf(frame: Frame, id: string): Zone {
   const zone = ZONES.find((z) => frame.zones[z].includes(id));
@@ -555,8 +565,8 @@ function move(
       // A face-down permanent leaving the battlefield is revealed (CR 708.9).
       obj.face_down = false;
       obj.attached_to = null;
-      // A new object in its owner's zone (CR 400.3, 400.7), out of combat
-      // (CR 506.4).
+      // A new object in its owner's zone (CR 400.3, 400.7); its attack mark
+      // clears.
       obj.controller = obj.owner;
       obj.control = [];
       obj.attacking = null;
@@ -602,47 +612,19 @@ function liveOpponent(frame: Frame, seat: number): Opponent {
 function livePlayer(frame: Frame, seat: number): PlayerState | Opponent {
   return seat === 0 ? frame.player : liveOpponent(frame, seat);
 }
-/** A player leaves the game (CR 800.4a): the objects they own leave with
- * them (dummies own only tokens), control effects giving them objects end,
- * creatures attacking them leave combat (CR 506.4, 800.4e), and their monarch
- * or initiative passes to you, the active player (CR 725.4, 726.4). */
+/** A seat marked out of the game: the objects it owns (only tokens) go,
+ * control it took ends, so your permanents come back to you, and attack
+ * marks by or on it clear. */
 function leave(frame: Frame, seat: number) {
-  const o = frame.opponents[seat - 1]!;
   vanish(frame, Object.values(frame.objects).filter((obj) => obj.owner === seat).map((obj) => obj.id));
   for (const obj of Object.values(frame.objects)) {
     obj.control = obj.control.filter((s) => s !== seat);
     if (obj.controller === seat) {
-      // The newest control effect still in force decides (CR 613.7).
       obj.controller = obj.control.at(-1) ?? obj.owner;
       obj.attacking = null;
     }
     if (obj.attacking === seat) obj.attacking = null;
   }
-  if (o.monarch) frame.player.monarch = true;
-  if (o.initiative) frame.player.initiative = true;
-  o.monarch = o.initiative = false;
-}
-/** State-based losses (CR 704.5a, 704.5c, 704.6c): a dummy at 0 or less
- * life, ten or more poison counters, or 21 or more combat damage from one
- * commander loses and leaves the game in the same step. */
-function checkLosses(frame: Frame, log: LogDraft[]) {
-  for (const [i, o] of frame.opponents.entries()) {
-    if (o.defeated_turn !== null) continue;
-    const reason = o.life <= 0 ? "life"
-      : counterValue(o.counters, "poison") >= 10 ? "poison"
-      : Object.values(o.commander_damage).some((n) => n >= 21) ? "commander"
-      : null;
-    if (!reason) continue;
-    o.defeated_turn = frame.turn;
-    log.push({ kind: "defeat", target: i + 1, name: reason });
-    leave(frame, i + 1);
-  }
-}
-/** Whether a permanent can attack: a creature by its face, a face-down 2/2
- * (CR 708.2a), or one the player moved into the creature lane, such as a
- * crewed Vehicle or an animated land. */
-function isCreature(session: PlaytestSession, obj: TableObject): boolean {
-  return obj.face_down || obj.row === "creatures" || /\bCreature\b/.test(faceOf(session, obj).type_line ?? "");
 }
 /** An attacker's current power, as the table shows it: a set value, or the
  * printed one with +1/+1 and -1/-1 counters (CR 122.1a). */
@@ -651,7 +633,11 @@ function combatPower(session: PlaytestSession, obj: TableObject): number {
   const base = obj.power ?? (obj.face_down ? "2" : face.power ?? null);
   if (base === null || !/^-?\d+$/.test(base.trim()))
     throw new ServiceError(`Set ${obj.face_down ? "the face-down creature" : face.name || "this creature"}'s power before combat damage`);
-  return Number(base) + (obj.power === null ? counterValue(obj.counters, "p1p1") - counterValue(obj.counters, "m1m1") : 0);
+  const power = Number(base) + (obj.power === null ? counterValue(obj.counters, "p1p1") - counterValue(obj.counters, "m1m1") : 0);
+  // Power is a stored value like any other: out of range either way is
+  // refused, never read as 0.
+  if (Math.abs(power) > COUNTER_LIMIT) throw new ServiceError(PAST_BOUND);
+  return power;
 }
 /** Counters never go below zero; a kind at zero is gone. */
 function addCounter(counters: Record<string, number>, key: string, delta: number) {
@@ -677,18 +663,9 @@ export function applyAction(
   }
   const before = structuredClone(session.frame);
   const entries: LogDraft[] = [];
-  // Combat eligibility is checked after every action, so a batch that moves
-  // an attacker out of the creature lane and back leaves it out of combat.
   if (action.type === "batch")
-    for (const one of action.actions) {
-      perform(session, one, undefined, entries);
-      leaveCombat(session);
-    }
-  else {
-    perform(session, action, tokenCard, entries);
-    leaveCombat(session);
-  }
-  checkLosses(session.frame, entries);
+    for (const one of action.actions) perform(session, one, undefined, entries);
+  else perform(session, action, tokenCard, entries);
   if (action.type !== "reveal") session.frame.revealed = null;
   const stats = session.frame.stats;
   for (const entry of entries) {
@@ -706,7 +683,7 @@ export function applyAction(
   const drafts = entries.map((entry) => ({ step: before.step + 1, turn: before.turn, seat: 0, ...entry }));
   if (!frameSchema.safeParse(session.frame).success || !z.array(logSchema).safeParse(drafts).success) {
     session.frame = before;
-    throw new ServiceError("That would take a value past what the table can track");
+    throw new ServiceError(PAST_BOUND);
   }
   session.past.push(before);
   if (session.past.length > 100) session.past.shift();
@@ -723,13 +700,9 @@ export function applyAction(
   session.log.push(...drafts);
   if (session.log.length > LOG_LIMIT) session.log.splice(0, session.log.length - LOG_LIMIT);
 }
-/** A permanent that stops being a creature, or that you stop controlling,
- * leaves combat (CR 506.4). */
-function leaveCombat(session: PlaytestSession): void {
-  for (const id of session.frame.zones.battlefield) {
-    const obj = session.frame.objects[id]!;
-    if (obj.attacking !== null && (obj.controller !== 0 || !isCreature(session, obj))) obj.attacking = null;
-  }
+/** The seats controlling these objects, you first, then in seat order. */
+function controllers(f: Frame, ids: readonly string[]): number[] {
+  return [...new Set(ids.map((id) => object(f, id).controller))].sort((a, b) => a - b);
 }
 function faceOf(session: PlaytestSession, obj: TableObject): CardFace {
   const card = session.cards[obj.oracle_id];
@@ -1036,74 +1009,85 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       for (let seat = had; seat > action.count; seat--) if (f.opponents[seat - 1]!.defeated_turn === null) leave(f, seat);
       f.opponents.length = Math.min(had, action.count);
       for (let seat = had + 1; seat <= action.count; seat++) f.opponents.push(makeOpponent(seat));
-      for (const o of f.opponents)
+      for (const o of [f.player, ...f.opponents])
         for (const id of Object.keys(o.commander_damage)) if (!f.objects[id]) delete o.commander_damage[id];
       log.push({ kind: "opponents", value: action.count });
       break;
     }
     case "attack": {
-      if (action.defender !== null) liveOpponent(f, action.defender);
+      // An attack mark is the player's: any seat's permanent on the
+      // battlefield, at a player still in the game other than its controller.
+      // Which permanents may attack is the engine's to decide, not the table's.
+      if (action.defender !== null) livePlayer(f, action.defender);
       const changed: string[] = [];
       for (const id of action.ids) {
         const obj = object(f, id);
-        if (zoneOf(f, id) !== "battlefield" || obj.controller !== 0)
-          throw new ServiceError("Only creatures you control on the battlefield attack");
+        if (zoneOf(f, id) !== "battlefield") throw new ServiceError("Only permanents on the battlefield attack");
         if (action.defender === null) {
           if (obj.attacking !== null) changed.push(id);
           continue;
         }
-        if (!isCreature(session, obj)) throw new ServiceError("Only creatures attack");
-        // Attackers must be untapped (CR 508.1a); one already attacking may
-        // switch defenders while the attack is being declared.
-        if (obj.tapped && obj.attacking === null) throw new ServiceError("Tapped creatures cannot attack");
+        if (obj.controller === action.defender) throw new ServiceError("A permanent cannot attack its own controller");
         if (obj.attacking !== action.defender) changed.push(id);
       }
       for (const id of changed)
-        // Attacking taps the creature (CR 508.1f); vigilance is untapped by hand.
+        // Marking an attacker taps it, as a player would; vigilance is untapped by hand.
         Object.assign(object(f, id), action.defender === null ? { attacking: null } : { attacking: action.defender, tapped: true });
-      if (changed.length)
-        log.push(...byVisibility(f, changed, unknown, action.defender === null ? { kind: "attack", on: false } : { kind: "attack", target: action.defender }));
+      // Each attacking player's declaration is logged as theirs.
+      const entry: LogDraft = action.defender === null ? { kind: "attack", on: false }
+        : { kind: "attack", ...(action.defender ? { target: action.defender } : {}) };
+      for (const by of controllers(f, changed))
+        log.push(...byVisibility(f, changed.filter((id) => object(f, id).controller === by), unknown, { ...entry, ...(by ? { seat: by } : {}) }));
       break;
     }
     case "combat-damage": {
-      // Only a creature you still control deals combat damage (CR 506.4,
-      // 510.1); anything else has already left combat.
-      leaveCombat(session);
+      // A calculator over the attack marks: each marked attacker's current
+      // power comes off its target's life, and a commander's adds to its
+      // tally there. Nothing is decided from the totals.
       const attackers = f.zones.battlefield.filter((id) => f.objects[id].attacking !== null);
       if (!attackers.length) throw new ServiceError("No creature is attacking");
       const powers = new Map(attackers.map((id) => [id, combatPower(session, object(f, id))]));
-      for (const [i, o] of f.opponents.entries()) {
-        const seat = i + 1, mine = attackers.filter((id) => f.objects[id].attacking === seat);
-        if (!mine.length) continue;
-        // Power 0 or less assigns no damage (CR 510.1a).
-        const dealt = (id: string) => Math.max(0, powers.get(id)!);
-        const total = mine.reduce((n, id) => n + dealt(id), 0);
-        // Combat damage from a commander is also counted against it (CR 903.10a).
-        const commanders = mine.filter((id) => f.objects[id].role === "commander" && f.objects[id].owner === 0 && dealt(id) > 0);
-        for (const id of commanders) o.commander_damage[id] = (o.commander_damage[id] ?? 0) + dealt(id);
-        o.life -= total;
-        // Combat damage to the monarch or the player with the initiative
-        // passes it to you (CR 725.2, 726.2).
-        if (total > 0) for (const name of ["monarch", "initiative"] as const)
-          if (o[name]) { o[name] = false; f.player[name] = true; }
-        // A face-down commander's part is counted, never named (CR 708.5).
-        const hidden = commanders.some(unknown);
-        log.push({ kind: "combat-damage", target: seat, value: total,
-          ...(commanders.length ? { ...(hidden ? {} : { cards: named(commanders) }), amounts: commanders.map(dealt) } : {}),
-          ...(hidden ? { private: true } : {}) });
-      }
+      // Power 0 or less assigns no damage (CR 510.1a).
+      const dealt = (id: string) => Math.max(0, powers.get(id)!);
+      // One entry per attacking player and defender, in seat order.
+      for (const by of controllers(f, attackers))
+        for (let seat = 0; seat <= f.opponents.length; seat++) {
+          const mine = attackers.filter((id) => f.objects[id].controller === by && f.objects[id].attacking === seat);
+          if (!mine.length) continue;
+          const total = mine.reduce((n, id) => n + dealt(id), 0);
+          // Your life is the frame's; a dummy's is its seat's.
+          if (seat) liveOpponent(f, seat).life -= total;
+          else f.life -= total;
+          // The tally is the commander's, whoever controls it (CR 903.10a):
+          // your own, taken by a dummy, counts against you.
+          const commanders = mine.filter((id) => f.objects[id].role === "commander" && dealt(id) > 0);
+          const taken = livePlayer(f, seat).commander_damage;
+          for (const id of commanders) taken[id] = (taken[id] ?? 0) + dealt(id);
+          // A face-down commander's part is counted, never named (CR 708.5).
+          const hidden = commanders.some(unknown);
+          log.push({ kind: "combat-damage", ...(by ? { seat: by } : {}), ...(seat ? { target: seat } : {}), value: total,
+            ...(commanders.length ? { ...(hidden ? {} : { cards: named(commanders) }), amounts: commanders.map(dealt) } : {}),
+            ...(hidden ? { private: true } : {}) });
+        }
       for (const id of attackers) f.objects[id].attacking = null;
       break;
     }
     case "commander-damage": {
-      const o = liveOpponent(f, action.seat), obj = object(f, action.id);
-      if (obj.role !== "commander" || obj.owner !== 0) throw new ServiceError("Commander damage comes from your commander");
+      const o = livePlayer(f, action.seat), obj = object(f, action.id);
+      if (obj.role !== "commander") throw new ServiceError("Commander damage comes from a commander");
       const was = o.commander_damage[action.id] ?? 0, now = Math.max(0, was + action.delta);
       if (now > COUNTER_LIMIT) throw new ServiceError("Commander damage is too large");
       if (now) o.commander_damage[action.id] = now;
       else delete o.commander_damage[action.id];
       // A face-down commander stays unnamed to the others, as in combat damage.
-      if (now !== was) log.push(...byVisibility(f, [action.id], unknown, { kind: "commander-damage", target: action.seat, delta: now - was }));
+      if (now !== was) log.push(...byVisibility(f, [action.id], unknown, { kind: "commander-damage", ...(action.seat ? { target: action.seat } : {}), delta: now - was }));
+      break;
+    }
+    case "out": {
+      const o = liveOpponent(f, action.seat);
+      o.defeated_turn = f.turn;
+      log.push({ kind: "defeat", target: action.seat });
+      leave(f, action.seat);
       break;
     }
     case "control": {
@@ -1112,8 +1096,8 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       for (const id of action.ids)
         if (zoneOf(f, id) !== "battlefield") throw new ServiceError("Only permanents on the battlefield change control");
       const changed = action.ids.filter((id) => object(f, id).controller !== action.seat);
-      // Control changes never change the owner, and remove the permanent
-      // from combat (CR 108.3, 506.4).
+      // Control changes never change the owner (CR 108.3), and the
+      // permanent's attack mark clears.
       for (const id of changed) {
         const obj = object(f, id);
         Object.assign(obj, { controller: action.seat, attacking: null, control: [...obj.control.filter((s) => s !== action.seat), action.seat] });
@@ -1287,7 +1271,7 @@ const objectSchema = z.object({
   toughness: z.string().nullable(),
   attached_to: z.string().nullable(),
   cast_count: z.number().int().min(0),
-  attacking: z.number().int().min(1).max(MAX_OPPONENTS).nullable().default(null),
+  attacking: z.number().int().min(0).max(MAX_OPPONENTS).nullable().default(null),
   control: z.array(z.number().int().min(0).max(MAX_OPPONENTS)).max(MAX_OPPONENTS + 1).default(() => []),
   // A face-down permanent sits with the creatures (CR 708.2a), whatever lane
   // an older session saved it in. A session saved before control history
@@ -1319,9 +1303,10 @@ const frameObject = z.object({
       monarch: z.boolean(),
       initiative: z.boolean(),
       top_revealed: z.boolean().default(false),
+      commander_damage: z.record(z.string(), z.number().int().min(0).max(COUNTER_LIMIT)).default(() => ({})),
     })
     // A factory: each frame gets its own player and counter map.
-    .default(() => ({ counters: {}, monarch: false, initiative: false, top_revealed: false })),
+    .default(() => ({ counters: {}, monarch: false, initiative: false, top_revealed: false, commander_damage: {} })),
   // Sessions saved before dummy opponents have none.
   opponents: z.array(z.object({
     name: z.string().min(1).max(60),

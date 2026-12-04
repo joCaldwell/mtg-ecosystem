@@ -53,6 +53,22 @@
   block-size: calc(3.5rem - 3px); /* with the 2px and 1px borders, FIT.seatStrip */
   min-inline-size: 0;
 }
+/* The name shows the seat's board; the header around it does too. */
+.head[data-show] { cursor: pointer; }
+button.name {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+  cursor: pointer;
+}
+button.name:hover, button.name:focus-visible { color: var(--game-text); text-decoration: underline; text-underline-offset: 3px; }
+/* The seat whose board is shown, and the viewer's own strip meanwhile. */
+.seat[data-shown] {
+  border-color: color-mix(in srgb, var(--game-seat) 70%, transparent);
+  background: color-mix(in srgb, var(--game-seat) 16%, rgb(8 8 8 / .72));
+}
+.seat[data-shown] button.name, .seat[data-self] button.name { color: var(--game-seat); }
 .top { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; block-size: 1.5rem; }
 /* Life, what combat would leave, counters, and the seat's actions in a
    column of their own, so the counters never run under them. */

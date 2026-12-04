@@ -25,6 +25,9 @@ export interface PlayContextValue {
   readonly openCounters: (id: string, element: HTMLElement) => void;
   /** The card whose counter panel is open: it keeps an outline. */
   readonly counting: string | null;
+  /** Whether the viewer may act on this card: its own seat, never its
+   * host's, decides. A card it may not act on previews only. */
+  readonly actable: (id: string) => boolean;
   readonly renderText?: ((face: PlayFace) => ReactNode) | undefined;
 }
 
