@@ -358,6 +358,18 @@ fn prospective_entry(
     entrant: &Object,
     token: Option<&tokens::TokenIdentity>,
 ) -> Result<ProspectiveEntry, String> {
+    let preview = entry_preview(txn, entrant, token)?;
+    Ok(ProspectiveEntry {
+        characteristics: preview.derived_characteristics_with_sources(entrant.id, None)?,
+        printed_abilities_lost: preview.printed_abilities_lost(entrant.id)?,
+    })
+}
+
+pub(super) fn entry_preview(
+    txn: &RulesTxn,
+    entrant: &Object,
+    token: Option<&tokens::TokenIdentity>,
+) -> Result<RulesTxn, String> {
     let mut preview = txn.fork();
     preview.prospective_entry = Some(ProspectiveEntryState {
         entrant: entrant.id,
@@ -371,11 +383,23 @@ fn prospective_entry(
         .objects
         .insert(entrant.id.card, entrant.clone());
     preview.reject_simultaneous_timestamp_order()?;
-    Ok(ProspectiveEntry {
-        characteristics: preview.derived_characteristics_with_sources(entrant.id, None)?,
-        printed_abilities_lost: preview.printed_abilities_lost(entrant.id)?,
+    Ok(preview)
+}
+
+pub(super) fn entry_definition<'a>(
+    txn: &'a RulesTxn,
+    entrant: &Object,
+    token: Option<&'a tokens::TokenIdentity>,
+) -> Result<&'a Definition, String> {
+    Ok(if entrant.face_down {
+        face_down::face_down_definition()
+    } else if let Some(token) = token {
+        &token.definition
+    } else {
+        txn.face_definition(entrant.id.card, entrant.id.face)?
     })
 }
+
 fn apply_entry_replacements(
     txn: &RulesTxn,
     previous: ObjectId,
@@ -383,13 +407,7 @@ fn apply_entry_replacements(
     modifiers: &EntryModifiers,
     token: Option<&tokens::TokenIdentity>,
 ) -> Result<Vec<replacement::QuantityApplication>, RuleError> {
-    let definition = if entrant.face_down {
-        face_down::face_down_definition()
-    } else if let Some(token) = token {
-        &token.definition
-    } else {
-        txn.face_definition(entrant.id.card, entrant.id.face)?
-    };
+    let definition = entry_definition(txn, entrant, token)?;
     let mut applied = vec![];
     // CR 306.5b: existing intrinsic loyalty placement uses the face's
     // printed starting loyalty.
@@ -408,9 +426,7 @@ fn apply_entry_replacements(
         && !definition.static_abilities.iter().any(|ability| {
             matches!(
                 ability.effect,
-                StaticEffect::EntersTapped
-                    | StaticEffect::EntersTappedIf { .. }
-                    | StaticEffect::PayLifeOrEnterTapped { .. }
+                StaticEffect::PayLifeOrEnterTapped { .. }
                     | StaticEffect::RevealOrEnterTapped { .. }
                     | StaticEffect::EntersWithCounters { .. }
                     | StaticEffect::EntersWithAnnouncedXCounters { .. }
@@ -425,25 +441,18 @@ fn apply_entry_replacements(
     if prospective.printed_abilities_lost {
         return Ok(applied);
     }
-    if !entrant.tapped {
-        if let Some(choice) = RulesTxn::printed_entry_choice(definition) {
-            entrant.tapped = match modifiers.accepted {
-                Some(accepted) => !accepted,
-                None if !txn.entry_choice_open(entrant.controller, previous, &choice) => true,
-                None => {
-                    return Err("payable entry requires a battlefield entry continuation".into());
-                }
-            };
-        }
-        for ability in &definition.static_abilities {
-            entrant.tapped |= match &ability.effect {
-                StaticEffect::EntersTapped => true,
-                StaticEffect::EntersTappedIf { condition } => {
-                    txn.entry_condition(entrant, condition)?
-                }
-                _ => false,
-            };
-        }
+    if !modifiers.tapped
+        && let Some(choice) = RulesTxn::printed_entry_choice(definition)
+    {
+        // CR 614.12a: an independently forced tapped entry doesn't cancel
+        // the entrant's already offered payment.
+        entrant.tapped |= match modifiers.accepted {
+            Some(accepted) => !accepted,
+            None if !txn.entry_choice_open(entrant.controller, previous, &choice) => true,
+            None => {
+                return Err("payable entry requires a battlefield entry continuation".into());
+            }
+        };
     }
     // CR 614.12: the choice belongs to this incoming incarnation. Any
     // unanswered request suspends the entire entry transaction.
@@ -1178,8 +1187,9 @@ mod tests {
 
     #[test]
     fn simultaneous_fastlands_both_count_the_same_prior_lands() {
-        let board = entry_land_board(StaticEffect::EntersTappedIf {
-            condition: Cond::Not {
+        let board = entry_land_board(StaticEffect::EntersTapped {
+            affects: mtg_contracts::kir::Scope::Source,
+            condition: Some(Cond::Not {
                 condition: Box::new(Cond::Compare {
                     left: Amount::Count {
                         set: SetExpr::battlefield(Pred(vec![
@@ -1194,7 +1204,7 @@ mod tests {
                     cmp: Cmp::AtMost,
                     right: Amount::fixed(2),
                 }),
-            },
+            }),
         })
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)

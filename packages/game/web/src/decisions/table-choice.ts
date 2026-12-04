@@ -1,0 +1,165 @@
+import type { Decision } from '@multiverse/game-server-sdk';
+import { candidateObject, candidateOption, pickError, type DecisionContext, type ObjectLabel } from './controls.ts';
+
+/** A player's handle on the table: their seat, as PlaySeat.id. Presentation
+ * keeps a copy (presentation/live-play.ts); a test pins them equal. */
+export function seatHandle(player: number): string {
+  return `seat:${player}`;
+}
+
+/** One candidate the table offers: on the table object or seat `handle`, or
+ * as a prompt button when it names nothing on the table. */
+export interface TableOption {
+  readonly index: number;
+  readonly slot: number;
+  /** What choosing it does, short: "Cast", "Target". */
+  readonly verb: string;
+  /** The full option text, as the decision context words it. */
+  readonly label: string;
+  readonly handle: string | null;
+}
+
+/** A pick the table answers by clicking: every slot is a plain choice or
+ * target list without a subject. Subject pairings such as attackers and
+ * their defenders, and other shapes, use the compact form. Legality is
+ * core's: the table offers exactly the supplied candidates and follows only
+ * the supplied slot counts, repeat policy and joint rules. */
+export interface TablePick {
+  readonly options: readonly TableOption[];
+  /** One click completes the answer: one slot, exactly one pick. */
+  readonly single: boolean;
+  /** The candidate Space takes when nothing is drafted: passing priority. */
+  readonly pass: number | null;
+}
+
+type Candidate = Decision['candidates'][number];
+type PickShape = Extract<Decision['shape'], { shape: 'pick' }>;
+
+/** The handle a candidate lights on the table, if it names one there. */
+export function candidateHandle(c: Candidate | undefined): string | null {
+  if (!c) return null;
+  if (c.candidate === 'player') return seatHandle(c.player);
+  if (c.candidate === 'stack') return c.stack;
+  return candidateObject(c);
+}
+
+/** The verb on a lit object. Exhaustive over actions so a new wire action
+ * fails typechecking instead of showing a guessed verb. */
+function verbFor(c: Candidate, target: boolean): string {
+  if (c.candidate !== 'action') return target ? 'Target' : 'Choose';
+  switch (c.action.action) {
+    case 'pass': return 'Pass';
+    case 'play_land': return 'Play';
+    case 'play_land_back_face': return 'Play back face';
+    case 'cast': return 'Cast';
+    case 'cast_back_face': return 'Cast back face';
+    case 'cast_granted': return 'Cast';
+    case 'cast_face_down': return 'Cast face down';
+    case 'turn_face_up': return 'Turn face up';
+    case 'activate_mana': return 'Activate mana ability';
+    case 'activate_ability': return 'Activate';
+  }
+}
+
+/** Null when the table cannot offer the pick plainly, including when two
+ * choices on one card (or two prompt buttons) would read the same even
+ * with core's source text: the compact form then shows each in full. */
+export function tablePick(request: Decision, labels: readonly ObjectLabel[], context: DecisionContext | null | undefined): TablePick | null {
+  const { shape } = request;
+  if (shape.shape !== 'pick' || shape.slots.length === 0 || shape.slots.some((slot) => slot.subject != null)) return null;
+  const drafted = shape.slots.flatMap((slot, i) => slot.allowed.map((index) => {
+    const c = request.candidates[index];
+    const option = candidateOption(request, labels, context, index);
+    return { index, slot: i, verb: c ? verbFor(c, slot.role.role === 'target') : 'Choose', label: option.label,
+      handle: candidateHandle(c), source: context?.candidates?.[index]?.source?.text ?? null };
+  }));
+  // The same candidate in two slots is one choice; only different candidates collide.
+  const clash = (list: readonly { index: number; handle: string | null; label: string }[]) => {
+    const seen = new Map<string, number>();
+    return new Set(list.filter((o) => {
+      const key = JSON.stringify([o.handle, o.label]);
+      const first = seen.get(key);
+      if (first === undefined) { seen.set(key, o.index); return false; }
+      return first !== o.index;
+    }).map((o) => JSON.stringify([o.handle, o.label])));
+  };
+  const first = clash(drafted);
+  const options: TableOption[] = drafted.map(({ source, ...o }) =>
+    first.has(JSON.stringify([o.handle, o.label])) && source ? { ...o, label: `${o.label}: ${source}` } : o);
+  if (clash(options).size) return null;
+  const only = shape.slots.length === 1 ? shape.slots[0]! : null;
+  const pass = options.find((option) => request.candidates[option.index]?.candidate === 'action'
+    && (request.candidates[option.index] as Extract<Candidate, { candidate: 'action' }>).action.action === 'pass');
+  return { options, single: only !== null && only.min === 1 && only.max === 1, pass: pass?.index ?? null };
+}
+
+/** Picks drafted on the table, one list per slot. */
+export type TableDraft = readonly (readonly number[])[];
+
+export function emptyTableDraft(request: Decision): TableDraft {
+  return request.shape.shape === 'pick' ? request.shape.slots.map(() => []) : [];
+}
+
+/** One list per slot, whatever was passed in. */
+function lists(shape: PickShape, draft: TableDraft): (readonly number[])[] {
+  return shape.slots.map((_, i) => draft[i] ?? []);
+}
+
+/** Whether adding the option keeps within its slot's room and repeat policy
+ * and core's joint rules. A minimum (`picked_at_least`, slot or total min)
+ * never blocks adding; confirming checks it. */
+export function admitsTablePick(request: Decision, draft: TableDraft, option: Pick<TableOption, 'index' | 'slot'>): boolean {
+  const { shape } = request;
+  if (shape.shape !== 'pick') return false;
+  const slot = shape.slots[option.slot];
+  const all = lists(shape, draft);
+  const at = all[option.slot] ?? [];
+  if (!slot || !slot.allowed.includes(option.index) || at.length >= slot.max) return false;
+  if (!slot.repeat && at.includes(option.index)) return false;
+  const flat = all.flat();
+  return shape.rules.every((rule) => {
+    if (rule.rule === 'distinct') return !rule.slots.includes(option.slot) || !rule.slots.some((i) => all[i]?.includes(option.index));
+    if (rule.rule === 'picked_at_most') return !rule.candidates.includes(option.index) || flat.filter((i) => i === option.index).length < rule.count;
+    if (rule.rule === 'total') return flat.length < rule.max;
+    return true;
+  });
+}
+
+/** A click on a card, seat or prompt button offering `options`: the first
+ * that can take another pick does, so a candidate core lets repeat fills the
+ * next open slot. Otherwise a held one gives up its latest pick. Null when
+ * neither applies. */
+export function chooseTablePick(request: Decision, draft: TableDraft, options: readonly TableOption[]): TableDraft | null {
+  const { shape } = request;
+  if (shape.shape !== 'pick') return null;
+  const all = lists(shape, draft);
+  const add = options.find((option) => admitsTablePick(request, all, option));
+  if (add) return all.map((picks, i) => i === add.slot ? [...picks, add.index] : picks);
+  const held = [...options].reverse().find((option) => all[option.slot]?.includes(option.index));
+  if (!held) return null;
+  return removeTablePick(all, held.slot, all[held.slot]!.lastIndexOf(held.index));
+}
+
+/** Drops the pick at `position` in `slot`: the prompt bar's remove chip. */
+export function removeTablePick(draft: TableDraft, slot: number, position: number): TableDraft {
+  return draft.map((picks, i) => i === slot ? picks.filter((_, at) => at !== position) : picks);
+}
+
+/** Each drafted pick, for its remove chip. */
+export function draftedTablePicks(pick: TablePick, draft: TableDraft): { slot: number; position: number; option: TableOption }[] {
+  return draft.flatMap((picks, slot) => picks.flatMap((index, position) => {
+    const option = pick.options.find((o) => o.slot === slot && o.index === index);
+    return option ? [{ slot, position, option }] : [];
+  }));
+}
+
+/** Choices the prompt bar offers as buttons: every candidate that names
+ * nothing a click on the visible table reaches, such as a player choice or a
+ * card in a graveyard, so every candidate core offers stays reachable. */
+export function promptTableOptions(pick: TablePick, reachable: (handle: string) => boolean): TableOption[] {
+  return pick.options.filter((option) => option.handle === null || !reachable(option.handle));
+}
+
+export function tableDraftError(request: Decision, draft: TableDraft): string | null {
+  return request.shape.shape === 'pick' ? pickError(request.shape, draft) : 'This choice uses the form.';
+}

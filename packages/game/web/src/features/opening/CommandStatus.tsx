@@ -11,7 +11,7 @@ export function CommandStatus({ command, connected, onRetry }: {
     case 'disabled': return null;
     case 'scanning': message = 'Checking for a saved choice before enabling actions.'; break;
     case 'ready': message = command.disposition === 'rejected' ? 'The table rejected the previous choice. The view has refreshed. Review and explicitly confirm a new choice.'
-      : command.disposition === 'consumed' ? 'The table used your choice. Review the next decision.' : 'Opening choices are ready. Nothing is sent until you confirm.'; break;
+      : command.disposition === 'consumed' ? 'The table used your choice. Review the next decision.' : 'Choices are ready. Nothing is sent until you confirm.'; break;
     case 'persisting': message = 'Saving your choice safely. Please wait.'; break;
     case 'sending': message = 'Sending your saved choice. Further choices are disabled.'; break;
     case 'unresolved': message = command.failure === 'transport' ? 'The result is uncertain. Your saved choice is retained; reconnect or retry to check it.'

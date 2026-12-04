@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import type { PlayBadge } from './play-model.ts';
+import { amountIsZero, type PlayBadge } from './play-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
 import styles from './PlayCounters.module.css';
 
@@ -72,12 +72,14 @@ export function PlayCounterPanel({ title, anchor, rows, suggestions, onStep, tog
       {rows.map((row) => {
         const name = row.short || row.label;
         const value = row.value ?? 0;
-        return <li key={row.key} className={styles.row} data-zero={value === 0 || undefined}>
+        // Exact string totals are shown, not stepped.
+        const exact = typeof value === 'string';
+        return <li key={row.key} className={styles.row} data-zero={amountIsZero(value) || undefined}>
           <span className={styles.name}>{row.icon && <PlayIcon name={row.icon} className={styles.icon} />}{name}</span>
-          {!readOnly && <button type="button" className={styles.step} aria-label={`Remove one: ${row.label}`} disabled={!onStep || value <= 0}
+          {!readOnly && <button type="button" className={styles.step} aria-label={`Remove one: ${row.label}`} disabled={!onStep || exact || value <= 0}
             onClick={() => onStep?.(row.key, -1)}><PlayIcon name="minus" /></button>}
           <span className={styles.value} aria-label={`${row.label}: ${value}`}>{value}</span>
-          {!readOnly && <button type="button" className={styles.step} aria-label={`Add one: ${row.label}`} disabled={!onStep}
+          {!readOnly && <button type="button" className={styles.step} aria-label={`Add one: ${row.label}`} disabled={!onStep || exact}
             onClick={() => onStep?.(row.key, 1)}><PlayIcon name="plus" /></button>}
         </li>;
       })}

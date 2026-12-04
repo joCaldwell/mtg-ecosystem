@@ -54,9 +54,10 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'land' | 'number')
 
 test('live supplied discard submits its original context and journals exact bytes before sending', async ({ page }) => {
   const proof = await host(page, 'discard');
-  const form = page.getByRole('group', { name: 'discard', exact: true });
-  await form.getByRole('radio').check();
-  await page.getByRole('button', { name: 'Confirm choice', exact: true }).click();
+  // A plain pick lights exactly its supplied candidate; one click answers it.
+  const lit = page.getByRole('button', { name: /^Choosable: Choose\b/ });
+  await expect(lit).toHaveCount(1);
+  await lit.click();
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
 });
@@ -73,8 +74,9 @@ test('live source-bound mana payment preserves exact quantities beyond Number pr
 
 test('qualified producer action label enables explicit object initiation through the journal', async ({ page }) => {
   const proof = await host(page, 'land');
-  await page.getByRole('radio',{name:/play land/i}).check();
-  await page.getByRole('button',{name:'Confirm choice',exact:true}).click();
+  const lit = page.getByRole('button', { name: /^Choosable: Play\b/ });
+  await expect(lit).toHaveCount(1);
+  await lit.click();
   await expect.poll(()=>proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
 });

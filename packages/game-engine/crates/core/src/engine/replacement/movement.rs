@@ -1,7 +1,7 @@
 //! CR 400.6, 614.5–6, 616: settle a zone proposal and retain only applied rules.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use crate::engine::events::MoveContext;
+use crate::engine::{battlefield_entry, events::MoveContext, tokens::TokenIdentity};
 use mtg_contracts::kir::{Atom, Destination, Pred, ReplacementRule, Scope, ZoneExpr};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +32,19 @@ pub struct MoveCandidate {
 }
 
 impl MoveOffer {
+    fn new(address: Option<MoveAddress>, member: u32, original: Zone) -> Self {
+        Self {
+            address,
+            member,
+            original,
+            proposed: original,
+            applied: vec![],
+            commander_declined: false,
+            commander_consent: false,
+            candidates: vec![],
+        }
+    }
+
     pub(super) fn valid(&self) -> bool {
         let ordered = self
             .candidates
@@ -73,6 +86,7 @@ pub(in crate::engine) fn settle_move(
     object: ObjectId,
     original: Zone,
     context: MoveContext<'_>,
+    entrant: Option<&mut Object>,
 ) -> Result<Option<ZoneRedirect>, RuleError> {
     let subject = txn.current(object)?;
     let owner = txn.state.rules.cards[&object.card].owner;
@@ -91,29 +105,103 @@ pub(in crate::engine) fn settle_move(
     } else {
         None
     };
-    let offer = MoveOffer {
-        address,
-        member: context.member,
-        original,
-        proposed: original,
-        applied: vec![],
-        commander_declined: false,
-        commander_consent: false,
-        candidates: vec![],
-    };
     settle_proposal(
-        offer,
+        MoveOffer::new(address, context.member, original),
         owner,
         controller,
+        entrant.map(|draft| EntryProposal {
+            txn,
+            draft,
+            token: None,
+        }),
         |proposed| move_candidates(txn, subject, owner, proposed, context),
         |chooser, offer| txn.replacement_answer(request(txn, chooser, subject, offer)),
     )
+}
+
+pub(in crate::engine) fn settle_token_entry(
+    txn: &RulesTxn,
+    draft: &mut Object,
+    token: &TokenIdentity,
+) -> Result<(), RuleError> {
+    settle_proposal(
+        MoveOffer::new(None, 0, Zone::Battlefield),
+        draft.controller,
+        draft.controller,
+        Some(EntryProposal {
+            txn,
+            draft,
+            token: Some(token),
+        }),
+        |_| Ok(vec![]),
+        |_, _| Err("unexpected token entry replacement question".into()),
+    )?;
+    Ok(())
+}
+
+struct EntryProposal<'a> {
+    txn: &'a RulesTxn,
+    draft: &'a mut Object,
+    token: Option<&'a TokenIdentity>,
+}
+
+impl EntryProposal<'_> {
+    fn enters_tapped(&self) -> Result<bool, String> {
+        let Self { txn, draft, token } = self;
+        // CR 614.12: the entrant's own rule must affect only itself.
+        // Other rules must already function in the common prior, even
+        // when this event brings several permanents in simultaneously.
+        let own = battlefield_entry::entry_definition(txn, draft, *token)?;
+        let external = txn
+            .battlefield_static_sources(None)
+            .filter(|source| source.id.card != draft.id.card)
+            .map(|source| txn.copiable_definition(source.id).map(|d| (source, d)));
+        let sources = std::iter::once(Ok((&**draft, own))).chain(external);
+        let mut lookahead = None;
+        for source in sources {
+            let (source, definition) = source?;
+            let self_entry = source.id == draft.id;
+            for ability in &definition.static_abilities {
+                let StaticEffect::EntersTapped { affects, condition } = &ability.effect else {
+                    continue;
+                };
+                if self_entry != matches!(affects, Scope::Source) {
+                    continue;
+                }
+                let (preview, characteristics, controller) = match &mut lookahead {
+                    Some(view) => view,
+                    None => {
+                        let preview = battlefield_entry::entry_preview(txn, draft, *token)?;
+                        let characteristics =
+                            preview.structural_characteristics(draft.id)?.into_owned();
+                        let controller = preview
+                            .derived_controllers()?
+                            .get(&draft.id)
+                            .copied()
+                            .ok_or("entry proposal has no controller")?;
+                        lookahead.insert((preview, characteristics, controller))
+                    }
+                };
+                if preview.static_matches(affects, source, draft, characteristics, *controller)
+                    && !preview.printed_abilities_lost(source.id)?
+                    && match condition {
+                        Some(condition) => txn.entry_condition(draft, condition)?,
+                        None => true,
+                    }
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
 }
 
 fn settle_proposal(
     mut offer: MoveOffer,
     owner: PlayerId,
     controller: PlayerId,
+    mut entry: Option<EntryProposal<'_>>,
     mut applicable: impl FnMut(Zone) -> Result<Vec<MoveCandidate>, String>,
     mut answer: impl FnMut(PlayerId, MoveOffer) -> Result<ReplacementAnswer, RuleError>,
 ) -> Result<Option<ZoneRedirect>, RuleError> {
@@ -146,6 +234,19 @@ fn settle_proposal(
             }
         }
         let [first, rest @ ..] = options.as_slice() else {
+            // All admitted destination rewrites take the proposal out of
+            // the battlefield and cannot bring it back. A pure tap modifier
+            // before such a rewrite has the same result as the rewrite
+            // alone (CR 614.6, 616.1, 616.2). Equivalent tap modifiers
+            // likewise produce one proposal, with no order question.
+            if offer.proposed == Zone::Battlefield
+                && let Some(entry) = &mut entry
+                && !entry.draft.tapped
+                && entry.enters_tapped()?
+            {
+                entry.draft.tapped = true;
+                continue;
+            }
             break;
         };
         let chosen = if rest.is_empty() {
@@ -227,6 +328,7 @@ fn commander_consent_is_reasked_only_after_an_actual_modification() {
             initial,
             owner,
             controller,
+            None,
             |zone| {
                 Ok(if zone == hand && modified {
                     vec![modify, command]

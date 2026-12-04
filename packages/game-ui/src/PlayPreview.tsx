@@ -38,7 +38,7 @@ export function PlayPreview({ card, dock, alternate, textOnly, onHold }: {
   const counters = current.counters ?? [], marks = current.marks ?? [];
   const stats = current.liveStats ?? current.manualStats;
   // A face-down card is the real face for a viewer allowed to see it
-  // (CR 708.5), otherwise its back; either way marked, with its 2/2 state.
+  // (CR 708.5), otherwise its back; either way marked, with whatever stats the host states.
   const down = current.faceDown;
   const real = down ? current.hiddenFace : face;
   return <div className={styles.preview} aria-hidden="true"
@@ -54,6 +54,9 @@ export function PlayPreview({ card, dock, alternate, textOnly, onHold }: {
         {counters.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
         {marks.map((badge) => <PlayBadgeView key={badge.key} badge={badge} />)}
       </div>}
+      {(current.facts?.length ?? 0) > 0 && <ul className={styles.facts}>
+        {current.facts!.map((fact) => <li key={fact}>{fact}</li>)}
+      </ul>}
       {current.otherFace && !down && <p className={styles.hint}>{alternate ? `Showing ${face.name}` : `Shift: ${current.otherFace.name}`}</p>}
       {attached.length > 0 && <ul className={styles.attached} aria-label="Attached"
         onPointerEnter={() => onHold?.(true)} onPointerLeave={() => { setFocus(null); onHold?.(false); }}>

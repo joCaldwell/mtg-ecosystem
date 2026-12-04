@@ -77,7 +77,7 @@ test('four authenticated seats: native identity, permitted hands, CSP, empty com
       await page.getByRole('link', { name: 'Open live table' }).click();
       await expect(page.getByRole('heading', { name: 'Commander table', exact: true })).toBeVisible();
       await expect(page.getByRole('region', { name: 'Your hand', exact: true }).getByRole('button')).toHaveCount(hand.length);
-      await expect(page.getByText('Opening choices are ready. Nothing is sent until you confirm.', { exact: true })).toBeVisible();
+      await expect(page.getByText('Choices are ready. Nothing is sent until you confirm.', { exact: true })).toBeVisible();
       const decision = page.getByRole('region', { name: 'Opening hand', exact: true });
       if (read.state.observation.decision?.reason.reason === 'opening_hand') {
         const keep = decision.getByRole('radio', { name: 'Keep hand', exact: true });
