@@ -48,8 +48,8 @@ pub(crate) struct Site<'a> {
     /// The block's resolution of each printed player, where the site has one;
     /// a bound player must resolve to the lowered one.
     pub(crate) resolved: Option<&'a PlayerAt<'a>>,
-    /// CR 603.2: the player "that player" names at a trigger.
-    pub(crate) event_player: Option<kir::EventPlayerRole>,
+    /// CR 603.2: the event that must supply any accounted event role.
+    pub(crate) event_pattern: Option<&'a kir::EventPattern>,
     pub(crate) set: &'a SetAt<'a>,
     /// Any other printed amount the site reads.
     pub(crate) amount: &'a dyn Fn(&ast::Amount) -> Result<kir::Amount, Failure>,
@@ -681,15 +681,24 @@ fn player(site: &Site<'_>, path: &str, who: &ast::PlayerRef) -> Result<PlayerExp
         ast::PlayerRef::You(_) => site.you.clone(),
         ast::PlayerRef::EachOpponent(_) => PlayerExpr::opponents_of(site.you.clone()),
         ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
-        ast::PlayerRef::ThatPlayer(_) => {
-            PlayerExpr::event(site.event_player.ok_or_else(|| (site.reject)("player"))?)
-        }
+        ast::PlayerRef::ThatPlayer(_) => event_participant(site, who)?,
         _ => return Err((site.reject)("player")),
     };
     if let Some(resolved) = site.resolved {
         require(site, resolved(path)? == Some(lowered.clone()), "player")?;
     }
     Ok(lowered)
+}
+
+fn event_participant(site: &Site<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+    crate::references::player(who)
+        .and_then(|answer| answer.event_role())
+        .filter(|&role| {
+            site.event_pattern
+                .is_some_and(|pattern| pattern.supplies_player(role))
+        })
+        .map(PlayerExpr::event)
+        .ok_or_else(|| (site.reject)("player"))
 }
 
 /// CR 102.1, 505.1, 603.4: the turn can be compared with the player
@@ -699,15 +708,9 @@ fn turn_player(site: &Site<'_>, path: &str, who: &ast::PlayerRef) -> Result<Play
         return resolved(path)?.ok_or_else(|| (site.reject)("player"));
     }
     if matches!(who, ast::PlayerRef::They(_) | ast::PlayerRef::ThatPlayer(_))
-        && site.event_player == Some(kir::EventPlayerRole::Caster)
+        && site.event_pattern.is_some()
     {
-        let is_caster = crate::references::player(who).is_some_and(|answer| {
-            use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
-            matches!(answer.entry, RefEntry::Ref(entry) if entry.scope.is_none()
-                && matches!(entry.r#ref.as_ref(), ResolvedRef::EventPlayer(player) if player.role == "caster"))
-        });
-        require(site, is_caster, "player")?;
-        return Ok(PlayerExpr::event(kir::EventPlayerRole::Caster));
+        return event_participant(site, who);
     }
     player(site, path, who)
 }

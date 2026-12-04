@@ -220,7 +220,12 @@ fn valid_grouped_match(
                 || parent(&member.id).is_none()
                 || parent(&member.id) != parent(&first.id)))
             || !member_key(&member.witness).is_some_and(|key| seen.insert(key))
-            || player.is_some_and(|player| member.witness.binding_player() != Some(player))
+            || player.is_some_and(|player| {
+                member
+                    .witness
+                    .player_for_role(kir::EventPlayerRole::DamagedPlayer, None)
+                    != Some(player)
+            })
             || damage_source
                 .is_some_and(|source| witnessed_damage_source(&member.witness) != Some(source))
             || matches!(&member.witness, TriggerEventWitness::ZoneChange { member: id, .. }

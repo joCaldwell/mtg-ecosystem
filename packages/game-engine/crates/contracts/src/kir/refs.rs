@@ -77,6 +77,20 @@ pub enum EventPlayerRole {
     ActivePlayer,
 }
 
+impl EventPlayerRole {
+    pub const ALL: [Self; 9] = [
+        Self::Caster,
+        Self::ActivatingPlayer,
+        Self::DamagedPlayer,
+        Self::DrawingPlayer,
+        Self::DefendingPlayer,
+        Self::AttackingPlayer,
+        Self::AttackingOpponent,
+        Self::ControllerOfEventObject,
+        Self::ActivePlayer,
+    ];
+}
+
 /// What an earlier step of the same node produced.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,

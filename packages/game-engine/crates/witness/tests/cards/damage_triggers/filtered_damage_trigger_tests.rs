@@ -621,7 +621,7 @@ fn filtered_damage_coherent_damager_and_recipient_lies_cannot_authorize_recovery
             row["binding"]["object"] = appearance;
         } else {
             row["witness"]["damage"]["recipient"]["player"] = 3.into();
-            row["binding"]["player"] = 3.into();
+            row["binding"]["players"]["damaged_player"] = 3.into();
         }
         let decoded: Snapshot = serde_json::from_value(forged.clone()).unwrap();
         let mut structural = g.fork();

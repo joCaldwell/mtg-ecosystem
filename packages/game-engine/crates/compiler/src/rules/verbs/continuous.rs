@@ -59,7 +59,7 @@ fn as_long_as(context: Context, condition: &ast::Condition) -> Option<kir::Cond>
     let site = crate::compose::condition::Site {
         you: PlayerExpr::you(context),
         resolved: None,
-        event_player: None,
+        event_pattern: None,
         set: &|_, _| Err(reject()),
         amount: &|_| Err(reject()),
         reject: &|_| reject(),

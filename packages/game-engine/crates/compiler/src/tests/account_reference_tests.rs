@@ -5,45 +5,14 @@ use super::*;
 use serde_json::{Value, json};
 
 #[test]
-fn kernel_event_players_belong_to_the_trigger_that_supplies_them() {
-    // CR 102.1, 603.2: the account's spelling is the kernel role the trigger supplies.
-    for (role, trigger, condition) in [
-        (
-            "active-player",
-            "phase",
-            TriggerCondition::on(EventPattern::StepBegins {
-                step: BeginningStep::Upkeep,
-                active: PlayerExpr::EachPlayer,
-            }),
-        ),
-        (
-            "caster",
-            "cast",
-            TriggerCondition::on(EventPattern::Cast {
-                caster: PlayerExpr::opponents(Context::Triggered),
-                spell: Pred::default(),
-                targets_source: false,
-                target: Pred::default(),
-            }),
-        ),
-        (
-            "draws",
-            "draws",
-            TriggerCondition::on(EventPattern::Draws {
-                player: PlayerExpr::opponents(Context::Triggered),
-            }),
-        ),
-    ] {
-        let (kernel, supplier) = resolution::kernel_event_player(role).unwrap();
+fn account_labels_keep_each_role_distinct() {
+    for role in kir::EventPlayerRole::ALL {
         assert_eq!(
-            (Some(kernel), supplier),
-            (kir::event_player_role(&condition), trigger)
+            resolution::player_role(resolution::player_role_label(role)),
+            Some(role)
         );
     }
-    assert_eq!(
-        resolution::kernel_event_player("activating-player").map(|(role, _)| role),
-        Some(kir::EventPlayerRole::ActivatingPlayer)
-    );
+    assert_eq!(resolution::player_role("becomes-target"), None);
 }
 
 /// One block with a single resolved reference entry.

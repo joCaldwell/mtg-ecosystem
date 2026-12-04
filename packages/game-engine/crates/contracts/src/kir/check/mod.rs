@@ -3297,11 +3297,6 @@ pub fn event_supplies_amount(event: &TriggerCondition) -> bool {
     event.pattern().supplies_amount()
 }
 
-/// The event-player role an event supplies, for lowerers of "that player".
-pub fn event_player_role(event: &TriggerCondition) -> Option<EventPlayerRole> {
-    event.pattern().player_role()
-}
-
 /// Whether `id` is a player variable in `bound`, innermost binding first.
 fn bound_player(bound: &[(u32, RefKind)], id: u32) -> bool {
     bound

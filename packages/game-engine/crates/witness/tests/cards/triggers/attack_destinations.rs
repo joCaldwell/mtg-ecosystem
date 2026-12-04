@@ -2,7 +2,7 @@
 //! defending seat, with different multiplicities for different triggers.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::{CounterKind, PlayerExpr};
+use mtg_contracts::kir::{Amount, CounterKind, EventPlayerRole, PlayerExpr, Verb};
 
 const GAHIJI: &str = record!("110d5d45-7174-4d1b-9e9c-e1ccd950ee3b");
 const DECREE: &str = record!("e4ab5ee4-4683-4219-9e15-31975e69efbb");
@@ -20,6 +20,7 @@ const PREDATION: &str = record!("69ea4ce2-f749-4d5b-a392-efcfdce14a30");
 const TOWER: &str = record!("1861e642-21d5-4232-89f3-b5557f2946c1");
 const CATHEDRAL: &str = record!("5ff647e4-730a-498f-8f2c-5bd64d5a9780");
 const SHARPSHOOTER: &str = record!("40d6e1ff-995b-42fc-8146-8d5e5f1adcd9");
+const LICH: &str = record!("7264d3b3-fd46-4ea3-a85d-f0b068c331ad");
 
 fn declare(g: &mut Game, attacks: &[(ObjectId, Candidate<Rules>)]) {
     let d = (0..16)
@@ -71,6 +72,106 @@ fn add_bears(board: Board, count: usize) -> Board {
     (0..count).fold(board, |board, _| {
         board.card("Grizzly Bears", 0, 0, Zone::Battlefield)
     })
+}
+
+/// CR 508.1b, 508.5: attacking another opponent marks the attacked seat.
+/// An attack on the Lich's controller or on an opponent's planeswalker
+/// does not satisfy its printed player test.
+#[test]
+fn calculating_lich_reads_only_the_directly_attacked_opponent() {
+    let board = board(&[LICH, JACE], TurnStep::BeginningCombat)
+        .seats(3)
+        .card("Calculating Lich", 1, 1, Zone::Battlefield)
+        .card("Jace Beleren", 2, 2, Zone::Battlefield);
+    let mut g = Game::with_trace(prepare(add_bears(board, 3)), TraceMode::Detailed);
+    let [lich, jace, first, second, third] = [0, 1, 2, 3, 4].map(|id| Driver::object(&g, id));
+    let before = [0, 1, 2].map(|seat| life(&g, seat));
+    declare(
+        &mut g,
+        &[
+            (
+                first,
+                Candidate::Player {
+                    player: PlayerId(2),
+                },
+            ),
+            (
+                second,
+                Candidate::Player {
+                    player: PlayerId(1),
+                },
+            ),
+            (third, Candidate::Object { object: jace }),
+        ],
+    );
+    put_triggers_on_stack(&mut g);
+    assert_eq!(triggers_from(&g, lich), 1);
+    assert_recoverable_pending(&g);
+    settle(&mut g);
+    assert_eq!(life(&g, 0), before[0]);
+    assert_eq!(life(&g, 1), before[1]);
+    assert_eq!(life(&g, 2), plus(&before[2], -1));
+    assert_recoverable((&g).into());
+}
+
+/// One checked invocation reads both players of a single attack. A saved
+/// result must reproduce both facts from the same match witness.
+#[test]
+fn an_attack_binding_keeps_the_attacker_and_defender_distinct() {
+    let mut lich = compiled(&[LICH], true).remove(0);
+    let instructions = &mut lich.triggered[0].program.instructions;
+    let source_block = instructions[0].source_block();
+    instructions.push(Instruction::act(
+        Verb::GainLife {
+            player: PlayerExpr::event(EventPlayerRole::AttackingPlayer),
+            amount: Amount::fixed(2),
+        },
+        source_block,
+    ));
+    lich.capabilities = lich.requirements();
+    lich.validate().unwrap();
+    let board = board_with(vec![lich], TurnStep::BeginningCombat)
+        .seats(3)
+        .card("Calculating Lich", 1, 1, Zone::Battlefield);
+    let prepared = prepare(add_bears(board, 1));
+    let mut g = Game::with_trace(prepared.clone(), TraceMode::Detailed);
+    let bear = Driver::object(&g, 1);
+    let before = [0, 1, 2].map(|seat| life(&g, seat));
+    declare(
+        &mut g,
+        &[(
+            bear,
+            Candidate::Player {
+                player: PlayerId(2),
+            },
+        )],
+    );
+    put_triggers_on_stack(&mut g);
+    assert_recoverable_pending(&g);
+    let raw: serde_json::Value = mtg_contracts::strict_read(&g.snapshot().unwrap()).unwrap();
+    for swapped in [false, true] {
+        let mut forged = raw.clone();
+        let players = forged["state"]["stack"][0]["kind"]["binding"]["players"]
+            .as_object_mut()
+            .unwrap();
+        assert_eq!(players["attacking_player"], 0);
+        assert_eq!(players["defending_player"], 2);
+        if swapped {
+            players.insert("attacking_player".to_owned(), 2.into());
+            players.insert("defending_player".to_owned(), 0.into());
+        } else {
+            players.remove("defending_player").unwrap();
+        }
+        let mut forged: Snapshot = serde_json::from_value(forged).unwrap();
+        forged.state_sha256 = mtg_contracts::digest(&forged.state).unwrap();
+        let bytes = mtg_contracts::canonical(&forged).unwrap();
+        assert!(Game::restore(prepared.clone(), &bytes).is_err());
+    }
+    settle(&mut g);
+    assert_eq!(life(&g, 0), plus(&before[0], 2));
+    assert_eq!(life(&g, 1), before[1]);
+    assert_eq!(life(&g, 2), plus(&before[2], -1));
+    assert_recoverable((&g).into());
 }
 
 #[test]
