@@ -231,7 +231,7 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
         &txn.state.rules.frame,
         Frame::ReplacementOrder { order } if order.request.as_ref().is_some_and(|request|
             matches!(request.choice, crate::engine::replacement::ReplacementChoice::Move { .. }))
-    ) && (!unchanged || current.reason != original.reason || original.id != pending.decision_id)
+    ) && (!unchanged || original.id != pending.decision_id)
     {
         return Err("move replacement offer changed".into());
     }
