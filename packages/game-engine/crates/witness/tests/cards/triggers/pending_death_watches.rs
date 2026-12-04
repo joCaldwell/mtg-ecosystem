@@ -27,6 +27,15 @@ fn announce(g: &mut Game, seat: u8, card: u32, target: ObjectId) {
     assert_eq!(d.player, PlayerId(seat));
     let object = Driver::object(g, card);
     g.respond(d.player, d.id, d.cast(object.card)).unwrap();
+    let d = Driver::request(g, u64::MAX);
+    if d.reason == Reason::ManaCostChoices {
+        let red = d
+            .pick_one(&Candidate::HybridPayment {
+                payment: mtg_contracts::HybridPayment::Mana(Color::R),
+            })
+            .unwrap();
+        g.respond(d.player, d.id, red).unwrap();
+    }
     mtg_witness::equipped::pay_to_priority(
         g,
         u64::MAX,
@@ -64,7 +73,23 @@ fn pending_death_watches_see_lethal_damage_from_the_registering_spell() {
     announce(&mut g, 0, 0, bears);
     drive(&mut g, &[], triggered);
     source_death_firing(&g, 0, bears, PlayerId(0));
-    let mut g = restore_snapshot(&g, &g.snapshot().unwrap());
+    let snapshot = g.snapshot().unwrap();
+    let mut forged: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    let row = forged["state"]["resolution_triggers"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+        .next()
+        .unwrap();
+    let successor = &mut row["firing"]["witness"]["change"]["successor"];
+    assert!(successor.is_object());
+    *successor = serde_json::to_value(bears).unwrap();
+    forged["state_sha256"] = mtg_contracts::digest(&forged["state"]).unwrap().into();
+    assert!(
+        Game::restore(g.prepared.as_ref().clone(), &forged.to_string()).is_err(),
+        "restore accepted a death receipt with the wrong successor"
+    );
+    let mut g = restore_snapshot(&g, &snapshot);
     settle(&mut g);
     assert_eq!(g.state.rules.players[1].life, 37.into());
 }
@@ -317,4 +342,64 @@ fn pending_death_watches_cover_cleanup_and_expire_at_turn_change() {
     );
     assert_eq!(hand(&next_turn, 0), before - 1);
     assert_recoverable((&next_turn).into());
+}
+
+#[test]
+fn pending_death_watches_create_tokens_for_the_registering_controller() {
+    // CR 603.7d: a spell's controller controls the delayed trigger it creates.
+    for (record, name) in [
+        (
+            record!("43feb61f-5de0-41b6-b678-9785c476dc08"),
+            "Otherworldly Outburst",
+        ),
+        (
+            record!("1c7ca399-7d85-452b-97c0-5d7f6c0eeb12"),
+            "Make Your Mark",
+        ),
+        (
+            record!("04e3d36f-5dec-422c-a371-15e135fdface"),
+            "Blessed Defiance",
+        ),
+        (
+            record!("66d57851-2844-4b9d-be78-e90fc620b750"),
+            "Scarblade's Malice",
+        ),
+        (
+            record!("e1905321-180b-41d2-b7ef-0974ab90f188"),
+            "Felonious Rage",
+        ),
+    ] {
+        let mut setup = board_with(compiled(&[record, ANGER], false), TurnStep::End)
+            .permanent_or_hand(name, 0, 0, true)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Blind with Anger", 1, 1, true)
+            .permanent_or_hand("Murder", 1, 1, true)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false);
+        for _ in 0..4 {
+            setup = setup.permanent_or_hand("Mountain", 1, 1, false);
+        }
+        for _ in 0..3 {
+            setup = setup.permanent_or_hand("Swamp", 1, 1, false);
+        }
+        let mut g = Game::new(prepare(setup));
+        let bears = Driver::object(&g, 1);
+        announce(&mut g, 0, 0, bears);
+        settle(&mut g);
+        announce(&mut g, 1, 2, bears);
+        settle(&mut g);
+        assert_eq!(g.current(bears).unwrap().controller, PlayerId(1), "{name}");
+        announce(&mut g, 1, 3, bears);
+        drive(&mut g, &[], triggered);
+        source_death_firing(&g, 0, bears, PlayerId(0));
+        let mut g = restore_snapshot(&g, &g.snapshot().unwrap());
+        settle(&mut g);
+        assert_eq!(g.state.rules.tokens.len(), 1, "{name}");
+        let token = *g.state.rules.tokens.keys().next().unwrap();
+        let token = g.current(g.object_id(token).unwrap()).unwrap();
+        assert_eq!(token.zone, Zone::Battlefield, "{name}");
+        assert_eq!(token.controller, PlayerId(0), "{name}");
+        assert_recoverable((&g).into());
+    }
 }
