@@ -2295,8 +2295,8 @@ fn mana_policy_stops_when_a_triggered_addition_pays_the_cost() {
         }
     ));
     Driver::answer(&mut game, 1, first);
-    assert!(game.current(enchanted).unwrap().tapped);
     let second = choose(&mut game);
+    assert!(game.current(enchanted).unwrap().tapped);
     assert!(matches!(
         second,
         Answer::Pay {
