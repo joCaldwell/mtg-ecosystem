@@ -155,6 +155,9 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
             let Some(node) = root.at(path) else {
                 continue;
             };
+            // `once` also holds under a root player-distributing `ForEach`
+            // (performed once across its members); replay of the accepted
+            // inputs fixes which member made it.
             let once = root.performed_once_at(path).is_some();
             bound |= *source_block == e.origin.source_block
                 && match (node, &e.kind) {
