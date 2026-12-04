@@ -44,13 +44,27 @@ pub enum EventObjectRole {
     Damaged,
     CastSpell,
     Attacked,
-    /// CR 509.3d: the blocking creature of a declared blocking pair.
-    Blocker,
-    Blocked,
+    /// CR 509.3b, 509.3d: the other creature of a declared blocking pair.
+    CombatCounterpart,
     Sacrificed,
     LeftBattlefield,
     /// CR 400.7d: the event object's exact successor in the public zone it reached.
     ZoneChangeSuccessor,
+}
+
+impl EventObjectRole {
+    pub const ALL: [Self; 10] = [
+        Self::Entered,
+        Self::Died,
+        Self::DealtDamage,
+        Self::Damaged,
+        Self::CastSpell,
+        Self::Attacked,
+        Self::CombatCounterpart,
+        Self::Sacrificed,
+        Self::LeftBattlefield,
+        Self::ZoneChangeSuccessor,
+    ];
 }
 
 /// The player an event reference names.

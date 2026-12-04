@@ -54,25 +54,9 @@ pub(crate) fn cast_trigger(cast: &ast::TriggerCast) -> Result<EventPattern, Fail
 /// object is the source itself ("when this creature enters").
 pub(crate) fn trigger_scope(condition: &TriggerCondition) -> Scope {
     let event = event_roles(condition);
-    // The pattern of the object the event role names: a blocked-by trigger
-    // names the blocker, though its matched object is the attacker.
-    let object = match condition.pattern() {
-        EventPattern::BlockingPair {
-            subject: kir::BlockingSubject::Attacker,
-            blocker,
-            ..
-        } => Some(blocker),
-        pattern => pattern.object(),
-    };
-    let event_is_source = event.object.is_some()
-        && object.is_some_and(|object| {
-            object.0.contains(&Atom::Is {
-                object: Ref::Source,
-            })
-        });
     Scope {
         event,
-        event_is_source,
+        event_is_source: event.has_source_object(),
         ..Scope::default()
     }
 }
@@ -92,10 +76,8 @@ pub(crate) fn event_roles(condition: &TriggerCondition) -> EventRoles {
     let amount = damaged
         || matches!(pattern, EventPattern::GainsLife { .. })
         || (!opponents_object
-            && match pattern.object_role() {
-                Some(role) => role == kir::EventObjectRole::Damaged,
-                None => pattern.supplies_amount(),
-            });
+            && !pattern.supplies_object(kir::EventObjectRole::DealtDamage)
+            && pattern.supplies_amount());
     EventRoles::of(pattern, amount)
 }
 

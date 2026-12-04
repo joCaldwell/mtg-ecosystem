@@ -561,8 +561,8 @@ pub(crate) struct Scope {
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct EventRoles {
     players: u16,
-    /// The role of the event's object.
-    pub(crate) object: Option<kir::EventObjectRole>,
+    objects: u16,
+    source_objects: u16,
     /// CR 608.2c: "that much" is the event's amount.
     pub(crate) amount: bool,
 }
@@ -573,11 +573,39 @@ impl EventRoles {
             .into_iter()
             .filter(|&role| pattern.supplies_player(role))
             .fold(0, |bits, role| bits | (1 << role as u16));
+        let mut objects = 0;
+        let mut source_objects = 0;
+        for role in kir::EventObjectRole::ALL {
+            let bit = 1 << role as u16;
+            if pattern.supplies_object(role) {
+                objects |= bit;
+                if pattern
+                    .alternatives()
+                    .all(|leaf| leaf.object_role_predicate(role) == Some(&Pred::source()))
+                {
+                    source_objects |= bit;
+                }
+            }
+        }
         Self {
             players,
-            object: pattern.object_role(),
+            objects,
+            source_objects,
             amount,
         }
+    }
+
+    pub(crate) fn supplies_object(self, role: kir::EventObjectRole) -> bool {
+        self.objects & (1 << role as u16) != 0
+    }
+
+    #[cfg(test)]
+    pub(crate) fn source_object(self, role: kir::EventObjectRole) -> bool {
+        self.source_objects & (1 << role as u16) != 0
+    }
+
+    pub(crate) fn has_source_object(self) -> bool {
+        self.source_objects != 0
     }
 
     pub(crate) fn supplies(self, role: kir::EventPlayerRole) -> bool {

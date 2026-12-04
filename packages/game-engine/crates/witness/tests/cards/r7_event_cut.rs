@@ -53,16 +53,6 @@ fn grouped_events_lower_from_unrelated_printed_sources() {
 }
 
 #[test]
-fn printed_blocking_alternatives_stop_at_an_ambiguous_body_referent() {
-    let result = mtg_witness::compile_pinned(frozen!("d40fd63b-f55d-49f6-b4e5-a8d00f22e8e1"));
-    assert!(
-        matches!(&result, CompileResult::Unsupported { path, reason }
-            if path == "account" && reason == "account:ref:ambiguous"),
-        "Ashmouth Hound should stop at its body referent: {result:?}"
-    );
-}
-
-#[test]
 fn counter_threshold_card_stops_at_its_unimplemented_body() {
     let result = mtg_witness::compile_pinned(frozen!("c68faebc-b2cd-461b-b93e-e1fcd4816810"));
     assert!(
