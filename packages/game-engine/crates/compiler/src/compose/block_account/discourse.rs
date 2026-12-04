@@ -1361,8 +1361,10 @@ impl Walker<'_> {
         {
             return false;
         }
-        // A later action may use the same announcement already bound by
-        // this sequence. A fresh occurrence there still needs an antecedent.
+        // CR 608.2c: a later action can reuse an earlier announcement.
+        // For a fresh selection, an object introduced or moved by an
+        // earlier action can compete with the source even if that action
+        // named no target.
         if step != "/effects/0/steps/0"
             && !self.out.iter().any(|entry| {
                 matches!(entry, RefEntry::Ref(row)
@@ -1372,6 +1374,14 @@ impl Walker<'_> {
                         prior != step && after(prior, object) && in_scope(&row.path, object)
                     }))
             })
+            && (self.unordered > 0
+                || !self.moves.is_empty()
+                || self.named.iter().any(|(named, at)| {
+                    matches!(named, Named::Produced { .. } | Named::Selection)
+                        && at != step
+                        && in_scope(at, object)
+                        && after(at, object)
+                }))
         {
             return false;
         }
