@@ -24,7 +24,9 @@
 //! * CR 614.15: a typed "instead" alternative to one step, announcing and
 //!   binding nothing the step does not by the block account's answer for
 //!   each reference, is one [`Node::If`] with both branches; no later step
-//!   reads either (`self_replacement_read`).
+//!   reads either (`self_replacement_read`). Its condition may read the
+//!   instruction's own announced target now when no earlier step may have
+//!   moved any object and neither branch acts beyond that target.
 //! * CR 608.2c: typed "if"/"unless" is [`Node::If`] over a condition the
 //!   continuation evaluates on resolution: counts of permanents a player
 //!   controls (CR 109.5), exact turn history for graveyard casts and
@@ -88,6 +90,8 @@ enum Kind<'e> {
     Instead {
         path: String,
         condition: &'e ast::Condition,
+        /// CR 608.2c-d: the controller may choose the alternative.
+        choice: bool,
     },
     /// One branch of an [`Kind::Instead`] that prints several steps.
     Branch,
@@ -466,7 +470,11 @@ fn peel_step<'e>(
         }
         // CR 614.15: select the event before applying either alternative.
         ast::Effect::SelfReplacement(replacement) => {
-            let (original, alternatives) = instead(replacement)?;
+            let Instead {
+                original,
+                alternatives,
+                choice,
+            } = instead(replacement)?;
             let split = start + original.len();
             steps.extend(
                 original
@@ -482,6 +490,7 @@ fn peel_step<'e>(
                 kind: Kind::Instead {
                     path: format!("{path}/condition"),
                     condition: &replacement.condition,
+                    choice,
                 },
             });
             // Each printed branch of several steps is one sequence.
@@ -586,14 +595,26 @@ pub(crate) fn announced_decider(step: &ast::Effect) -> Option<(&ast::PlayerRef, 
     Some((chooser, copy))
 }
 
+/// A self-replacement's printed sides, and whether its controller chooses
+/// the alternative ("you may [Y] instead").
+struct Instead<'e> {
+    original: Vec<&'e ast::Effect>,
+    alternatives: Vec<&'e ast::Effect>,
+    /// CR 608.2c-d: "you may [Y] instead"; declining performs the original.
+    choice: bool,
+}
+
 /// CR 614.15, 601.2b-d: a printed alternative to one instruction (one step,
 /// or one sentence's steps) keeps its announcement: no new targets (the
-/// parser's retained-original policy) and no generic may on either side.
-/// Whether the alternative names only what the original binds is decided on
-/// their kernel nodes ([`Site::node`]).
-fn instead(
-    replacement: &ast::EffectSelfReplacement,
-) -> Result<(Vec<&ast::Effect>, Vec<&ast::Effect>), Failure> {
+/// parser's retained-original policy). Whether the alternative names only
+/// what the original binds is decided on their kernel nodes
+/// ([`Site::node`]).
+///
+/// CR 608.2c-d: "you may [Y] instead" is the controller's choice of Y in
+/// place of a mandatory original. Another chooser rejects by name, and so
+/// does a printed "you may [X]" original (Emeria Shepherd), whose decline
+/// reading no slice admits yet.
+fn instead(replacement: &ast::EffectSelfReplacement) -> Result<Instead<'_>, Failure> {
     let original: Vec<&ast::Effect> = match &*replacement.original {
         ast::EffectSelfReplacementOriginal::Effect(original) => vec![&**original],
         ast::EffectSelfReplacementOriginal::InstructionSequence(sequence) => {
@@ -638,9 +659,7 @@ fn instead(
         condition: _,
         instead,
         target_policy: ast::EffectSelfReplacementTargetPolicy::RetainOriginal,
-        // CR 614.15: "you may [Y] instead" performs the original when
-        // declined, which one optional alternative does not express.
-        replacement_choice: None,
+        replacement_choice,
         ability_word: None,
     } = replacement
     else {
@@ -649,18 +668,30 @@ fn instead(
     let ast::EffectSelfReplacementInstead::Array(alternatives) = &**instead else {
         return reject("self_replacement_shape");
     };
-    let optional =
-        |step: &ast::Effect| may_fields!(step, effect => effect.optional.is_some(), false);
     let alternatives: Vec<&ast::Effect> = alternatives.iter().collect();
-    if alternatives.is_empty()
-        || original
-            .iter()
-            .chain(&alternatives)
-            .any(|step| optional(step))
-    {
+    if alternatives.is_empty() {
         return reject("self_replacement_shape");
     }
-    Ok((original, alternatives))
+    let choice = match replacement_choice.as_deref() {
+        None => false,
+        Some(choice) if matches!(&*choice.who, ast::PlayerRef::You(_)) => true,
+        Some(_) => return reject("instead_chooser"),
+    };
+    // A step's printed may.
+    let may = |step: &ast::Effect| may_fields!(step, effect => effect.optional.is_some(), false);
+    // The parser folds "you may [Y] instead" into the choice, so a printed
+    // optional alternative is a shape no wording produces.
+    if alternatives.iter().any(|step| may(step)) {
+        return reject("self_replacement_shape");
+    }
+    if original.iter().any(|step| may(step)) {
+        return reject("instead_optional_original");
+    }
+    Ok(Instead {
+        original,
+        alternatives,
+        choice,
+    })
 }
 
 /// CR 601.2c, 608.2c, 614.15: whether every referent the account answers
@@ -722,9 +753,15 @@ impl Site<'_> {
         kind: &Kind,
         body: Node,
         siblings: &[Node],
+        moved_before: bool,
         uses_result: &mut bool,
     ) -> Result<Node, Failure> {
-        if let Kind::Instead { path, condition } = kind {
+        if let Kind::Instead {
+            path,
+            condition,
+            choice,
+        } = kind
+        {
             let Node::Seq(nodes) = body else {
                 return reject("self_replacement_instructions");
             };
@@ -747,9 +784,67 @@ impl Site<'_> {
             if !names_only_the_originals(self.resolution.block_refs(self.index)?, base) {
                 return reject("self_replacement_binding");
             }
+            let own = OwnRead {
+                moved_before,
+                read: std::cell::Cell::new(None),
+            };
+            let condition = self.condition(path, condition, None, Some(&own))?;
+            if let Some(slot) = own.read.get() {
+                // CR 608.2b: an illegal target "fails to determine any such
+                // information", which the read reports as false. Under a
+                // negation that false would choose a branch, so no negation
+                // may hold the read; and whichever branch then runs acts
+                // only on that illegal target, so it does nothing.
+                // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+                if negates_target(&condition, slot, false) {
+                    return reject("condition:negated_target_read");
+                }
+                let only = |node: &Node| match node {
+                    Node::Seq(nodes) => nodes.iter().all(|node| acts_only_on(node, slot)),
+                    node => acts_only_on(node, slot),
+                };
+                if !only(&original) || !only(&replacement) {
+                    return reject("condition:target_branch_scope");
+                }
+            }
+            if !*choice {
+                return Ok(Node::If {
+                    condition,
+                    then: Box::new(replacement),
+                    otherwise: Some(Box::new(original)),
+                });
+            }
+            // CR 608.2c-d: "X. If C, you may Y instead" offers Y in place of
+            // X when C holds: the controller chooses Y, or else X. Reading the later text into the
+            // earlier (608.2c), Y is not gated on first accepting X: 614.1a
+            // makes "instead" a replacement, but a self-replacement (614.15)
+            // is the resolving instruction's own text, and an impossible X
+            // can't be chosen (608.2d) while Y still can (Court of Bounty).
+            // "Doesn't" (CR 118.12) is Declined or Unable, so an impossible
+            // Y falls back to X. X is the same lowered node in both branches
+            // and binds the same announced targets; only one branch runs,
+            // and `self_replacement_read` keeps any later step from reading
+            // either.
+            // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+            let chosen = self.optional(PlayerExpr::you(self.context), Box::new(replacement))?;
+            // A hidden-card selection folds its may into the selection
+            // (CR 402.3), which records no decision to fall back on.
+            if !kir::records_decision(&chosen) {
+                return reject("instead_choice_selection");
+            }
+            let declined = Node::If {
+                condition: Cond::Not {
+                    condition: Box::new(Cond::Decision {
+                        step: 0,
+                        is: kir::StepDecision::Accepted,
+                    }),
+                },
+                then: Box::new(original.clone()),
+                otherwise: None,
+            };
             return Ok(Node::If {
-                condition: self.condition(path, condition, None)?,
-                then: Box::new(replacement),
+                condition,
+                then: Box::new(Node::Seq(vec![chosen, declined])),
                 otherwise: Some(Box::new(original)),
             });
         }
@@ -764,34 +859,7 @@ impl Site<'_> {
                     Some(path) => self.player(path)?,
                     None => PlayerExpr::you(self.context),
                 };
-                // CR 608.2d: one named player decides; the kernel checker
-                // admits who (`kir::check`, optional chooser). CR 800.4a,
-                // 800.4g: a departed chooser who would search or shuffle
-                // only their own library has none left, so any reassigned
-                // choice performs nothing.
-                if !matches!(chooser, PlayerExpr::Is { .. }) && !own_library(&node, &chooser) {
-                    return reject("optional_chooser");
-                }
-                // CR 608.2d, 402.3: "you may put/return [cards] from your
-                // hand or graveyard" is the one choice of those cards, where
-                // choosing none declines. A separate yes/no question would
-                // tell other seats whether a hidden card matched.
-                if let Node::Do(Verb::Search { player, search }) = &*node
-                    && search.from != kir::SelectionZone::Library
-                    && !search.random
-                    && chooser == *player
-                {
-                    let mut search = search.clone();
-                    search.optional = true;
-                    return Ok(Node::Do(Verb::Search {
-                        player: player.clone(),
-                        search,
-                    }));
-                }
-                if !kir::optional_feasible(&node) {
-                    return reject("optional_feasibility");
-                }
-                Node::Optional { chooser, node }
+                return self.optional(chooser, node);
             }
             Kind::Pays {
                 path,
@@ -878,7 +946,8 @@ impl Site<'_> {
                 condition,
                 unless,
             } => {
-                let condition = self.condition(path, condition, Some((siblings, uses_result)))?;
+                let condition =
+                    self.condition(path, condition, Some((siblings, uses_result)), None)?;
                 Node::If {
                     condition: if *unless {
                         Cond::Not {
@@ -892,6 +961,39 @@ impl Site<'_> {
                 }
             }
         })
+    }
+
+    /// CR 608.2d: `chooser`'s optional `node`, or the one choice of hidden
+    /// cards that folds the may into its selection.
+    fn optional(&self, chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Failure> {
+        // CR 608.2d: one named player decides; the kernel checker
+        // admits who (`kir::check`, optional chooser). CR 800.4a,
+        // 800.4g: a departed chooser who would search or shuffle
+        // only their own library has none left, so any reassigned
+        // choice performs nothing.
+        if !matches!(chooser, PlayerExpr::Is { .. }) && !own_library(&node, &chooser) {
+            return reject("optional_chooser");
+        }
+        // CR 608.2d, 402.3: "you may put/return [cards] from your
+        // hand or graveyard" is the one choice of those cards, where
+        // choosing none declines. A separate yes/no question would
+        // tell other seats whether a hidden card matched.
+        if let Node::Do(Verb::Search { player, search }) = &*node
+            && search.from != kir::SelectionZone::Library
+            && !search.random
+            && chooser == *player
+        {
+            let mut search = search.clone();
+            search.optional = true;
+            return Ok(Node::Do(Verb::Search {
+                player: player.clone(),
+                search,
+            }));
+        }
+        if !kir::optional_feasible(&node) {
+            return reject("optional_feasibility");
+        }
+        Ok(Node::Optional { chooser, node })
     }
 
     /// The payer the condition names; the cost's implicit payer, when the
@@ -941,12 +1043,14 @@ impl Site<'_> {
     /// ([`super::condition::lower`]) at this block's resolution site and
     /// admitted by the kernel checker's [`kir::CondSite::Resolution`].
     /// `result` is the instruction's earlier steps, where a printed count
-    /// may read an earlier card result, and whether it does.
+    /// may read an earlier card result, and whether it does. `own` is an
+    /// "instead" condition's, which may read its announced target now.
     fn condition(
         &self,
         path: &str,
         printed: &ast::Condition,
         result: Option<(&[Node], &mut bool)>,
+        own: Option<&OwnRead>,
     ) -> Result<Cond, Failure> {
         let used = std::cell::Cell::new(false);
         let siblings = result.as_ref().map(|(siblings, _)| *siblings);
@@ -964,18 +1068,39 @@ impl Site<'_> {
         // is taken only once an earlier step moved it to a hidden zone, where
         // nothing can find the new object (CR 400.7j); after a move to a
         // public zone it may name that object, which is E1 PR 2's.
+        //
+        // CR 608.2c: an "instead" condition is read before either branch,
+        // so "that [object]" there is the announced target as it is now,
+        // provided nothing earlier in this resolution may have moved it
+        // (CR 400.7). `node` checks what the read may decide (CR 608.2b).
         let object = |at: &str, what: &ast::ObjectRef, previous: bool| -> Result<Ref, Failure> {
-            if !matches!(what, ast::ObjectRef::It(_)) {
+            let named = match what {
+                ast::ObjectRef::It(_) => true,
+                ast::ObjectRef::That(_) => own.is_some(),
+                _ => false,
+            };
+            if !named {
                 return reject("condition:is_filter");
             }
             let slot = self
                 .resolution
                 .target_slot_at(self.index, at)?
                 .ok_or_else(|| unsupported("compose.control", "unbound_previous_card"))?;
-            if !previous && !siblings.is_some_and(|nodes| moved_to_hidden(nodes, slot)) {
-                return reject("condition:object_now");
+            if previous || siblings.is_some_and(|nodes| moved_to_hidden(nodes, slot)) {
+                return Ok(Ref::Target { slot });
             }
-            Ok(Ref::Target { slot })
+            match own {
+                None => reject("condition:object_now"),
+                Some(own) if own.moved_before => reject("condition:object_moved"),
+                // Each branch acts on one announced target only.
+                Some(own) if own.read.get().is_some_and(|read| read != slot) => {
+                    reject("condition:target_branch_scope")
+                }
+                Some(own) => {
+                    own.read.set(Some(slot));
+                    Ok(Ref::Target { slot })
+                }
+            }
         };
         let site = super::condition::Site {
             you: PlayerExpr::you(self.context),
@@ -1512,6 +1637,20 @@ pub(super) fn apply(
     }
     let block_units = units(&block);
     let total = block_units.len();
+    // CR 400.7, 608.2c: the first unit before which an earlier instruction
+    // or step may have moved an object; an "instead" condition starting
+    // after it may not read its target now (`condition:object_moved`).
+    let first_move = if instructions
+        .iter()
+        .any(|Instruction::Kernel { node, .. }| may_move(node))
+    {
+        0
+    } else {
+        block_units
+            .iter()
+            .position(|(_, node)| may_move(node))
+            .unwrap_or(total)
+    };
     let mut positions = BTreeMap::new();
     let mut position = |sentence: usize, step: usize| -> Result<usize, Failure> {
         // A boundary after a sentence's last step is the next sentence's start.
@@ -1659,14 +1798,21 @@ pub(super) fn apply(
         (mut body, linked): (Vec<Node>, bool),
         nodes: &[Node],
         uses_result: &mut bool,
-        site: &Site<'_>,
+        (site, first_move): (&Site<'_>, usize),
     ) -> Result<Node, Failure> {
         let body = if body.len() == 1 && !linked {
             body.remove(0)
         } else {
             Node::Seq(body)
         };
-        site.node(child.kind.expect("wrap"), body, nodes, uses_result)
+        let moved_before = first_move < child.start;
+        site.node(
+            child.kind.expect("wrap"),
+            body,
+            nodes,
+            moved_before,
+            uses_result,
+        )
     }
     /// Render units `tree.start..tree.end` of one sequence's `members`,
     /// whose first unit is `offset`; a wrap's siblings are that sequence's.
@@ -1674,7 +1820,7 @@ pub(super) fn apply(
         tree: &Tree<'_>,
         members: &[Node],
         offset: usize,
-        site: &Site<'_>,
+        site: (&Site<'_>, usize),
     ) -> Result<(Vec<Node>, bool), Failure> {
         let (mut nodes, mut uses_result) = (vec![], false);
         let mut at = tree.start;
@@ -1699,7 +1845,7 @@ pub(super) fn apply(
         block: &[Instruction],
         units: &[(usize, &Node)],
         first: &[usize],
-        site: &Site<'_>,
+        site: (&Site<'_>, usize),
     ) -> Result<(Vec<Node>, bool), Failure> {
         let (mut nodes, mut uses_result) = (vec![], false);
         let mut at = tree.start;
@@ -1735,7 +1881,7 @@ pub(super) fn apply(
         }
         Ok((nodes, uses_result))
     }
-    let (mut nodes, linked) = render(&root, &block, &block_units, &first, site)?;
+    let (mut nodes, linked) = render(&root, &block, &block_units, &first, (site, first_move))?;
     if linked {
         nodes = vec![Node::Seq(nodes)];
     }
@@ -1775,6 +1921,132 @@ pub(super) fn keeps_objects(node: &Node) -> bool {
                 ResolutionCost::Mana { .. } | ResolutionCost::PayLife { .. }
             ) && keeps_objects(node)
         }
+        _ => false,
+    }
+}
+
+/// An "instead" condition's read of its own announced target, now.
+pub(super) struct OwnRead {
+    /// Whether an earlier instruction or step may have moved an object.
+    moved_before: bool,
+    /// The target slot the condition reads now, if any.
+    read: std::cell::Cell<Option<u32>>,
+}
+
+/// CR 400.7, 608.2c: whether performing `node` may put any object into a
+/// zone, so that a later read of an announced target may not find the
+/// object it named. This covers moves by explicit reference, by filter and
+/// by mass, and costs paid with objects. Every verb is classified, so a new
+/// verb must be decided here. Delayed and reflexive programs trigger only
+/// after this resolution (CR 603.3).
+fn may_move(node: &Node) -> bool {
+    use kir::Verb as V;
+    match node {
+        Node::Do(verb) => match verb {
+            V::CopySpell { .. }
+            | V::ReturnFromLinkedExile
+            | V::Draw { .. }
+            | V::Destroy { .. }
+            | V::Move { .. }
+            | V::CreateTokens { .. }
+            | V::Mill { .. }
+            | V::ExileLibraryTop { .. }
+            | V::Play { .. }
+            | V::Discard { .. }
+            | V::Sacrifice { .. }
+            | V::Search { .. }
+            | V::Counter { .. }
+            | V::LookChooseHand { .. }
+            | V::PartitionLibraryTop { .. } => true,
+            // CR 704.3: damage is acted on by state-based actions, which
+            // are not checked while a spell or ability resolves.
+            V::SetDesignation { .. }
+            | V::GainLife { .. }
+            | V::LoseLife { .. }
+            | V::Fight { .. }
+            | V::Damage { .. }
+            | V::Tap { .. }
+            | V::Untap { .. }
+            | V::GiveCounters { .. }
+            | V::PutCounters { .. }
+            | V::AddExistingCounters { .. }
+            | V::RemoveCounters { .. }
+            | V::GrantPlay { .. }
+            | V::AddMana { .. }
+            | V::AdditionalLandPlays { .. }
+            | V::Attach { .. }
+            | V::Continuous { .. }
+            | V::RestrictCombat { .. }
+            | V::InstallReplacement { .. }
+            | V::ChangeFace { .. }
+            | V::ReorderLibraryTop { .. }
+            | V::Shuffle { .. } => false,
+        },
+        Node::Seq(nodes) => nodes.iter().any(may_move),
+        Node::If {
+            then, otherwise, ..
+        } => may_move(then) || otherwise.as_deref().is_some_and(may_move),
+        Node::Optional { node, .. } => may_move(node),
+        Node::UnlessPays { payment, node, .. } | Node::IfPays { payment, node, .. } => {
+            may_move(node)
+                || match payment {
+                    ResolutionCost::Object { .. } => true,
+                    ResolutionCost::Mana { .. }
+                    | ResolutionCost::TapSource
+                    | ResolutionCost::PayLife { .. }
+                    | ResolutionCost::RemoveSourceCounters { .. }
+                    | ResolutionCost::Loyalty { .. } => false,
+                }
+        }
+        Node::ForEach { body, .. } | Node::RevealTop { body, .. } => may_move(body),
+        Node::Choose { domain, body, .. } => {
+            may_move(body)
+                || matches!(domain, kir::ChoiceDomain::Instructions { options }
+                    if options.iter().any(may_move))
+        }
+        Node::Delayed { .. } | Node::Reflexive { .. } => false,
+    }
+}
+
+/// Whether `condition` reads announced target `slot` under a negation.
+fn negates_target(condition: &Cond, slot: u32, negated: bool) -> bool {
+    match condition {
+        Cond::Satisfies {
+            object: Ref::Target { slot: read },
+            ..
+        } => negated && *read == slot,
+        Cond::Not { condition } => negates_target(condition, slot, !negated),
+        Cond::AnyPlayer { condition, .. } => negates_target(condition, slot, negated),
+        Cond::All { conditions } => conditions
+            .iter()
+            .any(|condition| negates_target(condition, slot, negated)),
+        Cond::Satisfies { .. }
+        | Cond::Compare { .. }
+        | Cond::Among { .. }
+        | Cond::Exists { .. }
+        | Cond::Designated { .. }
+        | Cond::Measured { .. }
+        | Cond::Decision { .. } => false,
+    }
+}
+
+/// Whether `node` is one verb acting on announced target `slot` alone, so
+/// an illegal target leaves it nothing to do (CR 608.2b).
+fn acts_only_on(node: &Node, slot: u32) -> bool {
+    let only = |what: &SetExpr| match what {
+        SetExpr::One {
+            object: Ref::Target { slot: s },
+        } => *s == slot,
+        SetExpr::Targets { slots } => slots == &[slot],
+        _ => false,
+    };
+    match node {
+        Node::Do(
+            kir::Verb::Move { what, .. }
+            | kir::Verb::Destroy { what, .. }
+            | kir::Verb::Tap { what }
+            | kir::Verb::Untap { what },
+        ) => only(what),
         _ => false,
     }
 }
@@ -2088,6 +2360,7 @@ mod tests {
         let instead = || Kind::Instead {
             path: "/effects/0/condition".into(),
             condition: &condition,
+            choice: false,
         };
         // A later step of the joined sequence reads the original or the
         // alternative.
@@ -2225,18 +2498,73 @@ mod tests {
             .map(|wrap| (wrap.start, wrap.end, matches!(wrap.kind, Kind::Branch)))
             .collect();
         assert_eq!(wraps, [(0, 4, false), (0, 2, true), (2, 4, true)]);
-        let mut may = step.clone();
-        may["replacementChoice"] = json!({"who": {"player": "you"}, "declined": "original"});
         let mut targets = step.clone();
         targets["targetPolicy"] = json!("alternative-by-kicker");
         // Two sentences replaced at once are not one instruction.
         let mut sentences = sentence.clone();
         sentences["original"] = json!({"sequence": [{"steps": [draw(4)]}, {"steps": [draw(1)]}]});
-        for step in [may, targets, sentences] {
+        for step in [targets, sentences] {
             let Err(failure) = peel_one(&step) else {
                 panic!("{step} was admitted");
             };
             assert_eq!(failure.reason, "self_replacement_shape");
+        }
+    }
+
+    /// CR 608.2c-d: "X. If C, you may Y instead" is the controller's
+    /// choice. Another chooser, or a printed "you may [X]" original with or
+    /// without the choice, rejects by name.
+    #[test]
+    fn instead_choices_are_the_controllers() {
+        let draw = |n: i64| {
+            json!({"effect": "draw", "who": {"player": "you"},
+                   "amount": {"amount": "fixed", "value": n}})
+        };
+        let step = json!({
+            "effect": "self-replacement",
+            "original": draw(1),
+            "condition": {"condition": "your-turn"},
+            "instead": [draw(2)],
+            "targetPolicy": "retain-original",
+            "replacementChoice": {"who": {"player": "you"}, "declined": "original"}
+        });
+        let peel_one = |step: &Value| peel_printed(&[json!({"steps": [step]})]);
+        let kinds: Vec<_> = peel_one(&step)
+            .unwrap()
+            .wraps
+            .iter()
+            .map(|wrap| match &wrap.kind {
+                Kind::Instead { choice, .. } => (wrap.start, wrap.end, *choice),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(kinds, [(0, 2, true)]);
+        // Emeria Shepherd's printed original (oracle-ast cut 6c844ef3).
+        let mut may = step.clone();
+        may["original"] = json!({
+            "effect": "return-to-hand",
+            "what": {"ref": "target", "filter": {"nonTypes": ["land"], "cls": "card",
+                     "permanent": true, "zone": {"zone": "graveyard", "owner": "your"}},
+                     "count": {"amount": "fixed", "value": 1}, "selectionId": "line:1:12"},
+            "to": "your",
+            "optional": true
+        });
+        let mut opponent = step.clone();
+        opponent["replacementChoice"]["who"] = json!({"player": "each-opponent"});
+        let mut unchosen = may.clone();
+        unchosen
+            .as_object_mut()
+            .unwrap()
+            .remove("replacementChoice");
+        for (step, reason) in [
+            (opponent, "instead_chooser"),
+            (may, "instead_optional_original"),
+            (unchosen, "instead_optional_original"),
+        ] {
+            let Err(failure) = peel_one(&step) else {
+                panic!("{step} was admitted");
+            };
+            assert_eq!(failure.reason, reason);
         }
     }
 
@@ -2394,6 +2722,198 @@ mod tests {
         assert!(!kir::optional_feasible(&Node::Optional {
             chooser: you,
             node: Box::new(draw),
+        }));
+    }
+
+    const ETHER_WELL: &str =
+        include_str!("../../../../tests/fixtures/cards/a2b6faca-3321-45d2-a027-ff3a8ae61f10.json");
+
+    /// Ether Well with its one block's effects edited.
+    fn ether_well_with(edit: impl FnOnce(&mut Value)) -> crate::compose::tests::EditedSource {
+        crate::compose::tests::edit_source(ETHER_WELL, |row| {
+            let result = &mut row["faces"][0]["result"];
+            edit(&mut result["abilities"][0]["effects"]);
+            result["lines"][0]["ability"] = result["abilities"][0].clone();
+        })
+    }
+
+    fn ether_well_compiled<'a>(
+        fixture: impl Into<crate::compose::tests::Fixture<'a>>,
+    ) -> CompileResult {
+        crate::compose::tests::compile(crate::tests::CURRENT, fixture)
+    }
+
+    /// The spell's one instruction, which the kernel checker admitted.
+    fn only_instruction(compiled: CompileResult) -> (Vec<TargetDomain>, Node) {
+        let CompileResult::Lowered { definition } = compiled else {
+            panic!("must lower: {compiled:?}");
+        };
+        let program = definition.spell.expect("spell program");
+        let [Instruction::Kernel { node, .. }] = <[Instruction; 1]>::try_from(program.instructions)
+            .unwrap_or_else(|rest| panic!("one instruction: {rest:?}"));
+        let domains = program
+            .targets
+            .iter()
+            .map(|target| target.domain.clone())
+            .collect();
+        (domains, node)
+    }
+
+    /// The rule 1 shape over target 0: `If(C) { Seq[Optional{you, Y},
+    /// If(Not(Accepted)) { X }] } otherwise { X }`; returns C.
+    fn chosen_instead(node: &Node, original: &Node, replacement: &Node) -> Cond {
+        let Node::If {
+            condition,
+            then,
+            otherwise: Some(otherwise),
+        } = node
+        else {
+            panic!("an If with both branches: {node:?}");
+        };
+        assert_eq!(**otherwise, *original);
+        let you = PlayerExpr::you(Context::Spell);
+        assert_eq!(
+            **then,
+            Node::Seq(vec![
+                Node::Optional {
+                    chooser: you,
+                    node: Box::new(replacement.clone()),
+                },
+                Node::If {
+                    condition: Cond::Not {
+                        condition: Box::new(Cond::Decision {
+                            step: 0,
+                            is: kir::StepDecision::Accepted,
+                        }),
+                    },
+                    then: Box::new(original.clone()),
+                    otherwise: None,
+                },
+            ])
+        );
+        condition.clone()
+    }
+
+    fn library(to: kir::Destination) -> Node {
+        Node::Do(kir::Verb::Move {
+            what: SetExpr::target(0),
+            to,
+        })
+    }
+
+    /// "Put target creature on top of its owner's library. If that creature
+    /// is red, you may put it on the bottom of its owner's library instead."
+    /// (Ether Well.) CR 608.2c: the condition is read before either branch,
+    /// so "that creature" is the announced target as it is now; nothing
+    /// earlier moved it. The controller may choose Y in place of X (608.2d).
+    #[test]
+    fn instead_condition_reads_its_own_unmoved_target_now() {
+        let (targets, node) = only_instruction(ether_well_compiled(ETHER_WELL));
+        assert!(matches!(
+            targets.as_slice(),
+            [TargetDomain::BattlefieldPermanent]
+        ));
+        let condition = chosen_instead(
+            &node,
+            &library(kir::Destination::OwnerLibraryTop),
+            &library(kir::Destination::OwnerLibraryBottom),
+        );
+        let Cond::Satisfies {
+            object: Ref::Target { slot: 0 },
+            filter,
+        } = condition
+        else {
+            panic!("a present read of target 0: {condition:?}");
+        };
+        assert_eq!(
+            serde_json::to_value(&filter).unwrap(),
+            json!([{"atom": "color", "color": "R"}])
+        );
+    }
+
+    /// The read is general object facts, not a creature rule: an artifact
+    /// target with a type condition lowers by the same rule.
+    #[test]
+    fn instead_condition_reads_a_noncreature_target_by_the_same_rule() {
+        let artifact = ether_well_with(|effects| {
+            let step = &mut effects[0]["steps"][0];
+            step["original"]["what"]["filter"] = json!({"types": ["artifact"]});
+            step["condition"]["what"]["filter"] = json!({"types": ["artifact"]});
+            step["condition"]["filter"] = json!({"types": ["creature"]});
+        });
+        let (_, node) = only_instruction(ether_well_compiled(&artifact));
+        let condition = chosen_instead(
+            &node,
+            &library(kir::Destination::OwnerLibraryTop),
+            &library(kir::Destination::OwnerLibraryBottom),
+        );
+        assert!(matches!(
+            condition,
+            Cond::Satisfies {
+                object: Ref::Target { slot: 0 },
+                ..
+            }
+        ));
+    }
+
+    /// Neighbours, each failing one guard of the present read:
+    /// * an earlier mass move by filter may have moved the target, which
+    ///   would then be a new object (CR 400.7): `object_moved`;
+    /// * an illegal target reads false (CR 608.2b), so "isn't red" would
+    ///   choose a branch on that false read: `negated_target_read`;
+    /// * a branch acting beyond the target (here on every creature) would
+    ///   still do something with an illegal target: `target_branch_scope`.
+    ///
+    /// A printed "you may" original keeps `instead_optional_original`
+    /// (`instead_choices_are_the_controllers`).
+    #[test]
+    fn instead_target_reads_reject_each_unproved_guard() {
+        let mass = ether_well_with(|effects| {
+            let earlier = json!({"steps": [{"effect": "return-to-hand",
+                "what": {"ref": "all", "filter": {"types": ["creature"]}}, "to": "owner"}]});
+            effects.as_array_mut().unwrap().insert(0, earlier);
+        });
+        let negated = ether_well_with(|effects| {
+            let condition = &mut effects[0]["steps"][0]["condition"];
+            *condition = json!({"condition": "not", "of": condition.clone()});
+        });
+        let wider = ether_well_with(|effects| {
+            effects[0]["steps"][0]["instead"][0] = json!({"effect": "put-counters",
+                "on": {"ref": "all", "filter": {"types": ["creature"]}},
+                "counter": {"type": "+1/+1"}, "count": {"amount": "fixed", "value": 1}});
+        });
+        for (edited, expected) in [
+            (mass, "condition:object_moved"),
+            (negated, "condition:negated_target_read"),
+            (wider, "condition:target_branch_scope"),
+        ] {
+            match ether_well_compiled(&edited) {
+                CompileResult::Unsupported { reason, .. } => {
+                    assert_eq!(reason, expected)
+                }
+                other => panic!("{expected}: {other:?}"),
+            }
+        }
+    }
+
+    /// Every verb is classified for the present read; an earlier step that
+    /// moves nothing (a life gain, a tap) leaves the target unmoved.
+    #[test]
+    fn earlier_moves_are_any_zone_change() {
+        let you = PlayerExpr::you(Context::Spell);
+        let gain = Node::Do(kir::Verb::GainLife {
+            player: you.clone(),
+            amount: kir::Amount::fixed(1),
+        });
+        let mill = Node::Do(kir::Verb::Mill {
+            player: you.clone(),
+            amount: kir::Amount::fixed(1),
+        });
+        assert!(!may_move(&gain));
+        assert!(may_move(&mill));
+        assert!(may_move(&Node::Optional {
+            chooser: you,
+            node: Box::new(Node::Seq(vec![gain, mill])),
         }));
     }
 }

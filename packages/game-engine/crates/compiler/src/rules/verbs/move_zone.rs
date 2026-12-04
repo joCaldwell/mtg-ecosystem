@@ -121,7 +121,9 @@ pub(super) fn lower(
         // target (CR 303.4f: an Aura's host is asked as it enters). CR
         // 310.9a's battle entry has no path: admission rejects battle cards
         // (`mtg_contracts::CardKind::CARD_TYPES`), so admitting them must
-        // give this entry its protector choice.
+        // give this entry its protector choice. Until then a "permanent
+        // card" filter's battle type (`CardTypeName::PERMANENT`) matches no
+        // admitted card, so no battle is announced here.
         if let Some(slot) = referent::own_graveyard_card(cx, what)? {
             return Ok(Instruction::move_target(slot, entry, cx.source_block));
         }
