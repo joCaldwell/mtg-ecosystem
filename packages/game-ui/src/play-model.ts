@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
  * whatever it is allowed to show; the table reads no card text for meaning and
  * decides nothing about legality. Ids are opaque handles. */
 
-export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield' | 'link' | 'day' | 'night' | 'eye';
+export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield' | 'link' | 'day' | 'night' | 'eye' | 'attack' | 'chevron' | 'more' | 'token';
 
 /** A counter, mark or player counter: a short label and an optional value. */
 export interface PlayBadge {
@@ -55,6 +55,24 @@ export interface PlayCard {
   /** A face-down card's real face, when this viewer may see it. Only the
    * hover preview shows it. */
   readonly hiddenFace?: PlayFace | null;
+  /** The seat this card attacks: the card shows `short` (such as "→ 2") in
+   * the seat's colour, and pointing at the card lights the seat. */
+  readonly attack?: PlayAttack | null;
+}
+
+export interface PlayAttack {
+  /** The defending seat's id. */
+  readonly seat: string;
+  readonly short: string;
+  readonly label: string;
+  /** The seat's colour, 1–5, as PlaySeat.tone. */
+  readonly tone: number;
+}
+
+/** How many cards of one stack attack one seat. */
+export interface PlayAttackCount {
+  readonly attack: PlayAttack;
+  readonly count: number;
 }
 
 export interface PlayLane {
@@ -92,8 +110,62 @@ export interface PlayPlayer {
   readonly zones: readonly PlayZone[];
 }
 
+/** Another player at the table, shown in the band above the battlefield:
+ * life, counters, designations, damage taken from each of the viewer's
+ * commanders and the permanents they control. */
+export interface PlaySeat {
+  /** The seat's handle: drops on the seat arrive as `{ zone: id }`. */
+  readonly id: string;
+  readonly name: string;
+  readonly life: number;
+  readonly counters: readonly PlayBadge[];
+  /** Commander damage taken, one badge per commander. */
+  readonly damage: readonly PlayBadge[];
+  readonly designations: readonly (PlayBadge & { readonly active: boolean })[];
+  /** Battlefield permanents this player controls; their zone is `battlefield`. */
+  readonly cards: readonly PlayCard[];
+  /** How many creatures attack this player now. */
+  readonly attackers?: number;
+  /** The seat's colour, 1–5: its attackers carry it. */
+  readonly tone?: number;
+  /** What the declared attack would do on combat damage, shown on the life
+   * line before it is dealt: the life left, the damage dealt and the
+   * commander damage it adds; or why combat damage would be refused. */
+  readonly incoming?: PlayIncoming | null;
+  /** Set once the player has left the game: the seat shrinks to a pill
+   * showing `short` (such as "Opp 3 · Defeated T9"); `label` is its spoken
+   * name. The pill opens the seat's final totals. */
+  readonly out?: { readonly label: string; readonly short: string } | null;
+}
+
+export type PlayIncoming =
+  | { readonly life: number; readonly damage: number; readonly commander: readonly PlayBadge[] }
+  | { readonly refused: string };
+
+/** A seat the player opened or closed, and whether it was empty then. */
+export interface SeatChoice { readonly open: boolean; readonly empty: boolean }
+/** Whether a seat shows its lane: an empty seat starts collapsed and a seat
+ * with permanents open; the player's choice holds until the seat gains its
+ * first permanent or loses its last. */
+export function seatOpen(empty: boolean, choice: SeatChoice | undefined): boolean {
+  return choice && choice.empty === empty ? choice.open : !empty;
+}
+/** The choices still in force: a seat that gained its first permanent or
+ * lost its last forgets the choice, so an old one never comes back. Returns
+ * `choices` itself when nothing changed. */
+export function liveSeatChoices(choices: ReadonlyMap<string, SeatChoice>, seats: readonly { readonly id: string; readonly cards: readonly unknown[] }[]): ReadonlyMap<string, SeatChoice> {
+  const empty = new Map(seats.map((seat) => [seat.id, seat.cards.length === 0]));
+  const stale = [...choices].filter(([id, choice]) => empty.get(id) !== choice.empty).map(([id]) => id);
+  if (!stale.length) return choices;
+  const next = new Map(choices);
+  for (const id of stale) next.delete(id);
+  return next;
+}
+
 export interface PlayTableModel {
   readonly player: PlayPlayer;
+  /** Other players, in seat order, in a band above the battlefield. */
+  readonly opponents?: readonly PlaySeat[];
   /** Battlefield rows, front (toward the middle) first; lanes in a row sit side by side. */
   readonly battlefield: readonly (readonly PlayLane[])[];
   readonly hand: PlayZone;
@@ -109,6 +181,8 @@ export interface PlayPlace {
   readonly zone: string;
   readonly lane?: string;
   readonly before?: string | null;
+  /** The drop carries a whole stack dragged by one of its cards. */
+  readonly stack?: boolean;
 }
 
 export interface PlayMenuItem {
@@ -161,10 +235,16 @@ export interface PlayAdapter {
   readonly otherCounters?: readonly { readonly key: string; readonly label: string }[];
   /** Steps a counter on each card; removing skips cards without it. */
   adjustCounter?(ids: readonly string[], key: string, delta: number): void;
-  adjustPlayer?(key: string, delta: number): void;
-  toggleDesignation?(key: string): void;
-  setLife?(value: number): void;
+  /** Player edits. `seat` names another player's seat; absent is the viewer. */
+  adjustPlayer?(key: string, delta: number, seat?: string): void;
+  toggleDesignation?(key: string, seat?: string): void;
+  setLife?(value: number, seat?: string): void;
   openPile?(id: string): void;
+  /** A seat's menu, such as attacking it with every untapped creature. */
+  seatMenu?(seat: string): readonly PlayMenuItem[];
+  /** Puts a card or token under a seat's control, such as by opening the
+   * host's token chooser for it. */
+  addToSeat?(seat: string): void;
   /** A pile's menu, such as library actions, opened by right-click or the menu key. */
   pileMenu?(id: string): readonly PlayMenuItem[];
 }
@@ -196,4 +276,27 @@ export function encodeHandles(ids: readonly string[]): string {
 }
 export function decodeHandles(value: string | undefined): string[] {
   return (value ?? '').split(' ').filter(Boolean).map(decodeURIComponent);
+}
+
+/** Equal stack keys in a lane share one slot at the first card's position;
+ * the last card is on top. A stack whose cards attack different seats
+ * counts each seat's attackers. */
+export function groupCards(cards: readonly PlayCard[]): { card: PlayCard; ids: string[]; attacks: PlayAttackCount[] }[] {
+  const groups: PlayCard[][] = [], byKey = new Map<string, PlayCard[]>();
+  for (const card of cards) {
+    const existing = card.stackKey ? byKey.get(card.stackKey) : undefined;
+    if (existing) { existing.push(card); continue; }
+    const group = [card];
+    if (card.stackKey) byKey.set(card.stackKey, group);
+    groups.push(group);
+  }
+  return groups.map((group) => {
+    const attacks = new Map<string, PlayAttackCount>();
+    for (const { attack } of group) if (attack) {
+      const known = attacks.get(attack.seat);
+      attacks.set(attack.seat, { attack, count: (known?.count ?? 0) + 1 });
+    }
+    return { card: group[group.length - 1]!, ids: group.map((card) => card.id),
+      attacks: [...attacks.values()].sort((a, b) => a.attack.tone - b.attack.tone) };
+  });
 }

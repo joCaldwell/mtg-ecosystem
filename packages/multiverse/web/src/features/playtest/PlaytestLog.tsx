@@ -1,8 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { usePlay } from "@multiverse/game-ui";
 import type { PlaytestView } from "../../api/client.ts";
 import { logTurns, type LogPart, type TurnCounts } from "./playLog.ts";
-import { printedCard } from "./playModel.ts";
+import { opponentsOf, printedCard } from "./playModel.ts";
 import styles from "./PlaytestLog.module.css";
 
 const COUNTS = [["drawn", "drawn"], ["lands", "land", "lands"], ["spells", "spell", "spells"]] as const;
@@ -31,13 +31,30 @@ export function PlaytestLog({ view }: { view: PlaytestView }) {
   const turns = logTurns(s);
   const log = useRef<HTMLDivElement>(null);
   const size = turns.reduce((n, t) => n + t.lines.length, 0);
-  // Newest last: keep the end in view as entries arrive.
-  useEffect(() => {
+  // Newest last: the log opens on the newest turn and keeps the end in view
+  // as entries arrive. A turn's stuck heading covers what scrolls under it,
+  // so the entry it would cut lines up just below it instead.
+  useLayoutEffect(() => {
     const el = log.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    const top = el.getBoundingClientRect().top;
+    const turn = Array.from(el.children).find((section) => {
+      const box = section.getBoundingClientRect();
+      return box.top < top && box.bottom > top;
+    });
+    const heading = turn?.querySelector("h3")?.getBoundingClientRect();
+    if (!turn || !heading) return;
+    const under = top + heading.height;
+    const cut = Array.from(turn.querySelectorAll("li")).map((li) => li.getBoundingClientRect()).find((box) => box.bottom > under);
+    if (cut && cut.top < under) el.scrollTop -= under - cut.top;
   }, [size]);
   // Sessions saved before game totals count from the turn they were opened in.
   const since = stats.since_turn;
+  // The turn each opponent was defeated; the kill turn once all of them are.
+  const opponents = opponentsOf(view);
+  const defeated = opponents.filter((o) => o.defeated_turn !== null);
+  const kill = opponents.length && defeated.length === opponents.length ? Math.max(...defeated.map((o) => o.defeated_turn!)) : null;
   return (
     <div className={styles.panel}>
       <div className={styles.totalsBox}>
@@ -46,8 +63,12 @@ export function PlaytestLog({ view }: { view: PlaytestView }) {
         {([["Drawn", "drawn"], ["Lands", "lands"], ["Spells", "spells"]] as const).map(([label, key]) => (
           <div key={key}><dt>{label}</dt><dd>{stats[key]}</dd></div>
         ))}
+        {kill !== null && <div><dt>Kill turn</dt><dd>{kill}</dd></div>}
         {since !== null && <span className={styles.since} title={`Counted since turn ${since}`}>since T{since}</span>}
       </dl>
+      {defeated.length > 0 && <dl className={`${styles.totals} ${styles.defeats}`} aria-label="Defeated">
+        {defeated.map((o) => <div key={o.name}><dt>{o.name}</dt><dd>T{o.defeated_turn}</dd></div>)}
+      </dl>}
       </div>
       <div ref={log} className={styles.log} aria-label="Action log">
         {turns.map((turn) => (

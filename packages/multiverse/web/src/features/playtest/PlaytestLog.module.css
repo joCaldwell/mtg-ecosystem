@@ -20,6 +20,7 @@
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }
+.defeats { flex-wrap: wrap; row-gap: var(--s-1); column-gap: var(--s-4); }
 .totalsLabel { color: var(--muted); font-size: var(--text-xs); font-weight: 600; }
 .totals div { display: flex; gap: var(--s-2); align-items: baseline; }
 .totals dt { color: var(--muted); font-size: var(--text-xs); }
@@ -39,6 +40,8 @@
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  /* Entries scrolled into view land below a stuck turn heading. */
+  scroll-padding-block-start: 2.5rem;
   font-size: var(--text-sm);
   padding-block-end: var(--s-5);
 }
