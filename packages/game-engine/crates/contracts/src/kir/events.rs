@@ -458,6 +458,10 @@ impl EventPattern {
             Role::ControllerOfEventObject => matches!(
                 event,
                 Self::Enters { .. }
+                    | Self::BecomesTapped {
+                        activator: Some(_),
+                        ..
+                    }
                     | Self::Dies { .. }
                     | Self::LeavesBattlefield { .. }
                     | Self::Sacrifices { .. }
