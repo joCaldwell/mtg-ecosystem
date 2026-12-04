@@ -5040,7 +5040,7 @@ mod tests {
     }
 
     #[test]
-    fn another_object_requires_the_first_instruction_and_excludes_the_source() {
+    fn another_non_target_requires_the_first_instruction_and_excludes_the_source() {
         let tap_all = json!({"effect":"tap","what":{"ref":"all","filter":{"other":true}}});
         let activated = |steps| json!({"kind":"activated","costs":[],"effects":[{"steps":steps}]});
         let refs = test_refs(activated(vec![tap_all.clone()]), true).unwrap();
@@ -5051,16 +5051,7 @@ mod tests {
         let draw = json!({"effect":"draw","who":{"player":"you"},
             "amount":{"amount":"fixed","value":1}});
         assert_eq!(
-            test_refs(activated(vec![draw.clone(), tap_all]), true)
-                .unwrap_err()
-                .0,
-            "other:later-instruction"
-        );
-        let new_occurrence = json!({"effect":"tap","what":{"ref":"target",
-            "filter":{"cls":"permanent","other":true},"selectionId":"permanent",
-            "count":{"amount":"fixed","value":1}}});
-        assert_eq!(
-            test_refs(activated(vec![draw, new_occurrence]), true)
+            test_refs(activated(vec![draw, tap_all]), true)
                 .unwrap_err()
                 .0,
             "other:later-instruction"
@@ -5072,6 +5063,57 @@ mod tests {
                 .unwrap_err()
                 .0,
             "other:target"
+        );
+    }
+
+    /// CR 115.3, 201.5, 608.2c: a fresh later target can name the ability's
+    /// source as its exclusion only if the account finds no competing object.
+    #[test]
+    fn a_fresh_later_target_requires_a_single_source_antecedent() {
+        let one = json!({"amount":"fixed","value":1});
+        let target = json!({"ref":"target","filter":{"cls":"permanent","other":true},
+            "count":one,"selectionId":"permanent"});
+        let tap = json!({"effect":"tap","what":target});
+        let gain = json!({"effect":"gain-life","who":{"player":"you"},"amount":one});
+        let ability = |first: &Value, second: &Value| {
+            json!({
+                "kind":"activated","costs":[],
+                "effects":[{"steps":[first]},{"steps":[second]}]
+            })
+        };
+        assert!(
+            test_refs(ability(&gain, &tap), true)
+                .unwrap()
+                .contains(&json!({
+                    "path":"/effects/1/steps/0/what/filter/other","ref":{"ref":"source"}
+                }))
+        );
+
+        let discard = json!({"effect":"discard","who":{"player":"you"},"what":"hand"});
+        let draw = json!({"effect":"draw","who":{"player":"you"},"amount":one});
+        for (prior, why) in [(discard, "earlier move"), (draw, "produced object")] {
+            assert_eq!(
+                test_refs(ability(&prior, &tap), true).unwrap_err().0,
+                "other:later-instruction",
+                "{why}"
+            );
+        }
+
+        let count = json!({"effect":"put-counters","on":target,"counter":{"type":"+1/+1"},
+            "count":{"amount":"counter-count","counter":{"type":"+1/+1"},
+                "on":{"ref":"filter","filter":{"types":["creature"]},"count":one}}});
+        assert_eq!(
+            test_refs(ability(&gain, &count), true).unwrap_err().0,
+            "other:context",
+            "a deferred object operand leaves the instruction's order unproved"
+        );
+
+        let fight = json!({"effect":"fight","a":target,
+            "b":{"ref":"filter","filter":{"types":["creature"]},"count":one}});
+        assert_eq!(
+            test_refs(ability(&gain, &fight), true).unwrap_err().0,
+            "other:later-instruction",
+            "the other printed operand can own the exclusion"
         );
     }
 

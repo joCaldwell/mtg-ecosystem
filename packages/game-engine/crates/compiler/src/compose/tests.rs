@@ -2843,6 +2843,11 @@ fn another_target_requires_a_proved_exclusion() {
             card_fixture!("1d00e54a-5897-43dc-9c38-a0e2ce6a7433"),
             "account:other:ambiguous-target",
         ),
+        // Skyrider Patrol announces its target in a reflexive child's scope.
+        (
+            card_fixture!("104386d9-93b4-4a18-86d5-68718b474f4a"),
+            "account:other:later-instruction",
+        ),
     ] {
         let failure = lower(archive, raw).unwrap_err();
         assert_eq!(

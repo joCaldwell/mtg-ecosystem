@@ -33,6 +33,7 @@ const AETHERJACKET: &str = record!("062c8e40-dea7-4df7-bcaa-f1d696fe61c3");
 const TORCH_COURIER: &str = record!("34e2d6eb-aad4-4776-872e-cebab3938aa0");
 const IMPERIAL_AEROSAUR: &str = record!("6889a555-6fde-4728-9cf2-715f0730efb7");
 const MANIFOLD_KEY: &str = record!("370c37f7-2484-40e8-8fd9-c10cf6f5d5f2");
+const GRAVITY_NEGATOR: &str = record!("18dcf3db-d6c6-4780-a931-546e71a3ae3f");
 const MIRACULOUS_RECOVERY: &str = record!("cea73a4b-e10a-4517-a92b-24a08321009f");
 const TOILS: &str = record!("a50be01d-821f-4fdc-b12a-4a1a76432a21");
 const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
@@ -234,6 +235,105 @@ fn manifold_key_excludes_the_noncreature_source_and_untaps_another_artifact() {
     settle(&mut g);
     assert!(tapped(&g, 0));
     assert!(!tapped(&g, 1));
+    checked(&g);
+}
+
+fn negator_board() -> Board {
+    board(&[GRAVITY_NEGATOR])
+        .step(TurnStep::BeginningCombat)
+        .permanent_or_hand("Gravity Negator", 0, 0, false)
+        .permanent_or_hand("Sol Ring", 0, 0, false)
+}
+
+fn declare_negator_attack(g: &mut Game) {
+    for _ in 0..8 {
+        let choice = Driver::request(g, 1);
+        match choice.reason {
+            Reason::Priority => Driver::pass(g),
+            Reason::Attackers => {
+                let attack = choice.attack(vec![(object(g, 0), PlayerId(1))]);
+                g.respond(choice.player, choice.id, attack).unwrap();
+                return;
+            }
+            reason => panic!("unexpected decision before declaring attackers: {reason:?}"),
+        }
+    }
+    panic!("did not reach the declaration of attackers");
+}
+
+/// CR 603.3d, 118.12: the target is announced before the resolution payment.
+/// Only paying grants flying, and the source and a noncreature cannot be chosen.
+#[test]
+fn gravity_negator_announces_the_other_creature_before_optional_payment() {
+    for (flag, paid) in [(Flag::Accept, true), (Flag::Decline, false)] {
+        let mut g = Game::new(
+            negator_board()
+                .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                .prepare(),
+        );
+        let bears = object(&g, 2);
+        declare_negator_attack(&mut g);
+        let choice = Driver::request(&mut g, 1);
+        assert!(matches!(choice.reason, Reason::Targets { .. }));
+        assert_eq!(choice.objects_offered(), [bears]);
+        assert!(!tapped(&g, 1));
+        checked(&g);
+        Driver::pick_object(&mut g, bears);
+
+        let choice = settle(&mut g);
+        assert_eq!(choice.reason, Reason::OptionalEffect);
+        assert_eq!(choice.player, PlayerId(0));
+        assert!(!g.current_keywords(bears).contains(&KeywordAbility::Flying));
+        checked(&g);
+        let answer = choice.pick_one(&Candidate::Flag { flag }).unwrap();
+        g.respond(choice.player, choice.id, answer).unwrap();
+        if paid {
+            checked(&g);
+            Driver::pay(&mut g, &[1]);
+        }
+        assert_eq!(settle(&mut g).reason, Reason::Priority);
+        assert_eq!(tapped(&g, 1), paid);
+        assert_eq!(
+            g.current_keywords(bears).contains(&KeywordAbility::Flying),
+            paid
+        );
+        checked(&g);
+    }
+}
+
+/// CR 603.3d, 608.2b: missing or illegal sole targets prevent a payment choice.
+#[test]
+fn gravity_negator_never_offers_payment_without_a_legal_target() {
+    let mut empty = Game::new(negator_board().prepare());
+    declare_negator_attack(&mut empty);
+    assert_eq!(Driver::request(&mut empty, 1).reason, Reason::Priority);
+    assert!(empty.state.rules.stack.is_empty());
+    assert!(!tapped(&empty, 1));
+    checked(&empty);
+
+    let mut g = Game::new(
+        negator_board()
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .permanent_or_hand("Unsummon", 1, 1, true)
+            .permanent_or_hand("Island", 1, 1, false)
+            .prepare(),
+    );
+    let bears = object(&g, 2);
+    declare_negator_attack(&mut g);
+    Driver::pick_object(&mut g, bears);
+    let choice = Driver::request(&mut g, 1);
+    assert_eq!(choice.reason, Reason::Priority);
+    if choice.player == PlayerId(0) {
+        Driver::pass(&mut g);
+    }
+    Driver::cast(&mut g, CardId(3));
+    Driver::pick_object(&mut g, bears);
+    Driver::pay(&mut g, &[4]);
+    let choice = settle(&mut g);
+    assert_eq!(choice.reason, Reason::Priority);
+    assert!(g.state.rules.stack.is_empty());
+    assert!(!tapped(&g, 1));
+    assert_eq!(zone(&g, 2), Zone::Hand { owner: PlayerId(1) });
     checked(&g);
 }
 
