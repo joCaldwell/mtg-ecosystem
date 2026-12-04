@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import surface from './surface.module.css';
 import styles from './PlayPrompt.module.css';
+import { takesPrimaryKey } from './prompt-key.ts';
 
 export interface PlayPromptAction {
   readonly id: string;
@@ -14,10 +15,8 @@ export interface PlayPromptAction {
 }
 
 /** The one prompt bar: what the table asks now, its actions and the primary
- * action Space performs. Space is left to text fields, buttons, links and
- * open menus or dialogs; anywhere else on the page it takes the primary
- * action, even with a card focused. The host decides every action; the bar
- * only shows and forwards them. */
+ * action Space performs (see takesPrimaryKey), even with a card focused. The
+ * host decides every action; the bar only shows and forwards them. */
 export function PlayPrompt({ title, detail, status, actions, primary, busy = false, label, children }: {
   title: string;
   detail?: ReactNode;
@@ -41,9 +40,9 @@ export function PlayPrompt({ title, detail, status, actions, primary, busy = fal
     const owner = bar.current?.ownerDocument;
     if (!owner) return;
     function key(e: KeyboardEvent) {
-      if (e.key !== ' ' || e.repeat || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || !run.current) return;
-      const target = e.target as HTMLElement | null;
-      if (target?.closest?.('input, textarea, select, button, a[href], [contenteditable], [role="menu"], [role="dialog"]')) return;
+      // The table holding the bar, or the bar alone when used outside one.
+      const scope = bar.current?.closest('[data-play-table]') ?? bar.current ?? null;
+      if (!run.current || !takesPrimaryKey(e, scope)) return;
       e.preventDefault();
       e.stopPropagation();
       run.current();

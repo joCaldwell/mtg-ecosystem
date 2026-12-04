@@ -6,6 +6,14 @@ import type { ReactNode } from 'react';
 
 export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield' | 'link' | 'day' | 'night' | 'eye' | 'attack' | 'chevron' | 'more' | 'token';
 
+/** A count or total. A string is an exact value the host supplies, such as
+ * an engine's arbitrary-precision decimal: shown as given, never stepped. */
+export type PlayAmount = number | string;
+/** Zero or absent, as hidden badges are. */
+export function amountIsZero(value: PlayAmount | undefined): boolean {
+  return value === undefined || value === 0 || value === '0';
+}
+
 /** A counter, mark or player counter: a short label and an optional value. */
 export interface PlayBadge {
   readonly key: string;
@@ -13,7 +21,7 @@ export interface PlayBadge {
   readonly short: string;
   /** Full spoken name, such as "+1/+1 counters". */
   readonly label: string;
-  readonly value?: number;
+  readonly value?: PlayAmount;
   readonly icon?: PlayIconName;
   readonly tone?: 'good' | 'bad' | 'loyalty' | 'neutral' | 'accent';
   /** The host accepts +/- changes to this badge. */
@@ -115,7 +123,7 @@ export interface PlayPlayer {
    * `{ zone: id }`, such as another player's creature attacking. */
   readonly id?: string;
   readonly name: string;
-  readonly life: number;
+  readonly life: PlayAmount;
   readonly counters: readonly PlayBadge[];
   /** Commander damage the viewer has taken, one badge per commander. */
   readonly damage?: readonly PlayBadge[];
@@ -141,7 +149,7 @@ export interface PlaySeat {
   /** The seat's handle: drops on the seat arrive as `{ zone: id }`. */
   readonly id: string;
   readonly name: string;
-  readonly life: number;
+  readonly life: PlayAmount;
   readonly counters: readonly PlayBadge[];
   /** Commander damage taken, one badge per commander. */
   readonly damage: readonly PlayBadge[];

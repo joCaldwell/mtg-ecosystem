@@ -202,3 +202,25 @@ test("the host's candidates stay choosable on read-only and guarded views", () =
   assert.deepEqual(chosen, ["theirs", "theirs"]);
   assert.equal(readOnlyAdapter({ activate: () => false, menu: () => [], canDrag: () => false, move: () => {} }).candidate, undefined);
 });
+
+test("Space takes the prompt's primary action only inside the table, bare and with no dialog open", async () => {
+  const { takesPrimaryKey } = await import("../src/prompt-key.ts");
+  const doc = { open: false, querySelector: (q) => (q === "dialog[open]" && doc.open ? {} : null) };
+  const el = (inside, control = false) => ({ closest: () => (control ? {} : null), inside });
+  const scope = { ownerDocument: doc, contains: (t) => !!t.inside };
+  const press = (target, extra = {}) => ({ key: " ", repeat: false, defaultPrevented: false, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, target, ...extra });
+  assert.equal(takesPrimaryKey(press(el(true)), scope), true);
+  assert.equal(takesPrimaryKey(press(el(false)), scope), false, "focus elsewhere on the page, such as body scrolling");
+  assert.equal(takesPrimaryKey(press(el(true, true)), scope), false, "a button or field answers Space itself");
+  for (const mod of ["shiftKey", "altKey", "ctrlKey", "metaKey", "repeat", "defaultPrevented"])
+    assert.equal(takesPrimaryKey(press(el(true), { [mod]: true }), scope), false, mod);
+  assert.equal(takesPrimaryKey(press(el(true), { key: "Enter" }), scope), false);
+  assert.equal(takesPrimaryKey(press(el(true)), null), false);
+  doc.open = true;
+  assert.equal(takesPrimaryKey(press(el(true)), scope), false, "a native host dialog is open");
+});
+
+test("exact string amounts count as zero only when they are zero", async () => {
+  const { amountIsZero } = await import("../src/play-model.ts");
+  assert.deepEqual([undefined, 0, "0", 1, "9007199254740993", "-1"].map(amountIsZero), [true, true, true, false, false, false]);
+});

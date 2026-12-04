@@ -1,6 +1,6 @@
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
-import { attachmentTree, encodeHandles, type PlayAttackCount, type PlayBadge, type PlayCandidate, type PlayCard, type PlayFace } from './play-model.ts';
+import { amountIsZero, attachmentTree, encodeHandles, type PlayAttackCount, type PlayBadge, type PlayCandidate, type PlayCard, type PlayFace } from './play-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
 import styles from './PlayCard.module.css';
 
@@ -42,7 +42,7 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, className }:
 }) {
   const adjust = badge.adjustable && onAdjust;
   return <span className={`${styles.badge} ${className ?? ''}`} data-tone={badge.tone ?? 'neutral'} data-adjustable={adjust ? '' : undefined}
-    data-persistent={focusable || undefined} data-zero={badge.value === 0 || undefined}>
+    data-persistent={focusable || undefined} data-zero={(badge.value !== undefined && amountIsZero(badge.value)) || undefined}>
     {adjust && <button type="button" className={styles.step} aria-label={`Remove one: ${badge.label}`} tabIndex={focusable ? 0 : -1}
       onClick={(e) => { e.stopPropagation(); onAdjust(-1); }}><PlayIcon name="minus" /></button>}
     <span className={styles.badgeBody} title={badge.label}>
@@ -68,6 +68,8 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks:
     ...(card.counters ?? []).map((c) => `${c.value ?? ''} ${c.label}`.trim()),
     ...(card.marks ?? []).map((m) => `${m.label}${m.value !== undefined ? ` ${m.value}` : ''}`),
     card.manualStats ? `set to ${card.manualStats}` : null,
+    // Current state the host states, such as a spell's targets and X.
+    ...(card.facts ?? []),
   ].filter(Boolean).join(', ');
 }
 

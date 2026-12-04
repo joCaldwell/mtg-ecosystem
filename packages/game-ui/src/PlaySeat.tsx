@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { PlayContext, usePlay } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import { readOnlyAdapter, type PlayCard, type PlayMenuItem, type PlaySeat } from './play-model.ts';
+import { amountIsZero, readOnlyAdapter, type PlayCard, type PlayMenuItem, type PlaySeat } from './play-model.ts';
 import { PlayBadgeView, PlayCardView } from './PlayCard.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
@@ -53,8 +53,9 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
       rows={[{ key: 'life', label: 'Life', short: 'Life', value: seat.life }, ...seat.counters, ...seat.damage]}
       onClose={() => setPanel(null)} />}
   </section>;
-  const setLife = adapter.setLife;
-  const shown = [...seat.counters, ...seat.damage].filter((badge) => (badge.value ?? 0) !== 0);
+  // An exact string total is shown as given and never stepped.
+  const setLife = typeof seat.life === 'number' ? adapter.setLife : undefined;
+  const shown = [...seat.counters, ...seat.damage].filter((badge) => !amountIsZero(badge.value));
   const active = seat.designations.filter((d) => d.active);
   const shift = gap === undefined ? 0 : Math.min(0, gap - 8);
   const lane = {
@@ -101,7 +102,7 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
       <div className={styles.vitals}>
         <div className={styles.life}>
           <button type="button" className={styles.step} aria-label={`${seat.name} loses one life`} disabled={!setLife}
-            onClick={() => setLife?.(seat.life - 1, handle)}><PlayIcon name="minus" /></button>
+            onClick={() => setLife?.(Number(seat.life) - 1, handle)}><PlayIcon name="minus" /></button>
           {editing && setLife ? <input className={styles.lifeInput} aria-label={`${seat.name} life total`} type="number" defaultValue={seat.life}
             ref={(el) => { el?.focus(); el?.select(); }}
             onBlur={(e) => { const n = Number(e.currentTarget.value); if (Number.isInteger(n) && n !== seat.life) setLife(n, handle); setEditing(false); }}
@@ -113,7 +114,7 @@ export function PlaySeatView({ seat, open, onToggle, groups, card, gap, width, l
             : <button type="button" className={styles.lifeValue} aria-label={`${seat.name} life ${seat.life}. Set life`} disabled={!setLife}
               onClick={() => setEditing(true)}>{seat.life}</button>}
           <button type="button" className={styles.step} aria-label={`${seat.name} gains one life`} disabled={!setLife}
-            onClick={() => setLife?.(seat.life + 1, handle)}><PlayIcon name="plus" /></button>
+            onClick={() => setLife?.(Number(seat.life) + 1, handle)}><PlayIcon name="plus" /></button>
         </div>
         {outcome && <span className={styles.after}>
           <span className={styles.outcome} title={`Combat damage: ${outcome.damage} to ${seat.name}, leaving ${outcome.life} life`}>
