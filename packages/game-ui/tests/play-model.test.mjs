@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachmentTree, decodeHandles, encodeHandles, liveSeatChoices, seatOpen } from "../src/play-model.ts";
+import { attachmentTree, decodeHandles, encodeHandles, groupCards, liveSeatChoices, seatOpen } from "../src/play-model.ts";
 
 const card = (id, attachments = []) => ({ id, face: { name: id }, attachments });
 
@@ -38,4 +38,13 @@ test("a seat's old collapse choice never comes back after its occupancy changes"
   assert.equal(emptied.has("seat:1"), false);
   // …so a new permanent opens it again instead of reviving the old collapse.
   assert.equal(seatOpen(false, emptied.get("seat:1")), true);
+});
+
+test("a stack split between seats counts each seat's attackers", () => {
+  const attack = (n) => ({ seat: `seat:${n}`, short: `→ ${n}`, label: `Attacking Opponent ${n}`, tone: n });
+  const hawk = (id, n) => ({ id, face: { name: "Hawk" }, stackKey: "hawk", attack: n ? attack(n) : null });
+  const [group] = groupCards([hawk("a", 3), hawk("b", 1), hawk("c", 1)]);
+  assert.deepEqual(group.ids, ["a", "b", "c"]);
+  assert.deepEqual(group.attacks.map(({ attack: a, count }) => [a.seat, count]), [["seat:1", 2], ["seat:3", 1]]);
+  assert.deepEqual(groupCards([hawk("d", 0)])[0].attacks, []);
 });

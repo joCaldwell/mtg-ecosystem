@@ -51,6 +51,7 @@ function recorder(view: PlaytestView) {
     openViewer: (zone, search) => opened.push(search ? `${zone} search` : zone),
     askCount: (kind) => opened.push(`count ${kind}`),
     openToken: (seat) => opened.push(`token ${seat}`),
+    askAttack: (ids, seat) => opened.push(`attack ${seat}: ${ids.join(" ")}`),
   });
   return { play, sent, opened };
 }
@@ -391,6 +392,8 @@ test("attackers show their defender, seats count them, and combat damage reads i
     object("cmdr", "creature", { role: "commander", tapped: true, attacking: 2, power: "5", toughness: "5" }),
     object("theirs", "creature", { controller: 1, owner: 1, token: true }),
   ], { battlefield: ["bear", "cmdr", "theirs"] }, [opponent(1), opponent(2, { life: 33, commander_damage: { cmdr: 16 } })]);
+  // The server deals combat damage to a copy and sends the outcome.
+  view.computed.combat = { opponents: [{ life: 40, commander_damage: {} }, { life: 25, commander_damage: { cmdr: 21 } }] };
   const model = buildModel(view, options);
   assert.deepEqual(model.battlefield.flat().flatMap((lane) => lane.cards).map((c) => c.id), ["bear", "cmdr"]);
   const [one, two] = model.opponents!;
@@ -400,10 +403,15 @@ test("attackers show their defender, seats count them, and combat damage reads i
   // Each attacker wears its seat's number in that seat's colour.
   assert.deepEqual(cardMaker(view, options)("bear").attack, { seat: "opponent:2", short: "→ 2", label: "Attacking Opponent 2", tone: 2 });
   assert.deepEqual(model.opponents!.map((seat) => seat.tone), [1, 2]);
-  // The seat previews what combat damage would leave it: 33 → 25, +5 commander damage.
+  // The seat previews what combat damage would do: 33 → 25 · 8 damage, +5 commander damage.
   assert.equal(one.incoming, null);
-  assert.equal(two.incoming?.life, 25);
-  assert.deepEqual(two.incoming?.damage.map((b) => [b.short, b.value]), [["Test Creature", 5]]);
+  const incoming = two.incoming as unknown as { life: number; damage: number; commander: { short: string; value?: number }[] };
+  assert.deepEqual([incoming.life, incoming.damage], [25, 8]);
+  assert.deepEqual(incoming.commander.map((b) => [b.short, b.value]), [["Test Creature", 5]]);
+  // A refusal shows as the server words it, on every attacked seat.
+  view.computed.combat = { refused: "Set Test Creature's power before combat damage" };
+  assert.deepEqual(buildModel(view, options).opponents!.map((seat) => seat.incoming),
+    [null, { refused: "Set Test Creature's power before combat damage" }]);
   const { play, sent } = recorder(view);
   play.combatDamage();
   assert.deepEqual(sent, [{ type: "combat-damage" }]);
@@ -456,7 +464,7 @@ test("a seat attacks with every untapped creature, adds a token for itself, and 
   play.adapter.addToSeat!("opponent:1");
   assert.deepEqual(opened, ["token 1"]);
   const out = buildModel(view, options).opponents![2]!.out;
-  assert.deepEqual(out, { label: "Opponent 3, defeated turn 9", short: "Opp 3 · T9" });
+  assert.deepEqual(out, { label: "Opponent 3, defeated turn 9", short: "Opp 3 · Defeated T9" });
 });
 
 test("a drag outlines only places that would change something", () => {
@@ -465,4 +473,21 @@ test("a drag outlines only places that would change something", () => {
   assert.equal(play.adapter.canDrop!(["gone"], { zone: "graveyard" }), false);
   assert.equal(play.adapter.canDrop!(["gone"], { zone: "exile" }), true);
   assert.equal(play.adapter.canDrop!(["bear"], { zone: "battlefield", lane: "permanents" }), true);
+});
+
+test("a stack dropped on a seat asks how many attack; a single card or a selection attacks at once", () => {
+  const view = table([
+    object("h1", "creature"), object("h2", "creature"),
+    object("h3", "creature", { tapped: true, attacking: 1 }), object("h4", "creature", { tapped: true, attacking: 2 }),
+  ], { battlefield: ["h1", "h2", "h3", "h4"] }, [opponent(1), opponent(2)]);
+  const { play, sent, opened } = recorder(view);
+  // h3 already attacks seat 1, so only h1 and h2 can be sent there.
+  play.adapter.move(["h1", "h2", "h3"], { zone: "opponent:1", stack: true });
+  assert.deepEqual([opened, sent], [["attack 1: h1 h2"], []]);
+  play.adapter.move(["h1", "h2"], { zone: "opponent:2" });
+  assert.deepEqual(sent, [{ type: "attack", ids: ["h1", "h2"], defender: 2 }]);
+  // Attackers stack together whichever seat each attacks.
+  const make = cardMaker(view, options);
+  assert.equal(make("h3").stackKey, make("h4").stackKey);
+  assert.notEqual(make("h3").stackKey, make("h1").stackKey, "an attacker never stacks with a creature at home");
 });

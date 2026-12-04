@@ -1,9 +1,8 @@
 /* One seat in the band above the battlefield. Collapsed it is a 3.5rem strip
-   (FIT.seatStrip); expanded, its lane follows. PlayTable sets its width from
-   play-fit.ts, which mirrors these lengths. */
+   (FIT.seatStrip); expanded, its lane follows. Seats fill the band's width;
+   PlayTable sets each one's from play-fit.ts, which mirrors these lengths. */
 .seat {
-  flex: none;
-  inline-size: 17rem; /* FIT.seatHead, before the table is measured */
+  flex: 1 1 17rem; /* FIT.seatHead; measured, the band's share */
   min-inline-size: 0;
   display: flex;
   flex-direction: column;
@@ -27,11 +26,11 @@
 /* A pointed-at attacker lights the seat it attacks. */
 .seat[data-lit] { border-color: var(--game-seat); box-shadow: 0 0 0 2px var(--game-seat); }
 /* A seat that left the game: a small pill, with its colour as a dot, that
-   gives its width away. */
+   gives its width away and opens the seat's final totals. */
+.out { flex: none; inline-size: 10.5rem; /* FIT.seatPill */ min-inline-size: 0; }
 .pill {
-  flex: none;
-  align-self: flex-start;
-  inline-size: 7rem; /* FIT.seatPill */
+  display: block;
+  inline-size: 100%;
   block-size: 1.75rem; /* FIT.seatPillHeight */
   overflow: hidden;
   padding: .25rem .625rem;
@@ -44,12 +43,14 @@
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: pointer;
 }
+.pill:hover, .pill[aria-expanded='true'] { border-color: rgb(255 255 255 / .28); color: var(--game-soft); }
 .head {
   display: grid;
   align-content: center;
   gap: .125rem;
-  block-size: 3.375rem; /* with the border, FIT.seatStrip */
+  block-size: calc(3.5rem - 3px); /* with the 2px and 1px borders, FIT.seatStrip */
   min-inline-size: 0;
 }
 .top { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; block-size: 1.5rem; }
@@ -57,12 +58,16 @@
    column of their own, so the counters never run under them. */
 .vitals {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, max-content) minmax(0, 1fr) auto;
   align-items: center;
   gap: .25rem;
   min-inline-size: 0;
   block-size: 1.5rem;
 }
+.vitals > .life { grid-column: 1; }
+.vitals > .after { grid-column: 2; }
+.vitals > .chips { grid-column: 3; }
+.vitals > .more { grid-column: 4; }
 .name {
   flex: 0 1 auto;
   min-inline-size: 0;
@@ -83,7 +88,7 @@
   background: var(--game-seat);
   vertical-align: .0625rem;
 }
-.count, .attackers, .pending {
+.count, .pending {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -95,12 +100,21 @@
   white-space: nowrap;
 }
 .count { background: rgb(255 255 255 / .06); color: var(--game-muted); }
-/* Attackers on this seat: a filled pill in its colour, unlike the outlined
-   "→ 2" each attacker wears. */
-.attackers { background: var(--game-seat); color: var(--game-ink); }
-.attackers svg { inline-size: .75rem; block-size: .75rem; }
 .pending { border: 1px dashed var(--game-bad); color: #ffb4b4; }
-.after { flex: none; color: #ffb4b4; font: 700 .875rem/1 var(--game-sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* What combat damage would do, after the life total: "→ 37 · 3 damage" and
+   the commander damage it adds; or why it would be refused. */
+.after { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; overflow: hidden; }
+.outcome {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: #ffb4b4;
+  font: 700 .75rem/1 var(--game-sans);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.after[data-refused] .outcome { color: var(--game-muted); font-weight: 600; }
 .toggle, .step, .more, .add {
   flex: none;
   display: inline-flex;
@@ -161,8 +175,7 @@
   white-space: nowrap;
 }
 /* The lane: cards sized to the seat's width, each named underneath,
-   overlapping only when the seat overflows, with room above for attachments.
-   An add slot ends it. */
+   overlapping only when the seat overflows, with room above for attachments. */
 .lane {
   display: flex;
   align-items: flex-start;
@@ -175,25 +188,6 @@
 }
 .lane > [data-play-slot] { align-self: flex-end; }
 .lane[data-overlap] > [data-play-slot] ~ [data-play-slot] { margin-inline-start: var(--game-lane-shift); }
-.slot {
-  flex: none;
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  inline-size: 2rem; /* FIT.seatAdd */
-  block-size: calc(var(--game-card-w, 3rem) * 1.396);
-  margin-block-start: auto;
-  margin-block-end: 1rem;
-  padding: 0;
-  border: 1px dashed rgb(255 255 255 / .2);
-  border-radius: .375rem;
-  background: transparent;
-  color: var(--game-muted);
-  font-size: 1rem;
-  cursor: pointer;
-}
-.slot:hover { border-color: rgb(255 255 255 / .45); color: var(--game-text); background: rgb(255 255 255 / .04); }
 @media (prefers-reduced-motion: reduce) {
   .seat, .toggle svg { transition: none; }
 }

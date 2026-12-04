@@ -44,6 +44,8 @@
   grid-template-areas: 'seats rail' 'field rail' 'hand rail';
 }
 .seats { grid-area: seats; display: flex; flex-wrap: nowrap; align-items: flex-start; gap: .5rem; min-inline-size: 0; }
+/* A defeated seat's pill sits level with the live seats' header rows. */
+.seats:has(> :not([data-out])) > [data-out] { margin-block-start: .875rem; }
 .layout[data-seats] .field { padding-block-start: .25rem; }
 
 .field {

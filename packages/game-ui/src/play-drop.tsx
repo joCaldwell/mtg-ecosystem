@@ -45,11 +45,12 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whol
       const at = caret;
       setCaret(null);
       setOver(null);
-      const ids = whole && draggingStack ? [...draggingStack] : readDrag(e.dataTransfer);
+      const stack = whole && draggingStack ? [...draggingStack] : null;
+      const ids = stack ?? readDrag(e.dataTransfer);
       if (!ids.length || !allowed(ids)) return;
       e.preventDefault();
       e.stopPropagation();
-      adapter.move(ids, { ...place, before: ordered ? at?.before ?? null : null });
+      adapter.move(ids, { ...place, before: ordered ? at?.before ?? null : null, ...(stack && stack.length > 1 ? { stack: true } : {}) });
     },
   };
   const target = eligible && over === key;

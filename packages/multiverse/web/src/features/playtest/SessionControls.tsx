@@ -38,6 +38,7 @@ export function SessionControls({
   const count = String(view.session.frame.opponents?.length ?? 0) as (typeof SEAT_COUNTS)[number];
   const f = view.session.frame, playing = f.opening.stage === "playing";
   const attacking = f.zones.battlefield.some((id) => f.objects[id]?.attacking != null);
+  const seated = (f.opponents?.length ?? 0) > 0;
   const saving = busy || status === "saving";
   return (
     <section className={styles.controls} aria-label="Session controls">
@@ -49,8 +50,12 @@ export function SessionControls({
             onClick={() => onAction({ type: "next-turn" })}>Next turn</Button>
           <Button kbd="U" disabled={busy}
             onClick={() => onAction({ type: "untap-all" })}>Untap all</Button>
-          {attacking && <Button variant="primary" disabled={busy}
-            onClick={() => onAction({ type: "combat-damage" })}>Combat damage</Button>}
+          {/* With opponents at the table, Combat damage keeps its place at
+              the end of the group, so nothing moves when attackers appear. */}
+          {seated && <span className={styles.combat} data-idle={!attacking || undefined} inert={!attacking}>
+            <Button variant="primary" disabled={busy || !attacking} aria-hidden={!attacking || undefined}
+              onClick={() => onAction({ type: "combat-damage" })}>Combat damage</Button>
+          </span>}
         </div>
       )}
       <div className={styles.group}>
@@ -65,12 +70,12 @@ export function SessionControls({
           <Icon name="log" />Log
         </Button>
         <Menu label="More" variant="ghost" align="end" triggerRef={setMore} items={[
-          { id: "draw", label: "Draw several…", disabled: !playing || busy || !view.computed.counts.library, onSelect: onDrawSeveral },
+          { id: "opponents", label: "Opponents…", disabled: busy, onSelect: () => setSeating(true) },
+          { id: "draw", separated: true, label: "Draw several…", disabled: !playing || busy || !view.computed.counts.library, onSelect: onDrawSeveral },
           { id: "shuffle", label: "Shuffle library", disabled: !playing || busy, onSelect: () => onAction({ type: "shuffle" }) },
           { id: "token", label: "Create token…", disabled: !playing || busy, onSelect: onCreateToken },
           { id: "proliferate", label: "Proliferate…", disabled: !playing || busy, onSelect: onProliferate },
           { id: "random", label: "Random number…", onSelect: onRandomNumber },
-          { id: "opponents", label: "Opponents…", disabled: busy, onSelect: () => setSeating(true) },
           { id: "text", label: settings.textCards ? "Show card images" : "Show text cards", separated: true,
             onSelect: () => onSettings({ ...settings, textCards: !settings.textCards }) },
           { id: "activation", label: settings.activation === "click" ? "Tap with a double-click" : "Tap with a single click",

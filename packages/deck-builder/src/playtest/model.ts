@@ -251,8 +251,15 @@ export interface PlaytestView {
     can_mulligan: boolean;
     can_undo: boolean;
     can_redo: boolean;
+    /** What Combat damage would do now, worked out by dealing it to a copy
+     * of the table: each opponent's life and commander damage after it, or
+     * the reason it would be refused. Null while nothing attacks. */
+    combat?: CombatOutcome | null;
   };
 }
+export type CombatOutcome =
+  | { opponents: { life: number; commander_damage: Record<string, number> }[] }
+  | { refused: string };
 const ids = z
   .array(z.string().min(1))
   .min(1)
@@ -490,8 +497,23 @@ export function view(session: PlaytestSession): PlaytestView {
         (f.opening.mode === "practice" || f.opening.mulligans < 8),
       can_undo: session.past.length > 0,
       can_redo: session.future.length > 0,
+      combat: combatOutcome(session),
     },
   };
+}
+/** Deals combat damage to a copy, so the preview shares its validation and
+ * arithmetic, and so can never disagree with the result. */
+function combatOutcome(session: PlaytestSession): CombatOutcome | null {
+  const f = session.frame;
+  if (f.opening.stage !== "playing" || !f.zones.battlefield.some((id) => f.objects[id]!.attacking !== null)) return null;
+  const trial: PlaytestSession = { ...session, frame: structuredClone(f), past: [], future: [], log: [] };
+  try {
+    applyAction(trial, { type: "combat-damage" });
+  } catch (error) {
+    if (error instanceof ServiceError) return { refused: error.message };
+    throw error;
+  }
+  return { opponents: trial.frame.opponents.map((o) => ({ life: o.life, commander_damage: o.commander_damage })) };
 }
 export function zoneOf(frame: Frame, id: string): Zone {
   const zone = ZONES.find((z) => frame.zones[z].includes(id));

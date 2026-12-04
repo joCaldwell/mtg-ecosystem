@@ -69,6 +69,12 @@ export interface PlayAttack {
   readonly tone: number;
 }
 
+/** How many cards of one stack attack one seat. */
+export interface PlayAttackCount {
+  readonly attack: PlayAttack;
+  readonly count: number;
+}
+
 export interface PlayLane {
   readonly id: string;
   readonly label: string;
@@ -122,13 +128,19 @@ export interface PlaySeat {
   readonly attackers?: number;
   /** The seat's colour, 1–5: its attackers carry it. */
   readonly tone?: number;
-  /** What the declared attack would leave: life after combat damage and
-   * the commander damage it adds, shown before damage is dealt. */
-  readonly incoming?: { readonly life: number; readonly damage: readonly PlayBadge[] } | null;
+  /** What the declared attack would do on combat damage, shown on the life
+   * line before it is dealt: the life left, the damage dealt and the
+   * commander damage it adds; or why combat damage would be refused. */
+  readonly incoming?: PlayIncoming | null;
   /** Set once the player has left the game: the seat shrinks to a pill
-   * showing `short` (such as "Opp 3 · T9"); `label` is its spoken name. */
+   * showing `short` (such as "Opp 3 · Defeated T9"); `label` is its spoken
+   * name. The pill opens the seat's final totals. */
   readonly out?: { readonly label: string; readonly short: string } | null;
 }
+
+export type PlayIncoming =
+  | { readonly life: number; readonly damage: number; readonly commander: readonly PlayBadge[] }
+  | { readonly refused: string };
 
 /** A seat the player opened or closed, and whether it was empty then. */
 export interface SeatChoice { readonly open: boolean; readonly empty: boolean }
@@ -169,6 +181,8 @@ export interface PlayPlace {
   readonly zone: string;
   readonly lane?: string;
   readonly before?: string | null;
+  /** The drop carries a whole stack dragged by one of its cards. */
+  readonly stack?: boolean;
 }
 
 export interface PlayMenuItem {
@@ -262,4 +276,27 @@ export function encodeHandles(ids: readonly string[]): string {
 }
 export function decodeHandles(value: string | undefined): string[] {
   return (value ?? '').split(' ').filter(Boolean).map(decodeURIComponent);
+}
+
+/** Equal stack keys in a lane share one slot at the first card's position;
+ * the last card is on top. A stack whose cards attack different seats
+ * counts each seat's attackers. */
+export function groupCards(cards: readonly PlayCard[]): { card: PlayCard; ids: string[]; attacks: PlayAttackCount[] }[] {
+  const groups: PlayCard[][] = [], byKey = new Map<string, PlayCard[]>();
+  for (const card of cards) {
+    const existing = card.stackKey ? byKey.get(card.stackKey) : undefined;
+    if (existing) { existing.push(card); continue; }
+    const group = [card];
+    if (card.stackKey) byKey.set(card.stackKey, group);
+    groups.push(group);
+  }
+  return groups.map((group) => {
+    const attacks = new Map<string, PlayAttackCount>();
+    for (const { attack } of group) if (attack) {
+      const known = attacks.get(attack.seat);
+      attacks.set(attack.seat, { attack, count: (known?.count ?? 0) + 1 });
+    }
+    return { card: group[group.length - 1]!, ids: group.map((card) => card.id),
+      attacks: [...attacks.values()].sort((a, b) => a.attack.tone - b.attack.tone) };
+  });
 }

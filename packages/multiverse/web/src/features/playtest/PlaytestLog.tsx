@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { usePlay } from "@multiverse/game-ui";
 import type { PlaytestView } from "../../api/client.ts";
 import { logTurns, type LogPart, type TurnCounts } from "./playLog.ts";
@@ -31,10 +31,23 @@ export function PlaytestLog({ view }: { view: PlaytestView }) {
   const turns = logTurns(s);
   const log = useRef<HTMLDivElement>(null);
   const size = turns.reduce((n, t) => n + t.lines.length, 0);
-  // Newest last: keep the end in view as entries arrive.
-  useEffect(() => {
+  // Newest last: the log opens on the newest turn and keeps the end in view
+  // as entries arrive. A turn's stuck heading covers what scrolls under it,
+  // so the entry it would cut lines up just below it instead.
+  useLayoutEffect(() => {
     const el = log.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    const top = el.getBoundingClientRect().top;
+    const turn = Array.from(el.children).find((section) => {
+      const box = section.getBoundingClientRect();
+      return box.top < top && box.bottom > top;
+    });
+    const heading = turn?.querySelector("h3")?.getBoundingClientRect();
+    if (!turn || !heading) return;
+    const under = top + heading.height;
+    const cut = Array.from(turn.querySelectorAll("li")).map((li) => li.getBoundingClientRect()).find((box) => box.bottom > under);
+    if (cut && cut.top < under) el.scrollTop -= under - cut.top;
   }, [size]);
   // Sessions saved before game totals count from the turn they were opened in.
   const since = stats.since_turn;

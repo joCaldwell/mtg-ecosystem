@@ -1,6 +1,6 @@
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
-import { attachmentTree, encodeHandles, type PlayBadge, type PlayCard, type PlayFace } from './play-model.ts';
+import { attachmentTree, encodeHandles, type PlayAttackCount, type PlayBadge, type PlayCard, type PlayFace } from './play-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
 import styles from './PlayCard.module.css';
 
@@ -56,13 +56,14 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, className }:
   </span>;
 }
 
-export function cardLabel(card: PlayCard, selected: boolean, count = 1): string {
+export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks: readonly PlayAttackCount[] = []): string {
   return [
     selected ? 'Selected' : null,
     count > 1 ? `${count} × ${card.face.name}` : card.face.name,
     card.tapped ? 'tapped' : null,
     card.token ? 'token' : null,
-    card.attack ? card.attack.label : null,
+    attacks.length > 1 ? attacks.map(({ attack, count: n }) => `${n} ${attack.label.toLowerCase()}`).join(', ')
+      : card.attack ? card.attack.label : null,
     ...(card.counters ?? []).map((c) => `${c.value ?? ''} ${c.label}`.trim()),
     ...(card.marks ?? []).map((m) => `${m.label}${m.value !== undefined ? ` ${m.value}` : ''}`),
     card.manualStats ? `set to ${card.manualStats}` : null,
@@ -72,12 +73,14 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1): string 
 export type PlayCardSize = 'field' | 'hand' | 'mini' | 'grid' | 'tucked';
 
 /** An interactive card: gestures go to the host's adapter through PlayTable. */
-export function PlayCardView({ card, zone, size = 'field', group, style, caption = false, children }: {
+export function PlayCardView({ card, zone, size = 'field', group, attacks, style, caption = false, children }: {
   card: PlayCard;
   zone: string;
   size?: PlayCardSize;
   /** Every handle in this card's stack, this card last. */
   group?: readonly string[];
+  /** The stack's attackers by seat, when they attack more than one. */
+  attacks?: readonly PlayAttackCount[];
   style?: CSSProperties;
   /** The card's name on one line under it, for small cards. */
   caption?: boolean;
@@ -168,7 +171,7 @@ export function PlayCardView({ card, zone, size = 'field', group, style, caption
     {children}
     <div className={styles.card} data-play-card="" data-play-id={card.id} data-selected={selected || undefined} data-text={showText || undefined}
       data-counting={counting || undefined} ref={cardRef}
-      role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length)}
+      role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks)}
       draggable={draggable}
       onClick={click} onDoubleClick={doubleClick} onKeyDown={keyDown}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu(e.currentTarget, e.clientX, e.clientY); }}
@@ -202,7 +205,13 @@ export function PlayCardView({ card, zone, size = 'field', group, style, caption
         above the power/toughness line: the stack count, marks, then
         counters (the counter pills open the counter panel). A token is a
         small mark in the top-left corner's notch. */}
-    {attack && <span className={styles.attack} title={attack.label}><span aria-hidden="true">{attack.short}</span></span>}
+    {attacks && attacks.length > 1
+      ? <span className={styles.attack} data-split="" title={attacks.map(({ attack: a, count }) => `${count} ${a.label.toLowerCase()}`).join(', ')}>
+        {attacks.map(({ attack: a, count }, i) => <span key={a.seat} data-tone={a.tone} aria-hidden="true">
+          {i > 0 && <span className={styles.split}>·</span>}{a.short.replace(/\s+/g, '')} ×{count}
+        </span>)}
+      </span>
+      : attack && <span className={styles.attack} title={attack.label}><span aria-hidden="true">{attack.short}</span></span>}
     {card.token && <span className={styles.token} title="Token" aria-hidden="true" />}
     {(ids.length > 1 || marks.length > 0 || counters.length > 0) && <div className={styles.badges} data-above={stats ? '' : undefined}>
       {ids.length > 1 && <span className={styles.mark} data-identity="">

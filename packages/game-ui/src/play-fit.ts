@@ -15,6 +15,8 @@ export interface FitLane {
   readonly tucked: number;
   /** Every tucked attachment in the lane: each widens its host's slot. */
   readonly attached: number;
+  /** Slots holding a stack of identical permanents: their edges raise the slot FIT.stackEdge. */
+  readonly stacked?: number;
 }
 
 /** Another player's seat in the band above the battlefield. */
@@ -71,6 +73,7 @@ export const FIT = {
   laneBlock: 10,
   slotGap: 8,
   tuck: 22, // an attachment's offset up and to the right of its host
+  stackEdge: 6, // a stack's offset edges above its top card
   handGap: 6,
   openingGap: 10,
   handCount: 40, // the hand's card count after its last card
@@ -79,9 +82,10 @@ export const FIT = {
   seatMin: 44, // the smallest card in a seat's lane
   seatLone: 1.25, // a lone seat's cards, against several seats'
   seatHead: 272, // the narrowest live seat that shows its strip whole
-  seatPill: 112, // a seat that left the game
+  seatPill: 168, // a seat that left the game
   seatPillHeight: 28,
-  seatAdd: 32, // the add slot at the end of a seat's lane
+  seatShort: 860, // at this table height (900px of screen) or less, seat cards are a step smaller
+  seatStep: .8,
   seatCaption: 16, // the name line under each seat card
   seatFoot: 5, // under an expanded seat's lane
   seatGap: 8, // between seats
@@ -109,6 +113,11 @@ export function handCard(width: number, height: number): number {
 /** How far an attached card shows above its host: at least its title bar. */
 export function peek(card: number): number {
   return Math.max(24, card * RATIO * .13);
+}
+
+/** A lane's tallest slot: the card, its tucked attachments' peek, and a stack's edges. */
+function slotHeight(lane: FitLane, card: number): number {
+  return card * RATIO + lane.tucked * peek(card) + (lane.stacked ? FIT.stackEdge : 0);
 }
 
 function fieldWidth(width: number): number {
@@ -144,8 +153,7 @@ function fits(rows: FitInput['rows'], width: number, height: number, card: numbe
     if (!lanes.length) continue;
     const across = lanes.reduce((sum, lane) => sum + laneWidth(lane, card), 0) + FIT.laneGap * (lanes.length - 1);
     if (across > width) return false;
-    const tucked = Math.max(...lanes.map((lane) => lane.tucked));
-    used += FIT.laneBlock + card * RATIO + tucked * peek(card) + (count ? FIT.rowGap : 0);
+    used += FIT.laneBlock + Math.max(...lanes.map((lane) => slotHeight(lane, card))) + (count ? FIT.rowGap : 0);
     count++;
   }
   return used <= height;
@@ -170,24 +178,29 @@ function laneGaps(rows: FitInput['rows'], width: number, card: number): number[]
 }
 
 /** The seat cards' size before any seat overflows: about 68px at 1440 and
- * 90px at 1920, a quarter larger for a lone seat. */
-export function seatTarget(width: number, live: number): number {
-  return Math.max(FIT.seatMin, Math.round((68 + (width - 1440) / 21.8) * (live === 1 ? FIT.seatLone : 1)));
+ * 90px at 1920, a quarter larger for a lone seat, and a step smaller on a
+ * table FIT.seatShort tall or less (900px of screen), so the band leaves
+ * the board its room. */
+export function seatTarget(width: number, live: number, height = Infinity): number {
+  const size = (68 + (width - 1440) / 21.8) * (live === 1 ? FIT.seatLone : 1) * (height <= FIT.seatShort ? FIT.seatStep : 1);
+  return Math.max(FIT.seatMin, Math.round(size));
 }
 
-/** A live seat's natural width with this card: its strip, or its lane and add slot. */
+/** A live seat's natural width with this card: its strip, or its lane. */
 function seatNeed(seat: FitSeat, card: number): number {
   if (!seat.open) return FIT.seatHead;
   const lane = seat.lane.slots ? laneWidth(seat.lane, card) + FIT.slotGap : FIT.laneInline;
-  return Math.max(FIT.seatHead, FIT.seatInline + lane + FIT.seatAdd);
+  return Math.max(FIT.seatHead, FIT.seatInline + lane);
 }
 
 interface SeatLayout { cards: number[]; widths: number[]; gaps: number[]; band: number }
 
-/** Seats take the width their content needs; when the band overflows, the
- * narrow ones keep theirs and the rest share what is left. A seat's cards
- * shrink from `target` only when its lane overflows its width, and overlap
- * below FIT.seatMin. */
+/** Seats fill the band: each takes the width its content needs and an
+ * equal share of what is left over, so extra width shows more cards in a
+ * row rather than larger ones. When the band overflows, the narrow seats
+ * keep their need and the rest share what is left. A seat's cards shrink
+ * from `target` only when its lane overflows its width, and overlap below
+ * FIT.seatMin. */
 function seatLayout(seats: readonly FitSeat[], width: number, target: number): SeatLayout {
   const live = seats.flatMap((seat, i) => seat.out ? [] : [i]);
   const pills = seats.length - live.length;
@@ -202,6 +215,9 @@ function seatLayout(seats: readonly FitSeat[], width: number, target: number): S
       widths[i] = Math.min(widths[i]!, share);
       room -= widths[i]!;
     });
+  } else if (live.length) {
+    const spare = (room - total) / live.length;
+    for (const i of live) widths[i]! += spare;
   }
   const cards: number[] = [], gaps: number[] = [];
   let band = 0;
@@ -209,10 +225,10 @@ function seatLayout(seats: readonly FitSeat[], width: number, target: number): S
     let card = target;
     while (card > FIT.seatMin && seatNeed(seat, card) > widths[i]!) card--;
     cards.push(card);
-    const across = widths[i]! - FIT.seatInline - FIT.slotGap - FIT.seatAdd;
+    const across = widths[i]! - FIT.seatInline - FIT.slotGap;
     gaps.push(seat.open && !seat.out ? laneGaps([[seat.lane]], across, card)[0]![0]! : FIT.slotGap);
     band = Math.max(band, seat.open && !seat.out
-      ? FIT.seatStrip + FIT.laneBlock + card * RATIO + seat.lane.tucked * peek(card) + FIT.seatCaption + FIT.seatFoot
+      ? FIT.seatStrip + FIT.laneBlock + slotHeight(seat.lane, card) + FIT.seatCaption + FIT.seatFoot
       : seat.out ? FIT.seatPillHeight : FIT.seatStrip);
   });
   return { cards, widths: widths.map((w) => Math.floor(w)), gaps, band: seats.length ? band + FIT.rowGap : 0 };
@@ -222,7 +238,7 @@ export function fitCards(input: FitInput): FitResult {
   const hand = handLayout(input), seats = input.seats ?? [];
   const result = { hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
   const width = fieldWidth(input.width), base = baseCard(input.width);
-  const target = seatTarget(input.width, seats.filter((seat) => !seat.out).length);
+  const target = seatTarget(input.width, seats.filter((seat) => !seat.out).length, input.height);
   let layout = seatLayout(seats, width, target);
   const seatResult = () => ({ seatCards: layout.cards, seatWidths: layout.widths, seatGaps: layout.gaps });
   if (input.opening) return { card: base, gaps: input.rows.map((row) => row.map(() => FIT.slotGap)), ...seatResult(), ...result };
@@ -233,7 +249,10 @@ export function fitCards(input: FitInput): FitResult {
   // seat cards would leave them).
   const mine = (band: number) => largest(input.rows, width, height - band, base);
   const keep = Math.min(mine(seatLayout(seats, width, FIT.seatMin).band), Math.max(FIT.min, Math.round(base * FIT.keep)));
-  for (let size = target; size > FIT.seatMin && mine(layout.band) < keep; size--) layout = seatLayout(seats, width, size - 1);
+  let size = target;
+  while (size > FIT.seatMin && mine(layout.band) < keep) layout = seatLayout(seats, width, --size);
+  // A board that overflows even at FIT.min takes what the seats can still give.
+  while (size > FIT.seatMin && !fits(input.rows, width, height - layout.band, FIT.min)) layout = seatLayout(seats, width, --size);
   const card = mine(layout.band);
   return { card, gaps: laneGaps(input.rows, width, card), ...seatResult(), ...result };
 }

@@ -186,12 +186,13 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       liveStats: stats,
       facts,
       faceDown: down,
-      // Identical permanents group; anything attached, a commander, a card
+      // Identical permanents group, attackers apart from the rest whichever
+      // seat each attacks (the stack's badge counts each); anything attached, a commander, a card
       // with set power/toughness or a face-down card (a group would tell the
       // cards are the same) stays on its own. The key is a structured tuple,
       // so no free-text name can collide with another field.
       stackKey: onField && !host && !tucked.length && obj.role === "card" && !manual && !down
-        ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, obj.tapped, obj.controller, obj.owner, obj.summoning_sick, obj.attacking,
+        ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, obj.tapped, obj.controller, obj.owner, obj.summoning_sick, obj.attacking !== null,
           Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
       attachments: tucked.map(card),
@@ -220,28 +221,23 @@ export function commandersOf(view: PlaytestView): string[] {
   const f = view.session.frame;
   return Object.keys(f.objects).filter((id) => f.objects[id].role === "commander" && f.objects[id].owner === 0);
 }
-/** An attacker's power as combat damage would use it: a set value, or the
- * printed one with +1/+1 and -1/-1 counters (CR 122.1a); a face-down
- * creature is a 2/2 (CR 708.2a). Null when it is not a number, such as "*". */
-function attackPower(view: PlaytestView, id: string): number | null {
-  const obj = view.session.frame.objects[id];
-  const base = obj.power ?? (obj.face_down ? "2" : faceOf(view.session.cards[obj.oracle_id], obj.face).power ?? null);
-  if (base == null || !/^-?\d+$/.test(base.trim())) return null;
-  return Number(base) + (obj.power == null ? (obj.counters.p1p1 ?? 0) - (obj.counters.m1m1 ?? 0) : 0);
-}
-/** What dealing combat damage now would leave a seat: its life and the
- * commander damage added, as the server deals it (power 0 or less deals
- * none, CR 510.1a). Null with no attackers, or when one's power is unknown. */
-export function combatPreview(view: PlaytestView, seat: number): { life: number; damage: { id: string; value: number }[] } | null {
-  const f = view.session.frame, o = opponentsOf(view)[seat - 1];
-  const attackers = f.zones.battlefield.filter((id) => f.objects[id].attacking === seat);
-  if (!o || !attackers.length) return null;
-  const powers = attackers.map((id) => attackPower(view, id));
-  if (powers.some((p) => p === null)) return null;
-  const dealt = powers.map((p) => Math.max(0, p!));
-  const damage = attackers.flatMap((id, i) => f.objects[id].role === "commander" && f.objects[id].owner === 0 && dealt[i]! > 0
-    ? [{ id, value: dealt[i]! }] : []);
-  return { life: o.life - dealt.reduce((a, b) => a + b, 0), damage };
+/** What dealing combat damage now would do to a seat, as the server worked
+ * it out by dealing it to a copy of the table (so it never disagrees with
+ * the result): the life left, the damage dealt and the commander damage
+ * added; or why combat damage would be refused. Null when nothing attacks
+ * this seat. */
+export function combatPreview(view: PlaytestView, seat: number):
+  { life: number; damage: number; commander: { id: string; value: number }[] } | { refused: string } | null {
+  const f = view.session.frame, o = opponentsOf(view)[seat - 1], outcome = view.computed.combat;
+  if (!o || !outcome || !f.zones.battlefield.some((id) => f.objects[id].attacking === seat)) return null;
+  if ("refused" in outcome) return { refused: outcome.refused };
+  const after = outcome.opponents[seat - 1];
+  if (!after) return null;
+  const commander = Object.entries(after.commander_damage).flatMap(([id, value]) => {
+    const added = value - (o.commander_damage[id] ?? 0);
+    return added > 0 ? [{ id, value: added }] : [];
+  });
+  return { life: after.life, damage: o.life - after.life, commander };
 }
 /** A seat's name in a pill: "Opponent 3" reads "Opp 3". */
 const pillName = (name: string) => name.replace(/^Opponent\b/, "Opp");
@@ -284,13 +280,14 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       ],
       cards: options.playing ? roots.filter((id) => f.objects[id].controller === seat).map(card) : [],
       attackers: f.zones.battlefield.filter((id) => f.objects[id].attacking === seat).length,
-      incoming: preview && {
+      incoming: preview && ("refused" in preview ? preview : {
         life: preview.life,
-        damage: preview.damage.map(({ id, value }) => ({ key: `${DAMAGE_KEY}${id}`, short: shortName(commanderName(id)), value,
+        damage: preview.damage,
+        commander: preview.commander.map(({ id, value }) => ({ key: `${DAMAGE_KEY}${id}`, short: shortName(commanderName(id)), value,
           label: `${value} commander damage from ${commanderName(id)} on combat damage`, tone: "bad" as const })),
-      },
+      }),
       out: o.defeated_turn === null ? null
-        : { label: `${o.name}, defeated turn ${o.defeated_turn}`, short: `${pillName(o.name)} · T${o.defeated_turn}` },
+        : { label: `${o.name}, defeated turn ${o.defeated_turn}`, short: `${pillName(o.name)} · Defeated T${o.defeated_turn}` },
     };
   });
   const battlefield: PlayLane[][] = options.playing

@@ -66,7 +66,7 @@
 /* Stacked identical permanents show the cards beneath as two offset edges,
    whatever the count (the ×N badge carries it); the slot makes room for the
    edges so a stack stays inside its lane. */
-.slot[data-stacked] { margin-block-start: calc(var(--game-tucked, 0) * var(--game-peek, 1.5rem) + .375rem); }
+.slot[data-stacked] { margin-block-start: calc(var(--game-tucked, 0) * var(--game-peek, 1.5rem) + .375rem); /* FIT.stackEdge */ }
 .slot[data-stacked]::before, .slot[data-stacked]::after {
   content: '';
   position: absolute;
@@ -316,6 +316,14 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   white-space: nowrap;
   pointer-events: none;
 }
+/* A stack split between seats: each seat's count in its colour. */
+.attack[data-split] { display: inline-flex; gap: .25rem; border-color: rgb(255 255 255 / .3); color: var(--game-soft); }
+.attack[data-split] > [data-tone='1'] { color: var(--game-seat-1); }
+.attack[data-split] > [data-tone='2'] { color: var(--game-seat-2); }
+.attack[data-split] > [data-tone='3'] { color: var(--game-seat-3); }
+.attack[data-split] > [data-tone='4'] { color: var(--game-seat-4); }
+.attack[data-split] > [data-tone='5'] { color: var(--game-seat-5); }
+.split { margin-inline-end: .25rem; color: var(--game-muted); }
 .slot[data-tapped] > .attack { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + .25rem); }
 /* A token: a folded top-right corner, small enough to leave the card in view. */
 .token {
@@ -344,6 +352,22 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Pointed at or focused, the caption shows the whole name over its
+   neighbours. */
+.slot[data-caption]:hover > .caption, .slot[data-caption]:focus-within > .caption {
+  z-index: 6;
+  inset-inline: 50% auto;
+  translate: -50% 0;
+  overflow: visible;
+  inline-size: max-content;
+  max-inline-size: 16rem;
+  padding: .125rem .375rem;
+  margin-block-start: -.125rem;
+  border-radius: .25rem;
+  background: rgb(10 10 10 / .94);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / .18);
+  color: var(--game-text);
 }
 .mark { font-size: .6875rem; min-block-size: 1.125rem; }
 .mark:not(.badge) {

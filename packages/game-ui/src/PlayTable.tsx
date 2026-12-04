@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, PlayContext, usePlay, type PlayContextValue } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import { attachmentTree, decodeHandles, liveSeatChoices, seatOpen, type SeatChoice, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
+import { attachmentTree, decodeHandles, groupCards, liveSeatChoices, seatOpen, type SeatChoice, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayerPanel } from './PlayerPanel.tsx';
@@ -214,6 +214,7 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
         tapped: groups.filter(({ card }) => card.tapped).length,
         tucked: Math.max(0, ...groups.map(({ card }) => attachmentTree(card).length)),
         attached: groups.reduce((sum, { card }) => sum + attachmentTree(card).length, 0),
+        stacked: groups.filter(({ ids }) => ids.length > 1).length,
       };
     };
     const rows = model.battlefield.map((row) => row.map(lane));
@@ -269,6 +270,18 @@ export function PlayTable({ model, adapter, settings, selected, onSelectionChang
     const rail = frame.querySelector('[data-play-rail]')?.getBoundingClientRect();
     const pile = overlayAnchor ? Array.from(frame.querySelectorAll<HTMLElement>('[data-play-pile]'))
       .find((el) => el.dataset.playPile === overlayAnchor)?.getBoundingClientRect() : undefined;
+    // A popover for a seat opens under the seat's header.
+    const seat = overlayAnchor && !pile ? Array.from(frame.querySelectorAll<HTMLElement>('[data-play-seat]'))
+      .find((el) => el.dataset.playSeat === overlayAnchor)?.getBoundingClientRect() : undefined;
+    if (seat && overlayPlacement === 'popover') {
+      const below: CSSProperties = {
+        insetInlineStart: Math.max(gap, Math.min(seat.left - outer.left, outer.width - 320 - gap)),
+        insetBlockStart: Math.min(seat.top - outer.top + FIT.seatStrip, outer.height - gap),
+        maxInlineSize: outer.width - gap * 2,
+      };
+      setOverlayBox((prev) => prev && JSON.stringify(prev) === JSON.stringify(below) ? prev : below);
+      return;
+    }
     const right = rail ? outer.right - rail.left + gap : gap;
     // It stays on the board, above the hand.
     const hand = frame.querySelector('[data-play-hand]')?.getBoundingClientRect();
@@ -409,20 +422,6 @@ function indexCards(model: PlayTableModel): Map<string, PlayCard> {
   return map;
 }
 
-/** Equal stack keys in a lane share one slot at the first card's position;
- * the last card is on top. */
-function groupCards(cards: readonly PlayCard[]): { card: PlayCard; ids: string[] }[] {
-  const groups: PlayCard[][] = [], byKey = new Map<string, PlayCard[]>();
-  for (const card of cards) {
-    const existing = card.stackKey ? byKey.get(card.stackKey) : undefined;
-    if (existing) { existing.push(card); continue; }
-    const group = [card];
-    if (card.stackKey) byKey.set(card.stackKey, group);
-    groups.push(group);
-  }
-  return groups.map((group) => ({ card: group[group.length - 1]!, ids: group.map((card) => card.id) }));
-}
-
 /** The battlefield background: a drag-box selects, a plain click clears. */
 function Battlefield({ children }: { children: ReactNode }) {
   const { select } = usePlay();
@@ -485,9 +484,9 @@ function LaneView({ lane, zone = 'battlefield', stack = false, gap = FIT.slotGap
   return <div ref={drop.ref} className={styles.lane} role="group" aria-label={lane.label} data-play-lane=""
     data-stack={stack || undefined} data-overlap={shift < 0 || undefined}
     style={shift < 0 ? { '--game-lane-shift': `${shift}px` } as CSSProperties : undefined} {...drop.state} {...drop.handlers}>
-    {groups.map(({ card, ids }) => <Fragment key={ids[0]}>
+    {groups.map(({ card, ids, attacks }) => <Fragment key={ids[0]}>
       {drop.before === ids[0] && drop.gap}
-      <PlayCardView card={card} zone={zone} group={ids} />
+      <PlayCardView card={card} zone={zone} group={ids} attacks={attacks} />
     </Fragment>)}
     {drop.before === null && drop.gap}
   </div>;

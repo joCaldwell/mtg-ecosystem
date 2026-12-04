@@ -8,7 +8,7 @@ import { HotkeySheet } from "./HotkeySheet.tsx";
 import { LibraryLook, type LookPlaces } from "./LibraryLook.tsx";
 import { NewGameDialog } from "./NewGameDialog.tsx";
 import { playtestActions, type DayNight, type Destination } from "./playAdapter.ts";
-import { buildModel, cardMaker, opponentsOf, type ModelOptions } from "./playModel.ts";
+import { buildModel, cardMaker, opponentsOf, seatId, type ModelOptions } from "./playModel.ts";
 import { PlaytestHeader } from "./PlaytestHeader.tsx";
 import { PlaytestLog } from "./PlaytestLog.tsx";
 import { PlaytestNotes } from "./PlaytestNotes.tsx";
@@ -58,7 +58,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     // The cards out for a look at the top of the library, top first.
     [look, setLookState] = useState<string[] | null>(null),
     // The seat a token is made for, from a seat's add slot (0 is you).
-    [tokenSeat, setTokenSeat] = useState(0);
+    [tokenSeat, setTokenSeat] = useState(0),
+    // A stack dropped on a seat: how many of it attack.
+    [splitting, setSplitting] = useState<{ ids: readonly string[]; seat: number; value: string } | null>(null);
   // The look's placements so far: they outlive the strip while another panel,
   // such as a count prompt, takes its place, and go with the look.
   const staged = useRef<LookPlaces | null>(null);
@@ -163,7 +165,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     setDialog(kind);
   };
   const openToken = (seat: number) => { setTokenSeat(seat); setDialog("token"); };
-  const play = playtestActions(v, act, { openViewer, askCount, openToken });
+  const askAttack = (ids: readonly string[], seat: number) => { setDialog(null); setSplitting({ ids, seat, value: String(ids.length) }); };
+  const play = playtestActions(v, act, { openViewer, askCount, openToken, askAttack });
   const closeLook = useCallback(() => {
     setLook(null);
     returnFocus();
@@ -324,10 +327,16 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onHoverChange={(id) => { hovered.current = id; }}
           alternate={alternate}
           prompt={prompt}
-          overlayAnchor={look || counting ? "library" : viewer}
-          overlayPlacement={look ? "dock" : counting ? "popover" : "pile"}
+          overlayAnchor={splitting ? seatId(splitting.seat) : look || counting ? "library" : viewer}
+          overlayPlacement={look && !splitting ? "dock" : counting || splitting ? "popover" : "pile"}
           dockHeight={lookHeight}
-          overlay={counting ? (
+          overlay={splitting ? (
+            <CountPrompt key={`attack ${splitting.seat}`} title={`Attack ${seats[splitting.seat - 1]?.name ?? "this player"}`} verb="Attack"
+              field="Number of creatures that attack" max={splitting.ids.length} value={splitting.value} disabled={busy || !playing}
+              onChange={(value) => setSplitting({ ...splitting, value })}
+              onSubmit={(n) => { setSplitting(null); play.attack(splitting.ids.slice(-n), splitting.seat); }}
+              onClose={() => setSplitting(null)} />
+          ) : counting ? (
             <CountPrompt key={counting} title={COUNT_TITLES[counting]} verb={COUNT_VERBS[counting]} value={countValue}
               disabled={busy || !playing} onChange={counting === "look" ? setLookCount : setDrawCount} onSubmit={submitCount}
               onClose={(escaped) => { setDialog(null); if (escaped) returnFocus(); else lookOpener.current = null; }} />

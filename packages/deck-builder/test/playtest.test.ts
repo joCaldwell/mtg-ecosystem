@@ -999,3 +999,26 @@ test("the opponent count a new game seats is the one last chosen, whichever sess
   const none = changePlaytest(t.db, OWNER, t.deck, { session_id: again.session.id, expected_version: again.session.version, action: { type: "opponents", count: 0 } });
   assert.equal(startPlaytest(t.db, OWNER, t.deck, { mode: "practice", replace: true, session_id: none.session.id, expected_version: none.session.version }).session.frame.opponents.length, 0);
 });
+
+test("the combat preview is combat damage dealt to a copy: the same totals, or the same refusal", () => {
+  const t = table(["id-ball"], 2);
+  const atraxa = commander(t);
+  const [ball] = field(t, "id-ball");
+  // Read afresh after each action: the view is replaced.
+  const combat = () => t.view.computed.combat;
+  assert.equal(combat(), null);
+  t.act({ type: "attack", ids: [atraxa], defender: 1 });
+  t.act({ type: "attack", ids: [ball], defender: 2 });
+  t.act({ type: "edit", id: ball, power: "1000001", toughness: "1" });
+  const refused = combat();
+  assert.ok(refused && "refused" in refused);
+  assert.throws(() => t.act({ type: "combat-damage" }), (e: Error) => e.message === refused.refused);
+  t.act({ type: "edit", id: ball, power: "-3", toughness: "1" });
+  const preview = combat();
+  assert.ok(preview && "opponents" in preview);
+  t.act({ type: "combat-damage" });
+  const after = t.view.session.frame.opponents;
+  assert.deepEqual(preview.opponents, after.map((o) => ({ life: o.life, commander_damage: o.commander_damage })));
+  assert.deepEqual([after[0].life, after[1].life], [36, 40]);
+  assert.equal(combat(), null);
+});

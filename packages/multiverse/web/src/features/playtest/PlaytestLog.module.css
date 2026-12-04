@@ -40,6 +40,8 @@
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  /* Entries scrolled into view land below a stuck turn heading. */
+  scroll-padding-block-start: 2.5rem;
   font-size: var(--text-sm);
   padding-block-end: var(--s-5);
 }

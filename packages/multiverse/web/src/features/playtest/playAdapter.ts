@@ -46,6 +46,9 @@ export interface TableHost {
   askCount(kind: "draw" | "mill" | "look"): void;
   /** Opens the token search for a seat (0 is you). */
   openToken?(seat: number): void;
+  /** Asks how many of a dropped stack attack a seat; the host declares that
+   * many of `ids`, from the end, through `attack`. */
+  askAttack?(ids: readonly string[], seat: number): void;
 }
 
 export function playtestActions(view: PlaytestView, act: (action: PlaytestAction | LateAction) => void, host: TableHost) {
@@ -413,7 +416,13 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       if (!adapter.canDrop!(ids, place)) return;
       const moving = dropping(ids, place);
       const seat = seatOf(place.zone);
-      if (seat !== null) { attack(moving, seat); return; }
+      if (seat !== null) {
+        // A whole stack may split between seats: the host asks how many.
+        const ready = inTableOrder(moving).filter((id) => canAttack(id) && f.objects[id].attacking !== seat);
+        if (place.stack && ready.length > 1 && host.askAttack) host.askAttack(ready, seat);
+        else attack(moving, seat);
+        return;
+      }
       // An opponent's permanent dragged onto your battlefield comes under your control.
       if (playing && place.zone === "battlefield" && moving.some((id) => onBattlefield(id) && f.objects[id].controller !== 0)) {
         giveControl(moving, 0);
