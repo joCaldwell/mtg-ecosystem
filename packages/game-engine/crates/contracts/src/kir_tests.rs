@@ -2487,6 +2487,81 @@ fn attachment_host_is_the_duration_recipient() {
     assert!(code(duration(Some(0)), &counted).contains("satisfies"));
 }
 
+#[test]
+fn attachment_host_is_the_static_source() {
+    // CR 301.5a, 303.4b, 604.1: "as long as this creature is equipped".
+    let attached = |host: Ref| {
+        Pred(vec![
+            Atom::Subtype {
+                subtype: "Equipment".into(),
+            },
+            Atom::AttachedTo { host },
+        ])
+    };
+    let exists = |host| Cond::Exists {
+        set: SetExpr::battlefield(attached(host)),
+    };
+    let equipped = exists(Ref::Source);
+    assert_eq!(check_cond(CondSite::Static, &equipped), Ok(()));
+    // "enchanted or equipped": each Exists is its own top level.
+    let not = |cond: &Cond| Cond::Not {
+        condition: Box::new(cond.clone()),
+    };
+    let either = not(&Cond::All {
+        conditions: vec![not(&equipped), not(&equipped)],
+    });
+    assert_eq!(check_cond(CondSite::Static, &either), Ok(()));
+    let code = |site, cond: &Cond| check_cond(site, cond).unwrap_err().to_string();
+    // Another host, a second atom or a nested atom at the static site.
+    let twice = Cond::Exists {
+        set: SetExpr::battlefield(Pred(vec![
+            Atom::AttachedTo { host: Ref::Source },
+            Atom::AttachedTo { host: Ref::Source },
+        ])),
+    };
+    let nested = Cond::Exists {
+        set: SetExpr::battlefield(Pred(vec![Atom::AnyOf {
+            alternatives: vec![attached(Ref::Source), Pred(vec![Atom::Tapped])],
+        }])),
+    };
+    let counted = Cond::Compare {
+        left: Amount::Count {
+            set: SetExpr::battlefield(attached(Ref::Source)),
+        },
+        cmp: Cmp::AtLeast,
+        right: Amount::Fixed { value: 2.into() },
+    };
+    for cond in [
+        exists(Ref::Target { slot: 0 }),
+        exists(Ref::AttachedTo),
+        twice,
+        nested,
+    ] {
+        assert!(
+            code(CondSite::Static, &cond).contains("attached_to:site"),
+            "{cond:?}"
+        );
+    }
+    // A static amount reads no attachment ("enchanted by exactly one").
+    assert!(code(CondSite::Static, &counted).contains("static_amount"));
+    // The source's own facts never name a host.
+    let own = Cond::Satisfies {
+        object: Ref::Source,
+        filter: attached(Ref::Source),
+    };
+    assert!(check_cond(CondSite::Static, &own).is_err());
+    // Sites other than a static's condition keep rejecting the source host.
+    let entry = EventPattern::self_enters();
+    for site in [
+        CondSite::Trigger { pattern: &entry },
+        CondSite::Activation { source: true },
+        CondSite::Entry,
+        CondSite::Duration { recipient: Some(0) },
+    ] {
+        assert!(check_cond(site, &equipped).is_err());
+    }
+}
+
 /// CR 611.2b: a duration bound reads the source incarnation and the
 /// battlefield, with the effect's controller as "you"; a spell, which is
 /// never on the battlefield, has no such bound.

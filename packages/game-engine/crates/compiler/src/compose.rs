@@ -63,9 +63,18 @@ impl Card<'_> {
     }
 }
 
+/// CR 301.5a, 303.4b: the attachment a printed status names, read through
+/// the archive's own spelling of the two attachment words.
+pub(crate) fn attachment_status(status: &str) -> Option<ast::ObjectRefVariant29Ref> {
+    use ast::ObjectRefVariant29Ref as K;
+    [K::Equipped, K::Enchanted]
+        .into_iter()
+        .find(|kind| kind.as_str() == status)
+}
+
 /// CR 301.5, 303.4: the subtype of a permanent attached as "equipped"
 /// (an Equipment) or "enchanted" (an Aura).
-fn attachment_subtype(kind: ast::ObjectRefVariant29Ref) -> &'static str {
+pub(crate) fn attachment_subtype(kind: ast::ObjectRefVariant29Ref) -> &'static str {
     match kind {
         ast::ObjectRefVariant29Ref::Equipped => "Equipment",
         ast::ObjectRefVariant29Ref::Enchanted => "Aura",
