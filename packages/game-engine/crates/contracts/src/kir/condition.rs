@@ -203,7 +203,13 @@ impl Checker<'_> {
                 }
                 Ok(())
             }
-            Cond::Exists { set } => self.set(set),
+            // CR 301.5a, 303.4b, 604.1: "as long as this is equipped": an
+            // attachment to the source, read only by a static's own
+            // battlefield Exists. The rest of the set is the static set.
+            Cond::Exists { set } => match (self.site, attached_to_source(set)) {
+                (CondSite::Static, Some(rest)) => self.set(&rest),
+                _ => self.set(set),
+            },
             Cond::Among { player, players } if *player == PlayerExpr::active() => match self.site {
                 CondSite::Static => {
                     require(super::statics::player_is_bound(players), "active_player")
@@ -394,7 +400,12 @@ impl Checker<'_> {
     fn set(&self, set: &SetExpr) -> Result<(), KirError> {
         match self.site {
             CondSite::Resolution { scope } => scope.set(set),
-            CondSite::Static => require(super::statics::condition_set(set), "static_set"),
+            CondSite::Static => {
+                if let SetExpr::Matching { filter, .. } = set {
+                    attachment_hosts(filter, Subject::Board)?;
+                }
+                require(super::statics::condition_set(set), "static_set")
+            }
             // CR 611.2b: a battlefield set the duration reader counts.
             CondSite::Duration { .. } => match set {
                 SetExpr::Matching {
@@ -584,6 +595,29 @@ fn collect_controllers<'p>(filter: &'p Pred, out: &mut Vec<&'p PlayerExpr>) {
     }
 }
 
+/// A battlefield set whose filter names the source as its one top-level
+/// attachment host, without that atom; `None` for any other set.
+fn attached_to_source(set: &SetExpr) -> Option<SetExpr> {
+    let SetExpr::Matching {
+        zone: ZoneExpr::Battlefield,
+        filter,
+    } = set
+    else {
+        return None;
+    };
+    let host = |atom: &Atom| matches!(atom, Atom::AttachedTo { host: Ref::Source });
+    (filter.0.iter().filter(|atom| host(atom)).count() == 1).then(|| {
+        SetExpr::battlefield(Pred(
+            filter
+                .0
+                .iter()
+                .filter(|atom| !host(atom))
+                .cloned()
+                .collect(),
+        ))
+    })
+}
+
 /// Where a facts predicate is read: over each permanent of a battlefield
 /// count, of a duration's battlefield set, or over the source alone.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -594,8 +628,9 @@ enum Subject {
 }
 
 /// CR 301.5, 303.4b, 611.2c: an attachment atom names a host only at the
-/// top level of a duration's battlefield set, and that host is the
-/// effect's captured recipient.
+/// top level of a duration's battlefield set, where that host is the
+/// effect's captured recipient, or of a static's battlefield Exists, where
+/// it is the source ([`attached_to_source`] strips that one before this).
 fn attachment_hosts(filter: &Pred, subject: Subject) -> Result<(), KirError> {
     fn nested(filter: &Pred) -> bool {
         filter.0.iter().any(|atom| match atom {
