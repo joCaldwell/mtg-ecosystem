@@ -35,6 +35,11 @@ const GREY_KNIGHT_PARAGON: &str = fixture!("12cc97ec-5d03-4434-a31b-51e77d208466
 /// "Return target permanent to its owner's hand. If that permanent is red
 /// or green, put it on top of its owner's library instead."
 const CONSIGN_TO_DREAM: &str = fixture!("624bdbfb-b611-43b6-a3c5-cc8b11dbfaae");
+/// "Put target creature on top of its owner's library. If that creature is
+/// red, you may put it on the bottom of its owner's library instead."
+const ETHER_WELL: &str = fixture!("a2b6faca-3321-45d2-a027-ff3a8ae61f10");
+/// A red creature: "Goblin Piker can't block."
+const GOBLIN_PIKER: &str = fixture!("50608184-90d3-43d2-a221-deb186c78323");
 
 /// Cards are numbered in order: `(name, controller, in hand)`.
 fn prepared(step: TurnStep, cards: &[(&str, u8, bool)]) -> Prepared {
@@ -200,15 +205,173 @@ fn bloodchiefs_thirst_with_a_new_announcement_stays_rejected() {
 
 /// CR 614.15, 608.2c: the alternative lowers as if the original never
 /// happened, so its "it" is the original's target, never an object the
-/// original moved. Both keep their located rejection at the condition, a
-/// characteristic of that target, which KIR cannot yet test.
+/// original moved. The condition reads that target's characteristics now,
+/// before either branch, and both branches act only on it (CR 608.2b).
 #[test]
 fn an_alternatives_pronoun_names_the_target_the_original_did_not_move() {
     for raw in [GREY_KNIGHT_PARAGON, CONSIGN_TO_DREAM] {
         let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Unsupported { reason, .. } = result else {
-            panic!("expected the located condition: {result:?}");
+        let mtg_compiler::CompileResult::Lowered { definition } = result else {
+            panic!("expected the target read to lower: {result:?}");
         };
-        assert_eq!(reason, "condition:is_filter");
+        assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
+        let program = definition
+            .triggered
+            .first()
+            .map(|t| &t.program)
+            .or(definition.spell.as_ref())
+            .unwrap();
+        assert!(
+            matches!(
+                program.instructions.as_slice(),
+                [mtg_contracts::Instruction::Kernel {
+                    node: kir::Node::If {
+                        condition: kir::Cond::Satisfies {
+                            object: kir::Ref::Target { slot: 0 },
+                            ..
+                        },
+                        otherwise: Some(_),
+                        ..
+                    },
+                    ..
+                }]
+            ),
+            "{:?}",
+            program.instructions
+        );
     }
+}
+
+fn lowered(raw: &str) -> Definition {
+    let result = mtg_witness::compile_pinned(raw);
+    let mtg_compiler::CompileResult::Lowered { definition } = result else {
+        panic!("witness card failed to lower: {result:?}");
+    };
+    *definition
+}
+
+fn ether_well() -> Definition {
+    let well = lowered(ETHER_WELL);
+    assert_eq!(definition_tiers(&well).unwrap(), Tiers::EXECUTES);
+    well
+}
+
+/// Seat 0 casts `well` (card 0, with Islands 1-4) at seat 1's `creature`
+/// (card 5), whose library holds six Islands.
+fn cast_well(well: Definition, creature: &str) -> Game {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    for definition in [well, lowered(GOBLIN_PIKER)] {
+        catalog
+            .definitions
+            .retain(|d| d.oracle_id != definition.oracle_id);
+        catalog.definitions.push(definition);
+    }
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let mut board = Board::new(catalog, "ether-well-witness")
+        .step(TurnStep::PrecombatMain)
+        .permanent_or_hand("Ether Well", 0, 0, true);
+    for _ in 0..4 {
+        board = board.permanent_or_hand("Island", 0, 0, false);
+    }
+    let board = board.permanent_or_hand(creature, 1, 1, false);
+    let mut g = Game::new(board.libraries("Island", 6).prepare());
+    let target = Driver::object(&g, 5);
+    Driver::cast(&mut g, CardId(0));
+    mtg_witness::equipped::pay_to_priority(
+        &mut g,
+        u64::MAX,
+        vec![TargetEntity::Object { object: target }],
+    );
+    checked(&g);
+    assert_recoverable((&g).into());
+    g
+}
+
+/// Card 5's position in seat 1's library, from the top.
+fn position(g: &Game) -> Option<usize> {
+    g.state.rules.libraries[&PlayerId(1)]
+        .iter()
+        .position(|card| *card == CardId(5))
+}
+
+/// CR 608.2c-d: Ether Well reads its own target's colour as it resolves,
+/// before either branch. Seat 0 may put a red Goblin Piker on the bottom
+/// instead (accept: bottom; decline: top); a green Grizzly Bears goes on
+/// top with no choice. The pending choice restores.
+#[test]
+fn ether_well_offers_the_bottom_only_for_a_red_target() {
+    for (creature, accept, at) in [
+        ("Goblin Piker", Some(true), 6),
+        ("Goblin Piker", Some(false), 0),
+        ("Grizzly Bears", None, 0),
+    ] {
+        let mut g = cast_well(ether_well(), creature);
+        if let Some(accept) = accept {
+            let d = next_choice(&mut g).expect("the bottom choice");
+            assert_eq!(
+                (d.player, &d.reason),
+                (PlayerId(0), &Reason::OptionalEffect),
+                "{d:?}"
+            );
+            checked(&g);
+            assert_recoverable((&g).into());
+            let flag = if accept { Flag::Accept } else { Flag::Decline };
+            g.respond(
+                d.player,
+                d.id,
+                d.pick_one(&Candidate::Flag { flag }).unwrap(),
+            )
+            .unwrap();
+        }
+        assert!(next_choice(&mut g).is_none(), "{creature} {accept:?}");
+        assert_eq!(position(&g), Some(at), "{creature} {accept:?}");
+        assert_eq!(g.state.rules.libraries[&PlayerId(1)].len(), 7);
+        assert_recoverable((&g).into());
+    }
+}
+
+/// CR 608.2d, 701.26b: when Y can't be done, the controller doesn't do it,
+/// so X happens. A private rewrite of the lowered Ether Well makes Y
+/// "untap it", impossible on the untapped red Goblin Piker: no choice is
+/// offered and the Goblin goes on top.
+#[test]
+fn ether_well_does_the_original_when_its_alternative_is_impossible() {
+    let mut well = ether_well();
+    let bottom = serde_json::to_value(kir::Node::Do(kir::Verb::Move {
+        what: kir::SetExpr::target(0),
+        to: kir::Destination::OwnerLibraryBottom,
+    }))
+    .unwrap();
+    let untap = serde_json::to_value(kir::Node::Do(kir::Verb::Untap {
+        what: kir::SetExpr::target(0),
+    }))
+    .unwrap();
+    let mut spell = serde_json::to_value(&well.spell).unwrap();
+    fn swap(
+        value: &mut serde_json::Value,
+        find: &serde_json::Value,
+        to: &serde_json::Value,
+    ) -> usize {
+        if value == find {
+            *value = to.clone();
+            return 1;
+        }
+        match value {
+            serde_json::Value::Array(items) => items.iter_mut().map(|v| swap(v, find, to)).sum(),
+            serde_json::Value::Object(fields) => {
+                fields.values_mut().map(|v| swap(v, find, to)).sum()
+            }
+            _ => 0,
+        }
+    }
+    assert_eq!(swap(&mut spell, &bottom, &untap), 1);
+    well.spell = serde_json::from_value(spell).unwrap();
+    well.capabilities = well.requirements();
+    well.validate().unwrap();
+    let mut g = cast_well(well, "Goblin Piker");
+    assert!(next_choice(&mut g).is_none());
+    assert_eq!(position(&g), Some(0));
+    assert_recoverable((&g).into());
 }

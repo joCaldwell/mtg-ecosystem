@@ -360,6 +360,13 @@ impl Carriers {
                     // CR 106.6: the rider's if belongs to the spend.
                     clauses.push((format!("{path}/riders"), PrintedClause::Condition));
                 }
+                // CR 608.2d: "you may [Y] instead" is the alternative's
+                // printed choice, folded by the parser into the step.
+                ast::AbilityNode::Effect(ast::Effect::SelfReplacement(step))
+                    if step.replacement_choice.is_some() =>
+                {
+                    clauses.push((format!("{path}/replacementChoice"), PrintedClause::May));
+                }
                 _ => {}
             }
         }
